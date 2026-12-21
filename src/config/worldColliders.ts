@@ -81,7 +81,24 @@ export const TRAIL_POINTS: ReadonlyArray<readonly [number, number]> = [
 // Hamlet & Barrow anchors
 export const BARROW_BATTLE_STAGE = { x: -8.0, z: 56.5 } as const;
 export const BARROW_PORTAL = { x: -10.8, z: 54.5 } as const;
-export const COTTAGE_WEST = { x: -13.2, z: 97.5, rotationY: Math.PI * 0.5 - 0.14, width: 5.4, depth: 7.4, wallHeight: 3.1 } as const;
+export const COTTAGE_WEST = { x: -13.2, z: 97.5, rotationY: Math.PI * 0.5 - 0.14, width: 6.4, depth: 8.2, wallHeight: 3.35 } as const;
+export const TAVERN_HEARTH_LOCAL = { lx: 0.0, lz: -2.05 } as const;
+export const TAVERN_CHART_TABLE_LOCAL = { lx: -1.65, lz: 0.55 } as const;
+export const TAVERN_BAR_COUNTER_LOCAL = { lx: 2.15, lz: 1.35 } as const;
+export const TAVERN_PATRON_SAILOR_LOCAL = { lx: 1.05, lz: -2.15, localYaw: -2.42 } as const;
+export const TAVERN_PATRON_KEEPER_LOCAL = { lx: 1.55, lz: 0.55, localYaw: -Math.PI * 0.5 } as const;
+
+const TAVERN_COS = Math.cos(COTTAGE_WEST.rotationY);
+const TAVERN_SIN = Math.sin(COTTAGE_WEST.rotationY);
+
+export function isInsideTavern(x: number, z: number): boolean {
+  const dx = x - COTTAGE_WEST.x;
+  const dz = z - COTTAGE_WEST.z;
+  const lx = dx * TAVERN_COS - dz * TAVERN_SIN;
+  const lz = dx * TAVERN_SIN + dz * TAVERN_COS;
+  return Math.abs(lx) < 3.05 && Math.abs(lz) < 3.95;
+}
+
 export const COTTAGE_EAST = { x: 11.8, z: 95.0, rotationY: -Math.PI * 0.5 - 0.16, width: 5.8, depth: 7.8, wallHeight: 3.25 } as const;
 export const BARN_SOUTHWEST = { x: -9.5, z: 109.0, rotationY: 0.44, width: 5.2, depth: 6.8, wallHeight: 2.95 } as const;
 export const VILLAGE_WELL = { x: 6.8, z: 102.0 } as const;
@@ -339,7 +356,7 @@ export function getInlandBoulderTransforms(): ReadonlyArray<BoulderTransform> {
     if (Math.hypot(x - WORLD_LANDMARKS.hamletHearth.x, z - WORLD_LANDMARKS.hamletHearth.z) < 5.8) continue;
     if (Math.hypot(x - WORLD_LANDMARKS.katellPos.x, z - WORLD_LANDMARKS.katellPos.z) < 4.8) continue;
     if (Math.hypot(x - WORLD_LANDMARKS.hamletSignpost.x, z - WORLD_LANDMARKS.hamletSignpost.z) < 3.6) continue;
-    if (Math.hypot(x - COTTAGE_WEST.x, z - COTTAGE_WEST.z) < 7.0) continue;
+    if (Math.hypot(x - COTTAGE_WEST.x, z - COTTAGE_WEST.z) < 7.6) continue;
     if (Math.hypot(x - COTTAGE_EAST.x, z - COTTAGE_EAST.z) < 7.2) continue;
     if (Math.hypot(x - BARN_SOUTHWEST.x, z - BARN_SOUTHWEST.z) < 6.6) continue;
     if (Math.hypot(x - VILLAGE_WELL.x, z - VILLAGE_WELL.z) < 4.0) continue;
@@ -561,6 +578,42 @@ function localToWorld(
   return [ox + lx * c + lz * s, oz - lx * s + lz * c];
 }
 
+const [tHearthX, tHearthZ] = localToWorld(
+  COTTAGE_WEST.x,
+  COTTAGE_WEST.z,
+  COTTAGE_WEST.rotationY,
+  TAVERN_HEARTH_LOCAL.lx,
+  TAVERN_HEARTH_LOCAL.lz
+);
+export const TAVERN_HEARTH_WORLD = { x: tHearthX, z: tHearthZ } as const;
+
+const [tChartX, tChartZ] = localToWorld(
+  COTTAGE_WEST.x,
+  COTTAGE_WEST.z,
+  COTTAGE_WEST.rotationY,
+  TAVERN_CHART_TABLE_LOCAL.lx,
+  TAVERN_CHART_TABLE_LOCAL.lz
+);
+export const TAVERN_CHART_TABLE_WORLD = { x: tChartX, z: tChartZ } as const;
+
+const [tSailorX, tSailorZ] = localToWorld(
+  COTTAGE_WEST.x,
+  COTTAGE_WEST.z,
+  COTTAGE_WEST.rotationY,
+  TAVERN_PATRON_SAILOR_LOCAL.lx,
+  TAVERN_PATRON_SAILOR_LOCAL.lz
+);
+export const TAVERN_PATRON_SAILOR_WORLD = { x: tSailorX, z: tSailorZ } as const;
+
+const [tKeeperX, tKeeperZ] = localToWorld(
+  COTTAGE_WEST.x,
+  COTTAGE_WEST.z,
+  COTTAGE_WEST.rotationY,
+  TAVERN_PATRON_KEEPER_LOCAL.lx,
+  TAVERN_PATRON_KEEPER_LOCAL.lz
+);
+export const TAVERN_PATRON_KEEPER_WORLD = { x: tKeeperX, z: tKeeperZ } as const;
+
 function addCircle(
   category: ColliderCategory,
   label: string,
@@ -762,7 +815,39 @@ function buildStaticWorldColliders(): ColliderStats {
   }
 
   // 4. Buildings & Solid Props
-  addObb('prop', 'cottage_west', COTTAGE_WEST.x, COTTAGE_WEST.z, COTTAGE_WEST.width * 0.5, COTTAGE_WEST.depth * 0.5, COTTAGE_WEST.rotationY, 5.6, true);
+  // 4A. Enterable Tavern "L'Ancre d'Ys" (COTTAGE_WEST hollow perimeter leaving 1.70m doorway open at lx ∈ [-0.85, +0.85], lz = +3.89)
+  const tavernWalls: ReadonlyArray<{ label: string; lx: number; lz: number; hw: number; hd: number }> = [
+    { label: 'tavern_wall_left', lx: -2.99, lz: 0, hw: 0.22, hd: 4.10 },
+    { label: 'tavern_wall_right', lx: 2.99, lz: 0, hw: 0.22, hd: 4.10 },
+    { label: 'tavern_wall_back', lx: 0, lz: -3.89, hw: 3.20, hd: 0.22 },
+    { label: 'tavern_wall_front_left', lx: -2.025, lz: 3.89, hw: 1.175, hd: 0.22 },
+    { label: 'tavern_wall_front_right', lx: 2.025, lz: 3.89, hw: 1.175, hd: 0.22 },
+  ];
+  for (const tw of tavernWalls) {
+    const [wx, wz] = localToWorld(COTTAGE_WEST.x, COTTAGE_WEST.z, COTTAGE_WEST.rotationY, tw.lx, tw.lz);
+    addObb('prop', tw.label, wx, wz, tw.hw, tw.hd, COTTAGE_WEST.rotationY, 3.8, true, 9.2 + 3.8);
+  }
+  const [tfx, tfz] = localToWorld(COTTAGE_WEST.x, COTTAGE_WEST.z, COTTAGE_WEST.rotationY, 0, -3.35);
+  addObb('prop', 'tavern_fireplace', tfx, tfz, 1.15, 0.52, COTTAGE_WEST.rotationY, 2.8, false, 9.2 + 2.8);
+  const [tbx, tbz] = localToWorld(
+    COTTAGE_WEST.x,
+    COTTAGE_WEST.z,
+    COTTAGE_WEST.rotationY,
+    TAVERN_CHART_TABLE_LOCAL.lx,
+    TAVERN_CHART_TABLE_LOCAL.lz
+  );
+  addObb('prop', 'tavern_chart_table', tbx, tbz, 0.72, 0.52, COTTAGE_WEST.rotationY, 1.1, false, 9.2 + 1.1);
+  const [tbarx, tbarz] = localToWorld(
+    COTTAGE_WEST.x,
+    COTTAGE_WEST.z,
+    COTTAGE_WEST.rotationY,
+    TAVERN_BAR_COUNTER_LOCAL.lx,
+    TAVERN_BAR_COUNTER_LOCAL.lz
+  );
+  addObb('prop', 'tavern_bar_counter', tbarx, tbarz, 0.55, 1.15, COTTAGE_WEST.rotationY, 1.2, false, 9.2 + 1.2);
+  addCircle('prop', 'tavern_patron_sailor', TAVERN_PATRON_SAILOR_WORLD.x, TAVERN_PATRON_SAILOR_WORLD.z, 0.52, 1.4, false, 9.2 + 1.4);
+  addCircle('prop', 'tavern_patron_keeper', TAVERN_PATRON_KEEPER_WORLD.x, TAVERN_PATRON_KEEPER_WORLD.z, 0.55, 1.8, false, 9.2 + 1.8);
+
   addObb('prop', 'cottage_east', COTTAGE_EAST.x, COTTAGE_EAST.z, COTTAGE_EAST.width * 0.5, COTTAGE_EAST.depth * 0.5, COTTAGE_EAST.rotationY, 5.8, true);
   addObb('prop', 'barn_southwest', BARN_SOUTHWEST.x, BARN_SOUTHWEST.z, BARN_SOUTHWEST.width * 0.5, BARN_SOUTHWEST.depth * 0.5, BARN_SOUTHWEST.rotationY, 5.2, true);
   addCircle('prop', 'hamlet_hearth', WORLD_LANDMARKS.hamletHearth.x, WORLD_LANDMARKS.hamletHearth.z, 1.25, 1.4, false);

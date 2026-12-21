@@ -3077,7 +3077,6 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
   const isCalvaireRead = useGameStore((s) => s.readSteles.includes('stele_calvaire'));
   const cy = useMemo(() => getTerrainHeight(CALVAIRE_POS.x, CALVAIRE_POS.z), []);
   const plaqueGlowMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const moteMeshRef = useRef<THREE.Mesh | null>(null);
   const haloMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
   const {
@@ -3089,7 +3088,6 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
     darkTabletMat,
     mossMat,
     glyphTex,
-    moteMat,
   } = useMemo(() => {
     const plinthParts: THREE.BufferGeometry[] = [];
     const mossParts: THREE.BufferGeometry[] = [];
@@ -3254,13 +3252,6 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
         fog: true,
       }),
       glyphTex: getLoreSteleGlyphTexture(),
-      moteMat: new THREE.MeshBasicMaterial({
-        color: '#f2d98c',
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
     };
   }, []);
 
@@ -3273,9 +3264,8 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
       stoneMat.dispose();
       darkTabletMat.dispose();
       mossMat.dispose();
-      moteMat.dispose();
     };
-  }, [plinthGeom, crossGeom, mossGeom, plaqueGeom, stoneMat, darkTabletMat, mossMat, moteMat]);
+  }, [plinthGeom, crossGeom, mossGeom, plaqueGeom, stoneMat, darkTabletMat, mossMat]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
@@ -3286,19 +3276,6 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
         ? 0.24 + pulse * 0.08
         : 1.05 + pulse * 0.48;
       plaqueGlowMatRef.current.opacity = isCalvaireRead ? 0.62 : 0.96;
-    }
-
-    if (moteMeshRef.current) {
-      const mScale = isCalvaireRead ? 0.022 : 0.052 + pulse * 0.016;
-      moteMeshRef.current.position.set(
-        Math.sin(t * 1.1) * 0.06,
-        0.92 + Math.sin(t * 2.1 + 0.5) * 0.08,
-        0.66 + Math.cos(t * 1.3) * 0.04
-      );
-      moteMeshRef.current.rotation.y = t * 1.6;
-      moteMeshRef.current.rotation.z = t * 0.9;
-      moteMeshRef.current.scale.setScalar(mScale);
-      moteMat.opacity = isCalvaireRead ? 0.2 : 0.72 + pulse * 0.22;
     }
 
     if (haloMatRef.current) {
@@ -3334,10 +3311,7 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
         </mesh>
       </group>
 
-      {/* Gentle floating discovery mote & soft rune halo (dims softly once read) */}
-      <mesh ref={moteMeshRef} position={[0, 0.92, 0.66]} material={moteMat}>
-        <octahedronGeometry args={[1, 0]} />
-      </mesh>
+      {/* Soft ground rune halo (dims softly once read) */}
       <mesh position={[0, 0.18, 0.78]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.26, 0.42, 20]} />
         <meshBasicMaterial
@@ -3469,7 +3443,6 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
   const readSteles = useGameStore((s) => s.readSteles);
 
   const glyphMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
-  const moteRefs = useRef<Array<THREE.Mesh | null>>([]);
   const haloMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
 
   const standaloneSteles = useMemo(
@@ -3487,7 +3460,6 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
     woodMat,
     ironMat,
     glyphTex,
-    moteMats,
   } = useMemo(() => {
     const items = standaloneSteles.map((st, idx) => {
       const groundY = getTerrainHeight(st.x, st.z);
@@ -3606,16 +3578,6 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
     });
     const wMat = createBdToonMaterial('#47392c', { textureKind: 'wood', textureRepeat: 1 });
     const iMat = createBdToonMaterial('#22282c', { rimColor: '#76888e', rimStrength: 0.16 });
-    const mMats = items.map(
-      () =>
-        new THREE.MeshBasicMaterial({
-          color: '#f2d98c',
-          transparent: true,
-          opacity: 0.85,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        })
-    );
 
     return {
       steleItems: items,
@@ -3624,7 +3586,6 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
       woodMat: wMat,
       ironMat: iMat,
       glyphTex: getLoreSteleGlyphTexture(),
-      moteMats: mMats,
     };
   }, [standaloneSteles]);
 
@@ -3639,9 +3600,8 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
       mossMat.dispose();
       woodMat.dispose();
       ironMat.dispose();
-      moteMats.forEach((m) => m.dispose());
     };
-  }, [steleItems, stoneMat, mossMat, woodMat, ironMat, moteMats]);
+  }, [steleItems, stoneMat, mossMat, woodMat, ironMat]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
@@ -3654,21 +3614,6 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
       if (gMat) {
         gMat.emissiveIntensity = isRead ? 0.24 + pulse * 0.08 : 1.08 + pulse * 0.52;
         gMat.opacity = isRead ? 0.6 : 0.96;
-      }
-
-      const mote = moteRefs.current[i];
-      if (mote) {
-        const baseH = it.isShipwreck ? 1.54 : 1.38;
-        const mScale = isRead ? 0.022 : 0.056 + pulse * 0.018;
-        mote.position.set(
-          Math.sin(t * 1.25 + it.phase) * 0.12,
-          baseH + Math.sin(t * 2.0 + it.phase) * 0.1,
-          0.16 + Math.cos(t * 1.15 + it.phase) * 0.08
-        );
-        mote.rotation.y = t * 1.5 + it.phase;
-        mote.rotation.x = t * 0.8;
-        mote.scale.setScalar(mScale);
-        moteMats[i].opacity = isRead ? 0.2 : 0.74 + pulse * 0.22;
       }
 
       const hMat = haloMatRefs.current[i];
@@ -3732,16 +3677,7 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
             </group>
           )}
 
-          {/* Gentle floating discovery mote & soft ground rune halo (dims softly once read) */}
-          <mesh
-            ref={(el) => {
-              moteRefs.current[idx] = el;
-            }}
-            position={[0, it.isShipwreck ? 1.54 : 1.38, 0.16]}
-            material={moteMats[idx]}
-          >
-            <octahedronGeometry args={[1, 0]} />
-          </mesh>
+          {/* Soft ground rune halo (dims softly once read) */}
           <mesh position={[0, 0.16, 0.12]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[0.52, 0.72, 24]} />
             <meshBasicMaterial

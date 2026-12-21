@@ -38,15 +38,9 @@ const HERB_BUNDLES = [
  * rack & clay mortar basket beside her.
  */
 export const KatellNpc: React.FC = () => {
-  const mode = useGameStore((s) => s.mode);
-  const activeNpc = useGameStore((s) => s.activeNpc);
-  const katellHistoryLen = useGameStore((s) => s.katellDialogueHistory.length);
-
   const [katellModel, setKatellModel] = useState<LoadedCharacterInstance | null>(null);
 
   const figureRef = useRef<THREE.Group>(null);
-  const beaconGroupRef = useRef<THREE.Group>(null);
-  const beaconRingRef = useRef<THREE.Mesh>(null);
   const herbBundleRefs = useRef<(THREE.Group | null)[]>([]);
 
   const activeClipRef = useRef<string>('');
@@ -154,10 +148,7 @@ export const KatellNpc: React.FC = () => {
         heather: createBdToonMaterial('#64485a', { hatch: true }),
         sage: createBdToonMaterial('#475c43', { hatch: true }),
         gorse: createBdToonMaterial('#826d35', { hatch: true }),
-        beaconMat: createBdToonMaterial('#e8b255', {
-          emissive: '#e89b38',
-          emissiveIntensity: 1.75,
-        }),
+        stem: createBdToonMaterial('#3d422c', { hatch: true }),
       },
     };
   }, []);
@@ -267,25 +258,7 @@ export const KatellNpc: React.FC = () => {
       grp.rotation.z = HERB_BUNDLES[i].rotZ + Math.sin(t * 2.1 + i * 1.1) * 0.055;
       grp.rotation.x = Math.cos(t * 1.7 + i * 0.8) * 0.04;
     }
-
-    // 4. Subtle discovery beacon before first talk
-    if (beaconGroupRef.current) {
-      const showBeacon =
-        katellHistoryLen === 0 && store.mode !== 'DIALOGUE' && store.mode !== 'CLASS_SELECT';
-      beaconGroupRef.current.visible = showBeacon;
-      if (showBeacon) {
-        beaconGroupRef.current.position.y = 2.24 + Math.sin(t * 2.5) * 0.08;
-        beaconGroupRef.current.rotation.y = t * 1.25;
-      }
-    }
-    if (beaconRingRef.current) {
-      const pulse = 0.86 + Math.sin(t * 3.0) * 0.14;
-      beaconRingRef.current.scale.set(pulse, pulse, 1);
-    }
   });
-
-  const showInitialBeacon =
-    katellHistoryLen === 0 && !(mode === 'DIALOGUE' && activeNpc === 'katell') && mode !== 'CLASS_SELECT';
 
   return (
     <group position={[WORLD_LANDMARKS.katellPos.x, baseY, WORLD_LANDMARKS.katellPos.z]}>
@@ -327,7 +300,7 @@ export const KatellNpc: React.FC = () => {
           <cylinderGeometry args={[0.048, 0.06, 0.15, 8]} />
         </mesh>
 
-        {/* Hanging swaying bundles of dried Breton heather, sage & gorse */}
+        {/* Hanging swaying tufted herb clusters (stems + 3 angled sprig sub-clusters + tied twine) */}
         {HERB_BUNDLES.map((b, i) => {
           const herbMat =
             b.colorKind === 'heather'
@@ -335,6 +308,12 @@ export const KatellNpc: React.FC = () => {
               : b.colorKind === 'gorse'
               ? mats.gorse
               : mats.sage;
+          const accentMat =
+            b.colorKind === 'heather'
+              ? mats.sage
+              : b.colorKind === 'gorse'
+              ? mats.heather
+              : mats.gorse;
           return (
             <group
               key={i}
@@ -343,15 +322,47 @@ export const KatellNpc: React.FC = () => {
               }}
               position={[b.x, 1.36, 0]}
             >
+              {/* Hanging twine loop & tight neck wrap */}
               <mesh position={[0, -0.05, 0]} material={mats.rope}>
-                <cylinderGeometry args={[0.008, 0.008, 0.12, 5]} />
+                <cylinderGeometry args={[0.007, 0.007, 0.11, 5]} />
               </mesh>
-              <mesh position={[0, -0.1 - b.len * 0.5, 0]} material={herbMat} castShadow>
-                <coneGeometry args={[0.075, b.len, 7]} />
+              <mesh position={[0, -0.115, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
+                <torusGeometry args={[0.026, 0.008, 5, 10]} />
               </mesh>
-              <mesh position={[0, -0.12, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
-                <torusGeometry args={[0.028, 0.009, 5, 8]} />
+              <mesh position={[0, -0.145, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
+                <torusGeometry args={[0.028, 0.007, 5, 10]} />
               </mesh>
+              {/* Tied upper woody stem bundle */}
+              <mesh position={[0, -0.085, 0]} material={mats.stem}>
+                <cylinderGeometry args={[0.014, 0.022, 0.12, 6]} />
+              </mesh>
+              {/* 3 angled organic foliage sprig sub-clusters */}
+              {[
+                { rx: 0.08, rz: -0.22, ox: -0.026, oz: 0.012, s: 0.94, m: herbMat },
+                { rx: -0.12, rz: 0.24, ox: 0.028, oz: -0.01, s: 0.9, m: herbMat },
+                { rx: 0.22, rz: 0.04, ox: 0.002, oz: 0.024, s: 0.78, m: accentMat },
+              ].map((spr, si) => (
+                <group
+                  key={si}
+                  position={[spr.ox, -0.13, spr.oz]}
+                  rotation={[spr.rx, si * 1.15, spr.rz]}
+                >
+                  <mesh position={[0, -b.len * 0.26 * spr.s, 0]} material={mats.stem}>
+                    <cylinderGeometry args={[0.005, 0.008, b.len * 0.52 * spr.s, 4]} />
+                  </mesh>
+                  <mesh position={[0, -b.len * 0.44 * spr.s, 0]} material={spr.m} castShadow>
+                    <dodecahedronGeometry args={[0.046 * spr.s, 0]} />
+                  </mesh>
+                  <mesh
+                    position={[0.012, -b.len * 0.66 * spr.s, -0.008]}
+                    scale={[0.88, 1.28, 0.85]}
+                    material={spr.m}
+                    castShadow
+                  >
+                    <dodecahedronGeometry args={[0.036 * spr.s, 0]} />
+                  </mesh>
+                </group>
+              ))}
             </group>
           );
         })}
@@ -375,23 +386,6 @@ export const KatellNpc: React.FC = () => {
             <cylinderGeometry args={[0.018, 0.024, 0.22, 6]} />
           </mesh>
         </group>
-      </group>
-
-      {/* Subtle Warm Discovery Mote before first conversation */}
-      <group ref={beaconGroupRef} position={[0, 2.24, 0]} visible={showInitialBeacon}>
-        <mesh material={mats.beaconMat}>
-          <octahedronGeometry args={[0.11, 0]} />
-        </mesh>
-        <mesh ref={beaconRingRef} rotation={[Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.16, 0.21, 16]} />
-          <meshBasicMaterial
-            color="#e8b255"
-            transparent
-            opacity={0.68}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
-        </mesh>
       </group>
     </group>
   );

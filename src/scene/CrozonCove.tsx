@@ -11,6 +11,7 @@ import {
   getWaveHeight,
   type PierBox,
 } from '../config/crozonWorld';
+import { isInsideChapel, isInsideTavern } from '../config/worldColliders';
 import { runtimeState, useGameStore } from '../state/gameStore';
 import {
   createBdToonMaterial,
@@ -1377,13 +1378,35 @@ const RuinedChapel: React.FC<{
     () => ({
       stone: createBdToonMaterial('#828986', {
         textureKind: 'masonry',
-        textureRepeat: [3, 2],
+        textureRepeat: [2.2, 1.5],
+        rimColor: '#909b9c',
+        rimStrength: 0.14,
+      }),
+      frontWallStone: createBdToonMaterial('#828986', {
+        textureKind: 'masonry',
+        textureRepeat: [0.7, 1.5],
+        rimColor: '#909b9c',
+        rimStrength: 0.14,
+      }),
+      lintelWallStone: createBdToonMaterial('#828986', {
+        textureKind: 'masonry',
+        textureRepeat: [0.85, 0.5],
         rimColor: '#909b9c',
         rimStrength: 0.14,
       }),
       darkStone: createBdToonMaterial('#5f6769', {
         textureKind: 'masonry',
-        textureRepeat: [2, 2],
+        textureRepeat: [1.5, 1.2],
+      }),
+      detailStone: createBdToonMaterial('#7d8582', {
+        textureKind: 'granite',
+        textureRepeat: 1,
+        rimColor: '#96a09e',
+        rimStrength: 0.14,
+      }),
+      darkDetailStone: createBdToonMaterial('#586062', {
+        textureKind: 'granite',
+        textureRepeat: 1,
       }),
       mossFlagstone: createBdToonMaterial('#555e53', {
         textureKind: 'granite',
@@ -1440,7 +1463,7 @@ const RuinedChapel: React.FC<{
     []
   );
 
-  const { gableGeom, archCapGeom } = useMemo(() => {
+  const { gableGeom, archCapGeom, doorSpillTex } = useMemo(() => {
     const shape = new THREE.Shape();
     shape.moveTo(-2.35, 0);
     shape.lineTo(2.35, 0);
@@ -1448,6 +1471,13 @@ const RuinedChapel: React.FC<{
     shape.closePath();
     const g = new THREE.ExtrudeGeometry(shape, { depth: 0.44, bevelEnabled: false });
     g.translate(0, 0, -0.22);
+    const uvAttr = g.attributes.uv;
+    if (uvAttr) {
+      for (let i = 0; i < uvAttr.count; i++) {
+        uvAttr.setXY(i, uvAttr.getX(i) / 4.7 + 0.5, uvAttr.getY(i) / 3.4);
+      }
+      uvAttr.needsUpdate = true;
+    }
 
     const arch = new THREE.Shape();
     arch.moveTo(-0.34, 0);
@@ -1457,8 +1487,38 @@ const RuinedChapel: React.FC<{
     const aGeom = new THREE.ExtrudeGeometry(arch, { depth: 0.16, bevelEnabled: false });
     aGeom.translate(0, 0, -0.08);
 
-    return { gableGeom: g, archCapGeom: aGeom };
+    let spillTex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+      const cv = document.createElement('canvas');
+      cv.width = 128;
+      cv.height = 128;
+      const ctx = cv.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, 128, 128);
+        const grad = ctx.createRadialGradient(64, 18, 4, 64, 48, 60);
+        grad.addColorStop(0.0, 'rgba(255, 198, 98, 1.0)');
+        grad.addColorStop(0.45, 'rgba(218, 138, 48, 0.45)');
+        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 128);
+      }
+      spillTex = new THREE.CanvasTexture(cv);
+      spillTex.colorSpace = THREE.SRGBColorSpace;
+      spillTex.needsUpdate = true;
+    }
+
+    return { gableGeom: g, archCapGeom: aGeom, doorSpillTex: spillTex };
   }, []);
+
+  useEffect(() => {
+    if (doorSpillTex) {
+      mats.doorSpill.map = doorSpillTex;
+      mats.doorSpill.color.set('#ffffff');
+      mats.doorSpill.opacity = 0.36;
+      mats.doorSpill.needsUpdate = true;
+    }
+  }, [doorSpillTex, mats]);
 
   const stoneSteps = useMemo(() => {
     const steps: Array<{ x: number; y: number; z: number; rotY: number }> = [];
@@ -1482,9 +1542,10 @@ const RuinedChapel: React.FC<{
     return () => {
       gableGeom.dispose();
       archCapGeom.dispose();
+      doorSpillTex?.dispose();
       Object.values(mats).forEach((m) => m.dispose());
     };
-  }, [gableGeom, archCapGeom, mats]);
+  }, [gableGeom, archCapGeom, doorSpillTex, mats]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
@@ -1543,10 +1604,42 @@ const RuinedChapel: React.FC<{
           <planeGeometry args={[1.95, 3.2]} />
         </mesh>
 
-        {/* Stone plinth foundation */}
-        <mesh position={[0, -0.35, 0]} material={mats.darkStone} receiveShadow>
+        {/* Stone plinth foundation + molded projecting granite water-table course */}
+        <mesh position={[0, -0.35, 0]} material={mats.darkDetailStone} receiveShadow>
           <boxGeometry args={[5.2, 1.1, 7.3]} />
         </mesh>
+        <mesh position={[0, 0.24, 0]} material={mats.darkDetailStone} castShadow receiveShadow>
+          <boxGeometry args={[4.76, 0.28, 6.86]} />
+        </mesh>
+        <mesh position={[0, 0.42, 0]} material={mats.detailStone} castShadow receiveShadow>
+          <boxGeometry args={[4.64, 0.11, 6.74]} />
+        </mesh>
+
+        {/* Staggered alternating corner stone quoins on all 4 nave corners */}
+        {[-1, 1].map((sx) =>
+          [-1, 1].map((sz) => (
+            <group key={`q_${sx}_${sz}`} position={[sx * 2.18, 0, sz * 3.22]}>
+              {[0, 1, 2, 3, 4, 5, 6].map((qi) => {
+                const isWideX = qi % 2 === 0;
+                return (
+                  <mesh
+                    key={qi}
+                    position={[
+                      sx * (isWideX ? -0.06 : 0.02),
+                      0.58 + qi * 0.42,
+                      sz * (isWideX ? 0.02 : -0.06),
+                    ]}
+                    material={qi % 2 === 0 ? mats.darkDetailStone : mats.detailStone}
+                    castShadow
+                    receiveShadow
+                  >
+                    <boxGeometry args={[isWideX ? 0.48 : 0.30, 0.39, isWideX ? 0.30 : 0.48]} />
+                  </mesh>
+                );
+              })}
+            </group>
+          ))
+        )}
 
         {/* HOLLOW ENTERABLE NAVE WALLS (Left, Right, Back Apse, and Split Open-Doorway Front Wall!) */}
         {/* Left & Right stone nave walls */}
@@ -1561,13 +1654,13 @@ const RuinedChapel: React.FC<{
           <boxGeometry args={[4.5, 3.4, 0.42]} />
         </mesh>
         {/* Split front wall framing the open 1.7m x 2.3m arched sanctuary doorway */}
-        <mesh position={[-1.55, 1.7, 3.09]} material={mats.stone} castShadow receiveShadow>
+        <mesh position={[-1.55, 1.7, 3.09]} material={mats.frontWallStone} castShadow receiveShadow>
           <boxGeometry args={[1.4, 3.4, 0.42]} />
         </mesh>
-        <mesh position={[1.55, 1.7, 3.09]} material={mats.stone} castShadow receiveShadow>
+        <mesh position={[1.55, 1.7, 3.09]} material={mats.frontWallStone} castShadow receiveShadow>
           <boxGeometry args={[1.4, 3.4, 0.42]} />
         </mesh>
-        <mesh position={[0, 2.86, 3.09]} material={mats.stone} castShadow receiveShadow>
+        <mesh position={[0, 2.86, 3.09]} material={mats.lintelWallStone} castShadow receiveShadow>
           <boxGeometry args={[1.7, 1.08, 0.42]} />
         </mesh>
 
@@ -1658,18 +1751,46 @@ const RuinedChapel: React.FC<{
           <coneGeometry args={[1.45, 4.6, 10, 1, true]} />
         </mesh>
 
-        {/* Interior exposed oak roof tie-beams */}
+        {/* Interior exposed oak roof trusses & weathered iron tie-rods */}
         {[-1.8, 0.2, 2.0].map((tz, i) => (
-          <mesh key={i} position={[0, 3.22, tz]} material={mats.timber} castShadow>
-            <boxGeometry args={[4.1, 0.18, 0.18]} />
-          </mesh>
+          <group key={i} position={[0, 3.22, tz]}>
+            <mesh material={mats.timber} castShadow>
+              <boxGeometry args={[4.1, 0.18, 0.18]} />
+            </mesh>
+            {/* Wrought-iron tension tie-rod & end anchor plates */}
+            <mesh position={[0, -0.14, 0]} material={mats.iron}>
+              <boxGeometry args={[3.95, 0.032, 0.032]} />
+            </mesh>
+            {/* Diagonal knee braces */}
+            <mesh position={[-1.62, -0.28, 0]} rotation={[0, 0, -0.78]} material={mats.timber}>
+              <boxGeometry args={[0.72, 0.11, 0.12]} />
+            </mesh>
+            <mesh position={[1.62, -0.28, 0]} rotation={[0, 0, 0.78]} material={mats.timber}>
+              <boxGeometry args={[0.72, 0.11, 0.12]} />
+            </mesh>
+            {/* King-post & pitched collar truss rafters */}
+            <mesh position={[0, 1.05, 0]} material={mats.timber}>
+              <boxGeometry args={[0.14, 2.05, 0.14]} />
+            </mesh>
+            <mesh position={[-0.95, 0.96, 0]} rotation={[0, 0, Math.PI / 4]} material={mats.timber}>
+              <boxGeometry args={[2.68, 0.14, 0.14]} />
+            </mesh>
+            <mesh position={[0.95, 0.96, 0]} rotation={[0, 0, -Math.PI / 4]} material={mats.timber}>
+              <boxGeometry args={[2.68, 0.14, 0.14]} />
+            </mesh>
+          </group>
         ))}
 
-        {/* Exterior stone cornices, gables, buttresses, lancet windows, slate roof & bell-gable */}
+        {/* Exterior stone cornices with mossy ledges, gables, 2-tier battered buttresses, lancet windows, slate roof & bell-gable */}
         {[-1, 1].map((side) => (
-          <mesh key={side} position={[side * 2.34, 3.36, 0]} material={mats.darkStone} castShadow>
-            <boxGeometry args={[0.28, 0.22, 6.8]} />
-          </mesh>
+          <group key={side}>
+            <mesh position={[side * 2.34, 3.36, 0]} material={mats.darkStone} castShadow>
+              <boxGeometry args={[0.32, 0.24, 6.9]} />
+            </mesh>
+            <mesh position={[side * 2.38, 3.50, 0]} material={mats.mossFlagstone} receiveShadow>
+              <boxGeometry args={[0.36, 0.08, 6.86]} />
+            </mesh>
+          </group>
         ))}
 
         <mesh position={[0, 3.38, 3.12]} geometry={gableGeom} material={mats.stone} castShadow />
@@ -1686,15 +1807,48 @@ const RuinedChapel: React.FC<{
           </React.Fragment>
         ))}
 
+        {/* Deeper 2-tier battered stone buttresses with sloped granite weathering caps (matching cove-boat.jpeg) */}
         {[-2.2, 0, 2.2].map((bz, idx) => (
           <React.Fragment key={idx}>
             {[-1, 1].map((side) => (
-              <group key={side} position={[side * 2.42, 0, bz]}>
-                <mesh position={[0, 0.9, 0]} material={mats.darkStone} castShadow receiveShadow>
-                  <boxGeometry args={[0.62, 1.8, 0.64]} />
+              <group key={side} position={[side * 2.48, 0, bz]}>
+                {/* Wide battered lower tier */}
+                <mesh
+                  position={[side * 0.08, 0.92, 0]}
+                  rotation={[0, 0, side * 0.07]}
+                  material={mats.darkDetailStone}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry args={[0.84, 1.88, 0.72]} />
                 </mesh>
-                <mesh position={[-side * 0.08, 2.3, 0]} material={mats.stone} castShadow receiveShadow>
-                  <boxGeometry args={[0.44, 1.15, 0.54]} />
+                {/* Sloped granite lower drip cap */}
+                <mesh
+                  position={[side * 0.14, 1.88, 0]}
+                  rotation={[0, 0, -side * 0.42]}
+                  material={mats.mossFlagstone}
+                  castShadow
+                >
+                  <boxGeometry args={[0.62, 0.15, 0.78]} />
+                </mesh>
+                {/* Narrower upper buttress tier */}
+                <mesh
+                  position={[-side * 0.04, 2.44, 0]}
+                  rotation={[0, 0, side * 0.04]}
+                  material={mats.detailStone}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry args={[0.52, 1.18, 0.56]} />
+                </mesh>
+                {/* Sloped granite upper weathering cap */}
+                <mesh
+                  position={[side * 0.02, 3.04, 0]}
+                  rotation={[0, 0, -side * 0.46]}
+                  material={mats.mossFlagstone}
+                  castShadow
+                >
+                  <boxGeometry args={[0.58, 0.14, 0.62]} />
                 </mesh>
               </group>
             ))}
@@ -1709,13 +1863,13 @@ const RuinedChapel: React.FC<{
                 position={[side * 2.27, 1.82, wz]}
                 rotation={[0, side * (Math.PI / 2), 0]}
               >
-                <mesh position={[0, -0.05, 0]} material={mats.darkStone}>
+                <mesh position={[0, -0.05, 0]} material={mats.darkDetailStone}>
                   <boxGeometry args={[0.74, 1.38, 0.16]} />
                 </mesh>
-                <mesh position={[0, -0.78, 0.04]} material={mats.darkStone}>
+                <mesh position={[0, -0.78, 0.04]} material={mats.darkDetailStone}>
                   <boxGeometry args={[0.86, 0.14, 0.24]} />
                 </mesh>
-                <mesh position={[0, 0.62, 0]} geometry={archCapGeom} material={mats.darkStone} />
+                <mesh position={[0, 0.62, 0]} geometry={archCapGeom} material={mats.darkDetailStone} />
                 <mesh position={[0, -0.05, 0.06]}>
                   <boxGeometry args={[0.44, 1.16, 0.06]} />
                   <primitive
@@ -1746,7 +1900,7 @@ const RuinedChapel: React.FC<{
             <boxGeometry args={[3.58, 0.22, 6.95]} />
           </mesh>
           {[-1.1, -0.35, 0.4, 1.15].map((sx, si) => (
-            <mesh key={si} position={[sx, 0.13, 0]} material={mats.darkStone}>
+            <mesh key={si} position={[sx, 0.13, 0]} material={mats.darkDetailStone}>
               <boxGeometry args={[0.22, 0.05, 6.96]} />
             </mesh>
           ))}
@@ -1757,7 +1911,7 @@ const RuinedChapel: React.FC<{
             <boxGeometry args={[3.58, 0.22, 4.45]} />
           </mesh>
           {[-1.1, -0.35, 0.4, 1.15].map((sx, si) => (
-            <mesh key={si} position={[sx, 0.13, 0]} material={mats.darkStone}>
+            <mesh key={si} position={[sx, 0.13, 0]} material={mats.darkDetailStone}>
               <boxGeometry args={[0.22, 0.05, 4.46]} />
             </mesh>
           ))}
@@ -1776,19 +1930,19 @@ const RuinedChapel: React.FC<{
 
         {/* Breton Bell-Gable (Clocher-Mur) */}
         <group position={[0, 5.7, 3.12]}>
-          <mesh position={[0, 0.06, 0]} material={mats.darkStone} castShadow>
+          <mesh position={[0, 0.06, 0]} material={mats.darkDetailStone} castShadow>
             <boxGeometry args={[1.95, 0.24, 0.68]} />
           </mesh>
-          <mesh position={[-0.64, 0.92, 0]} material={mats.stone} castShadow>
+          <mesh position={[-0.64, 0.92, 0]} material={mats.detailStone} castShadow>
             <boxGeometry args={[0.44, 1.85, 0.58]} />
           </mesh>
-          <mesh position={[0.64, 0.92, 0]} material={mats.stone} castShadow>
+          <mesh position={[0.64, 0.92, 0]} material={mats.detailStone} castShadow>
             <boxGeometry args={[0.44, 1.85, 0.58]} />
           </mesh>
-          <mesh position={[0, 1.92, 0]} material={mats.darkStone} castShadow>
+          <mesh position={[0, 1.92, 0]} material={mats.darkDetailStone} castShadow>
             <boxGeometry args={[1.92, 0.34, 0.68]} />
           </mesh>
-          <mesh position={[0, 2.58, 0]} rotation={[0, Math.PI / 4, 0]} material={mats.stone} castShadow>
+          <mesh position={[0, 2.58, 0]} rotation={[0, Math.PI / 4, 0]} material={mats.detailStone} castShadow>
             <coneGeometry args={[1.22, 1.15, 4]} />
           </mesh>
           <mesh position={[0, 1.32, 0]} material={mats.timber}>
@@ -1820,29 +1974,69 @@ const RuinedChapel: React.FC<{
           </mesh>
         </group>
 
-        {/* Open Arched Front Entrance Porch (completely walkable into the candlelit nave!) */}
+        {/* Open Arched Front Entrance Porch with true 7-stone radial voussoir arch + carved keystone */}
         <group position={[0, 0, 3.76]}>
-          <mesh position={[-1.08, 1.25, 0]} material={mats.stone} castShadow>
-            <boxGeometry args={[0.48, 2.5, 1.18]} />
+          {/* Left & right porch jamb piers + projecting granite impost blocks & plinth bases */}
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 1.08, 0, 0]}>
+              <mesh position={[0, 0.24, 0]} material={mats.darkDetailStone} castShadow receiveShadow>
+                <boxGeometry args={[0.62, 0.36, 1.32]} />
+              </mesh>
+              <mesh position={[0, 1.02, 0]} material={mats.detailStone} castShadow receiveShadow>
+                <boxGeometry args={[0.48, 1.48, 1.18]} />
+              </mesh>
+              <mesh position={[0, 1.62, 0.02]} material={mats.darkDetailStone} castShadow>
+                <boxGeometry args={[0.60, 0.16, 1.28]} />
+              </mesh>
+              <mesh position={[0, 2.08, 0]} material={mats.detailStone} castShadow>
+                <boxGeometry args={[0.48, 0.82, 1.18]} />
+              </mesh>
+            </group>
+          ))}
+          {/* Steep slate porch roof + ridge cap */}
+          <mesh position={[-0.64, 2.86, 0.04]} rotation={[0, 0, Math.PI / 4.2]} material={mats.slateRoof} castShadow>
+            <boxGeometry args={[1.82, 0.19, 1.56]} />
           </mesh>
-          <mesh position={[1.08, 1.25, 0]} material={mats.stone} castShadow>
-            <boxGeometry args={[0.48, 2.5, 1.18]} />
+          <mesh position={[0.64, 2.86, 0.04]} rotation={[0, 0, -Math.PI / 4.2]} material={mats.slateRoof} castShadow>
+            <boxGeometry args={[1.82, 0.19, 1.56]} />
           </mesh>
-          <mesh position={[-0.64, 2.80, 0.04]} rotation={[0, 0, Math.PI / 4.2]} material={mats.slateRoof} castShadow>
-            <boxGeometry args={[1.76, 0.19, 1.48]} />
+          <mesh position={[0, 3.44, 0.04]} material={mats.darkDetailStone} castShadow>
+            <boxGeometry args={[0.24, 0.18, 1.62]} />
           </mesh>
-          <mesh position={[0.64, 2.80, 0.04]} rotation={[0, 0, -Math.PI / 4.2]} material={mats.slateRoof} castShadow>
-            <boxGeometry args={[1.76, 0.19, 1.48]} />
-          </mesh>
-          <mesh position={[0, 2.36, 0.36]} material={mats.darkStone} castShadow>
-            <boxGeometry args={[1.95, 0.28, 0.48]} />
-          </mesh>
-          <mesh position={[0, 2.54, 0.46]} material={mats.stone}>
-            <boxGeometry args={[0.38, 0.38, 0.36]} />
-          </mesh>
-          <mesh position={[0, 2.36, 0.36]} material={outlineMat} scale={[1.02, 1.06, 1.05]}>
-            <boxGeometry args={[1.95, 0.28, 0.48]} />
-          </mesh>
+          {/* 7-stone radial granite voussoir arch + proud carved keystone (centered at y = 1.60, innerR = 0.84) */}
+          <group position={[0, 1.60, 0.42]}>
+            {[0, 1, 2, 3, 4, 5, 6].map((vi) => {
+              const ang = 0.24 + (vi / 6) * (Math.PI - 0.48);
+              const isKeystone = vi === 3;
+              const radH = isKeystone ? 0.50 : 0.34;
+              const centerR = 0.84 + radH * 0.5;
+              const tangW = isKeystone ? 0.38 : 0.35;
+              const depthZ = isKeystone ? 0.46 : 0.38;
+              return (
+                <group
+                  key={vi}
+                  position={[Math.cos(ang) * centerR, Math.sin(ang) * centerR, isKeystone ? 0.04 : 0]}
+                  rotation={[0, 0, ang - Math.PI * 0.5]}
+                >
+                  <mesh
+                    material={isKeystone ? mats.detailStone : vi % 2 === 0 ? mats.darkDetailStone : mats.detailStone}
+                    castShadow
+                    receiveShadow
+                  >
+                    <boxGeometry args={[tangW, radH, depthZ]} />
+                  </mesh>
+                  {isKeystone && (
+                    <mesh
+                      material={outlineMat}
+                      scale={[1.05, 1.05, 1.06]}
+                    >
+                      <boxGeometry args={[tangW, radH, depthZ]} />
+                    </mesh>
+                  )}
+                </group>
+              );
+            })}
+          </group>
           <pointLight
             ref={porchLightRef}
             position={[0, 2.0, 0.85]}
@@ -2102,34 +2296,17 @@ const OpenSeaGate: React.FC<{
 };
 
 /**
- * Diegetic Micro-Life: Drifting Warm Amber Embers (Chapel doorway, piers & hero lantern)
- * + Boat Gunwale Whitewater Spray Bursts when rowing across the cove (zero allocations in useFrame).
+ * Diegetic Micro-Life: Boat Gunwale Whitewater Spray Bursts when rowing across the cove (zero allocations in useFrame).
  */
 const DiegeticMicroLife: React.FC = () => {
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const mode = useGameStore((s) => s.mode);
-  const emberRefs = useRef<Array<THREE.Mesh | null>>([]);
   const sprayRefs = useRef<Array<THREE.Mesh | null>>([]);
 
-  const EMBER_COUNT = 32;
   const SPRAY_COUNT = 16;
 
-  const { embers, emberGeom, emberMat, sprays, sprayGeom, sprayMat } = useMemo(() => {
+  const { sprays, sprayGeom, sprayMat } = useMemo(() => {
     const rng = createRng(7412);
-    const eList = Array.from({ length: EMBER_COUNT }, (_, i) => {
-      // 0..11 Chapel porch, 12..19 Boarding pier lantern, 20..25 Chapel pier lantern, 26..31 Hero lantern
-      const anchorKind = i < 12 ? 0 : i < 20 ? 1 : i < 26 ? 2 : 3;
-      return {
-        anchorKind,
-        phase: rng(),
-        speed: 0.24 + rng() * 0.26,
-        spreadX: (rng() - 0.5) * 1.4,
-        spreadZ: (rng() - 0.5) * 1.4,
-        driftX: 1.2 + rng() * 1.5,
-        riseY: 1.4 + rng() * 2.2,
-      };
-    });
-
     const sList = Array.from({ length: SPRAY_COUNT }, (_, i) => ({
       side: i % 2 === 0 ? -1 : 1,
       phase: (i / SPRAY_COUNT) + rng() * 0.15,
@@ -2139,15 +2316,6 @@ const DiegeticMicroLife: React.FC = () => {
     }));
 
     return {
-      embers: eList,
-      emberGeom: new THREE.OctahedronGeometry(0.032, 0),
-      emberMat: new THREE.MeshBasicMaterial({
-        color: '#ffb44a',
-        transparent: true,
-        opacity: 0.82,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
       sprays: sList,
       sprayGeom: new THREE.IcosahedronGeometry(0.11, 0),
       sprayMat: new THREE.MeshBasicMaterial({
@@ -2161,52 +2329,13 @@ const DiegeticMicroLife: React.FC = () => {
 
   useEffect(() => {
     return () => {
-      emberGeom.dispose();
-      emberMat.dispose();
       sprayGeom.dispose();
       sprayMat.dispose();
     };
-  }, [emberGeom, emberMat, sprayGeom, sprayMat]);
+  }, [sprayGeom, sprayMat]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
-    const activeEmbers = graphicsQuality === 'low' ? 0 : graphicsQuality === 'medium' ? 16 : EMBER_COUNT;
-
-    for (let i = 0; i < EMBER_COUNT; i++) {
-      const m = emberRefs.current[i];
-      if (!m) continue;
-      if (i >= activeEmbers) {
-        m.visible = false;
-        continue;
-      }
-      const e = embers[i];
-      const life = (t * e.speed + e.phase) % 1.0;
-
-      let ax = 21.8;
-      let ay = 5.0;
-      let az = -18.8;
-      if (e.anchorKind === 1) {
-        ax = WORLD_LANDMARKS.boardingPierTip.x;
-        ay = WORLD_LANDMARKS.boardingPierTip.y + 1.8;
-        az = WORLD_LANDMARKS.boardingPierTip.z;
-      } else if (e.anchorKind === 2) {
-        ax = WORLD_LANDMARKS.chapelPierTip.x;
-        ay = WORLD_LANDMARKS.chapelPierTip.y + 1.8;
-        az = WORLD_LANDMARKS.chapelPierTip.z;
-      } else if (e.anchorKind === 3) {
-        ax = runtimeState.player.x;
-        ay = runtimeState.player.y + 0.95;
-        az = runtimeState.player.z;
-      }
-
-      const wx = ax + e.spreadX + life * e.driftX + Math.sin(t * 3.1 + i) * 0.18;
-      const wy = ay + life * e.riseY;
-      const wz = az + e.spreadZ + life * 0.45 + Math.cos(t * 2.7 + i) * 0.16;
-      m.position.set(wx, wy, wz);
-      const s = Math.sin(life * Math.PI) * 1.15;
-      m.scale.setScalar(Math.max(0.01, s));
-      m.visible = s > 0.08;
-    }
 
     // Gunwale whitewater spray bursts when sailing in BOAT mode
     const boatSpd = Math.hypot(runtimeState.boat.vx, runtimeState.boat.vz);
@@ -2242,17 +2371,6 @@ const DiegeticMicroLife: React.FC = () => {
 
   return (
     <group>
-      {embers.map((_, idx) => (
-        <mesh
-          key={`e-${idx}`}
-          ref={(el) => {
-            emberRefs.current[idx] = el;
-          }}
-          geometry={emberGeom}
-          material={emberMat}
-          frustumCulled={false}
-        />
-      ))}
       {sprays.map((_, idx) => (
         <mesh
           key={`s-${idx}`}
@@ -2405,8 +2523,12 @@ const BretonStormRain: React.FC<{
       baseOffsets[oi + 2] = oz;
 
       const wx = focusX + ox;
-      const wy = focusY - 3.2 + oy;
+      let wy = focusY - 3.2 + oy;
       const wz = focusZ + oz;
+
+      if (isInsideTavern(wx, wz) || isInsideChapel(wx, wz)) {
+        wy = -50;
+      }
 
       const idx = i * 6;
       arr[idx + 0] = wx;
@@ -2431,6 +2553,10 @@ const BretonStormRain: React.FC<{
       const life = (t * sp.speed + sp.phase) % 1.0;
       const sx = focusX + sp.ox;
       const sz = focusZ + sp.oz;
+      if (isInsideTavern(sx, sz) || isInsideChapel(sx, sz)) {
+        m.visible = false;
+        continue;
+      }
       const groundY = getTerrainHeight(sx, sz);
       if (groundY > 1.15) {
         m.visible = false;

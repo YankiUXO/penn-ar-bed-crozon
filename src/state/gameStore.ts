@@ -244,7 +244,11 @@ export interface InteractPrompt {
     | 'stele_menhir'
     | 'stele_hamlet'
     | 'stele_barrow'
-    | 'boss_replay';
+    | 'boss_replay'
+    | 'tavern_hearth'
+    | 'tavern_sea_chart'
+    | 'tavern_sailor'
+    | 'tavern_keeper';
   label: string;
   sublabel?: string;
 }
@@ -516,12 +520,18 @@ export interface GameStore {
   healFromKatell: () => void;
   setPendingTensionChoice: (choice: GameStore['pendingTensionChoice']) => void;
   updateYannState: (updater: (prev: YannState) => YannState) => void;
+  restAtTavernHearth: () => void;
+  inspectTavernSeaChart: () => void;
+  talkToTavernPatron: (patron: 'sailor' | 'keeper') => void;
   resetSlice: () => void;
 }
 
 let beaconCutsceneTimeoutId: number | null = null;
 let regionBannerSeq = 0;
 let regionBannerTimeoutId: number | null = null;
+let tavernChartLoreIdx = 0;
+let tavernSailorLineIdx = 0;
+let tavernKeeperLineIdx = 0;
 
 function createInitialYann(classId: ClassId): YannState {
   const cls = CHARACTER_CLASSES[classId];
@@ -1189,10 +1199,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     // Relic `torc_tumulus`: +1 Élan at the start of every battle!
     const startAp = state.relics.includes('torc_tumulus') ? 4 : 3;
 
+    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(regionBannerTimeoutId);
+      regionBannerTimeoutId = null;
+    }
+
     set({
       mode: 'BATTLE',
       hp: battleHp,
       interactPrompt: null,
+      activeRegionBanner: null,
       logbookOpen: false,
       settingsOpen: false,
       wraithsSpawned: true,
@@ -1663,6 +1679,58 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   updateYannState: (updater) => {
     set((s) => ({ yann: updater(s.yann) }));
+  },
+
+  restAtTavernHearth: () => {
+    const state = get();
+    set({ hp: state.maxHp, stamina: state.maxStamina });
+    eventBus.emit('KATELL_HEALED', undefined);
+    get().pushToast(
+      "L'âtre de L'Ancre d'Ys réchauffe vos membres — vitalité et endurance entièrement restaurées !",
+      'amber'
+    );
+  },
+
+  inspectTavernSeaChart: () => {
+    const lines: ReadonlyArray<{ text: string; tone: 'cyan' | 'amber' }> = [
+      {
+        text: "Carte d'Iroise : trois récifs dentelés ferment la Passe du Large au nord de la chapelle de Crozon.",
+        tone: 'cyan',
+      },
+      {
+        text: "À l'encre sépia, un vieux compas désigne le Tumulus des Landes et la pierre levée du promontoire.",
+        tone: 'amber',
+      },
+      {
+        text: "Dans la marge effacée : « Quand la marée descend sous le glas d'Ys, les flèches percent encore l'écume. »",
+        tone: 'cyan',
+      },
+    ];
+    const entry = lines[tavernChartLoreIdx % lines.length];
+    tavernChartLoreIdx += 1;
+    get().pushToast(entry.text, entry.tone);
+  },
+
+  talkToTavernPatron: (patron) => {
+    if (patron === 'sailor') {
+      const lines = [
+        "« Approche tes mains de la braise… ce suroît de Cornouaille gèle jusqu'à la moelle. »",
+        "« J'ai entendu sonner la cloche sous les vagues hier soir. Ni mon père ni moi n'y retournons avant l'aube. »",
+        "« Yann veille toujours là-haut sur son piton. Parle-lui franchement, il déteste les beaux discours. »",
+        "« Au nord du ruisseau, les pierres du Tumulus murmurent quand la brume devient bleue. »",
+      ];
+      get().pushToast(lines[tavernSailorLineIdx % lines.length], 'amber');
+      tavernSailorLineIdx += 1;
+    } else {
+      const lines = [
+        "« Bienvenue à L'Ancre d'Ys, voyageur ! Assieds-toi près du feu, le crachin n'est pas prêt de faiblir. »",
+        "« Une bolée de cidre trouble de Ker-Ys ? Elle remet d'aplomb même après une traversée d'Iroise. »",
+        "« Katell cueille encore sa bruyère dehors sous l'averse — va donc la saluer près du chaudron du hameau. »",
+        "« Si tu comptes déchiffrer la grande carte marine, jette un œil à la table près de la fenêtre plombée. »",
+      ];
+      get().pushToast(lines[tavernKeeperLineIdx % lines.length], 'amber');
+      tavernKeeperLineIdx += 1;
+    }
   },
 
   resetSlice: () => {

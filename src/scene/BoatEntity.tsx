@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import {
-  createBdToonMaterial,
-  createInkOutlineMaterial,
-} from '../engine/shaders/bdMaterials';
+import { createBdToonMaterial } from '../engine/shaders/bdMaterials';
 import { runtimeState, useGameStore } from '../state/gameStore';
 import {
   applyBoneOverlay,
@@ -14,8 +11,10 @@ import {
   getCharacterAction,
   getCharacterBone,
   loadCharacterModel,
+  loadPropModel,
   restoreBoneOverlay,
   type LoadedCharacterInstance,
+  type LoadedPropInstance,
 } from './characterLoader';
 
 const WAKE_COUNT = 20;
@@ -44,168 +43,93 @@ interface SplashDroplet {
   life: number;
 }
 
-function buildClinkerHullGeometry(): {
-  hullGeo: THREE.BufferGeometry;
-  strakeGeo: THREE.BufferGeometry;
-  gunwaleGeo: THREE.BufferGeometry;
-} {
-  const sections = [
-    { z: -2.18, halfW: 0.64, topY: 0.58, midW: 0.54, midY: 0.22, botW: 0.36, botY: -0.16 },
-    { z: -1.45, halfW: 0.88, topY: 0.51, midW: 0.76, midY: 0.16, botW: 0.48, botY: -0.22 },
-    { z: -0.62, halfW: 1.04, topY: 0.47, midW: 0.92, midY: 0.12, botW: 0.58, botY: -0.25 },
-    { z: 0.25, halfW: 1.06, topY: 0.48, midW: 0.94, midY: 0.13, botW: 0.58, botY: -0.25 },
-    { z: 1.12, halfW: 0.88, topY: 0.56, midW: 0.74, midY: 0.2, botW: 0.44, botY: -0.19 },
-    { z: 1.85, halfW: 0.48, topY: 0.68, midW: 0.36, midY: 0.32, botW: 0.2, botY: -0.07 },
-    { z: 2.42, halfW: 0.055, topY: 0.86, midW: 0.045, midY: 0.46, botW: 0.035, botY: 0.08 },
-  ];
+/**
+ * Builds a sleek tapered Breton oar blade oriented along +X (mirror via scale/rotation for starboard).
+ * Blade extends from x = 1.88 to x = 2.66 with tapered spine ridge & spooned silhouette.
+ */
+function buildTaperedOarBladeGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0.0, -0.028);
+  shape.quadraticCurveTo(0.18, -0.044, 0.36, -0.088);
+  shape.quadraticCurveTo(0.58, -0.112, 0.72, -0.086);
+  shape.quadraticCurveTo(0.79, -0.048, 0.80, 0.0);
+  shape.quadraticCurveTo(0.79, 0.048, 0.72, 0.086);
+  shape.quadraticCurveTo(0.58, 0.112, 0.36, 0.088);
+  shape.quadraticCurveTo(0.18, 0.044, 0.0, 0.028);
+  shape.closePath();
 
-  const hullPos: number[] = [];
-  const strakePos: number[] = [];
-  const gunwalePos: number[] = [];
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.022,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
 
-  const pushQuad = (arr: number[], a: number[], b: number[], c: number[], d: number[]) => {
-    arr.push(...a, ...b, ...c, ...a, ...c, ...d);
-  };
+  // Orient flat vertical paddle plane (facing boat bow/stern during rowing pull) & taper thickness along X
+  geo.translate(0, 0, -0.011);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const t = THREE.MathUtils.clamp(x / 0.8, 0, 1);
+    const thicknessScale = THREE.MathUtils.lerp(1.22, 0.42, t);
+    pos.setZ(i, z * thicknessScale);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
 
-  for (let i = 0; i < sections.length - 1; i++) {
-    const s0 = sections[i];
-    const s1 = sections[i + 1];
+/**
+ * Builds a traditional curved oak Breton rudder blade matching the sternpost pintles.
+ */
+function buildRudderBladeGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0.0, 0.28);
+  shape.lineTo(-0.18, 0.24);
+  shape.quadraticCurveTo(-0.34, 0.12, -0.38, -0.18);
+  shape.quadraticCurveTo(-0.40, -0.50, -0.30, -0.62);
+  shape.lineTo(-0.04, -0.62);
+  shape.lineTo(0.02, -0.18);
+  shape.lineTo(0.02, 0.28);
+  shape.closePath();
 
-    pushQuad(
-      hullPos,
-      [s0.halfW, s0.topY, s0.z],
-      [s1.halfW, s1.topY, s1.z],
-      [s1.midW, s1.midY, s1.z],
-      [s0.midW, s0.midY, s0.z]
-    );
-    pushQuad(
-      hullPos,
-      [s0.midW, s0.midY, s0.z],
-      [s1.midW, s1.midY, s1.z],
-      [s1.botW, s1.botY, s1.z],
-      [s0.botW, s0.botY, s0.z]
-    );
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.056,
+    bevelEnabled: true,
+    bevelThickness: 0.009,
+    bevelSize: 0.008,
+    bevelSegments: 1,
+    curveSegments: 8,
+  });
+  // Align blade edge along -Z (trailing aft behind stern transom)
+  geo.translate(0, 0, -0.028);
+  geo.rotateY(Math.PI * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
 
-    pushQuad(
-      hullPos,
-      [-s1.halfW, s1.topY, s1.z],
-      [-s0.halfW, s0.topY, s0.z],
-      [-s0.midW, s0.midY, s0.z],
-      [-s1.midW, s1.midY, s1.z]
-    );
-    pushQuad(
-      hullPos,
-      [-s1.midW, s1.midY, s1.z],
-      [-s0.midW, s0.midY, s0.z],
-      [-s0.botW, s0.botY, s0.z],
-      [-s1.botW, s1.botY, s1.z]
-    );
-
-    pushQuad(
-      hullPos,
-      [s0.botW, s0.botY, s0.z],
-      [s1.botW, s1.botY, s1.z],
-      [-s1.botW, s1.botY, s1.z],
-      [-s0.botW, s0.botY, s0.z]
-    );
-
-    const ridgeFracs = [0.28, 0.56, 0.82];
-    for (let r = 0; r < ridgeFracs.length; r++) {
-      const f = ridgeFracs[r];
-      const lerpW0 =
-        f < 0.5
-          ? THREE.MathUtils.lerp(s0.botW, s0.midW, f * 2)
-          : THREE.MathUtils.lerp(s0.midW, s0.halfW, (f - 0.5) * 2);
-      const lerpY0 =
-        f < 0.5
-          ? THREE.MathUtils.lerp(s0.botY, s0.midY, f * 2)
-          : THREE.MathUtils.lerp(s0.midY, s0.topY, (f - 0.5) * 2);
-      const lerpW1 =
-        f < 0.5
-          ? THREE.MathUtils.lerp(s1.botW, s1.midW, f * 2)
-          : THREE.MathUtils.lerp(s1.midW, s1.halfW, (f - 0.5) * 2);
-      const lerpY1 =
-        f < 0.5
-          ? THREE.MathUtils.lerp(s1.botY, s1.midY, f * 2)
-          : THREE.MathUtils.lerp(s1.midY, s1.topY, (f - 0.5) * 2);
-      const lip = 0.03;
-      const bandH = 0.036;
-
-      pushQuad(
-        strakePos,
-        [lerpW0 + lip, lerpY0 + bandH, s0.z],
-        [lerpW1 + lip, lerpY1 + bandH, s1.z],
-        [lerpW1 + lip, lerpY1, s1.z],
-        [lerpW0 + lip, lerpY0, s0.z]
-      );
-      pushQuad(
-        strakePos,
-        [-(lerpW1 + lip), lerpY1 + bandH, s1.z],
-        [-(lerpW0 + lip), lerpY0 + bandH, s0.z],
-        [-(lerpW0 + lip), lerpY0, s0.z],
-        [-(lerpW1 + lip), lerpY1, s1.z]
-      );
-    }
-
-    const railH = 0.058;
-    const railOut = 0.052;
-    const railIn = 0.062;
-    for (const side of [1, -1]) {
-      const x0Out = side * (s0.halfW + railOut);
-      const x0In = side * Math.max(0.01, s0.halfW - railIn);
-      const x1Out = side * (s1.halfW + railOut);
-      const x1In = side * Math.max(0.01, s1.halfW - railIn);
-      const y0Top = s0.topY + railH;
-      const y1Top = s1.topY + railH;
-
-      if (side > 0) {
-        pushQuad(gunwalePos, [x0In, y0Top, s0.z], [x1In, y1Top, s1.z], [x1Out, y1Top, s1.z], [x0Out, y0Top, s0.z]);
-        pushQuad(gunwalePos, [x0Out, y0Top, s0.z], [x1Out, y1Top, s1.z], [x1Out, s1.topY - 0.02, s1.z], [x0Out, s0.topY - 0.02, s0.z]);
-        pushQuad(gunwalePos, [x1In, y1Top, s1.z], [x0In, y0Top, s0.z], [x0In, s0.topY - 0.02, s0.z], [x1In, s1.topY - 0.02, s1.z]);
-      } else {
-        pushQuad(gunwalePos, [x0Out, y0Top, s0.z], [x1Out, y1Top, s1.z], [x1In, y1Top, s1.z], [x0In, y0Top, s0.z]);
-        pushQuad(gunwalePos, [x1Out, y1Top, s1.z], [x0Out, y0Top, s0.z], [x0Out, s0.topY - 0.02, s0.z], [x1Out, s1.topY - 0.02, s1.z]);
-        pushQuad(gunwalePos, [x0In, y0Top, s0.z], [x1In, y1Top, s1.z], [x1In, s1.topY - 0.02, s1.z], [x0In, s0.topY - 0.02, s0.z]);
+function findGlassMaterial(
+  root: THREE.Object3D,
+  meshName: string
+): THREE.MeshStandardMaterial | null {
+  let found: THREE.MeshStandardMaterial | null = null;
+  const target = meshName.toLowerCase();
+  root.traverse((obj) => {
+    if (found || !(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const nameLower = (mesh.name || '').toLowerCase();
+    const parentLower = (mesh.parent?.name || '').toLowerCase();
+    if (nameLower === target || nameLower.includes(target) || parentLower === target) {
+      const m = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        found = m as THREE.MeshStandardMaterial;
       }
     }
-  }
-
-  const st = sections[0];
-  pushQuad(
-    hullPos,
-    [-st.halfW, st.topY, st.z],
-    [st.halfW, st.topY, st.z],
-    [st.midW, st.midY, st.z],
-    [-st.midW, st.midY, st.z]
-  );
-  pushQuad(
-    hullPos,
-    [-st.midW, st.midY, st.z],
-    [st.midW, st.midY, st.z],
-    [st.botW, st.botY, st.z],
-    [-st.botW, st.botY, st.z]
-  );
-  pushQuad(
-    gunwalePos,
-    [-st.halfW - 0.05, st.topY + 0.058, st.z - 0.04],
-    [st.halfW + 0.05, st.topY + 0.058, st.z - 0.04],
-    [st.halfW + 0.05, st.topY + 0.058, st.z + 0.07],
-    [-st.halfW - 0.05, st.topY + 0.058, st.z + 0.07]
-  );
-
-  const hullGeo = new THREE.BufferGeometry();
-  hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(hullPos, 3));
-  hullGeo.computeVertexNormals();
-
-  const strakeGeo = new THREE.BufferGeometry();
-  strakeGeo.setAttribute('position', new THREE.Float32BufferAttribute(strakePos, 3));
-  strakeGeo.computeVertexNormals();
-
-  const gunwaleGeo = new THREE.BufferGeometry();
-  gunwaleGeo.setAttribute('position', new THREE.Float32BufferAttribute(gunwalePos, 3));
-  gunwaleGeo.computeVertexNormals();
-
-  return { hullGeo, strakeGeo, gunwaleGeo };
+  });
+  return found;
 }
 
 export function BoatEntity() {
@@ -215,16 +139,22 @@ export function BoatEntity() {
 
   const isAboard = mode === 'BOAT';
 
+  const [boatProp, setBoatProp] = useState<LoadedPropInstance | null>(null);
   const [rowerModel, setRowerModel] = useState<LoadedCharacterInstance | null>(null);
 
   const boatGroupRef = useRef<THREE.Group>(null);
   const portOarRef = useRef<THREE.Group>(null);
   const stbdOarRef = useRef<THREE.Group>(null);
   const rudderRef = useRef<THREE.Group>(null);
-  const sailTailRef = useRef<THREE.Mesh>(null);
   const bilgeWaterRef = useRef<THREE.Mesh>(null);
   const bowLightRef = useRef<THREE.PointLight>(null);
   const sternLightRef = useRef<THREE.PointLight>(null);
+
+  const bowGlassMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const sternGlassMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const lanternOnColorRef = useRef(new THREE.Color('#ffaa38'));
+  const lanternOffColorRef = useRef(new THREE.Color('#4a3820'));
+  const lanternTempColorRef = useRef(new THREE.Color('#ffaa38'));
 
   const rowActionRef = useRef<THREE.AnimationAction | null>(null);
   const rowDurationRef = useRef<number>(1.0);
@@ -234,7 +164,37 @@ export function BoatEntity() {
   const overlayEulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
   const overlayQuatRef = useRef(new THREE.Quaternion());
 
-  // Clone V7 Blender SkinnedMesh hero for rowing aboard the Breton boat
+  // Load V10 Blender 4.0 clinker-planked Breton boat GLB
+  useEffect(() => {
+    let cancelled = false;
+    let loaded: LoadedPropInstance | null = null;
+
+    loadPropModel('prop_breton_boat')
+      .then((inst) => {
+        if (cancelled) {
+          inst.dispose();
+          return;
+        }
+        loaded = inst;
+        bowGlassMatRef.current = findGlassMaterial(inst.root, 'BowLanternGlass');
+        sternGlassMatRef.current = findGlassMaterial(inst.root, 'SternLanternGlass');
+        setBoatProp(inst);
+      })
+      .catch((err) => {
+        console.warn('[BoatEntity] Failed to load prop_breton_boat.glb:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      bowGlassMatRef.current = null;
+      sternGlassMatRef.current = null;
+      if (loaded) {
+        loaded.dispose();
+      }
+    };
+  }, []);
+
+  // Clone V9 Blender SkinnedMesh hero for rowing aboard the Breton boat
   useEffect(() => {
     let cancelled = false;
     let loaded: LoadedCharacterInstance | null = null;
@@ -322,54 +282,32 @@ export function BoatEntity() {
   const prevOarDipRef = useRef(0);
   const bowSprayTimerRef = useRef(0);
 
-  const { hullGeo, strakeGeo, gunwaleGeo } = useMemo(() => buildClinkerHullGeometry(), []);
+  const { oarBladeGeo, rudderBladeGeo } = useMemo(
+    () => ({
+      oarBladeGeo: buildTaperedOarBladeGeometry(),
+      rudderBladeGeo: buildRudderBladeGeometry(),
+    }),
+    []
+  );
 
   const mats = useMemo(() => {
-    const hullDark = createBdToonMaterial('#2d241c', {
-      textureKind: 'wood',
-      textureRepeat: 3,
-      doubleSide: true,
-      rimColor: '#6f8288',
-      rimStrength: 0.25,
-      rimPower: 3.2,
-    });
-    const hullStrake = createBdToonMaterial('#221b14', {
-      textureKind: 'wood',
-      textureRepeat: 2,
-      doubleSide: true,
-    });
-    const hullPlank = createBdToonMaterial('#3c2f23', {
-      textureKind: 'wood',
-      textureRepeat: 2,
-    });
-    const gunwale = createBdToonMaterial('#1d1610', {
+    const gunwale = createBdToonMaterial('#2d2218', {
       textureKind: 'wood',
       rimColor: '#6e7e82',
       rimStrength: 0.22,
     });
-    const oarWood = createBdToonMaterial('#4f3c29', { textureKind: 'wood', textureRepeat: 2 });
-    const crateWood = createBdToonMaterial('#3b2d20', { textureKind: 'wood' });
-    const sailLinen = createBdToonMaterial('#7d7768', {
-      hatch: true,
-      doubleSide: true,
-      hatchRepeat: 3,
-      rimColor: '#99a4a3',
-      rimStrength: 0.2,
+    const oarWood = createBdToonMaterial('#5c452f', {
+      textureKind: 'wood',
+      textureRepeat: 2,
+      rimColor: '#7a8a8e',
+      rimStrength: 0.16,
     });
-    const rope = createBdToonMaterial('#73654a', { hatch: true });
-    const bronze = createBdToonMaterial('#91723a', {
-      emissive: '#38280b',
-      emissiveIntensity: 0.25,
-    });
-    const shieldWood = createBdToonMaterial('#313b3e', { textureKind: 'wood' });
-    const leather = createBdToonMaterial('#221a14', { hatch: true });
-    const iron = createBdToonMaterial('#23292d', {
+    const leather = createBdToonMaterial('#241a13', { hatch: true });
+    const iron = createBdToonMaterial('#252c31', {
       hatch: false,
       rimColor: '#8d9ca0',
       rimStrength: 0.3,
     });
-    const lanternGlow = new THREE.MeshBasicMaterial({ color: '#eb9c38' });
-    const lanternDim = new THREE.MeshBasicMaterial({ color: '#4d3b24' });
     const bilgeMat = new THREE.MeshToonMaterial({
       color: '#11292e',
       transparent: true,
@@ -387,54 +325,31 @@ export function BoatEntity() {
       opacity: 0.74,
       depthWrite: false,
     });
-    const outline = createInkOutlineMaterial('#0b0f11');
 
     return {
-      hullDark,
-      hullStrake,
-      hullPlank,
       gunwale,
       oarWood,
-      crateWood,
-      sailLinen,
-      rope,
-      bronze,
-      shieldWood,
       leather,
       iron,
-      lanternGlow,
-      lanternDim,
       bilgeMat,
       wakeMat,
       splashMat,
-      outline,
     };
   }, []);
 
   useEffect(() => {
     return () => {
-      hullGeo.dispose();
-      strakeGeo.dispose();
-      gunwaleGeo.dispose();
-      mats.hullDark.dispose();
-      mats.hullStrake.dispose();
-      mats.hullPlank.dispose();
+      oarBladeGeo.dispose();
+      rudderBladeGeo.dispose();
       mats.gunwale.dispose();
       mats.oarWood.dispose();
-      mats.crateWood.dispose();
-      mats.sailLinen.dispose();
-      mats.rope.dispose();
-      mats.bronze.dispose();
-      mats.shieldWood.dispose();
       mats.leather.dispose();
       mats.iron.dispose();
-      mats.lanternGlow.dispose();
-      mats.lanternDim.dispose();
       mats.bilgeMat.dispose();
       mats.wakeMat.dispose();
       mats.splashMat.dispose();
     };
-  }, [hullGeo, strakeGeo, gunwaleGeo, mats]);
+  }, [oarBladeGeo, rudderBladeGeo, mats]);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -468,12 +383,7 @@ export function BoatEntity() {
       );
     }
 
-    if (sailTailRef.current) {
-      sailTailRef.current.rotation.x = 0.15 + Math.sin(t * 5.2) * 0.14 + Math.cos(t * 8.4) * 0.06;
-      sailTailRef.current.rotation.z = Math.sin(t * 3.7) * 0.08;
-    }
-
-    // V7 SkinnedMesh Hero Rowing: Scrub `Row` clip phase-locked to `boat.oarPhase`!
+    // V9 SkinnedMesh Hero Rowing: Scrub `Row` clip phase-locked to `boat.oarPhase`!
     const boatSpeed = Math.hypot(boat.vx, boat.vz);
     if (isAboard && rowerModel) {
       // Restore clean base poses BEFORE mixer.update(0) so unkeyed/paused bones NEVER accumulate!
@@ -529,6 +439,24 @@ export function BoatEntity() {
     }
     if (sternLightRef.current) {
       sternLightRef.current.intensity = (lanternOn ? 2.0 : 0.9) * flicker;
+    }
+
+    // Clone-safe zero-alloc emissive flicker on GLB lantern glass meshes
+    const bowGlass = bowGlassMatRef.current;
+    const sternGlass = sternGlassMatRef.current;
+    const targetCol = lanternOn ? lanternOnColorRef.current : lanternOffColorRef.current;
+    const tmpCol = lanternTempColorRef.current;
+    if (bowGlass) {
+      tmpCol.copy(targetCol);
+      bowGlass.emissive.copy(tmpCol);
+      bowGlass.emissiveIntensity = (lanternOn ? 2.65 : 0.38) * flicker;
+      bowGlass.color.copy(tmpCol);
+    }
+    if (sternGlass) {
+      tmpCol.copy(targetCol);
+      sternGlass.emissive.copy(tmpCol);
+      sternGlass.emissiveIntensity = (lanternOn ? 2.3 : 0.3) * flicker;
+      sternGlass.color.copy(tmpCol);
     }
 
     const sinY = Math.sin(boat.yaw);
@@ -637,195 +565,41 @@ export function BoatEntity() {
   return (
     <>
       <group ref={boatGroupRef}>
-        <mesh geometry={hullGeo} material={mats.hullDark} castShadow receiveShadow />
-        <mesh geometry={hullGeo} scale={[1.018, 1.022, 1.012]} material={mats.outline} />
-        <mesh geometry={strakeGeo} material={mats.hullStrake} castShadow />
-        <mesh geometry={gunwaleGeo} material={mats.gunwale} castShadow />
+        {/* V10 Blender 4.0 Clinker-Planked Breton Boat GLB */}
+        {boatProp && <primitive object={boatProp.root} />}
 
-        <mesh position={[0, -0.15, -0.08]} material={mats.hullPlank} receiveShadow>
-          <boxGeometry args={[0.94, 0.06, 3.05]} />
-        </mesh>
-        {[-1.55, -0.88, -0.2, 0.5, 1.18].map((zPos, i) => (
-          <mesh key={i} position={[0, 0.1, zPos]} material={mats.gunwale}>
-            <boxGeometry args={[i === 0 || i === 4 ? 1.44 : 1.88, 0.08, 0.08]} />
-          </mesh>
-        ))}
+        {/* Dynamic bow & stern lantern PointLights matching GLB cage lantern anchors */}
+        <pointLight
+          ref={bowLightRef}
+          position={[0, 1.19, 2.36]}
+          color="#f0a642"
+          intensity={lanternOn ? 4.4 : 2.2}
+          distance={14}
+          decay={2.0}
+        />
+        <pointLight
+          ref={sternLightRef}
+          position={[-0.56, 0.76, -2.38]}
+          color="#f0a642"
+          intensity={lanternOn ? 2.0 : 0.9}
+          distance={8}
+          decay={2.0}
+        />
 
-        <mesh position={[0, 0.28, -1.66]} material={mats.hullPlank} castShadow>
-          <boxGeometry args={[1.32, 0.075, 0.46]} />
-        </mesh>
-        <mesh position={[0, 0.26, -0.12]} material={mats.hullPlank} castShadow>
-          <boxGeometry args={[1.92, 0.085, 0.44]} />
-        </mesh>
-        <mesh position={[0, 0.3, 1.18]} material={mats.hullPlank} castShadow>
-          <boxGeometry args={[1.44, 0.075, 0.42]} />
-        </mesh>
-
-        <mesh position={[1.05, 0.56, 0.05]} material={mats.iron}>
-          <cylinderGeometry args={[0.025, 0.03, 0.14, 6]} />
-        </mesh>
-        <mesh position={[-1.05, 0.56, 0.05]} material={mats.iron}>
-          <cylinderGeometry args={[0.025, 0.03, 0.14, 6]} />
-        </mesh>
-
-        {/* Reefed weathered linen sail on low stepped stub-mast */}
-        <group position={[0, 0.26, 0.88]}>
-          <mesh position={[0, 0.05, 0]} material={mats.gunwale}>
-            <boxGeometry args={[0.28, 0.12, 0.28]} />
-          </mesh>
-          <mesh position={[0, 0.78, 0]} material={mats.oarWood} castShadow>
-            <cylinderGeometry args={[0.036, 0.054, 1.48, 8]} />
-          </mesh>
-          <mesh position={[0, 1.32, 0]} material={mats.iron}>
-            <cylinderGeometry args={[0.044, 0.046, 0.08, 8]} />
-          </mesh>
-          <group position={[0, 1.32, 0.05]} rotation={[0, 0, 0.05]}>
-            <mesh rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
-              <cylinderGeometry args={[0.024, 0.028, 1.72, 7]} />
-            </mesh>
-            <mesh position={[0, -0.07, 0.03]} rotation={[0, 0, Math.PI * 0.5]} material={mats.sailLinen} castShadow>
-              <cylinderGeometry args={[0.085, 0.095, 1.48, 8]} />
-            </mesh>
-            {[-0.55, -0.18, 0.18, 0.55].map((xPos, i) => (
-              <mesh key={i} position={[xPos, -0.06, 0.03]} rotation={[0, Math.PI * 0.5, 0]} material={mats.rope}>
-                <torusGeometry args={[0.092, 0.013, 5, 10]} />
-              </mesh>
-            ))}
-            <mesh ref={sailTailRef} position={[0, -0.24, 0.04]} material={mats.sailLinen} castShadow>
-              <boxGeometry args={[1.38, 0.24, 0.025]} />
-            </mesh>
-          </group>
-          <mesh position={[0.48, 0.72, -0.1]} rotation={[0.08, 0, -0.58]} material={mats.rope}>
-            <cylinderGeometry args={[0.011, 0.011, 1.42, 5]} />
-          </mesh>
-          <mesh position={[-0.48, 0.72, -0.1]} rotation={[0.08, 0, 0.58]} material={mats.rope}>
-            <cylinderGeometry args={[0.011, 0.011, 1.42, 5]} />
-          </mesh>
-        </group>
-
-        {/* High curved Breton stempost prow */}
-        <group position={[0, 0.56, 2.26]}>
-          <mesh position={[0, -0.05, 0.04]} rotation={[0.42, 0, 0]} material={mats.gunwale} castShadow>
-            <boxGeometry args={[0.14, 0.74, 0.16]} />
-          </mesh>
-          <mesh position={[0, 0.46, 0.14]} rotation={[0.08, 0, 0]} material={mats.gunwale} castShadow>
-            <boxGeometry args={[0.125, 0.62, 0.145]} />
-          </mesh>
-          <mesh position={[0, 0.8, 0.08]} rotation={[-0.36, 0, 0]} material={mats.gunwale}>
-            <boxGeometry args={[0.115, 0.24, 0.15]} />
-          </mesh>
-        </group>
-
-        {/* Warm caged bow lantern */}
-        <group position={[0, 1.15, 2.18]}>
-          <mesh position={[0, 0.12, 0.1]} rotation={[0.4, 0, 0]} material={mats.iron}>
-            <cylinderGeometry args={[0.018, 0.022, 0.26, 6]} />
-          </mesh>
-          <mesh position={[0, 0.08, 0]} material={mats.iron}>
-            <coneGeometry args={[0.125, 0.095, 6]} />
-          </mesh>
-          <mesh position={[0, -0.04, 0]} material={lanternOn ? mats.lanternGlow : mats.lanternDim}>
-            <cylinderGeometry args={[0.082, 0.072, 0.165, 6]} />
-          </mesh>
-          {[0, 1.57, 3.14, 4.71].map((ang, i) => (
-            <mesh
-              key={i}
-              position={[Math.cos(ang) * 0.084, -0.04, Math.sin(ang) * 0.084]}
-              material={mats.iron}
-            >
-              <boxGeometry args={[0.014, 0.175, 0.014]} />
-            </mesh>
-          ))}
-          <mesh position={[0, -0.14, 0]} material={mats.bronze}>
-            <cylinderGeometry args={[0.094, 0.078, 0.04, 6]} />
-          </mesh>
-          <pointLight
-            ref={bowLightRef}
-            position={[0, 0.04, 0.18]}
-            color="#f0a642"
-            intensity={4.4}
-            distance={14}
-            decay={2.0}
-          />
-        </group>
-
-        {/* Stern hanging lantern */}
-        <group position={[-0.56, 0.78, -2.14]}>
-          <mesh position={[0, -0.12, 0]} material={mats.iron}>
-            <cylinderGeometry args={[0.02, 0.024, 0.36, 6]} />
-          </mesh>
-          <mesh position={[0, 0.08, -0.08]} material={mats.iron}>
-            <coneGeometry args={[0.092, 0.072, 6]} />
-          </mesh>
-          <mesh position={[0, -0.01, -0.08]} material={lanternOn ? mats.lanternGlow : mats.lanternDim}>
-            <cylinderGeometry args={[0.064, 0.056, 0.125, 6]} />
-          </mesh>
-          <mesh position={[0, -0.09, -0.08]} material={mats.bronze}>
-            <cylinderGeometry args={[0.07, 0.058, 0.032, 6]} />
-          </mesh>
-          <pointLight
-            ref={sternLightRef}
-            position={[0, -0.02, -0.16]}
-            color="#f0a642"
-            intensity={2.0}
-            distance={8}
-            decay={2.0}
-          />
-        </group>
-
-        {/* Stern rudder & tiller */}
-        <group ref={rudderRef} position={[0, 0.24, -2.2]}>
+        {/* Animated sculpted oak stern rudder & tiller mounted on GLB pintles */}
+        <group ref={rudderRef} position={[0, 0.24, -2.24]}>
           <mesh position={[0, 0.18, 0.01]} material={mats.iron}>
-            <boxGeometry args={[0.1, 0.06, 0.09]} />
+            <boxGeometry args={[0.105, 0.048, 0.085]} />
           </mesh>
-          <mesh position={[0, -0.26, -0.14]} material={mats.gunwale} castShadow>
-            <boxGeometry args={[0.072, 0.78, 0.34]} />
+          <mesh position={[0, -0.19, 0.01]} material={mats.iron}>
+            <boxGeometry args={[0.105, 0.048, 0.085]} />
           </mesh>
-          <mesh position={[0, 0.24, -0.03]} material={mats.gunwale}>
-            <cylinderGeometry args={[0.044, 0.048, 0.42, 6]} />
+          <mesh geometry={rudderBladeGeo} material={mats.gunwale} castShadow />
+          <mesh position={[0, 0.25, -0.02]} material={mats.gunwale} castShadow>
+            <cylinderGeometry args={[0.042, 0.048, 0.44, 8]} />
           </mesh>
-          <mesh position={[0, 0.44, 0.34]} rotation={[0.08, 0, 0]} material={mats.oarWood} castShadow>
-            <boxGeometry args={[0.062, 0.056, 0.78]} />
-          </mesh>
-        </group>
-
-        {/* Coiled wet hemp rope & provision crate */}
-        <group position={[0.24, 0.02, 1.56]}>
-          <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
-            <torusGeometry args={[0.22, 0.052, 6, 14]} />
-          </mesh>
-          <mesh position={[0, 0.062, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
-            <torusGeometry args={[0.15, 0.048, 6, 12]} />
-          </mesh>
-          <mesh position={[0, 0.11, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
-            <torusGeometry args={[0.08, 0.038, 6, 10]} />
-          </mesh>
-        </group>
-        <group position={[-0.32, 0.1, -0.92]} rotation={[0, 0.14, 0]}>
-          <mesh material={mats.crateWood} castShadow>
-            <boxGeometry args={[0.46, 0.36, 0.52]} />
-          </mesh>
-          <mesh position={[0, 0.185, 0]} material={mats.gunwale}>
-            <boxGeometry args={[0.48, 0.03, 0.08]} />
-          </mesh>
-        </group>
-
-        {/* Weathered dark Celtic buckler shield */}
-        <group position={[1.01, 0.36, -0.78]} rotation={[0, Math.PI * 0.5, 0.14]}>
-          <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.shieldWood} castShadow>
-            <cylinderGeometry args={[0.35, 0.35, 0.055, 14]} />
-          </mesh>
-          <mesh position={[0, 0, 0.015]} material={mats.iron}>
-            <torusGeometry args={[0.345, 0.026, 6, 16]} />
-          </mesh>
-          <mesh position={[0, 0, 0.03]} material={mats.iron}>
-            <boxGeometry args={[0.66, 0.042, 0.016]} />
-          </mesh>
-          <mesh position={[0, 0, 0.03]} rotation={[0, 0, Math.PI * 0.5]} material={mats.iron}>
-            <boxGeometry args={[0.66, 0.042, 0.016]} />
-          </mesh>
-          <mesh position={[0, 0, 0.042]} material={mats.iron}>
-            <sphereGeometry args={[0.088, 10, 8]} />
+          <mesh position={[0, 0.44, 0.34]} rotation={[Math.PI * 0.5 + 0.08, 0, 0]} material={mats.oarWood} castShadow>
+            <cylinderGeometry args={[0.024, 0.032, 0.78, 8]} />
           </mesh>
         </group>
 
@@ -839,39 +613,41 @@ export function BoatEntity() {
           <planeGeometry args={[1.45, 3.25]} />
         </mesh>
 
-        {/* Port Oar (+X) */}
-        <group ref={portOarRef} position={[1.05, 0.54, 0.05]}>
-          <mesh position={[0.78, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
-            <cylinderGeometry args={[0.028, 0.04, 2.98, 7]} />
+        {/* Port Oar (+X) — sleek tapered shaft, leather collar & sculpted paddle blade */}
+        <group ref={portOarRef} position={[1.05, 0.56, 0.05]}>
+          <mesh position={[0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
+            <cylinderGeometry args={[0.023, 0.038, 2.74, 8]} />
           </mesh>
           <mesh position={[0, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
-            <cylinderGeometry args={[0.045, 0.045, 0.22, 6]} />
+            <cylinderGeometry args={[0.044, 0.044, 0.22, 8]} />
           </mesh>
-          <mesh position={[-0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
-            <cylinderGeometry args={[0.032, 0.028, 0.22, 6]} />
+          <mesh position={[-0.64, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
+            <cylinderGeometry args={[0.028, 0.024, 0.22, 8]} />
           </mesh>
-          <mesh position={[2.26, 0, 0]} material={mats.oarWood} castShadow>
-            <boxGeometry args={[0.72, 0.038, 0.22]} />
-          </mesh>
+          <mesh position={[1.92, 0, 0]} geometry={oarBladeGeo} material={mats.oarWood} castShadow />
         </group>
 
-        {/* Starboard Oar (-X) */}
-        <group ref={stbdOarRef} position={[-1.05, 0.54, 0.05]}>
-          <mesh position={[-0.78, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
-            <cylinderGeometry args={[0.028, 0.04, 2.98, 7]} />
+        {/* Starboard Oar (-X) — sleek tapered shaft, leather collar & sculpted paddle blade */}
+        <group ref={stbdOarRef} position={[-1.05, 0.56, 0.05]}>
+          <mesh position={[-0.62, 0, 0]} rotation={[0, 0, -Math.PI * 0.5]} material={mats.oarWood} castShadow>
+            <cylinderGeometry args={[0.023, 0.038, 2.74, 8]} />
           </mesh>
           <mesh position={[0, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
-            <cylinderGeometry args={[0.045, 0.045, 0.22, 6]} />
+            <cylinderGeometry args={[0.044, 0.044, 0.22, 8]} />
           </mesh>
-          <mesh position={[0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
-            <cylinderGeometry args={[0.032, 0.028, 0.22, 6]} />
+          <mesh position={[0.64, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
+            <cylinderGeometry args={[0.028, 0.024, 0.22, 8]} />
           </mesh>
-          <mesh position={[-2.26, 0, 0]} material={mats.oarWood} castShadow>
-            <boxGeometry args={[0.72, 0.038, 0.22]} />
-          </mesh>
+          <mesh
+            position={[-1.92, 0, 0]}
+            rotation={[0, Math.PI, 0]}
+            geometry={oarBladeGeo}
+            material={mats.oarWood}
+            castShadow
+          />
         </group>
 
-        {/* V7 BLENDER 4.0 SKINNEDMESH HERO SEATED & ROWING ABOARD (`Row` clip synced to oarPhase!) */}
+        {/* V9 BLENDER 4.0 SKINNEDMESH HERO SEATED & ROWING ABOARD (`Row` clip synced to oarPhase!) */}
         <group position={[0, -0.12, -0.14]} rotation={[0, Math.PI, 0]} visible={isAboard}>
           {rowerModel && <primitive object={rowerModel.root} />}
         </group>

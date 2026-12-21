@@ -360,7 +360,9 @@ export const BattleHud: React.FC = () => {
         battle.phase !== 'DEFEAT' && (
           <div
             key={cinematicTitle}
-            className="pointer-events-none fixed left-1/2 top-[54px] md:top-[62px] z-50 flex flex-col items-center"
+            className={`pointer-events-none fixed left-1/2 ${
+              letterboxActive ? 'top-[54px] md:top-[62px]' : 'top-[174px] md:top-[186px]'
+            } z-50 flex flex-col items-center`}
             style={{
               animation: 'pabTitleReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards',
             }}

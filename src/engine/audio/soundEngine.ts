@@ -1,4 +1,5 @@
 import { WORLD_LANDMARKS, getCoastProximity, getCreekCenterZ } from '../../config/crozonWorld';
+import { TAVERN_HEARTH_WORLD } from '../../config/worldColliders';
 import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
 import { musicEngine } from './musicEngine';
@@ -28,6 +29,8 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainBusGain: GainNode | null = null;
   private coastalGain: GainNode | null = null;
   private hearthGain: GainNode | null = null;
   private creekGain: GainNode | null = null;
@@ -37,8 +40,10 @@ class SoundEngine {
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private thunderTimer: number | null = null;
   private emberTimer: number | null = null;
+  private wildlifeTimer: number | null = null;
   private lastSpatialX = WORLD_LANDMARKS.playerSpawn.x as number;
   private lastSpatialZ = WORLD_LANDMARKS.playerSpawn.z as number;
+  private insideTavern = false;
   private hearthLevel = 0.72;
   private muted = false;
   private volume = 0.75;
@@ -138,7 +143,19 @@ class SoundEngine {
       this.ambientGain.gain.value = this.inBattle ? 0.28 : 0.48;
       this.ambientGain.connect(this.masterGain);
 
-      // Spatial biome sub-buses driven by updateSpatialAmbience(x, z)
+      // Dedicated rain bus (lowpass + gain) so Tavern interior muffles downpour smoothly
+      this.rainFilter = this.ctx.createBiquadFilter();
+      this.rainFilter.type = 'lowpass';
+      this.rainFilter.frequency.value = 12000;
+      this.rainFilter.Q.value = 0.7;
+
+      this.rainBusGain = this.ctx.createGain();
+      this.rainBusGain.gain.value = 1.0;
+
+      this.rainFilter.connect(this.rainBusGain);
+      this.rainBusGain.connect(this.ambientGain);
+
+      // Spatial biome sub-buses driven by updateSpatialAmbience(x, z, insideTavern)
       this.coastalGain = this.ctx.createGain();
       this.coastalGain.gain.value = 0.14;
       this.coastalGain.connect(this.ambientGain);
@@ -171,9 +188,10 @@ class SoundEngine {
       this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 5.0);
 
       this.startAmbientLoops();
-      this.updateSpatialAmbience(this.lastSpatialX, this.lastSpatialZ);
+      this.updateSpatialAmbience(this.lastSpatialX, this.lastSpatialZ, this.insideTavern);
       this.scheduleDistantThunder();
       this.scheduleEmberCrackle();
+      this.scheduleWildlifeCalls();
       this.initialized = true;
     }
 
@@ -306,7 +324,7 @@ class SoundEngine {
 
     rainBodySrc.connect(rainBodyFilter);
     rainBodyFilter.connect(rainBodyGain);
-    rainBodyGain.connect(this.ambientGain);
+    rainBodyGain.connect(this.rainFilter ?? this.ambientGain);
     rainBodySrc.start();
 
     // 1B. Fine pelting raindrop hiss (high-frequency mist spray)
@@ -324,7 +342,7 @@ class SoundEngine {
 
     rainMistSrc.connect(rainMistFilter);
     rainMistFilter.connect(rainMistGain);
-    rainMistGain.connect(this.ambientGain);
+    rainMistGain.connect(this.rainFilter ?? this.ambientGain);
     rainMistSrc.start(0, 1.3);
 
     // 2A. Resonant Howling Coastal Gale #1 (low granite-cliff moan, 220-560 Hz -> coastalGain)
@@ -586,39 +604,167 @@ class SoundEngine {
   }
 
   /**
-   * Smoothly mixes inland hearth fire, highland creek brook, and Atlantic coastal surf/gales
-   * based on live player world coordinates (zero per-call allocations!).
+   * Smoothly mixes inland hearth fire (hamlet & L'Ancre d'Ys tavern), highland creek brook,
+   * muffled indoor rain lowpass, and Atlantic coastal surf/gales based on live player coords.
+   * Zero per-call allocations!
    */
-  public updateSpatialAmbience(x: number, z: number): void {
+  public updateSpatialAmbience(x: number, z: number, insideTavern = false): void {
     this.lastSpatialX = x;
     this.lastSpatialZ = z;
+    this.insideTavern = insideTavern;
 
-    // 1. Hamlet Hearth Fire: strong within 14m of hamletHearth (2.2, 95.8), silent beyond 22m
+    // 1. Hearth Fire: nearest of Hamlet cauldron fire or L'Ancre d'Ys tavern fireplace
     const hx = x - WORLD_LANDMARKS.hamletHearth.x;
     const hz = z - WORLD_LANDMARKS.hamletHearth.z;
-    const hearthDist = Math.hypot(hx, hz);
+    const thx = x - TAVERN_HEARTH_WORLD.x;
+    const thz = z - TAVERN_HEARTH_WORLD.z;
+    const hearthDist = Math.min(Math.hypot(hx, hz), Math.hypot(thx, thz));
     const hearthNear = 1 - smoothstep01(4.0, 14.5, hearthDist) * 0.45;
     const hearthTail = 1 - smoothstep01(14.0, 22.0, hearthDist);
-    const targetHearth = hearthDist >= 22.0 ? 0.0 : clamp01(hearthNear * hearthTail);
+    const targetHearth = insideTavern
+      ? 1.0
+      : hearthDist >= 22.0
+        ? 0.0
+        : clamp01(hearthNear * hearthTail);
     this.hearthLevel = targetHearth;
 
     // 2. Babbling Highland Creek: swells smoothly within 14m of getCreekCenterZ(x), peaking at the Stone Arch Bridge
     const creekZ = getCreekCenterZ(x);
     const creekDist = Math.abs(z - creekZ);
     const bridgeBoost = 1 + (1 - smoothstep01(3.5, 11.0, Math.hypot(x - WORLD_LANDMARKS.creekBridge.x, z - WORLD_LANDMARKS.creekBridge.z))) * 0.25;
-    const targetCreek = clamp01((1 - smoothstep01(1.5, 14.5, creekDist)) * bridgeBoost);
+    const targetCreek = insideTavern ? 0.0 : clamp01((1 - smoothstep01(1.5, 14.5, creekDist)) * bridgeBoost);
 
     // 3. Atlantic Surf & Coastal Gale: hushed murmur (0.14x) inland at Hamlet (z > 75),
-    // rising across the Barrow moorland (z: 42..75), full storm force (1.0x) at Cove Overlook (z <= 36)
+    // attenuated further (x0.35) inside the stone walls of L'Ancre d'Ys Tavern!
     const coastProx = getCoastProximity(z); // 0 inland (z >= 75) -> 1 coast (z <= 34)
-    const targetCoast = 0.14 + 0.86 * (coastProx * coastProx * (3 - 2 * coastProx));
+    const outdoorCoast = 0.14 + 0.86 * (coastProx * coastProx * (3 - 2 * coastProx));
+    const targetCoast = insideTavern ? outdoorCoast * 0.35 : outdoorCoast;
+
+    // 4. Dedicated rain bus muffling inside L'Ancre d'Ys Tavern
+    const targetRainFreq = insideTavern ? 480 : 12000;
+    const targetRainGain = insideTavern ? 0.28 : 1.0;
 
     if (!this.ctx || !this.hearthGain || !this.creekGain || !this.coastalGain) return;
     const now = this.ctx.currentTime;
 
-    this.hearthGain.gain.setTargetAtTime(targetHearth, now, 0.35);
+    this.hearthGain.gain.setTargetAtTime(targetHearth, now, 0.32);
     this.creekGain.gain.setTargetAtTime(targetCreek, now, 0.35);
     this.coastalGain.gain.setTargetAtTime(targetCoast, now, 0.35);
+    if (this.rainFilter && this.rainBusGain) {
+      this.rainFilter.frequency.setTargetAtTime(targetRainFreq, now, 0.28);
+      this.rainBusGain.gain.setTargetAtTime(targetRainGain, now, 0.28);
+    }
+  }
+
+  /**
+   * Subtle distant Finistère bird calls every 8-15s when outdoors and unmuted:
+   * - Inland (coastProx < 0.5): misty 2-pulse Breton crow caw (bandpass sweep 780 -> 540 Hz)
+   * - Coastal (coastProx >= 0.5): distant Atlantic seagull cry (1420 -> 1780 -> 1120 Hz)
+   */
+  private scheduleWildlifeCalls(): void {
+    if (typeof window === 'undefined') return;
+    if (this.wildlifeTimer !== null) {
+      window.clearTimeout(this.wildlifeTimer);
+    }
+
+    const delayMs = 8000 + Math.random() * 7000;
+    this.wildlifeTimer = window.setTimeout(() => {
+      this.playWildlifeCall();
+      this.scheduleWildlifeCalls();
+    }, delayMs);
+  }
+
+  private playWildlifeCall(): void {
+    if (!this.ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+    if (this.ctx.state !== 'running' || this.muted || this.insideTavern || this.inBattle) return;
+
+    const coastProx = getCoastProximity(this.lastSpatialZ);
+    const now = this.ctx.currentTime;
+
+    if (coastProx < 0.5) {
+      // Distant misty 2-pulse Breton crow caw (780 -> 540 Hz raspy bandpass sweep, vol 0.028)
+      const pulses = Math.random() < 0.25 ? 1 : 2;
+      for (let i = 0; i < pulses; i++) {
+        const t = now + i * (0.29 + Math.random() * 0.07);
+        const dur = 0.21 + Math.random() * 0.06;
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.pinkNoiseBuffer;
+
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(760 + Math.random() * 55, t);
+        osc.frequency.exponentialRampToValueAtTime(520 + Math.random() * 40, t + dur);
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 4.2;
+        bp.frequency.setValueAtTime(780, t);
+        bp.frequency.exponentialRampToValueAtTime(540, t + dur);
+
+        const noiseMix = this.ctx.createGain();
+        noiseMix.gain.value = 0.72;
+        const oscMix = this.ctx.createGain();
+        oscMix.gain.value = 0.28;
+
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0004, t);
+        env.gain.linearRampToValueAtTime(0.028, t + 0.032);
+        env.gain.exponentialRampToValueAtTime(0.016, t + dur * 0.68);
+        env.gain.exponentialRampToValueAtTime(0.0004, t + dur);
+
+        src.connect(noiseMix);
+        osc.connect(oscMix);
+        noiseMix.connect(bp);
+        oscMix.connect(bp);
+        bp.connect(env);
+        env.connect(this.sfxGain);
+        if (this.sfxReverbSend) env.connect(this.sfxReverbSend);
+
+        src.start(t, Math.random() * 2.5);
+        osc.start(t);
+        src.stop(t + dur + 0.04);
+        osc.stop(t + dur + 0.04);
+      }
+    } else {
+      // Distant Atlantic seagull cry (1420 -> 1780 -> 1120 Hz, vol 0.026)
+      const dur = 0.56 + Math.random() * 0.16;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      const jitter = 0.94 + Math.random() * 0.12;
+      osc.frequency.setValueAtTime(1420 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(1780 * jitter, now + dur * 0.28);
+      osc.frequency.exponentialRampToValueAtTime(1120 * jitter, now + dur);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 3.6;
+      bp.frequency.setValueAtTime(1500 * jitter, now);
+      bp.frequency.exponentialRampToValueAtTime(1180 * jitter, now + dur);
+
+      const breath = this.ctx.createBufferSource();
+      breath.buffer = this.pinkNoiseBuffer;
+      const bGain = this.ctx.createGain();
+      bGain.gain.value = 0.18;
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0004, now);
+      env.gain.linearRampToValueAtTime(0.026, now + 0.065);
+      env.gain.exponentialRampToValueAtTime(0.015, now + dur * 0.55);
+      env.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+
+      osc.connect(bp);
+      breath.connect(bGain);
+      bGain.connect(bp);
+      bp.connect(env);
+      env.connect(this.sfxGain);
+      if (this.sfxReverbSend) env.connect(this.sfxReverbSend);
+
+      osc.start(now);
+      breath.start(now, Math.random() * 2.5);
+      osc.stop(now + dur + 0.05);
+      breath.stop(now + dur + 0.05);
+    }
   }
 
   /**

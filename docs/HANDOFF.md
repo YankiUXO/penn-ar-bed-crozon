@@ -1,6 +1,6 @@
-# PENN-AR-BED : LE VOILE D'YS — V10 Developer Handoff Guide
+# PENN-AR-BED : LE VOILE D'YS — V11 Developer Handoff Guide
 
-This document gives a fresh conversation or contributor everything needed to continue **V10** with zero lost context.
+This document gives a fresh conversation or contributor everything needed to continue **V11** with zero lost context.
 
 ---
 
@@ -11,7 +11,7 @@ This document gives a fresh conversation or contributor everything needed to con
 - **Active Repository:** `https://github.com/YankiUXO/penn-ar-bed-crozon` (`main` branch, auto-deployed to GitHub Pages via `.github/workflows/deploy-pages.yml`).
 - **Live GitHub Pages URL:** `https://yankiuxo.github.io/penn-ar-bed-crozon/`
 - **CRITICAL SCOPE BOUNDARY:** Do **NOT** touch the older, separate repository `YankiUXO/penn-ar-bed`.
-- **Current Deployed State:** **V9 (Concept-Art Characters, Class-Unique Animations, Unified World Colliders & Bridge Arch Overhaul)** deployed on `main` (succeeding V8.1/docs base `800503a`).
+- **Current Deployed State:** **V10 (Environment Craft, Enterable Breton Tavern "L'Ancre d'Ys", Blender Boat GLB & Living World Overhaul)** deployed on `main` (succeeding V9 `2e5844b`).
 
 ---
 
@@ -25,33 +25,36 @@ This document gives a fresh conversation or contributor everything needed to con
   npx tsc --noEmit && npm run build
   npm run preview             # serves http://localhost:4173
   ```
-- **Optional VM asset-generation tools** (only needed if V10 edits Blender `.glb` models or FluidSynth `.mp3` tracks — prebuilt assets are already committed in `public/`):
+- **Optional VM asset-generation tools** (only needed if V11 edits Blender `.glb` models or FluidSynth `.mp3` tracks — prebuilt assets are already committed in `public/`):
   ```bash
   sudo apt-get update && sudo apt-get install -y blender python3-numpy python3-pil fluidsynth fluid-soundfont-gm ffmpeg
   python3 scripts/generate_char_textures.py   # regenerates 74 1024px PBR PNGs (22 stems) into /tmp/pab_char_pbr_textures/
   blender -b --python scripts/blender_build_characters.py -- --render-preview
   blender -b --python scripts/blender_build_katell.py -- --render-preview
+  blender -b --python scripts/blender_build_boat.py -- --render-preview
+  blender -b --python scripts/blender_build_villagers.py -- --render-preview
   ```
-  - Reference VM versions verified in V9: Blender `4.0.2`, `python3-numpy` `1.26.4`, `python3-pil` `10.2.0`, FluidSynth `2.3.4`, FFmpeg `6.1.1`.
-  - Parallel Blender cache/preview dirs (to avoid collisions when running both scripts concurrently): `/tmp/pab_char_pbr_opt_heroes` + `/tmp/pab_blender_previews_heroes`, and `/tmp/pab_char_pbr_opt_katell` + `/tmp/pab_blender_previews_katell` (plus `/tmp/katell_preview.png`).
+  - Reference VM versions verified in V10: Blender `4.0.2`, `/usr/bin/python3` `numpy` `1.26.4` + `PIL` `10.2.0` (`python3` in PATH may be pyenv without numpy/PIL), FluidSynth `2.3.4`, FFmpeg `6.1.1`.
+  - Parallel Blender cache/preview dirs (to avoid collisions when running scripts concurrently): `/tmp/pab_char_pbr_opt_heroes` + `/tmp/pab_blender_previews_heroes`, `/tmp/pab_char_pbr_opt_katell` + `/tmp/pab_blender_previews_katell` (plus `/tmp/katell_preview.png`), `/tmp/pab_boat_pbr_opt` + `/tmp/pab_boat_preview.png`, `/tmp/pab_villagers_pbr_opt` + `/tmp/pab_villagers_preview.png`.
   - SoundFont path: `/usr/share/sounds/sf2/FluidR3_GM.sf2`.
-  - Headless browser QA: Python Playwright + Chromium `159` (`/opt/pyenv/shims/python3` with `playwright`). Do **not** install Node Playwright into `package.json`.
+  - Headless browser QA: Python Playwright + Chromium (`/opt/pyenv/shims/python3` with `playwright`). Do **not** install Node Playwright into `package.json`.
 
 ---
 
 ## 3. Architecture & File Map
 
 ### Config (`src/config/`)
-- `src/config/classes.ts` — 4 playable Breton classes (*Garde-Menhir*, *Passeur d'Écume*, *Barde-Tisseur*, *Ombrier du Yeun*), stats, skills, Yann trust/suspicion seeds.
-- `src/config/crozonWorld.ts` — `170 × 200` analytical terrain (`getTerrainHeight`, `getWalkableHeight`), `getBridgeDeckY(bridge, z)`, `WORLD_LANDMARKS`, `BRIDGES`, `PIERS`, `SEA_STACKS`, `LORE_STELES` (5), `WORLD_REGIONS`, `getWorldRegion`, `getCoastProximity`, `getCreekCenterZ`, `WATER_LEVEL` (`0.0`), `CREEK_WATER_LEVEL` (`6.75`).
+- `src/config/classes.ts` — 4 playable Breton classes (*Garde-Menhir*, *Passeur d'Écume* with updated `weaponLabel: "Sabre d'Abordage & Astrolabe"`, *Barde-Tisseur*, *Ombrier du Yeun*), stats, skills (`Harpon des Abysses` battle skill preserved), Yann trust/suspicion seeds.
+- `src/config/crozonWorld.ts` — `170 × 200` analytical terrain (`getTerrainHeight`, `getWalkableHeight`; flat `9.20m` inland pad under `L'Ancre d'Ys` Tavern at `(-13.2, 97.5)` inside `z > 24.0`; `z <= 24.0` coastal cove preserved bit-for-bit!), `getBridgeDeckY(bridge, z)`, `WORLD_LANDMARKS`, `BRIDGES`, `PIERS`, `SEA_STACKS`, `LORE_STELES` (5), `WORLD_REGIONS`, `getWorldRegion`, `getCoastProximity`, `getCreekCenterZ`, `WATER_LEVEL` (`0.0`), `CREEK_WATER_LEVEL` (`6.75`).
 - `src/config/worldColliders.ts` — **Single-source-of-truth** pure module (zero circular deps, zero runtime Three.js deps) shared by rendering AND physics:
-  - Exports `INLAND_TREE_SPECS` (14), `HERO_TREE_SPECS` (11), deterministic `getInlandBoulderTransforms()` (85) & `getCoastalBoulderTransforms()` (101, flat paving flagstones excluded), `INLAND_MURET_RUNS` (3), `COASTAL_MURET_RUNS` (2), `BARROW_STANDING_STONES` (8), `BARROW_TRILITHON`, Dolmen specs/transforms, lane/trail/building/prop anchors, and `isInsideChapel`.
-  - `COLLIDER_STATS`: **`272` total colliders** (`trees: 25`, `inlandBoulders: 85`, `coastalBoulders: 101`, `muretSegments: 13` across `5` runs, `megaliths: 33`, `props: 13`, `parapets: 2`).
+  - Exports `INLAND_TREE_SPECS` (14), `HERO_TREE_SPECS` (11), deterministic `getInlandBoulderTransforms()` (85) & `getCoastalBoulderTransforms()` (101, flat paving flagstones excluded), `INLAND_MURET_RUNS` (3), `COASTAL_MURET_RUNS` (2), `BARROW_STANDING_STONES` (8), `BARROW_TRILITHON`, Dolmen specs/transforms, lane/trail/building/prop anchors, `isInsideChapel`, `isInsideTavern`, and Tavern world anchors (`COTTAGE_WEST` expanded to `6.4×8.2×3.35`, `TAVERN_HEARTH_WORLD`, `TAVERN_CHART_TABLE_WORLD`, `TAVERN_PATRON_SAILOR_WORLD`, `TAVERN_PATRON_KEEPER_WORLD`).
+  - `COLLIDER_STATS`: **`281` total colliders** (`trees: 25`, `inlandBoulders: 85`, `coastalBoulders: 101`, `muretSegments: 13` across `5` runs, `megaliths: 33`, `props: 22`, `parapets: 2`).
+  - Hollow 5-wall Tavern perimeter OBBs (`lx ∈ [-0.85, +0.85]` open doorway at `lz = +3.89`) + 5 non-camera-blocking interior colliders (`tavern_fireplace`, `tavern_chart_table`, `tavern_bar_counter`, `tavern_patron_sailor`, `tavern_patron_keeper`).
   - Static `4m` spatial hash grid + zero-allocation `resolvePlayerMovement` (`PLAYER_RADIUS = 0.42m`, sub-step `<= 0.25m`, 3-iteration MTV depenetration + tangential sliding + terrain/water/creek/slope checks — prevents tunneling even on 3.2m `Ruée de Brume` dashes) + zero-allocation `resolveCameraSpringArm`.
 - `src/config/relics.ts` — 5 *Relics d'Ys* (including `torc_tumulus`: `+1` starting Élan in every battle).
 
 ### State & Events (`src/state/`)
-- `src/state/gameStore.ts` — Zustand store + mutable `runtimeState` for 60fps positions/camera/battle choreography (`activeNpc`, Katell state/heal, region discovery banners, `barrowCleared`, `fastTravelToCoveOverlook`, `startBattle('barrow' | 'breach' | 'boss')`, `openDialogueWithYann`, `openDialogueWithKatell`).
+- `src/state/gameStore.ts` — Zustand store + mutable `runtimeState` for 60fps positions/camera/battle choreography (`activeNpc`, Katell state/heal, region discovery banners cleared immediately on `startBattle`, `barrowCleared`, `fastTravelToCoveOverlook`, `startBattle('barrow' | 'breach' | 'boss')`, `openDialogueWithYann`, `openDialogueWithKatell`, plus Tavern actions `restAtTavernHearth`, `inspectTavernSeaChart`, `talkToTavernPatron`).
 - `src/state/eventBus.ts` — Typed event bus (`REGION_DISCOVERED`, `KATELL_HEALED`, battle/ritual/audio cues).
 
 ### AI Dialogue (`src/ai/`)
@@ -60,38 +63,38 @@ This document gives a fresh conversation or contributor everything needed to con
 - `src/ai/llmBridge.ts` — Hybrid Gemini Live + offline French local brain (`sendToYann`, `sendToKatell`).
 
 ### Engines (`src/engine/`)
-- `src/engine/tps/useTpsController.ts` — Exploration movement wired to zero-alloc `resolvePlayerMovement` (walk, sprint, dodge, `Ruée de Brume` dash) and `resolveCameraSpringArm` (fast pull-in rate `24`, smooth ease-back-out rate `7.5`), expanded bounds (`x ∈ [-68, +68], z ∈ [-42, +118]`), `[E]` interactions, spatial audio & region discovery triggers (~10 Hz).
+- `src/engine/tps/useTpsController.ts` — Exploration movement wired to zero-alloc `resolvePlayerMovement` and `resolveCameraSpringArm`, `insideTavern` camera pull-in (`maxDistance = 2.45`, local bounds clamp `|lx| <= 2.65, lz ∈ [-3.35, 3.42]`, ceiling clamp `p.y + 2.68`), Tavern `[E]` prompts (`tavern_hearth`, `tavern_sea_chart`, `tavern_sailor`, `tavern_keeper`), spatial audio (`insideTavern` flag) & region discovery triggers (~10 Hz).
 - `src/engine/nautical/useBoatController.ts` — Breton boat 4-point buoyancy, wind/current drift, rowing cadence QTE.
 - `src/engine/battle/battleController.ts` — *Expedition 33* / *FF7*-inspired reactive turn-based combat with parry/dodge timing, slow-motion hit-stop, and 2-phase boss (*Le Sonneur Englouti d'Ys*).
 - `src/engine/battle/useBattleCamera.ts` — Camera director for `CLASS_SELECT`, `RITUAL_QTE`, `DIALOGUE` (Yann & Katell), `BATTLE`, and the 4.2s `BEACON_CUTSCENE`.
 - `src/engine/audio/musicEngine.ts` — Seamless loop & crossfade player for the 6 FluidSynth studio MP3s.
-- `src/engine/audio/soundEngine.ts` — Procedural SFX + `updateSpatialAmbience(x, z)` crossfading hamlet hearth, highland creek, and Atlantic surf/gales.
-- `src/engine/shaders/bdMaterials.ts` — Cel-shaded/inked toon materials, world-space painterly terrain shader (synced to `sin((x + 4.0) * 0.085)` creek center), ocean & creek stream shaders (`createCreekStreamShaderMaterial` with soft under-bridge arch shadow & tunnel occlusion darkening down to `0.22×`), sky dome.
-- `src/engine/shaders/BdPostProcess.tsx` — Pen-and-ink Sobel edge outlines, shadow cross-hatching, and selective painterly bloom.
+- `src/engine/audio/soundEngine.ts` — Procedural SFX + `updateSpatialAmbience(x, z, insideTavern)` with dedicated lowpass `rainBus` (`12000 Hz / 1.0` outdoors → `480 Hz / 0.28` indoors, coastal gale attenuated `×0.35`, hearth boosted `1.0`), `hearthDist = min(hamlet, tavern)`, and scheduled distant crow/seagull wildlife calls (`scheduleWildlifeCalls`, 8–15s outdoors).
+- `src/engine/shaders/bdMaterials.ts` — Cel-shaded/inked toon materials, seamless 9-course irregular Breton granite fieldstone/rubble masonry (`createMasonryTexture`), world-space painterly terrain shader, multi-band painterly gouache & hand-inked ocean (`createBretonSeaShaderMaterial`) and creek (`createCreekStreamShaderMaterial`, zero `step()` stripes, preserved `0.22×` under-bridge arch shadow & tunnel occlusion), sky dome.
+- `src/engine/shaders/BdPostProcess.tsx` — Pen-and-ink Sobel edge outlines (`5`-tap cross `specGuard` preventing dark pixels around glowing eyes), shadow cross-hatching, and continuous 13-tap 3-ring Gaussian selective painterly bloom (eliminates Ombrier's 4-pixel diamond eye speckle).
 
 ### 3D Scene (`src/scene/`)
-- `src/scene/GameCanvas.tsx` — R3F `<Canvas>` entry mounting world, rigs, NPCs, combat, VFX, and post-processing (`far: 280`).
-- `src/scene/CrozonCove.tsx` — `170 × 200` terrain mesh (centered at `z = 28`), curved *Ruisseau de Ker-Ys* stream ribbon (`120` X segments, narrowed smoothly to `2.28m` half-width inside the `2.45m` bridge arch), Atlantic ocean plane (scoped to `z < 26`), Ruined Chapel, Menhir, Dolmen, Drowned Spires of Ys, dynamic inland-to-coast fog/rain, shadow frustum tracking, mounts `<CrozonCountryside />`.
-- `src/scene/CrozonCountryside.tsx` — *Hameau de Ker-Ys*, **Mossy Stone Arch Bridge** (recessed vault body 8cm below arched flagstone deck matching `getBridgeDeckY` to the mm, projecting dark-granite stringcourse drip-ledge, distinct `vaultMasonryMat` vs parapet `masonryMat`, **17 snug radially aligned voussoirs** flush at `archR = 2.45`, deep flared end-piers), *Tumulus des Landes* & 8 megaliths + western trilithon arch, `stele_hamlet` & `stele_barrow`, 14 inland trees, 1,200 GPU wind-animated flora tufts (specs/murets/boulders imported from `worldColliders.ts`).
-- `src/scene/CrozonFloraAndRocks.tsx` — Coastal gnarled oaks/pines, grass/fern/heather tufts, cleaved mossy Dolmen, 3 coastal steles, shared `buildTreesFromSpecs` (all specs/transforms imported from `worldColliders.ts`).
-- `src/scene/characterLoader.ts` — `GLTFLoader` + `configureCharacterMaterialTextures` (enforces `SRGBColorSpace` on `map`/`emissiveMap` only, preserves linear `NoColorSpace` on normal/roughness/metalness/AO maps, `anisotropy = 4`) + linear HDR ink-crevice AO & overcast slate Fresnel rim shader (`pab_v9_pbr_ink_hybrid_v1`) + `preloadAllCharacterModels()` + `BoneOverlaySlot` zero-accumulation helpers.
-- `src/scene/PlayerRig.tsx` — Rigged hero host with `spine1`/`chest` `BoneOverlaySlot` velocity turn-banking lean, zero-alloc phase-locked `Walk` (1.0s) ↔ `Run` (0.667s) weighted blend with hysteresis, clean one-shot combat/ritual crossfades, calibrated belt lantern `PointLight` (`1.65` amber / `1.85` emerald).
-- `src/scene/YannNpc.tsx` — Crossfades smoothly into `TalkGesture` during Yann dialogue (`activeNpc !== 'katell'`) and back to `IdleWary`/`IdleTrusting`/`IdleHostile` on exit.
-- `src/scene/KatellNpc.tsx` — Crossfades smoothly into `TalkWarm` during Katell dialogue (`activeNpc === 'katell'`) and back to `IdleWarm`/`IdleOminous` on exit.
-- `src/scene/BoatEntity.tsx`, `src/scene/WraithEntities.tsx`, `src/scene/BattleVfxStage.tsx`, `src/scene/characterMeshes.ts`, `src/scene/characterTextures.ts`.
+- `src/scene/GameCanvas.tsx` — R3F `<Canvas>` entry mounting world, `<BretonWildlife />`, rigs, NPCs, `<TavernPatrons />`, combat, VFX, and post-processing (`far: 280`).
+- `src/scene/CrozonCove.tsx` — `170 × 200` terrain mesh, curved *Ruisseau de Ker-Ys* stream ribbon, Atlantic ocean plane (`z < 26`), upgraded `RuinedChapel` (normalized gable UVs, molded plinth, staggered quoins, 2-tier battered buttresses, 7-stone radial voussoir porch arch + keystone, oak trusses w/ iron tie-rods, feathered radial `doorSpill`), Menhir, Dolmen, Drowned Spires of Ys, `BretonStormRain` (hides drops & splashes inside Tavern/Chapel), `DiegeticMicroLife` (32 floating yellow diamond embers removed; 16 boat spray bursts kept).
+- `src/scene/CrozonCountryside.tsx` — *Hameau de Ker-Ys* featuring the bespoke enterable Breton Tavern **`BretonTavern` ("L'Ancre d'Ys")** at `COTTAGE_WEST` (`y = 9.20`, planked oak floor top `9.22`, `L'ANCRE D'YS` sign, feathered `doorSpill`, exterior-flush voussoirs, dual-sided leaded diamond-pane amber/storm-glass windows, roaring stone fireplace w/ heroic-scale masonry, candlelit matte Finistère sea-chart table, oak bar counter/barrels, tied dried fish/garlic & fishing nets, wall sconces, log-shed, chimney smoke), upgraded `BretonCottage` (East Herbalist Cottage & SW Ruined Barn w/ normalized gable UVs, quoins, buttresses, voussoir lintels, eaves purlins, bargeboards), Mossy Stone Arch Bridge, *Tumulus des Landes*, lore steles (floating yellow diamond motes removed), 14 inland trees, 1,200 GPU wind-animated flora tufts (Tavern interior & 2.5m doorstep excluded).
+- `src/scene/CrozonFloraAndRocks.tsx` — Coastal gnarled oaks/pines, grass/fern/heather tufts, cleaved mossy Dolmen, 3 coastal steles & Calvaire (floating yellow diamond motes removed), shared `buildTreesFromSpecs`.
+- `src/scene/characterLoader.ts` — `GLTFLoader` + `configureCharacterMaterialTextures` + `pab_v9_pbr_ink_hybrid_v1` + `preloadAllCharacterModels()` (9 models incl. patrons) + `loadPropModel(modelFile)` + `BoneOverlaySlot` zero-accumulation helpers.
+- `src/scene/TavernPatrons.tsx` — Ambient rigged Blender patrons inside *"L'Ancre d'Ys"*: seated fisherman (`npc_tavern_sailor.glb`, `WarmHands` on 3-legged splayed oak stool) and innkeeper (`npc_tavern_keeper.glb`, `IdleTend` with cider tankard) with zero-alloc `BoneOverlaySlot` `Head`/`Neck` glances when `dist < 5.5m`.
+- `src/scene/BretonWildlife.tsx` — 2 GPU-flapped `InstancedMesh` flocks (2 draw calls, zero `useFrame` allocs, fog-aware): 11 Breton crows/ravens (`15–26m` over Tumulus & Hameau) and 9 coastal seagulls (`11–22m` over Crique de Crozon).
+- `src/scene/BoatEntity.tsx` — Loads sculpted clinker-planked `prop_breton_boat.glb` with animated emissive flicker on `BowLanternGlass`/`SternLanternGlass`, sleek extruded oars, curved rudder blade, 4-point buoyancy, wake/splash pools, and seated rigged hero rower.
+- `src/scene/PlayerRig.tsx`, `src/scene/YannNpc.tsx` (diamond beacon removed), `src/scene/KatellNpc.tsx` (multi-layered herb sprig clusters, diamond beacon removed), `src/scene/WraithEntities.tsx`, `src/scene/BattleVfxStage.tsx`, `src/scene/characterMeshes.ts`, `src/scene/characterTextures.ts`.
 
 ### UI (`src/ui/`)
-- `src/ui/ClassSelectScreen.tsx`, `src/ui/DiegeticHud.tsx`, `src/ui/BattleHud.tsx`, `src/ui/DialoguePanel.tsx`, `src/ui/SangFroidQte.tsx`, `src/ui/MenhirQteOverlay.tsx`, `src/ui/LogbookDrawer.tsx`, `src/ui/SettingsModal.tsx`, `src/ui/VictoryOverlay.tsx`.
+- `src/ui/ClassSelectScreen.tsx` (updated Passeur silhouette copy to sabre & astrolabe), `src/ui/DiegeticHud.tsx` (region banner guarded to `FOOT`/`BOAT`; `#e0913d` tavern square marker on `CoastalMinimap`), `src/ui/BattleHud.tsx` (`cinematicTitle` shifted to `top-[174px] md:top-[186px]` when `!letterboxActive` for zero Enemy HP/Brisure overlap), `src/ui/DialoguePanel.tsx`, `src/ui/SangFroidQte.tsx`, `src/ui/MenhirQteOverlay.tsx`, `src/ui/LogbookDrawer.tsx`, `src/ui/SettingsModal.tsx`, `src/ui/VictoryOverlay.tsx`.
 
 ### Asset Pipelines (`scripts/`) & Packaged Public Assets (`public/`)
-- `scripts/generate_char_textures.py` — Generates **74 verified 1024×1024 PBR PNGs across 22 stems** (+ 4 contact sheets) into `/tmp/pab_char_pbr_textures/`:
-  - 13 preserved/sharpened stems (`forged_iron`, `oiled_brigandine`, `wolf_pelt`, `wet_oilskin`, `yann_oilskin`, `skald_plum_gold`, `marsh_peat_linen`, `carved_bone_antler`, `runic_weapon_steel`, `weathered_wood`, `grizzled_skin_beard`, `hair_braid`, `yann_silver_beard`).
-  - 9 new V9 stems: 5 dedicated UV-aligned portrait maps (`face_garde`, `face_passeur`, `face_barde`, `face_yann`, `face_katell` — edge-clamped normals) + `garde_brigandine`, `yann_whipstitch_coat`, `traveler_cloak_wool`, `celtic_bronze_ornate`.
-- `scripts/blender_build_characters.py` — Builds the 4 concept-art heroes + Yann (`EXT_texture_webp`, `export_image_quality=88`, 1024px albedo/normal + 512px ORM/emissive, `COLOR_0` cavity AO, 5-fingered gripping hands, sculpted faces, cuffed boots, class-unique Bezier `AUTO_CLAMPED` NLA animation libraries).
-- `scripts/blender_build_katell.py` — Builds *Katell la Guérisseuse* (`EXT_texture_webp`, 1024px albedo/normal + 512px ORM, prop-space 5-fingered hands, un-solidified shawl fringe, embossed bronze triskelion brooch, `TalkWarm`).
+- `scripts/generate_char_textures.py` — Generates **74 verified 1024×1024 PBR PNGs across 22 stems** (+ 4 contact sheets) into `/tmp/pab_char_pbr_textures/`.
+- `scripts/blender_build_characters.py` — Builds the 4 concept-art heroes + Yann (`EXT_texture_webp`, quality `88`).
+- `scripts/blender_build_katell.py` — Builds *Katell la Guérisseuse* (`EXT_texture_webp`, quality `88`).
+- `scripts/blender_build_boat.py` — Builds the sculpted clinker-planked Breton boat (`EXT_texture_webp`, quality `88`, 1024px procedural PBR wood/iron/brass/rope/shield textures, named `BowLanternGlass`/`SternLanternGlass`).
+- `scripts/blender_build_villagers.py` — Builds the 2 ambient tavern patrons (`EXT_texture_webp`, quality `80`, exact 27-bone V9 armature contract, `face_passeur`/`face_barde` without eyepatch, `WarmHands` seated & `IdleTend` tankard clips).
 - `scripts/compose_score.py` — FluidSynth + FluidR3_GM + FFmpeg orchestral score renderer.
-- `public/models/` (**25 MB total**, all `EXT_texture_webp` verified 0 warnings in Chromium `GLTFLoader`):
-  | File | Size | Tris | WebP Images | Height (`Y`) | Clips |
+- `public/models/` (**31 MB total across 9 GLBs**, all `EXT_texture_webp` verified 0 warnings in Chromium `GLTFLoader`):
+  | File | Size | Tris | WebP Images | Height / Frame (`Y`) | Clips |
   | --- | --- | --- | --- | --- | --- |
   | `hero_garde_menhir.glb` | `5.6M` (`5,782,280` B) | `66,596` | 32 | `[0, 1.943]` | 11 (`Idle`, `Walk`, `Run`, `BattleIdle`, `Attack`, `SkillCast`, `Parry`, `Dodge`, `Hurt`, `Ritual`, `Row`) |
   | `hero_passeur_ecume.glb` | `4.4M` (`4,570,636` B) | `52,256` | 31 | `[0, 1.868]` | 11 (same hero contract) |
@@ -99,6 +102,9 @@ This document gives a fresh conversation or contributor everything needed to con
   | `hero_ombrier_yeun.glb` | `3.3M` (`3,417,268` B) | `48,120` | 16 | `[0, 2.245]` | 11 (same hero contract) |
   | `npc_katell.glb` | `4.2M` (`4,391,752` B) | `47,040` | 21 | `[0, 1.743]` | 3 (`IdleWarm`, `IdleOminous`, `TalkWarm`) |
   | `npc_yann.glb` | `3.4M` (`3,477,824` B) | `43,720` | 20 | `[0, 1.880]` | 4 (`IdleWary`, `IdleTrusting`, `IdleHostile`, `TalkGesture`) |
+  | `npc_tavern_keeper.glb` | `2.1M` (`2,167,236` B) | `24,332` | 16 | `[0.002, 1.832]` | 1 (`IdleTend`, 4.5s cyclic) |
+  | `npc_tavern_sailor.glb` | `1.9M` (`1,978,000` B) | `20,464` | 16 | `[0.003, 1.393]` (seated hip `0.523`) | 1 (`WarmHands`, 4.0s cyclic) |
+  | `prop_breton_boat.glb` | `1.8M` (`1,851,956` B) | `19,260` | 12 | `[-0.34, 1.407]` (`+Z` bow) | Static prop (`BowLanternGlass`, `SternLanternGlass`) |
 - `public/audio/` (3.6 MB total): `theme_exploration.mp3`, `theme_battle.mp3`, `theme_boss_phase2.mp3`, `stinger_menhir.mp3`, `stinger_parry_counter.mp3`, `stinger_victory.mp3`.
 - `public/art/` (16 MB total): `cliff-menhir.jpeg`, `cove-boat.jpeg`, `dolmen-combat.jpeg`, `ritual-menhir.jpeg`, `yann-tavern.jpeg`.
 
@@ -112,6 +118,7 @@ This document gives a fresh conversation or contributor everything needed to con
 | `playerSpawn` | `(-2.0, 9.2, 100.5)` | *Hameau de Ker-Ys* green & Live 3D Showcase |
 | `hamletHearth` | `(2.2, 9.2, 95.8)` | Crackling stone firepit & steaming cauldron |
 | `katellPos` | `(4.4, 9.2, 94.8)` | *Katell la Guérisseuse* (`npc_katell.glb`) |
+| `cottageWest` (*L'Ancre d'Ys*) | `(-13.2, 9.20..9.22, 97.5)` | Enterable Breton Tavern (`6.4×8.2×3.35`, `rotY = π/2 − 0.14`, doorway `lx ∈ [-0.85, +0.85]` at `lz = +3.89`, oak floor top `9.22m`, Sailor & Keeper patrons, Hearth Rest `[E]`, Sea-Chart `[E]`) |
 | `hamletSignpost` | `(-4.2, 9.2, 89.2)` | `[E]` fast-travel to `coveOverlook` |
 | `creekBridge` | `(-4.0, 8.2..8.48, 73.2)` | `BRIDGES[0]`: `x ∈ [-6.8, -1.2]`, `z ∈ [69.0, 77.4]`, arched `getBridgeDeckY` (`8.20m` flush ends → `8.48m` crown), parapets at `x = -6.12 / -1.88` |
 | *Ruisseau de Ker-Ys* | `getCreekCenterZ(x)` | `73.2 + sin((x + 4.0) * 0.085) * 3.2` (`=== 73.20` at `x = -4.0`), water at `y = 6.75m`, narrowed to `2.28m` half-width inside arch |
@@ -169,8 +176,8 @@ This document gives a fresh conversation or contributor everything needed to con
 
 ---
 
-## 6. Minor Optional Polish Notes for V10
+## 6. Minor Optional Polish Notes for V11
 
-- `src/ui/ClassSelectScreen.tsx` lines 25–28: Passeur's class-card copy still references `Harpon` / `harpon barbelé` from V8 (V9 dropped the back harpoon mesh to match concept art).
-- `Ombrier du Yeun` emissive mask eyes show a faint 4-pixel diamond bloom/Sobel speckle in close-up `CLASS_SELECT` (`BdPostProcess` interacting with tiny emissive dots; clean in raw Blender render).
-- Optional next content goals: NPC voice/ambient villager activity in *Hameau de Ker-Ys*, interior room for the cottage/chapel, or expanded enemy roster beyond the Tumulus/Breach/Boss encounters.
+- **Blender Rigged Enemies & Boss (`src/scene/WraithEntities.tsx`):** The 6 humans + 2 tavern patrons + Breton boat are now sculpted Blender 4.0 GLBs, whereas *Spectre du Voile*, *Ombre d'Ys*, and the climax boss *Le Sonneur Englouti d'Ys* still use procedural meshes.
+- **Quest Loop & Encounter Depth:** Expand beyond the 3 current battles + Menhir QTE + 1 boat trip (e.g., tavern bounty/rumor errands, secondary coastal encounters, or multi-stage boss choreography).
+- **Audio & Material Polish:** Layer optional Breton voice snippets / richer spatial SFX inside the Tavern & Chapel, and continue tuning character close-up gouache lighting and `RuinedChapel` / hillside rock transitions.

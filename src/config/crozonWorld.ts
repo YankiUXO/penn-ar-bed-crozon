@@ -371,6 +371,13 @@ export function getTerrainHeight(x: number, z: number): number {
     hInland = hInland * (1 - b) + 9.2 * b;
   }
 
+  // Flatten L'Ancre d'Ys Tavern pad around COTTAGE_WEST (-13.2, 97.5) cleanly to y = 9.2m
+  const tavernDist = Math.hypot(x + 13.2, z - 97.5);
+  if (tavernDist < 8.5) {
+    const b = 1 - smoothstep(5.8, 8.5, tavernDist);
+    hInland = hInland * (1 - b) + 9.2 * b;
+  }
+
   // Flatten Tumulus des Landes & Barrow Battle Clearing cleanly to y = 8.1m
   if (barrowDist < 10.5) {
     const b = 1 - smoothstep(6.5, 10.5, barrowDist);

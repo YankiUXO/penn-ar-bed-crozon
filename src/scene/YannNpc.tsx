@@ -182,15 +182,10 @@ function shortestAngleDelta(from: number, to: number): number {
  * player/dialogue camera, and illuminates the nautical chart barrel with a calibrated warm brass lantern.
  */
 export const YannNpc: React.FC = () => {
-  const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
-  const mode = useGameStore((s) => s.mode);
-
   const [yannModel, setYannModel] = useState<LoadedCharacterInstance | null>(null);
 
   const figureRef = useRef<THREE.Group>(null);
   const lanternLightRef = useRef<THREE.PointLight>(null);
-  const beaconGroupRef = useRef<THREE.Group>(null);
-  const beaconRingRef = useRef<THREE.Mesh>(null);
 
   const activeClipRef = useRef<string>('');
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
@@ -304,10 +299,6 @@ export const YannNpc: React.FC = () => {
           emissiveIntensity: 2.2,
         }),
         chartMat: new THREE.MeshToonMaterial(chartMatParams),
-        beaconMat: createBdToonMaterial('#e8a845', {
-          emissive: '#e89635',
-          emissiveIntensity: 1.8,
-        }),
       },
     };
   }, []);
@@ -418,19 +409,6 @@ export const YannNpc: React.FC = () => {
       lanternLightRef.current.intensity =
         3.2 + Math.sin(t * 7.2) * 0.28 + Math.cos(t * 13.5) * 0.14;
     }
-
-    if (beaconGroupRef.current) {
-      const showBeacon = !openSeaUnlocked && !anyDialogue;
-      beaconGroupRef.current.visible = showBeacon;
-      if (showBeacon) {
-        beaconGroupRef.current.position.y = 2.4 + Math.sin(t * 2.6) * 0.09;
-        beaconGroupRef.current.rotation.y = t * 1.3;
-      }
-    }
-    if (beaconRingRef.current) {
-      const pulse = 0.85 + Math.sin(t * 3.1) * 0.16;
-      beaconRingRef.current.scale.set(pulse, pulse, 1);
-    }
   });
 
   const barrelOffsetX = 0.84;
@@ -504,26 +482,6 @@ export const YannNpc: React.FC = () => {
             decay={2.0}
           />
         </group>
-      </group>
-
-      <group
-        ref={beaconGroupRef}
-        position={[0, 2.4, 0]}
-        visible={!openSeaUnlocked && mode !== 'DIALOGUE'}
-      >
-        <mesh material={mats.beaconMat}>
-          <octahedronGeometry args={[0.12, 0]} />
-        </mesh>
-        <mesh ref={beaconRingRef} rotation={[Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.18, 0.23, 16]} />
-          <meshBasicMaterial
-            color="#e89635"
-            transparent
-            opacity={0.7}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
-        </mesh>
       </group>
     </group>
   );

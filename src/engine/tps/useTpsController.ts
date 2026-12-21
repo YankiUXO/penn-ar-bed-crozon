@@ -10,7 +10,13 @@ import {
 } from '../../config/crozonWorld';
 import {
   BARROW_PORTAL,
+  COTTAGE_WEST,
+  TAVERN_CHART_TABLE_WORLD,
+  TAVERN_HEARTH_WORLD,
+  TAVERN_PATRON_KEEPER_WORLD,
+  TAVERN_PATRON_SAILOR_WORLD,
   isInsideChapel,
+  isInsideTavern,
   resolveCameraSpringArm,
   resolvePlayerMovement,
   type MoveResult,
@@ -203,6 +209,15 @@ export function useTpsController(): void {
     soundEngine.playUiClick();
     if (prompt.id === 'katell') {
       store.openDialogueWithKatell();
+    } else if (prompt.id === 'tavern_hearth') {
+      store.restAtTavernHearth();
+      staminaRef.current = store.maxStamina;
+    } else if (prompt.id === 'tavern_sea_chart') {
+      store.inspectTavernSeaChart();
+    } else if (prompt.id === 'tavern_sailor') {
+      store.talkToTavernPatron('sailor');
+    } else if (prompt.id === 'tavern_keeper') {
+      store.talkToTavernPatron('keeper');
     } else if (prompt.id === 'hamlet_signpost') {
       store.fastTravelToCoveOverlook();
     } else if (prompt.id === 'barrow_tumulus') {
@@ -457,7 +472,8 @@ export function useTpsController(): void {
       regionAmbienceAccumRef.current = 0;
       const sx = store.mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
       const sz = store.mode === 'BOAT' ? runtimeState.boat.z : runtimeState.player.z;
-      soundEngine.updateSpatialAmbience(sx, sz);
+      const inTavernNow = store.mode === 'FOOT' && isInsideTavern(sx, sz);
+      soundEngine.updateSpatialAmbience(sx, sz, inTavernNow);
 
       if (store.mode === 'FOOT' || store.mode === 'BOAT') {
         const region = getWorldRegion(sx, sz);
@@ -696,7 +712,79 @@ export function useTpsController(): void {
       }
     }
 
-    if (distKatell < 4.2) {
+    const insideTavern = isInsideTavern(p.x, p.z);
+    let tavernPromptSelected = false;
+    if (insideTavern) {
+      const distTavernHearth = Math.hypot(
+        p.x - TAVERN_HEARTH_WORLD.x,
+        p.z - TAVERN_HEARTH_WORLD.z
+      );
+      const distTavernChart = Math.hypot(
+        p.x - TAVERN_CHART_TABLE_WORLD.x,
+        p.z - TAVERN_CHART_TABLE_WORLD.z
+      );
+      const distTavernSailor = Math.hypot(
+        p.x - TAVERN_PATRON_SAILOR_WORLD.x,
+        p.z - TAVERN_PATRON_SAILOR_WORLD.z
+      );
+      const distTavernKeeper = Math.hypot(
+        p.x - TAVERN_PATRON_KEEPER_WORLD.x,
+        p.z - TAVERN_PATRON_KEEPER_WORLD.z
+      );
+
+      let bestDist = 999;
+      let bestId: 'tavern_hearth' | 'tavern_sea_chart' | 'tavern_sailor' | 'tavern_keeper' | null = null;
+      if (distTavernHearth < 2.5 && distTavernHearth < bestDist) {
+        bestDist = distTavernHearth;
+        bestId = 'tavern_hearth';
+      }
+      if (distTavernChart < 2.2 && distTavernChart < bestDist) {
+        bestDist = distTavernChart;
+        bestId = 'tavern_sea_chart';
+      }
+      if (distTavernSailor < 2.2 && distTavernSailor < bestDist) {
+        bestDist = distTavernSailor;
+        bestId = 'tavern_sailor';
+      }
+      if (distTavernKeeper < 2.3 && distTavernKeeper < bestDist) {
+        bestDist = distTavernKeeper;
+        bestId = 'tavern_keeper';
+      }
+
+      if (bestId === 'tavern_hearth') {
+        tavernPromptSelected = true;
+        store.setInteractPrompt({
+          id: 'tavern_hearth',
+          label: "[E] Se réchauffer à l'âtre",
+          sublabel: "L'Ancre d'Ys · Vitalité & endurance",
+        });
+      } else if (bestId === 'tavern_sea_chart') {
+        tavernPromptSelected = true;
+        store.setInteractPrompt({
+          id: 'tavern_sea_chart',
+          label: '[E] Examiner la carte marine',
+          sublabel: "L'Ancre d'Ys · Chroniques d'Iroise",
+        });
+      } else if (bestId === 'tavern_sailor') {
+        tavernPromptSelected = true;
+        store.setInteractPrompt({
+          id: 'tavern_sailor',
+          label: '[E] Parler au vieux marin',
+          sublabel: "L'Ancre d'Ys · Rumeurs de la côte",
+        });
+      } else if (bestId === 'tavern_keeper') {
+        tavernPromptSelected = true;
+        store.setInteractPrompt({
+          id: 'tavern_keeper',
+          label: "[E] Parler à l'aubergiste",
+          sublabel: "L'Ancre d'Ys · Taverne de Ker-Ys",
+        });
+      }
+    }
+
+    if (tavernPromptSelected) {
+      // Tavern prompt already set above
+    } else if (distKatell < 4.2) {
       store.setInteractPrompt({
         id: 'katell',
         label: '[E] Parler à Katell la Guérisseuse',
@@ -771,8 +859,8 @@ export function useTpsController(): void {
 
     const camYaw = runtimeState.camera.yaw;
     const camPitch = runtimeState.camera.pitch;
-    const maxDistance = insideChapel ? 3.2 : 5.5;
-    const shoulderOffset = insideChapel ? 0.35 : 0.62;
+    const maxDistance = insideTavern ? 2.45 : insideChapel ? 3.2 : 5.5;
+    const shoulderOffset = insideTavern ? 0.28 : insideChapel ? 0.35 : 0.62;
 
     const rightX = Math.cos(camYaw);
     const rightZ = -Math.sin(camYaw);
@@ -790,16 +878,28 @@ export function useTpsController(): void {
     }
 
     const anchorX = p.x + rightX * (shoulderOffset * 0.45);
-    const anchorY = p.y + (insideChapel ? 1.55 : 1.72);
+    const anchorY = p.y + (insideTavern ? 1.50 : insideChapel ? 1.55 : 1.72);
     const anchorZ = p.z + rightZ * (shoulderOffset * 0.45);
 
     const horizMax = Math.cos(camPitch) * maxDistance;
-    const vertMax = Math.sin(camPitch) * maxDistance + (insideChapel ? 0.35 : 0.62);
+    const vertMax =
+      Math.sin(camPitch) * maxDistance + (insideTavern ? 0.20 : insideChapel ? 0.35 : 0.62);
 
-    const idealX =
+    let idealX =
       p.x + Math.sin(camYaw) * horizMax + rightX * shoulderOffset + windSwayX + shakeX;
-    const idealZ = p.z + Math.cos(camYaw) * horizMax + rightZ * shoulderOffset;
-    const idealY = anchorY + vertMax + sprintBobY + shakeY;
+    let idealZ = p.z + Math.cos(camYaw) * horizMax + rightZ * shoulderOffset;
+    if (insideTavern) {
+      const tCos = Math.cos(COTTAGE_WEST.rotationY);
+      const tSin = Math.sin(COTTAGE_WEST.rotationY);
+      const dx = idealX - COTTAGE_WEST.x;
+      const dz = idealZ - COTTAGE_WEST.z;
+      const lx = clamp(dx * tCos - dz * tSin, -2.65, 2.65);
+      const lz = clamp(dx * tSin + dz * tCos, -3.35, 3.42);
+      idealX = COTTAGE_WEST.x + lx * tCos + lz * tSin;
+      idealZ = COTTAGE_WEST.z - lx * tSin + lz * tCos;
+    }
+    const rawIdealY = anchorY + vertMax + sprintBobY + shakeY;
+    const idealY = insideTavern ? Math.min(rawIdealY, p.y + 2.68) : rawIdealY;
 
     const resolved = resolveCameraSpringArm(
       anchorX,

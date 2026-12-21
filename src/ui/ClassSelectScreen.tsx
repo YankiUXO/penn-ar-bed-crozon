@@ -23,9 +23,9 @@ const CLASS_VISUAL_IDENTITY: Record<
       'Guerrier sans capuche à tresse guerrière, manteau de fourrure de loup sur épaulières rivetées, tassettes cloutées & marteau runique à deux mains.',
   },
   'passeur-ecume': {
-    badge: 'Ciré Marin, Sabre & Harpon',
+    badge: 'Ciré Marin, Sabre & Astrolabe',
     silhouette:
-      'Corsaire breton en bonnet de mer et écharpe de laine, long ciré ardoise à col relevé, astrolabe à la ceinture, sabre au dos & harpon barbelé.',
+      'Corsaire breton en bonnet de mer et écharpe de laine, long ciré ardoise à col relevé, astrolabe de cuivre à la ceinture & sabre d’abordage au fourreau.',
   },
   'barde-tisseur': {
     badge: 'Diadème, Harpe & Bâton',

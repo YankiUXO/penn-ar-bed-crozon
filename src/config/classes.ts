@@ -143,7 +143,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
     name: "Le Passeur d'Écume",
     subtitle: 'Lame-Marée',
     epithet: 'Caboteur des courants maudits d’Iroise',
-    weaponLabel: "Sabre d'Abordage & Harpon",
+    weaponLabel: "Sabre d'Abordage & Astrolabe",
     weaponType: 'saber',
     magicName: 'Ruée de Brume',
     magicDescription:

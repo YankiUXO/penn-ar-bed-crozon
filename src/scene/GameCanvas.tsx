@@ -7,9 +7,11 @@ import { BdPostProcess } from '../engine/shaders/BdPostProcess';
 import { useTpsController } from '../engine/tps/useTpsController';
 import { BattleVfxStage } from './BattleVfxStage';
 import { BoatEntity } from './BoatEntity';
+import { BretonWildlife } from './BretonWildlife';
 import { CrozonCove } from './CrozonCove';
 import { KatellNpc } from './KatellNpc';
 import { PlayerRig } from './PlayerRig';
+import { TavernPatrons } from './TavernPatrons';
 import { WraithEntities } from './WraithEntities';
 import { YannNpc } from './YannNpc';
 
@@ -36,10 +38,12 @@ export const GameCanvas: React.FC = () => {
       >
         <Suspense fallback={null}>
           <CrozonCove />
+          <BretonWildlife />
           <PlayerRig />
           <BoatEntity />
           <YannNpc />
           <KatellNpc />
+          <TavernPatrons />
           <WraithEntities />
           <BattleVfxStage />
           <Controllers />

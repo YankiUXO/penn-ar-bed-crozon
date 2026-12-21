@@ -31,6 +31,7 @@ import {
   WORLD_LANDMARKS,
 } from '../config/crozonWorld';
 import { RELIC_LIST } from '../config/relics';
+import { COTTAGE_WEST } from '../config/worldColliders';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { runtimeState, useGameStore } from '../state/gameStore';
 
@@ -497,6 +498,16 @@ const CoastalMinimap: React.FC = () => {
         ctx.stroke();
       }
 
+      // Tavern (COTTAGE_WEST) warm amber square marker
+      const [tx, ty] = toScreen(COTTAGE_WEST.x, COTTAGE_WEST.z);
+      if (Math.hypot(tx - half, ty - half) < half - 3) {
+        ctx.fillStyle = '#e0913d';
+        ctx.strokeStyle = '#090b0d';
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(tx - 2.8, ty - 2.8, 5.6, 5.6);
+        ctx.strokeRect(tx - 2.8, ty - 2.8, 5.6, 5.6);
+      }
+
       // Barrow Tumulus portal marker
       const [barX, barY] = toScreen(-10.8, 54.5);
       if (Math.hypot(barX - half, barY - half) < half - 3) {
@@ -751,7 +762,7 @@ export const DiegeticHud: React.FC = () => {
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 md:p-4">
       {/* DARK SOULS-STYLE REGION DISCOVERY BANNER */}
-      {activeRegionBanner && (
+      {(mode === 'FOOT' || mode === 'BOAT') && activeRegionBanner && (
         <div
           key={activeRegionBanner.seq}
           className={`pointer-events-none fixed left-1/2 top-[26%] -translate-x-1/2 z-30 transition-all duration-700 ease-out ${

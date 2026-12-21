@@ -9,7 +9,9 @@ export type CharacterModelId =
   | 'hero_barde_tisseur'
   | 'hero_ombrier_yeun'
   | 'npc_yann'
-  | 'npc_katell';
+  | 'npc_katell'
+  | 'npc_tavern_sailor'
+  | 'npc_tavern_keeper';
 
 export function classIdToModelId(classId: ClassId): CharacterModelId {
   switch (classId) {
@@ -374,6 +376,58 @@ export function getCharacterAction(
   return null;
 }
 
+export interface LoadedPropInstance {
+  root: THREE.Object3D;
+  dispose: () => void;
+}
+
+/**
+ * Asynchronously loads, caches, and clones a static Blender 4.0 .glb prop
+ * with enhanced Painterly PBR-Ink materials, shadows enabled, and clean disposal.
+ */
+export async function loadPropModel(modelFile: string): Promise<LoadedPropInstance> {
+  const cleanName = modelFile.endsWith('.glb') ? modelFile : `${modelFile}.glb`;
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const url = `${normalizedBase}models/${cleanName}`;
+  const gltf = await loadBaseGltf(url);
+  const root = gltf.scene.clone(true);
+  const clonedMaterials: THREE.Material[] = [];
+
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      const processMat = (rawMat: THREE.Material): THREE.Material => {
+        const cloned = rawMat.clone();
+        clonedMaterials.push(cloned);
+        if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          const std = cloned as THREE.MeshStandardMaterial;
+          configureCharacterMaterialTextures(std);
+          enhancePbrCharacterMaterial(std);
+        }
+        return cloned;
+      };
+
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map(processMat);
+      } else if (mesh.material) {
+        mesh.material = processMat(mesh.material);
+      }
+    }
+  });
+
+  const dispose = () => {
+    for (let i = 0; i < clonedMaterials.length; i++) {
+      clonedMaterials[i].dispose();
+    }
+  };
+
+  return { root, dispose };
+}
+
 /**
  * Preloads hero & NPC .glb files in the background so switching classes in CLASS_SELECT
  * is instantaneous with zero hitch.
@@ -386,6 +440,8 @@ export function preloadAllCharacterModels(): void {
     'hero_ombrier_yeun',
     'npc_yann',
     'npc_katell',
+    'npc_tavern_sailor',
+    'npc_tavern_keeper',
   ];
   for (let i = 0; i < ids.length; i++) {
     loadBaseGltf(getModelUrl(ids[i])).catch(() => {

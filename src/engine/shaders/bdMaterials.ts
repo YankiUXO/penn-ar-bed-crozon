@@ -336,13 +336,15 @@ export function createGraniteRockTexture(repeat: number | [number, number] = 1):
 }
 
 /**
- * Grim 14th-century weathered Breton stone masonry texture: irregular coursed granite ashlar,
- * deep charcoal inked mortar joints, damp rainwater streaks, and dark olive moss seams.
+ * Grim 14th-century weathered Breton granite fieldstone / rubble masonry (512×512 seamless):
+ * 9 variable-height courses mixing tall fieldstones with narrow slate pinning courses,
+ * irregular 8-vertex chipped polygons, varied-weight charcoal mortar ink, gouache highlights,
+ * fractures, dip-pen cross-hatching, olive-moss pockets, and damp rainwater streaks.
  */
 export function createMasonryTexture(repeat: number | [number, number] = 1): THREE.Texture {
   if (!cachedMasonryTexture) {
     if (typeof document === 'undefined') {
-      cachedMasonryTexture = makeFallbackTexture(182, 186, 182);
+      cachedMasonryTexture = makeFallbackTexture(154, 160, 158);
     } else {
       const size = 512;
       const canvas = document.createElement('canvas');
@@ -353,89 +355,326 @@ export function createMasonryTexture(repeat: number | [number, number] = 1): THR
       if (ctx) {
         const rand = createPrng(314159);
 
-        ctx.fillStyle = '#242a2e';
+        // Deep charcoal mortar bed with weathered lime/sand grit
+        ctx.fillStyle = '#161c20';
         ctx.fillRect(0, 0, size, size);
+        for (let i = 0; i < 420; i++) {
+          const gx = rand() * size;
+          const gy = rand() * size;
+          ctx.fillStyle =
+            rand() > 0.42 ? 'rgba(54, 62, 64, 0.28)' : 'rgba(12, 16, 19, 0.35)';
+          ctx.fillRect(gx, gy, 2 + rand() * 3.5, 2 + rand() * 3.0);
+        }
 
-        const rows = 8;
-        const rowH = size / rows;
-        const stonePalette = ['#bfc3bd', '#b0b7b3', '#c6cac0', '#a0a8a6', '#b3b6ad', '#aab0a9'];
+        // 9 variable-height stone courses summing cleanly to 512
+        const courseHeights = [68, 42, 64, 52, 70, 38, 60, 54, 64];
+        const granitePalette = [
+          '#a6aba4',
+          '#939a97',
+          '#b3b7ad',
+          '#828b8a',
+          '#9a9e95',
+          '#8a918e',
+        ];
+        const slatePalette = ['#7d878b', '#878f90', '#939a97', '#757f84', '#8a918e'];
 
-        for (let r = 0; r < rows; r++) {
-          const y = r * rowH;
-          const cols = 4 + (r % 2);
-          const colW = size / cols;
-          const offset = (r % 2) * (colW * 0.45);
+        const courseSeamPhase = courseHeights.map(() => rand() * Math.PI * 2);
+        const courseSeamFreq = courseHeights.map(() => (rand() > 0.5 ? 2 : 3));
+        const seamWave = (courseIdx: number, x: number): number => {
+          const idx = ((courseIdx % courseHeights.length) + courseHeights.length) % courseHeights.length;
+          return (
+            Math.sin((x / size) * Math.PI * 2 * courseSeamFreq[idx] + courseSeamPhase[idx]) * 2.8 +
+            Math.cos((x / size) * Math.PI * 4 - courseSeamPhase[idx] * 0.7) * 1.1
+          );
+        };
 
-          for (let c = -1; c <= cols; c++) {
-            const x = c * colW + offset;
-            const w = colW - 5;
-            const h = rowH - 5;
-            const bx = x + 2.5;
-            const by = y + 2.5;
+        let yCursor = 0;
+        for (let r = 0; r < courseHeights.length; r++) {
+          const rowH = courseHeights[r];
+          const isPinning = rowH <= 42;
+          const y0 = yCursor;
+          yCursor += rowH;
 
-            ctx.fillStyle = stonePalette[Math.floor(rand() * stonePalette.length)];
-            ctx.beginPath();
-            ctx.roundRect(bx, by, w, h, 3);
-            ctx.fill();
+          // Build exact-sum column widths wrapping seamlessly across x = 0..512
+          const targetCols = isPinning
+            ? 6 + Math.floor(rand() * 3)
+            : rowH >= 64
+            ? 4 + Math.floor(rand() * 2)
+            : 5 + Math.floor(rand() * 2);
 
-            ctx.fillStyle = 'rgba(232, 236, 230, 0.22)';
-            ctx.fillRect(bx + 3, by + 2, w - 6, 5);
+          const rawWidths: number[] = [];
+          let rawSum = 0;
+          for (let c = 0; c < targetCols; c++) {
+            const rw = isPinning ? 0.75 + rand() * 0.75 : 0.72 + rand() * 0.92;
+            rawWidths.push(rw);
+            rawSum += rw;
+          }
+          const widths = rawWidths.map((rw) => (rw / rawSum) * size);
+          const rowOffset = rand() * size;
 
-            ctx.fillStyle = 'rgba(26, 32, 36, 0.28)';
-            ctx.fillRect(bx + 3, by + h - 10, w - 6, 8);
+          let xCursor = rowOffset;
+          for (let c = 0; c < targetCols; c++) {
+            const cellW = widths[c];
+            const gapX = 2.6 + rand() * 2.2;
+            const gapY = 2.4 + rand() * 1.8;
+            const bx = xCursor + gapX;
+            const bw = Math.max(22, cellW - gapX * 2);
+            const by = y0 + gapY;
+            const bh = Math.max(18, rowH - gapY * 2);
+            xCursor += cellW;
 
-            ctx.strokeStyle = 'rgba(14, 18, 22, 0.25)';
-            ctx.lineWidth = 0.85;
-            const hatchCount = 5 + Math.floor(rand() * 4);
-            for (let k = 0; k < hatchCount; k++) {
-              const hx = bx + 6 + k * 6.5;
-              ctx.beginPath();
-              ctx.moveTo(hx, by + h - 4);
-              ctx.lineTo(hx + 8, by + h - 18);
-              ctx.stroke();
+            // Irregular 8-vertex chipped fieldstone polygon (deterministic per stone)
+            const chipTL = Math.min(bw * 0.14, 3 + rand() * 7.5);
+            const chipTR = Math.min(bw * 0.14, 3 + rand() * 7.5);
+            const chipBR = Math.min(bw * 0.14, 3 + rand() * 7.5);
+            const chipBL = Math.min(bw * 0.14, 3 + rand() * 7.5);
+            const midTopT = 0.36 + rand() * 0.28;
+            const midBotT = 0.34 + rand() * 0.32;
+            const midRightT = 0.36 + rand() * 0.28;
+            const midLeftT = 0.36 + rand() * 0.28;
+
+            const jMT = (rand() - 0.5) * 3.8;
+            const jMB = (rand() - 0.5) * 3.8;
+            const jML = (rand() - 0.5) * 3.6;
+            const jMR = (rand() - 0.5) * 3.6;
+            const jTL = (rand() - 0.5) * 2.6;
+            const jTR = (rand() - 0.5) * 2.6;
+            const jBR = (rand() - 0.5) * 2.6;
+            const jBL = (rand() - 0.5) * 2.6;
+
+            const ptsBase: Array<[number, number]> = [
+              [bx + chipTL, by + seamWave(r, bx + chipTL) + jTL],
+              [bx + bw * midTopT, by + seamWave(r, bx + bw * midTopT) + jMT],
+              [bx + bw - chipTR, by + seamWave(r, bx + bw - chipTR) + jTR],
+              [bx + bw + jMR, by + bh * midRightT],
+              [bx + bw - chipBR, by + bh + seamWave(r + 1, bx + bw - chipBR) + jBR],
+              [bx + bw * midBotT, by + bh + seamWave(r + 1, bx + bw * midBotT) + jMB],
+              [bx + chipBL, by + bh + seamWave(r + 1, bx + chipBL) + jBL],
+              [bx + jML, by + bh * midLeftT],
+            ];
+
+            const palette = isPinning && rand() > 0.3 ? slatePalette : granitePalette;
+            const baseTone = palette[Math.floor(rand() * palette.length)];
+            const edgeWidths = ptsBase.map(() => 1.7 + rand() * 1.45);
+            const hasFracture = rand() > (isPinning ? 0.62 : 0.44);
+            const fracPts: Array<[number, number]> = [];
+            if (hasFracture) {
+              const horiz = isPinning || rand() > 0.52;
+              let fx = horiz ? bx + bw * (0.14 + rand() * 0.18) : bx + bw * (0.28 + rand() * 0.44);
+              let fy = horiz ? by + bh * (0.26 + rand() * 0.48) : by + bh * (0.14 + rand() * 0.18);
+              const segs = 3 + Math.floor(rand() * 3);
+              fracPts.push([fx, fy]);
+              for (let s = 0; s < segs; s++) {
+                fx += horiz ? bw * (0.14 + rand() * 0.14) : (rand() - 0.5) * 11;
+                fy += horiz ? (rand() - 0.5) * 8.5 : bh * (0.16 + rand() * 0.16);
+                fracPts.push([fx, fy]);
+              }
             }
 
-            ctx.strokeStyle = 'rgba(14, 18, 22, 0.80)';
-            ctx.lineWidth = 2.0;
-            ctx.beginPath();
-            ctx.roundRect(bx, by, w, h, 3);
-            ctx.stroke();
+            const hatchCount = (isPinning ? 3 : 5) + Math.floor(rand() * (isPinning ? 4 : 6));
+            const hatchSlant = 0.42 + rand() * 0.24;
+            const hasCrossHatch = rand() > 0.58;
+            const hatchStart = bx + 4 + rand() * 8;
+            const hatchSpan = Math.max(12, bw - 10);
+            const mossPockets: Array<{ mx: number; my: number; rx: number; ry: number; rot: number; lichen: boolean }> = [];
+            if (rand() > 0.54) {
+              const count = 1 + (rand() > 0.68 ? 1 : 0);
+              for (let m = 0; m < count; m++) {
+                const vtx = ptsBase[Math.floor(rand() * ptsBase.length)];
+                mossPockets.push({
+                  mx: vtx[0] + (rand() - 0.5) * 6,
+                  my: vtx[1] + (rand() - 0.5) * 3,
+                  rx: 5.5 + rand() * 11.5,
+                  ry: 2.6 + rand() * 4.2,
+                  rot: (rand() - 0.5) * 0.6,
+                  lichen: rand() > 0.52,
+                });
+              }
+            }
 
-            if (rand() > 0.62) {
-              const mx = bx + rand() * w;
-              const my = by + (rand() > 0.5 ? 0 : h);
-              ctx.fillStyle = 'rgba(72, 90, 52, 0.46)';
-              ctx.beginPath();
-              ctx.ellipse(
-                mx,
-                my,
-                7 + rand() * 12,
-                3.5 + rand() * 4.5,
-                (rand() - 0.5) * 0.4,
-                0,
-                Math.PI * 2
-              );
-              ctx.fill();
+            const drawYOffsets =
+              r === 0 ? [0, size] : r === courseHeights.length - 1 ? [-size, 0] : [0];
+
+            for (const oy of drawYOffsets) {
+              for (const ox of [-size, 0, size]) {
+                const minX = Math.min(...ptsBase.map((p) => p[0] + ox));
+                const maxX = Math.max(...ptsBase.map((p) => p[0] + ox));
+                if (maxX < -16 || minX > size + 16) continue;
+
+                // Build stone path
+                ctx.save();
+                ctx.beginPath();
+                for (let i = 0; i < ptsBase.length; i++) {
+                  const px = ptsBase[i][0] + ox;
+                  const py = ptsBase[i][1] + oy;
+                  if (i === 0) ctx.moveTo(px, py);
+                  else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+
+                ctx.fillStyle = baseTone;
+                ctx.fill();
+
+                ctx.clip();
+
+                // Top gouache highlight wash
+                const topGrad = ctx.createLinearGradient(0, by + oy, 0, by + oy + bh * 0.45);
+                topGrad.addColorStop(0, 'rgba(228, 232, 224, 0.28)');
+                topGrad.addColorStop(1, 'rgba(228, 232, 224, 0.0)');
+                ctx.fillStyle = topGrad;
+                ctx.fillRect(bx + ox - 8, by + oy - 8, bw + 16, bh * 0.55);
+
+                // Lower crevice shading wash
+                const botGrad = ctx.createLinearGradient(0, by + oy + bh * 0.42, 0, by + oy + bh + 4);
+                botGrad.addColorStop(0, 'rgba(18, 24, 28, 0.0)');
+                botGrad.addColorStop(1, 'rgba(18, 24, 28, 0.36)');
+                ctx.fillStyle = botGrad;
+                ctx.fillRect(bx + ox - 8, by + oy + bh * 0.4, bw + 16, bh * 0.72);
+
+                // Subtle angled mineral wash patch inside fieldstone
+                ctx.fillStyle =
+                  c % 2 === 0 ? 'rgba(68, 76, 78, 0.10)' : 'rgba(224, 226, 218, 0.10)';
+                ctx.beginPath();
+                ctx.ellipse(
+                  bx + ox + bw * 0.38,
+                  by + oy + bh * 0.38,
+                  bw * 0.42,
+                  bh * 0.28,
+                  -0.18,
+                  0,
+                  Math.PI * 2
+                );
+                ctx.fill();
+
+                // Internal stone fracture crack with faint bevel highlight
+                if (fracPts.length > 1) {
+                  ctx.lineCap = 'round';
+                  ctx.lineJoin = 'round';
+                  ctx.strokeStyle = 'rgba(228, 232, 224, 0.20)';
+                  ctx.lineWidth = 1.25;
+                  ctx.beginPath();
+                  for (let s = 0; s < fracPts.length; s++) {
+                    const fx = fracPts[s][0] + ox - 0.8;
+                    const fy = fracPts[s][1] + oy - 0.9;
+                    if (s === 0) ctx.moveTo(fx, fy);
+                    else ctx.lineTo(fx, fy);
+                  }
+                  ctx.stroke();
+
+                  ctx.strokeStyle = 'rgba(18, 23, 27, 0.50)';
+                  ctx.lineWidth = 1.05;
+                  ctx.beginPath();
+                  for (let s = 0; s < fracPts.length; s++) {
+                    const fx = fracPts[s][0] + ox;
+                    const fy = fracPts[s][1] + oy;
+                    if (s === 0) ctx.moveTo(fx, fy);
+                    else ctx.lineTo(fx, fy);
+                  }
+                  ctx.stroke();
+                }
+
+                // Diagonal dip-pen cross-hatching strokes inside shadowed lower half
+                ctx.strokeStyle = 'rgba(16, 21, 25, 0.28)';
+                ctx.lineWidth = 0.85;
+                ctx.lineCap = 'round';
+                const step = hatchSpan / Math.max(1, hatchCount);
+                for (let k = 0; k < hatchCount; k++) {
+                  const hx = hatchStart + ox + k * step;
+                  const len = bh * (0.28 + (k % 3) * 0.08);
+                  ctx.beginPath();
+                  ctx.moveTo(hx, by + oy + bh + 1);
+                  ctx.lineTo(hx + len * hatchSlant, by + oy + bh - len);
+                  ctx.stroke();
+                }
+                if (hasCrossHatch) {
+                  ctx.strokeStyle = 'rgba(16, 21, 25, 0.17)';
+                  ctx.lineWidth = 0.72;
+                  const cCount = Math.max(2, Math.floor(hatchCount * 0.55));
+                  for (let k = 0; k < cCount; k++) {
+                    const hx = bx + ox + bw * 0.45 + k * 7.5;
+                    ctx.beginPath();
+                    ctx.moveTo(hx, by + oy + bh * 0.62);
+                    ctx.lineTo(hx - 10, by + oy + bh * 0.94);
+                    ctx.stroke();
+                  }
+                }
+
+                ctx.restore();
+
+                // Crisp top-edge pale bevel stroke along upper ridge
+                ctx.strokeStyle = 'rgba(226, 230, 222, 0.18)';
+                ctx.lineWidth = 1.1;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(ptsBase[0][0] + ox, ptsBase[0][1] + oy + 1.4);
+                ctx.lineTo(ptsBase[1][0] + ox, ptsBase[1][1] + oy + 1.4);
+                ctx.lineTo(ptsBase[2][0] + ox, ptsBase[2][1] + oy + 1.4);
+                ctx.stroke();
+
+                // Varied-weight hand-inked charcoal mortar outline (#161c20)
+                ctx.strokeStyle = '#161c20';
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                for (let i = 0; i < ptsBase.length; i++) {
+                  const p0 = ptsBase[i];
+                  const p1 = ptsBase[(i + 1) % ptsBase.length];
+                  ctx.lineWidth = edgeWidths[i];
+                  ctx.beginPath();
+                  ctx.moveTo(p0[0] + ox, p0[1] + oy);
+                  ctx.lineTo(p1[0] + ox, p1[1] + oy);
+                  ctx.stroke();
+                }
+
+                // Lichen / olive-moss pockets tucked into mortar joints
+                for (let m = 0; m < mossPockets.length; m++) {
+                  const mp = mossPockets[m];
+                  ctx.fillStyle = 'rgba(58, 76, 38, 0.54)';
+                  ctx.beginPath();
+                  ctx.ellipse(mp.mx + ox, mp.my + oy, mp.rx, mp.ry, mp.rot, 0, Math.PI * 2);
+                  ctx.fill();
+                  if (mp.lichen) {
+                    ctx.fillStyle = 'rgba(134, 145, 108, 0.36)';
+                    ctx.beginPath();
+                    ctx.ellipse(
+                      mp.mx + ox + mp.rx * 0.25,
+                      mp.my + oy - mp.ry * 0.2,
+                      mp.rx * 0.48,
+                      mp.ry * 0.52,
+                      -mp.rot,
+                      0,
+                      Math.PI * 2
+                    );
+                    ctx.fill();
+                  }
+                }
+              }
             }
           }
         }
 
-        for (let i = 0; i < 32; i++) {
+        // Seamless damp vertical rainwater streaks
+        for (let i = 0; i < 34; i++) {
           const sx = rand() * size;
-          const sw = 3 + rand() * 8;
-          const grad = ctx.createLinearGradient(sx, 0, sx, size);
-          grad.addColorStop(0, 'rgba(20, 26, 28, 0.16)');
-          grad.addColorStop(0.5, 'rgba(20, 26, 28, 0.04)');
-          grad.addColorStop(1, 'rgba(20, 26, 28, 0.16)');
+          const sw = 2.5 + rand() * 8.5;
+          const peakA = 0.11 + rand() * 0.10;
+          const grad = ctx.createLinearGradient(0, 0, 0, size);
+          grad.addColorStop(0, `rgba(18, 24, 28, ${peakA.toFixed(3)})`);
+          grad.addColorStop(0.35, 'rgba(18, 24, 28, 0.03)');
+          grad.addColorStop(0.68, `rgba(18, 24, 28, ${(peakA * 0.72).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(18, 24, 28, ${peakA.toFixed(3)})`);
           ctx.fillStyle = grad;
-          ctx.fillRect(sx, 0, sw, size);
+          for (const ox of [-size, 0, size]) {
+            ctx.fillRect(sx + ox, 0, sw, size);
+          }
         }
 
-        for (let i = 0; i < 900; i++) {
+        // Fine granite mineral grit & paper tooth stipple
+        for (let i = 0; i < 1100; i++) {
           const x = rand() * size;
           const y = rand() * size;
-          ctx.fillStyle = rand() > 0.5 ? 'rgba(16, 20, 24, 0.15)' : 'rgba(225, 229, 223, 0.14)';
-          ctx.fillRect(x, y, 1.8, 1.8);
+          ctx.fillStyle =
+            rand() > 0.48 ? 'rgba(16, 20, 24, 0.16)' : 'rgba(220, 224, 218, 0.13)';
+          ctx.fillRect(x, y, 1.5, 1.5);
         }
       }
 
@@ -1257,26 +1496,33 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float crestTranslucency = smoothstep(0.14, 0.48, vWaveH + (swirlA - 0.5) * 0.22);
         waterCol = mix(waterCol, uBacklitCrestColor * (1.0 + uStormBreak * 0.22), clamp(crestTranslucency * 0.78 + smoothstep(0.50, 0.74, depthBand) * 0.45, 0.0, 1.0));
 
+        float brushBreak = smoothstep(0.24, 0.68, fbm(vWorldPos.xz * 0.48 + vec2(uTime * 0.16, -uTime * 0.12) + warp * 1.15));
+
         float troughMask = 1.0 - smoothstep(-0.24, 0.05, vWaveH);
-        float hatchA = step(0.84, fract((vWorldPos.x * 1.55 + vWorldPos.z * 1.25) * 2.3 + sin(vWorldPos.z * 0.5 + uTime * 1.4) * 0.9));
-        float hatchB = step(0.88, fract((vWorldPos.x * 1.1 - vWorldPos.z * 1.65) * 2.1 - cos(vWorldPos.x * 0.45 + uTime) * 0.7));
-        float troughInk = clamp(hatchA * 0.75 + hatchB * 0.55 * (1.0 - smoothstep(-0.30, -0.08, vWaveH)), 0.0, 1.0);
-        waterCol = mix(waterCol, uInkColor, troughMask * troughInk * 0.56);
+        float hatchPhaseA = fract((vWorldPos.x * 1.55 + vWorldPos.z * 1.25) * 2.3 + sin(vWorldPos.z * 0.5 + uTime * 1.4) * 0.9);
+        float hatchPhaseB = fract((vWorldPos.x * 1.1 - vWorldPos.z * 1.65) * 2.1 - cos(vWorldPos.x * 0.45 + uTime) * 0.7);
+        float hatchA = smoothstep(0.76, 0.86, hatchPhaseA) * (1.0 - smoothstep(0.90, 0.98, hatchPhaseA));
+        float hatchB = smoothstep(0.80, 0.89, hatchPhaseB) * (1.0 - smoothstep(0.92, 0.99, hatchPhaseB));
+        float troughInk = clamp(hatchA * 0.72 + hatchB * 0.52 * (1.0 - smoothstep(-0.30, -0.08, vWaveH)), 0.0, 1.0);
+        waterCol = mix(waterCol, uInkColor, troughMask * troughInk * 0.54 * (0.65 + 0.35 * brushBreak));
 
         float ridgeA = 1.0 - abs(swirlA * 2.0 - 1.0);
         float ridgeB = 1.0 - abs(swirlB * 2.0 - 1.0);
         float webMask = smoothstep(-0.04, 0.28, vWaveH + (fineSpray - 0.5) * 0.22);
         float primaryWeb = pow(ridgeA, mix(22.0, 18.0, uSquall)) * webMask;
-        float secondaryLace = pow(ridgeB, 26.0) * smoothstep(0.06, 0.32, vWaveH) * step(0.45, fineSpray);
-        float webSignal = max(primaryWeb, secondaryLace * 0.90);
-        float veinFoam = step(0.66 - uSquall * 0.06, webSignal);
-        float veinInk = step(0.48 - uSquall * 0.06, webSignal) - veinFoam;
+        float secondaryLace = pow(ridgeB, 26.0) * smoothstep(0.06, 0.32, vWaveH) * smoothstep(0.32, 0.64, fineSpray);
+        float webAdj = max(primaryWeb, secondaryLace * 0.90) + uSquall * 0.06;
+        float veinHalo = smoothstep(0.42, 0.64, webAdj);
+        float veinCore = smoothstep(0.62, 0.80, webAdj);
+        float veinInk = smoothstep(0.32, 0.44, webAdj) * (1.0 - smoothstep(0.46, 0.58, webAdj)) * brushBreak;
 
-        float crestSignal = vWaveH + (swirlA - 0.5) * 0.28 + (fineSpray - 0.5) * 0.14;
-        float crestFoam = step(0.47 - uSquall * 0.05, crestSignal);
-        float crestInk = step(0.39 - uSquall * 0.05, crestSignal) - crestFoam;
+        float crestAdj = vWaveH + (swirlA - 0.5) * 0.28 + (fineSpray - 0.5) * 0.14 + uSquall * 0.05;
+        float crestHalo = smoothstep(0.34, 0.48, crestAdj);
+        float crestCore = smoothstep(0.45, 0.60, crestAdj);
+        float crestInk = smoothstep(0.27, 0.35, crestAdj) * (1.0 - smoothstep(0.37, 0.46, crestAdj)) * brushBreak;
 
-        float rockFoam = 0.0;
+        float rockHalo = 0.0;
+        float rockCore = 0.0;
         float rockInk = 0.0;
         for (int i = 0; i < 6; i++) {
           vec3 st = uSeaStacks[i];
@@ -1285,11 +1531,14 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
             float surge = 0.5 + 0.5 * sin(uTime * 1.8 + float(i) * 1.9);
             float ringWave1 = sin(d * 4.6 - uTime * 3.4 + swirlA * 6.2);
             float ringWave2 = sin(d * 8.0 - uTime * 4.6 + swirlB * 5.4);
-            float collar = (1.0 - smoothstep(0.05, 1.35 + surge * 0.38, d))
-              + step(0.60, ringWave1) * (1.0 - smoothstep(0.3, 4.1, d)) * 0.84
-              + step(0.74, ringWave2) * (1.0 - smoothstep(0.2, 2.9, d)) * 0.55;
-            rockFoam = max(rockFoam, step(0.58, collar));
-            rockInk = max(rockInk, step(0.44, collar) - step(0.58, collar));
+            float ring1 = smoothstep(0.36, 0.72, ringWave1);
+            float ring2 = smoothstep(0.52, 0.86, ringWave2);
+            float collar = (1.0 - smoothstep(0.05, 1.35, d - surge * 0.38))
+              + ring1 * (1.0 - smoothstep(0.3, 4.1, d)) * 0.84
+              + ring2 * (1.0 - smoothstep(0.2, 2.9, d)) * 0.55;
+            rockHalo = max(rockHalo, smoothstep(0.38, 0.60, collar));
+            rockCore = max(rockCore, smoothstep(0.56, 0.76, collar));
+            rockInk = max(rockInk, smoothstep(0.30, 0.40, collar) * (1.0 - smoothstep(0.43, 0.55, collar)) * brushBreak);
           }
         }
 
@@ -1303,24 +1552,28 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
 
         float shoreBand = sin(shoreProx * 18.0 - uTime * 3.1 + swirlA * 6.4);
         float shoreSignal = shoreProx * 0.82 + shoreBand * 0.36 * shoreProx + (fineSpray - 0.5) * 0.16 * shoreProx;
-        float shoreFoam = step(0.60, shoreSignal);
-        float shoreInk = step(0.49, shoreSignal) - shoreFoam;
+        float shoreHalo = smoothstep(0.42, 0.62, shoreSignal);
+        float shoreCore = smoothstep(0.58, 0.76, shoreSignal);
+        float shoreInk = smoothstep(0.34, 0.44, shoreSignal) * (1.0 - smoothstep(0.47, 0.59, shoreSignal)) * brushBreak;
 
-        float totalFoam = clamp(max(max(max(crestFoam, veinFoam), rockFoam), shoreFoam), 0.0, 1.0);
-        float totalInk = clamp(max(max(max(crestInk, veinInk * 0.9), rockInk), shoreInk * 0.85), 0.0, 1.0) * (1.0 - totalFoam);
+        float totalHalo = clamp(max(max(max(crestHalo, veinHalo), rockHalo), shoreHalo), 0.0, 1.0);
+        float totalCore = clamp(max(max(max(crestCore, veinCore), rockCore), shoreCore), 0.0, 1.0);
+        float totalInk = clamp(max(max(max(crestInk, veinInk * 0.9), rockInk), shoreInk * 0.85), 0.0, 1.0) * (1.0 - totalCore);
 
-        vec3 col = mix(waterCol, uInkColor, totalInk * 0.66);
+        vec3 col = mix(waterCol, uInkColor, totalInk * 0.64);
 
         vec3 R = reflect(-V, N);
         float skyAlign = pow(max(dot(R, breakD), 0.0), mix(32.0, 22.0, uStormBreak));
-        float sparkleMask = step(0.70 - uStormBreak * 0.08, fineSpray) * smoothstep(0.06, 0.34, vWaveH);
-        float chopGlint = clamp(skyAlign * 1.4, 0.0, 1.0) * sparkleMask * (1.0 - totalFoam);
+        float sparkleMask = smoothstep(0.62, 0.84, fineSpray + uStormBreak * 0.08) * smoothstep(0.06, 0.34, vWaveH);
+        float chopGlint = clamp(skyAlign * 1.4, 0.0, 1.0) * sparkleMask * (1.0 - totalCore);
         vec3 glintTint = mix(uSunReflectColor, vec3(0.92, 0.88, 0.72), uStormBreak * 0.75);
         vec3 glintCol = glintTint * (1.0 + uLightning * 0.95);
         col = mix(col, glintCol, chopGlint * (0.34 + uStormBreak * 0.24));
-        col = mix(col, uBacklitCrestColor * 1.15, fresnel * 0.14 * (1.0 - totalFoam));
+        col = mix(col, uBacklitCrestColor * 1.15, fresnel * 0.14 * (1.0 - totalCore));
 
-        col = mix(col, uFoamColor * (0.95 + uLightning * 0.25), totalFoam * 0.90);
+        vec3 foamWashCol = mix(uBacklitCrestColor * 1.35, uFoamColor, 0.48);
+        col = mix(col, foamWashCol * (0.94 + uLightning * 0.20), totalHalo * 0.54);
+        col = mix(col, uFoamColor * (0.96 + uLightning * 0.25), totalCore * 0.90);
 
         float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
         vec3 fogTint = mix(uFogColor, vec3(0.48, 0.54, 0.58), uLightning * 0.35);
@@ -1509,23 +1762,30 @@ export function createCreekStreamShaderMaterial(): THREE.ShaderMaterial {
         float alpha = bankEdge * endFade;
         if (alpha < 0.02) discard;
 
-        // Swift downhill stream UV flow
-        vec2 flowA = vec2(vUv.x * 26.0 - uTime * 2.15, vUv.y * 4.2);
-        vec2 flowB = vec2(vUv.x * 42.0 - uTime * 3.10, vUv.y * 7.5 + sin(vUv.x * 18.0) * 0.45);
+        // Two-scale domain-warped rushing current fBM + cross-stream eddy ripples
+        vec2 flowWarp = vec2(
+          fbm(vec2(vUv.x * 12.0 - uTime * 1.15, vUv.y * 3.0)),
+          fbm(vec2(vUv.x * 12.0 - uTime * 1.15 + 4.7, vUv.y * 3.0 - 2.3))
+        );
+        vec2 flowA = vec2(vUv.x * 24.0 - uTime * 2.05, vUv.y * 4.4) + (flowWarp - 0.5) * vec2(1.4, 0.9);
+        vec2 flowB = vec2(vUv.x * 40.0 - uTime * 3.05, vUv.y * 7.8 + sin(vUv.x * 18.0 - uTime * 1.4) * 0.48) + (flowWarp - 0.5) * vec2(1.8, 1.3);
         float nA = fbm(flowA);
-        float nB = fbm(flowB + vec2(nA * 1.4, -nA * 0.9));
+        float nB = fbm(flowB + vec2(nA * 1.45, -nA * 0.95));
+        float eddy = sin(vUv.x * 38.0 - uTime * 3.8 + nA * 5.2 + sin(vUv.y * 9.5) * 1.6) * 0.5 + 0.5;
+        float brushBreak = smoothstep(0.24, 0.68, fbm(vec2(vUv.x * 34.0 - uTime * 2.4, vUv.y * 10.0) + flowWarp * 1.3));
 
         // Center channel deeper dark peat-slate -> clearer shallow margins
         float centerDist = abs(vUv.y - 0.5) * 2.0;
-        vec3 col = mix(uDeepColor, uShallowColor, smoothstep(0.15, 0.85, centerDist * 0.72 + nA * 0.42));
+        vec3 col = mix(uDeepColor, uShallowColor, smoothstep(0.15, 0.85, centerDist * 0.72 + nA * 0.36 + eddy * 0.12));
 
-        // Lacy whitewater cascade streaks & rapids rippling around submerged stones
+        // Multi-band painterly gouache foam & hand-inked contours (strictly ascending smoothstep() only)
         float ridge = 1.0 - abs(nB * 2.0 - 1.0);
-        float rapidBand = pow(ridge, 12.0) * (1.0 - smoothstep(0.55, 0.95, centerDist));
-        float bankFoam = smoothstep(0.58, 0.88, centerDist + (nA - 0.5) * 0.35);
-        float foamSignal = max(rapidBand * 1.15, bankFoam * 0.75);
-        float foam = step(0.56, foamSignal);
-        float foamInk = step(0.44, foamSignal) - foam;
+        float rapidBand = pow(ridge, 10.0) * (1.0 - smoothstep(0.55, 0.95, centerDist)) * (0.82 + eddy * 0.32);
+        float bankFoam = smoothstep(0.54, 0.88, centerDist + (nA - 0.5) * 0.38);
+        float foamSignal = max(rapidBand * 1.18, bankFoam * 0.82);
+        float foamHalo = smoothstep(0.38, 0.62, foamSignal);
+        float foamCore = smoothstep(0.60, 0.78, foamSignal);
+        float foamInk = smoothstep(0.32, 0.42, foamSignal) * (1.0 - smoothstep(0.44, 0.56, foamSignal)) * brushBreak;
 
         // Soft under-bridge arch shadow & tunnel occlusion beneath BRIDGES[0] (x ∈ [-6.8, -1.2])
         // Strictly ascending smoothstep() only!
@@ -1534,18 +1794,21 @@ export function createCreekStreamShaderMaterial(): THREE.ShaderMaterial {
         float underBridge = bridgeShadowL * bridgeShadowR;
         float deepVault = smoothstep(-7.1, -6.25, vWorldPos.x) * (1.0 - smoothstep(-1.75, -0.9, vWorldPos.x));
 
-        // Delicate Franco-Belgian ink flow contour lines
-        float flowLine = step(0.86, fract(vUv.y * 6.0 + nA * 1.8)) * (1.0 - foam);
-        col = mix(col, uInkColor, clamp(foamInk * 0.55 + flowLine * 0.25, 0.0, 0.65));
+        // Delicate broken-stroke Franco-Belgian ink flow contour lines
+        float flowPhase = fract(vUv.y * 5.6 + nA * 1.9 + eddy * 0.22);
+        float flowLine = smoothstep(0.76, 0.87, flowPhase) * (1.0 - smoothstep(0.91, 0.98, flowPhase)) * brushBreak * (1.0 - foamCore);
+        col = mix(col, uInkColor, clamp(foamInk * 0.56 + flowLine * 0.26, 0.0, 0.62));
 
         // Cold silver storm-sky glints shimmering on fast ripples (suppressed inside shadowed arch)
         vec3 V = normalize(cameraPosition - vWorldPos);
         float fresnel = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0) * (1.0 - underBridge * 0.88);
-        float glint = step(0.74, nA * 0.6 + nB * 0.5) * (1.0 - foam) * (1.0 - underBridge * 0.92);
-        col = mix(col, vec3(0.68, 0.75, 0.76) * (1.0 + uLightning * 0.8), clamp(glint * 0.32 + fresnel * 0.14, 0.0, 0.42));
+        float glint = smoothstep(0.66, 0.86, nA * 0.58 + nB * 0.52) * (1.0 - foamCore) * (1.0 - underBridge * 0.92);
+        col = mix(col, vec3(0.68, 0.75, 0.76) * (1.0 + uLightning * 0.8), clamp(glint * 0.30 + fresnel * 0.14, 0.0, 0.42));
 
-        // Sparkling whitewater foam (heavily muted beneath bridge vault shadow)
-        col = mix(col, uFoamColor * (0.96 + uLightning * 0.22), foam * 0.86 * (1.0 - underBridge * 0.86));
+        // Layered seafoam gouache halo + crisp creamy froth core (heavily muted beneath bridge vault shadow)
+        vec3 seafoamWash = mix(uShallowColor * 1.28, uFoamColor, 0.52);
+        col = mix(col, seafoamWash * (0.94 + uLightning * 0.18), foamHalo * 0.56 * (1.0 - underBridge * 0.82));
+        col = mix(col, uFoamColor * (0.97 + uLightning * 0.22), foamCore * 0.88 * (1.0 - underBridge * 0.86));
 
         // Deep moody arch-tunnel shading so water disappears naturally beneath the stone vault
         col *= mix(1.0, 0.22, clamp(underBridge * 0.74 + deepVault * 0.26, 0.0, 1.0));

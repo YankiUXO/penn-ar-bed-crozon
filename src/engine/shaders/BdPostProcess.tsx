@@ -111,7 +111,7 @@ export const BdPostProcess: React.FC = () => {
           float chromaBoost = max(warmBias, cyanBias);
           float thresh = mix(1.14, 0.72, chromaBoost);
           float weight = smoothstep(thresh, thresh + 0.65, peak);
-          return min(hdr, vec3(2.6)) * weight * (0.50 + chromaBoost * 0.62);
+          return min(hdr, vec3(1.85)) * weight * (0.50 + chromaBoost * 0.62);
         }
 
         float hash21(vec2 p) {
@@ -139,19 +139,25 @@ export const BdPostProcess: React.FC = () => {
           vec3 hdrColor = texture2D(tDiffuse, vUv).rgb * uExposure;
           float centerDepth = readLinearDepth(vUv);
 
-          // Selective 9-tap circular painterly bloom (bypassed cleanly on 'low' graphicsQuality)
+          // Tighter continuous 13-tap 3-ring circular Gaussian bloom (weights sum to 1.00; bypassed on 'low')
           if (uBloomStrength > 0.01) {
-            vec2 r1 = invRes * 3.6;
-            vec2 r2 = invRes * 8.0;
-            vec3 bloomAccum = extractSelectiveBloom(vUv) * 0.22;
-            bloomAccum += extractSelectiveBloom(vUv + vec2( r1.x,  0.0 )) * 0.11;
-            bloomAccum += extractSelectiveBloom(vUv + vec2(-r1.x,  0.0 )) * 0.11;
-            bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,   r1.y)) * 0.11;
-            bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,  -r1.y)) * 0.11;
-            bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71,  r2.y * 0.71)) * 0.085;
-            bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71,  r2.y * 0.71)) * 0.085;
-            bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71, -r2.y * 0.71)) * 0.085;
-            bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71, -r2.y * 0.71)) * 0.085;
+            vec2 r0 = invRes * 1.35;
+            vec2 r1 = invRes * 2.55;
+            vec2 r2 = invRes * 4.50;
+            const float diag = 0.70710678;
+            vec3 bloomAccum = extractSelectiveBloom(vUv) * 0.24;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r0.x * diag,  r0.y * diag)) * 0.075;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r0.x * diag,  r0.y * diag)) * 0.075;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r0.x * diag, -r0.y * diag)) * 0.075;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r0.x * diag, -r0.y * diag)) * 0.075;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r1.x,  0.0 )) * 0.065;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r1.x,  0.0 )) * 0.065;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,   r1.y)) * 0.065;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,  -r1.y)) * 0.065;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * diag,  r2.y * diag)) * 0.05;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * diag,  r2.y * diag)) * 0.05;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * diag, -r2.y * diag)) * 0.05;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * diag, -r2.y * diag)) * 0.05;
             hdrColor += bloomAccum * uBloomStrength;
           }
 
@@ -173,7 +179,7 @@ export const BdPostProcess: React.FC = () => {
           float nearWeight = mix(0.64, 1.0, 1.0 - smoothstep(3.5, 24.0, centerDepth));
           float depthEdge = smoothstep(0.25, 0.64, depthGrad) * fogEdgeFade * nearWeight;
 
-          // Specular-aware restrained luminance creases (avoids muddy ink noise across smooth faces & metallic glints!)
+          // Specular-aware restrained luminance creases (guards 5-tap cross around glowing mask eyes & glints!)
           float lCenter = getLuma(vUv);
           float lTL = getLuma(vUv + texel * vec2(-1.0,  1.0));
           float lTC = getLuma(vUv + texel * vec2( 0.0,  1.0));
@@ -189,7 +195,8 @@ export const BdPostProcess: React.FC = () => {
           float lumaGrad = sqrt(gxL * gxL + gyL * gyL);
 
           float notSky = 1.0 - smoothstep(uCameraFar * 0.45, uCameraFar * 0.68, centerDepth);
-          float specGuard = 1.0 - smoothstep(0.58, 0.88, lCenter);
+          float lMaxCross = max(lCenter, max(max(lML, lMR), max(lTC, lBC)));
+          float specGuard = 1.0 - smoothstep(0.48, 0.78, lMaxCross);
           float lumaEdge = smoothstep(0.46, 0.92, lumaGrad) * notSky * fogEdgeFade * specGuard * 0.24;
 
           float inkMask = clamp(max(depthEdge * 0.64, lumaEdge), 0.0, 0.66);
