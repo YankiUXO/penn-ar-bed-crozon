@@ -1576,10 +1576,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
       document.exitPointerLock?.();
     }
 
-    // Place hero cleanly beside the crackling hearth facing Katell so Katell turns toward the camera!
+    // Place hero cleanly beside the crackling hearth facing Katell (~1.85m behind-left of
+    // the dialogue camera so the player never clips into the lens while Katell faces the camera!)
     const katell = WORLD_LANDMARKS.katellPos;
-    const talkX = 2.8;
-    const talkZ = 96.4;
+    const talkX = 1.4;
+    const talkZ = 97.6;
     runtimeState.player.x = talkX;
     runtimeState.player.z = talkZ;
     runtimeState.player.y = getWalkableHeight(talkX, talkZ).height;

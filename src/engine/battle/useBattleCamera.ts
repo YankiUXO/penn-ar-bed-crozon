@@ -211,21 +211,21 @@ export function useBattleCamera(): void {
       if (store.activeNpc === 'katell') {
         const katell = WORLD_LANDMARKS.katellPos;
         const katellY = getWalkableHeight(katell.x, katell.z).height;
-        // Warm front-3/4 medium close-up from the hearth side framing Katell's sculpted wimple,
-        // herbal shawl, mortar/staff & mossy cottage behind her in the upper 56% above the dialogue bar!
+        // Crisp 2.26m front-3/4 medium close-up (clear of the hero at 1.4, 97.6) framing
+        // Katell's sculpted Breton wimple, spiral brooch, herbal rack & warm cottage in the upper 56%!
         tp.set(
-          katell.x - 1.78 + sway,
-          katellY + 1.48 + vert,
-          katell.z + 1.72 + sway * 0.35
+          katell.x - 1.55 + sway,
+          katellY + 1.44 + vert,
+          katell.z + 1.65 + sway * 0.35
         );
         tl.set(
-          katell.x + 0.05,
-          katellY + 1.14,
-          katell.z - 0.05
+          katell.x + 0.1,
+          katellY + 1.12,
+          katell.z - 0.08
         );
-        targetFov = 40;
+        targetFov = 39;
         targetRoll = -0.008;
-        lerpSpeed = 5.2;
+        lerpSpeed = 6.5;
       } else {
         const yann = WORLD_LANDMARKS.yannPos;
         const yannY = getWalkableHeight(yann.x, yann.z).height;
