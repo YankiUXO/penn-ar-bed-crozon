@@ -1,0 +1,1142 @@
+import { create } from 'zustand';
+import { CHARACTER_CLASSES, ClassId } from '../config/classes';
+import { getWalkableHeight, WORLD_LANDMARKS } from '../config/crozonWorld';
+import { eventBus } from './eventBus';
+
+export type GameMode =
+  | 'CLASS_SELECT'
+  | 'FOOT'
+  | 'BOAT'
+  | 'RITUAL_QTE'
+  | 'DIALOGUE'
+  | 'BATTLE'
+  | 'VICTORY';
+
+export type CombatAction =
+  | 'idle'
+  | 'light_attack'
+  | 'heavy_attack'
+  | 'guard'
+  | 'parry_success'
+  | 'dodge'
+  | 'spell';
+
+export type BattlePhase =
+  | 'INTRO'
+  | 'PLAYER_MENU'
+  | 'PLAYER_QTE'
+  | 'PLAYER_ANIM'
+  | 'ENEMY_INTRO'
+  | 'ENEMY_TELEGRAPH'
+  | 'COUNTER_ANIM'
+  | 'VICTORY'
+  | 'DEFEAT';
+
+export type BattleCameraCue =
+  | 'hero_shoulder'
+  | 'action_closeup'
+  | 'enemy_focus'
+  | 'parry_counter'
+  | 'wide_dramatic';
+
+export type BattleHeroAnim =
+  | 'idle'
+  | 'lunge'
+  | 'cast'
+  | 'parry'
+  | 'dodge'
+  | 'counter'
+  | 'hurt';
+
+export type BattleEnemyAnim = 'idle' | 'windup' | 'strike' | 'stagger' | 'dead';
+
+export interface BattleEnemyState {
+  id: string;
+  name: string;
+  hp: number;
+  maxHp: number;
+  breakGauge: number;
+  maxBreak: number;
+  broken: boolean;
+  intentName: string;
+  intentBeats: number;
+  damagePerBeat: number;
+  markedByVeil: boolean;
+  hitFlash: number;
+  slotIndex: number;
+  alive: boolean;
+}
+
+export interface BattleState {
+  active: boolean;
+  isStoryEncounter: boolean;
+  phase: BattlePhase;
+  turnNumber: number;
+  ap: number;
+  maxAp: number;
+  selectedTargetIndex: number;
+  guardActive: boolean;
+  shieldHp: number;
+  enemies: BattleEnemyState[];
+  pendingAction: {
+    type: 'attack' | 'skill' | 'guard' | 'heal';
+    skillId?: string;
+    label: string;
+  } | null;
+  attackQte: {
+    active: boolean;
+    progress: number;
+    targetPos: number;
+    tolerance: number;
+    beatIndex: number;
+    totalBeats: number;
+    hits: number;
+    perfects: number;
+    resolved: boolean;
+  } | null;
+  enemyTelegraph: {
+    active: boolean;
+    enemyIndex: number;
+    attackName: string;
+    beatIndex: number;
+    totalBeats: number;
+    progress: number;
+    parryWindowStart: number;
+    parryWindowEnd: number;
+    dodgeWindowStart: number;
+    dodgeWindowEnd: number;
+    beatResolved: boolean;
+    beatOutcome: '' | 'parry' | 'dodge' | 'hit';
+    parriesLanded: number;
+  } | null;
+  callout: {
+    text: string;
+    tone: 'gold' | 'cyan' | 'crimson' | 'neutral';
+    seq: number;
+  } | null;
+  cameraCue: BattleCameraCue;
+  slowMoFactor: number;
+}
+
+export interface LogbookEntry {
+  id: string;
+  title: string;
+  summary: string;
+  timestamp: string;
+  category: 'exploration' | 'ritual' | 'navigation' | 'yann' | 'combat';
+  artImage?: string;
+}
+
+export interface WraithRuntime {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  state: 'idle' | 'chase' | 'windup' | 'strike' | 'staggered' | 'dead';
+  stateTimer: number;
+  attackCooldown: number;
+  hitFlash: number;
+}
+
+export interface InteractPrompt {
+  id: 'menhir' | 'breach' | 'boat' | 'dock_chapel' | 'dock_beach' | 'yann';
+  label: string;
+  sublabel?: string;
+}
+
+export interface ToastItem {
+  id: string;
+  text: string;
+  tone: 'info' | 'cyan' | 'amber' | 'danger';
+}
+
+export interface DialogueMessage {
+  id: string;
+  sender: 'player' | 'yann' | 'system';
+  text: string;
+  tensionTag?: '[SUCCÈS_SANG_FROID]' | '[ÉCHEC_SANG_FROID]';
+  toolEffects?: string[];
+}
+
+export type YannMood = 'wary' | 'guarded' | 'intrigued' | 'trusting' | 'hostile';
+
+export interface YannSecret {
+  id: 'ys_bell_location' | 'open_sea_passage' | 'chapel_relic';
+  title: string;
+  status: 'locked' | 'hinted' | 'revealed';
+}
+
+export interface YannState {
+  trust: number; // -100 to +100
+  suspicion: number; // 0 to 100
+  mood: YannMood;
+  secrets: YannSecret[];
+  episodicMemory: string[];
+  turnCount: number;
+}
+
+export function createInitialBattleState(): BattleState {
+  return {
+    active: false,
+    isStoryEncounter: false,
+    phase: 'INTRO',
+    turnNumber: 1,
+    ap: 3,
+    maxAp: 6,
+    selectedTargetIndex: 0,
+    guardActive: false,
+    shieldHp: 0,
+    enemies: [],
+    pendingAction: null,
+    attackQte: null,
+    enemyTelegraph: null,
+    callout: null,
+    cameraCue: 'wide_dramatic',
+    slowMoFactor: 1,
+  };
+}
+
+/**
+ * High-frequency 60fps mutable runtime state (read inside useFrame without triggering React re-renders).
+ */
+export const runtimeState = {
+  player: {
+    x: WORLD_LANDMARKS.playerSpawn.x as number,
+    y: WORLD_LANDMARKS.playerSpawn.y as number,
+    z: WORLD_LANDMARKS.playerSpawn.z as number,
+    vx: 0,
+    vz: 0,
+    yaw: 0.45,
+    speed: 0,
+    action: 'idle' as CombatAction,
+    actionTimer: 0,
+    guardStartTime: -10,
+    counterWindowTimer: 0,
+    spellCooldownTimer: 0,
+    invulnTimer: 0,
+    hitFlash: 0,
+    veilVisionTimer: 0,
+  },
+  camera: {
+    yaw: 0.45,
+    pitch: 0.24,
+    pointerLocked: false,
+    shake: 0,
+  },
+  boat: {
+    x: WORLD_LANDMARKS.boatInitialPos.x as number,
+    y: 0 as number,
+    z: WORLD_LANDMARKS.boatInitialPos.z as number,
+    yaw: -2.4, // pointing toward chapel channel
+    vx: 0,
+    vz: 0,
+    angularVel: 0,
+    roll: 0,
+    pitch: 0,
+    oarPhase: 0,
+    oarStrokeBoost: 0,
+    waterLevel: 0, // 0..100
+    swellPhase: 0, // 0..1 rhythmic rowing cycle
+    lastRowResult: '' as '' | 'perfect' | 'good' | 'miss',
+    lastRowTimer: 0,
+  },
+  wraiths: [] as WraithRuntime[],
+  battle: {
+    stageCenterX: WORLD_LANDMARKS.spectralBreach.x as number,
+    stageCenterZ: WORLD_LANDMARKS.spectralBreach.z as number,
+    stageY: WORLD_LANDMARKS.spectralBreach.y as number,
+    stageYaw: 0.35 as number,
+    heroAnim: 'idle' as BattleHeroAnim,
+    heroAnimTimer: 0 as number,
+    activeEnemyIndex: 0 as number,
+    enemyAnims: [] as Array<BattleEnemyAnim>,
+    enemyAnimTimers: [] as number[],
+    slowMoFactor: 1 as number,
+  },
+  spellVfx: {
+    active: false,
+    timer: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    color: '#4cf2df',
+  },
+  menhirPulseTimer: 0,
+};
+
+export interface GameStore {
+  mode: GameMode;
+  classId: ClassId;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  lanternOn: boolean;
+  spellReadyRatio: number; // 0..1
+  counterWindowActive: boolean;
+  veilVisionActive: boolean;
+
+  // World progression flags
+  menhirActivated: boolean;
+  wraithsSpawned: boolean;
+  banishedWraiths: boolean;
+  activeWraithCount: number;
+  arrivedByBoat: boolean;
+  waterloggedBoat: boolean;
+  openSeaUnlocked: boolean;
+  inventory: string[];
+
+  // Boat HUD values (throttled updates)
+  boatSpeedKnots: number;
+  boatWaterPct: number;
+  boatRowFeedback: '' | 'perfect' | 'good' | 'miss';
+  boatSwellPhase: number;
+
+  // UI & prompts
+  interactPrompt: InteractPrompt | null;
+  logbookOpen: boolean;
+  settingsOpen: boolean;
+  logbook: LogbookEntry[];
+  toasts: ToastItem[];
+  pointerLocked: boolean;
+  audioMuted: boolean;
+
+  // Audio mixer settings
+  musicVolume: number;
+  sfxVolume: number;
+  musicMuted: boolean;
+
+  // Expedition 33 reactive turn-based battle state
+  battle: BattleState;
+
+  // LLM / Yann state
+  geminiApiKey: string;
+  llmMode: 'hybrid' | 'local';
+  yann: YannState;
+  dialogueHistory: DialogueMessage[];
+  dialogueBusy: boolean;
+  pendingTensionChoice: {
+    label: string;
+    playerText: string;
+    intent: 'bluff' | 'intimidate' | 'negotiate';
+    difficulty: number;
+  } | null;
+
+  // Actions
+  selectClass: (classId: ClassId) => void;
+  setMode: (mode: GameMode) => void;
+  toggleLantern: () => void;
+  toggleLogbook: (open?: boolean) => void;
+  toggleSettings: (open?: boolean) => void;
+  toggleAudioMuted: () => void;
+  setMusicVolume: (volume: number) => void;
+  setSfxVolume: (volume: number) => void;
+  toggleMusicMuted: () => void;
+  setPointerLocked: (locked: boolean) => void;
+  setGeminiApiKey: (key: string) => void;
+  setInteractPrompt: (prompt: InteractPrompt | null) => void;
+  syncHudVitals: (patch: {
+    hp?: number;
+    stamina?: number;
+    spellReadyRatio?: number;
+    counterWindowActive?: boolean;
+    veilVisionActive?: boolean;
+    boatSpeedKnots?: number;
+    boatWaterPct?: number;
+    boatRowFeedback?: '' | 'perfect' | 'good' | 'miss';
+    boatSwellPhase?: number;
+  }) => void;
+  damagePlayer: (amount: number) => void;
+  healPlayer: (amount: number) => void;
+  completeMenhirRitual: (perfectCount: number) => void;
+  markWraithBanished: (remaining: number) => void;
+
+  // Battle actions
+  startBattle: (isStoryEncounter: boolean) => void;
+  endBattle: (victory: boolean) => void;
+  setBattleState: (
+    patch: Partial<BattleState> | ((prev: BattleState) => BattleState)
+  ) => void;
+  selectBattleTarget: (index: number) => void;
+
+  boardBoat: () => void;
+  dockBoat: (pier: 'boarding' | 'chapel') => void;
+  addLogbookEntry: (entry: Omit<LogbookEntry, 'timestamp'>) => void;
+  grantItem: (itemName: string) => void;
+  unlockOpenSea: (reason: string) => void;
+  pushToast: (text: string, tone?: ToastItem['tone']) => void;
+  removeToast: (id: string) => void;
+
+  // Dialogue & Yann mutations
+  openDialogueWithYann: () => void;
+  closeDialogue: () => void;
+  setDialogueBusy: (busy: boolean) => void;
+  addDialogueMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
+  setPendingTensionChoice: (choice: GameStore['pendingTensionChoice']) => void;
+  updateYannState: (updater: (prev: YannState) => YannState) => void;
+  resetSlice: () => void;
+}
+
+function createInitialYann(classId: ClassId): YannState {
+  const cls = CHARACTER_CLASSES[classId];
+  return {
+    trust: cls.yannInitialTrust,
+    suspicion: cls.yannInitialSuspicion,
+    mood: cls.yannInitialSuspicion >= 45 ? 'wary' : 'guarded',
+    secrets: [
+      { id: 'ys_bell_location', title: 'Le Glas englouti de la Baie', status: 'locked' },
+      { id: 'open_sea_passage', title: 'La Passe des Écueils vers le Large', status: 'locked' },
+      { id: 'chapel_relic', title: 'Le Médaillon de Sainte-Marine', status: 'locked' },
+    ],
+    episodicMemory: [
+      `Un voyageur (${cls.name}) a accosté près de la chapelle en ruine de Crozon.`,
+    ],
+    turnCount: 0,
+  };
+}
+
+function nowTimeStr(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+const STORED_API_KEY =
+  typeof window !== 'undefined' ? window.localStorage.getItem('pab_gemini_key') || '' : '';
+
+export const useGameStore = create<GameStore>((set, get) => ({
+  mode: 'CLASS_SELECT',
+  classId: 'garde-menhir',
+  hp: 140,
+  maxHp: 140,
+  stamina: 110,
+  maxStamina: 110,
+  lanternOn: true,
+  spellReadyRatio: 1,
+  counterWindowActive: false,
+  veilVisionActive: false,
+
+  menhirActivated: false,
+  wraithsSpawned: false,
+  banishedWraiths: false,
+  activeWraithCount: 0,
+  arrivedByBoat: false,
+  waterloggedBoat: false,
+  openSeaUnlocked: false,
+  inventory: ['Lanterne de ceinture en laiton', 'Carte marine déchirée'],
+
+  boatSpeedKnots: 0,
+  boatWaterPct: 0,
+  boatRowFeedback: '',
+  boatSwellPhase: 0,
+
+  interactPrompt: null,
+  logbookOpen: false,
+  settingsOpen: false,
+  logbook: [],
+  toasts: [],
+  pointerLocked: false,
+  audioMuted: false,
+
+  musicVolume: 0.55,
+  sfxVolume: 0.75,
+  musicMuted: false,
+
+  battle: createInitialBattleState(),
+
+  geminiApiKey: STORED_API_KEY,
+  llmMode: STORED_API_KEY ? 'hybrid' : 'local',
+  yann: createInitialYann('garde-menhir'),
+  dialogueHistory: [],
+  dialogueBusy: false,
+  pendingTensionChoice: null,
+
+  selectClass: (classId) => {
+    const cls = CHARACTER_CLASSES[classId];
+    // Reset runtime transforms cleanly
+    runtimeState.player = {
+      x: WORLD_LANDMARKS.playerSpawn.x,
+      y: WORLD_LANDMARKS.playerSpawn.y,
+      z: WORLD_LANDMARKS.playerSpawn.z,
+      vx: 0,
+      vz: 0,
+      yaw: 0.35,
+      speed: 0,
+      action: 'idle',
+      actionTimer: 0,
+      guardStartTime: -10,
+      counterWindowTimer: 0,
+      spellCooldownTimer: 0,
+      invulnTimer: 0,
+      hitFlash: 0,
+      veilVisionTimer: 0,
+    };
+    runtimeState.camera = { yaw: 0.35, pitch: 0.22, pointerLocked: false, shake: 0 };
+    runtimeState.boat = {
+      x: WORLD_LANDMARKS.boatInitialPos.x,
+      y: 0,
+      z: WORLD_LANDMARKS.boatInitialPos.z,
+      yaw: -2.5,
+      vx: 0,
+      vz: 0,
+      angularVel: 0,
+      roll: 0,
+      pitch: 0,
+      oarPhase: 0,
+      oarStrokeBoost: 0,
+      waterLevel: 0,
+      swellPhase: 0,
+      lastRowResult: '',
+      lastRowTimer: 0,
+    };
+    runtimeState.wraiths = [];
+    runtimeState.battle = {
+      stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
+      stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
+      stageY: WORLD_LANDMARKS.spectralBreach.y,
+      stageYaw: 0.35,
+      heroAnim: 'idle',
+      heroAnimTimer: 0,
+      activeEnemyIndex: 0,
+      enemyAnims: [],
+      enemyAnimTimers: [],
+      slowMoFactor: 1,
+    };
+    runtimeState.menhirPulseTimer = 0;
+
+    set({
+      classId,
+      mode: 'FOOT',
+      hp: cls.stats.maxHp,
+      maxHp: cls.stats.maxHp,
+      stamina: cls.stats.maxStamina,
+      maxStamina: cls.stats.maxStamina,
+      lanternOn: true,
+      spellReadyRatio: 1,
+      counterWindowActive: false,
+      veilVisionActive: false,
+      menhirActivated: false,
+      wraithsSpawned: false,
+      banishedWraiths: false,
+      activeWraithCount: 0,
+      arrivedByBoat: false,
+      waterloggedBoat: false,
+      openSeaUnlocked: false,
+      battle: createInitialBattleState(),
+      inventory: ['Lanterne de ceinture en laiton', cls.weaponLabel],
+      yann: createInitialYann(classId),
+      dialogueHistory: [],
+      pendingTensionChoice: null,
+      logbook: [
+        {
+          id: 'arrival_crozon',
+          title: 'Échouage à la Crique de Crozon',
+          summary: `Arrivé sous le crachin en tant que ${cls.name}. Un menhir runique veille sur le promontoire ouest, une faille spectrale pulse sur le sentier, une barque attend au ponton, et la chapelle en ruine brille au-delà de la houle.`,
+          timestamp: nowTimeStr(),
+          category: 'exploration',
+          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+        },
+      ],
+    });
+    get().pushToast(
+      `Voie choisie : ${cls.name} — Explorez le menhir, la faille spectrale ou la barque`,
+      'amber'
+    );
+  },
+
+  setMode: (mode) => {
+    if (mode !== 'FOOT' && mode !== 'BOAT') {
+      if (typeof document !== 'undefined' && document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    }
+    set({ mode });
+  },
+
+  toggleLantern: () => {
+    set((s) => ({ lanternOn: !s.lanternOn }));
+  },
+
+  toggleLogbook: (open) => {
+    const next = open ?? !get().logbookOpen;
+    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({ logbookOpen: next, settingsOpen: next ? false : get().settingsOpen });
+  },
+
+  toggleSettings: (open) => {
+    const next = open ?? !get().settingsOpen;
+    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({ settingsOpen: next, logbookOpen: next ? false : get().logbookOpen });
+  },
+
+  toggleAudioMuted: () => set((s) => ({ audioMuted: !s.audioMuted })),
+
+  setMusicVolume: (volume) =>
+    set({ musicVolume: Math.max(0, Math.min(1, volume)) }),
+
+  setSfxVolume: (volume) =>
+    set({ sfxVolume: Math.max(0, Math.min(1, volume)) }),
+
+  toggleMusicMuted: () => set((s) => ({ musicMuted: !s.musicMuted })),
+
+  setPointerLocked: (locked) => {
+    runtimeState.camera.pointerLocked = locked;
+    set({ pointerLocked: locked });
+  },
+
+  setGeminiApiKey: (key) => {
+    const trimmed = key.trim();
+    if (typeof window !== 'undefined') {
+      if (trimmed) window.localStorage.setItem('pab_gemini_key', trimmed);
+      else window.localStorage.removeItem('pab_gemini_key');
+    }
+    set({ geminiApiKey: trimmed, llmMode: trimmed ? 'hybrid' : 'local' });
+  },
+
+  setInteractPrompt: (prompt) => {
+    const cur = get().interactPrompt;
+    if (cur?.id === prompt?.id && cur?.label === prompt?.label) return;
+    set({ interactPrompt: prompt });
+  },
+
+  syncHudVitals: (patch) => set(patch),
+
+  damagePlayer: (amount) => {
+    const state = get();
+    const nextHp = Math.max(0, state.hp - amount);
+    runtimeState.player.hitFlash = 0.35;
+    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.35);
+    eventBus.emit('PLAYER_HIT', { damage: amount });
+
+    // During tactical battle, battleController owns the DEFEAT transition
+    if (state.mode === 'BATTLE') {
+      set({ hp: nextHp });
+      return;
+    }
+
+    if (nextHp <= 0) {
+      // Diegetic respawn at cove beach via Lantern of Ys
+      runtimeState.player.x = WORLD_LANDMARKS.playerSpawn.x;
+      runtimeState.player.y = WORLD_LANDMARKS.playerSpawn.y;
+      runtimeState.player.z = WORLD_LANDMARKS.playerSpawn.z;
+      runtimeState.player.invulnTimer = 2.0;
+      set({ hp: Math.round(state.maxHp * 0.75) });
+      state.pushToast(
+        "Votre lanterne repousse le Voile — vous reprenez souffle sur la grève.",
+        'amber'
+      );
+      return;
+    }
+    set({ hp: nextHp });
+  },
+
+  healPlayer: (amount) => {
+    set((s) => ({ hp: Math.min(s.maxHp, s.hp + amount) }));
+  },
+
+  completeMenhirRitual: (perfectCount) => {
+    const state = get();
+    runtimeState.menhirPulseTimer = 4.5;
+    runtimeState.camera.shake = 0.65;
+
+    set({
+      menhirActivated: true,
+      wraithsSpawned: true,
+    });
+
+    state.addLogbookEntry({
+      id: 'menhir_awakened',
+      title: 'Réveil du Menhir de Crozon',
+      summary: `Les sceaux runiques se sont alignés (${perfectCount}/3 parfaits). Le Voile d'Ys s'est fissuré, révélant les courants de l'Annwn et libérant deux Spectres anciens.`,
+      category: 'ritual',
+      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+    });
+
+    eventBus.emit('RUNE_ACTIVATED', { classId: state.classId, perfectCount });
+    state.pushToast(
+      'Le Menhir s’embrase ! Deux Spectres de l’Annwn surgissent du Voile !',
+      'cyan'
+    );
+
+    // Immediately launch the dramatic Expedition 33 battle on the Menhir ridge
+    get().startBattle(true);
+  },
+
+  startBattle: (isStoryEncounter) => {
+    const state = get();
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+
+    // Open, flat, unobstructed battle stages with the Menhir / Spectral Breach Dolmen
+    // framing the backdrop behind the Wraiths (zero stone/hill occlusion between Hero and Wraiths)
+    const stageCenterX = isStoryEncounter ? -23.5 : -10.8;
+    const stageCenterZ = isStoryEncounter ? 10.5 : 19.2;
+    const stageYaw = isStoryEncounter ? -0.89 : 1.18;
+    const stageY = getWalkableHeight(stageCenterX, stageCenterZ).height;
+
+    const fwdX = -Math.sin(stageYaw);
+    const fwdZ = -Math.cos(stageYaw);
+    const rightX = Math.cos(stageYaw);
+    const rightZ = -Math.sin(stageYaw);
+
+    const heroX = stageCenterX - fwdX * 3.4;
+    const heroZ = stageCenterZ - fwdZ * 3.4;
+    const heroY = getWalkableHeight(heroX, heroZ).height;
+
+    const e0X = stageCenterX + fwdX * 3.4 - rightX * 1.4;
+    const e0Z = stageCenterZ + fwdZ * 3.4 - rightZ * 1.4;
+    const e0Y = getWalkableHeight(e0X, e0Z).height;
+
+    const e1X = stageCenterX + fwdX * 3.4 + rightX * 1.4;
+    const e1Z = stageCenterZ + fwdZ * 3.4 + rightZ * 1.4;
+    const e1Y = getWalkableHeight(e1X, e1Z).height;
+
+    runtimeState.player.x = heroX;
+    runtimeState.player.y = heroY;
+    runtimeState.player.z = heroZ;
+    runtimeState.player.vx = 0;
+    runtimeState.player.vz = 0;
+    runtimeState.player.speed = 0;
+    runtimeState.player.yaw = stageYaw;
+    runtimeState.player.action = 'idle';
+    runtimeState.player.actionTimer = 0;
+    runtimeState.player.hitFlash = 0;
+
+    runtimeState.battle = {
+      stageCenterX,
+      stageCenterZ,
+      stageY,
+      stageYaw,
+      heroAnim: 'idle',
+      heroAnimTimer: 0,
+      activeEnemyIndex: 0,
+      enemyAnims: ['idle', 'idle'],
+      enemyAnimTimers: [0, 0],
+      slowMoFactor: 1,
+    };
+
+    const enemies: BattleEnemyState[] = [
+      {
+        id: 'wraith-1',
+        name: 'Spectre du Voile',
+        hp: 115,
+        maxHp: 115,
+        breakGauge: 0,
+        maxBreak: 100,
+        broken: false,
+        intentName: 'Griffe du Voile',
+        intentBeats: 1,
+        damagePerBeat: 18,
+        markedByVeil: false,
+        hitFlash: 0,
+        slotIndex: 0,
+        alive: true,
+      },
+      {
+        id: 'wraith-2',
+        name: "Ombre d'Ys",
+        hp: 100,
+        maxHp: 100,
+        breakGauge: 0,
+        maxBreak: 90,
+        broken: false,
+        intentName: "Faux d'Ys",
+        intentBeats: 2,
+        damagePerBeat: 14,
+        markedByVeil: false,
+        hitFlash: 0,
+        slotIndex: 1,
+        alive: true,
+      },
+    ];
+
+    runtimeState.wraiths = [
+      {
+        id: enemies[0].id,
+        name: enemies[0].name,
+        x: e0X,
+        y: e0Y,
+        z: e0Z,
+        yaw: stageYaw + Math.PI,
+        hp: enemies[0].hp,
+        maxHp: enemies[0].maxHp,
+        state: 'idle',
+        stateTimer: 0,
+        attackCooldown: 0,
+        hitFlash: 0,
+      },
+      {
+        id: enemies[1].id,
+        name: enemies[1].name,
+        x: e1X,
+        y: e1Y,
+        z: e1Z,
+        yaw: stageYaw + Math.PI,
+        hp: enemies[1].hp,
+        maxHp: enemies[1].maxHp,
+        state: 'idle',
+        stateTimer: 0,
+        attackCooldown: 0,
+        hitFlash: 0,
+      },
+    ];
+
+    const battleHp = isStoryEncounter
+      ? Math.max(state.hp, Math.round(state.maxHp * 0.8))
+      : state.maxHp;
+
+    set({
+      mode: 'BATTLE',
+      hp: battleHp,
+      interactPrompt: null,
+      logbookOpen: false,
+      settingsOpen: false,
+      wraithsSpawned: true,
+      activeWraithCount: 2,
+      battle: {
+        active: true,
+        isStoryEncounter,
+        phase: 'INTRO',
+        turnNumber: 1,
+        ap: 3,
+        maxAp: 6,
+        selectedTargetIndex: 0,
+        guardActive: false,
+        shieldHp: 0,
+        enemies,
+        pendingAction: null,
+        attackQte: null,
+        enemyTelegraph: null,
+        callout: {
+          text: isStoryEncounter
+            ? 'LES SPECTRES DU MENHIR SURGISSENT !'
+            : "FAILLE DE L'ANNWN OUVERTE !",
+          tone: 'cyan',
+          seq: 1,
+        },
+        cameraCue: 'wide_dramatic',
+        slowMoFactor: 1,
+      },
+    });
+
+    eventBus.emit('WRAITHS_SPAWNED', { count: 2 });
+    eventBus.emit('BATTLE_STARTED', { isStoryEncounter });
+  },
+
+  endBattle: (victory) => {
+    const state = get();
+    const isStory = state.battle.isStoryEncounter;
+
+    runtimeState.battle.heroAnim = 'idle';
+    runtimeState.battle.heroAnimTimer = 0;
+    runtimeState.battle.enemyAnims = [];
+    runtimeState.battle.enemyAnimTimers = [];
+    runtimeState.battle.slowMoFactor = 1;
+    runtimeState.wraiths = [];
+    runtimeState.camera.yaw = runtimeState.player.yaw;
+    runtimeState.camera.pitch = 0.22;
+
+    if (victory) {
+      const recoveredHp = isStory
+        ? Math.min(state.maxHp, Math.max(state.hp, Math.round(state.maxHp * 0.8)))
+        : state.maxHp;
+
+      set({
+        mode: 'FOOT',
+        hp: recoveredHp,
+        activeWraithCount: 0,
+        banishedWraiths: isStory ? true : state.banishedWraiths,
+        battle: createInitialBattleState(),
+        interactPrompt: null,
+      });
+
+      if (isStory) {
+        state.addLogbookEntry({
+          id: 'wraiths_banished',
+          title: 'Spectres de l’Annwn repoussés',
+          summary:
+            'Les entités surgies du menhir ont été dissipées au terme d’un duel runique. L’écho d’Ys vibre désormais vers la chapelle de l’îlot.',
+          category: 'combat',
+          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+        });
+        eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
+        state.pushToast(
+          'Les Spectres sont bannis ! Rejoignez la barque au ponton pour gagner la chapelle.',
+          'cyan'
+        );
+      } else {
+        state.pushToast(
+          'Faille spectrale refermée ! Votre vitalité est restaurée.',
+          'cyan'
+        );
+      }
+    } else {
+      const restoredHp = isStory ? Math.round(state.maxHp * 0.85) : state.maxHp;
+      set({
+        mode: 'FOOT',
+        hp: restoredHp,
+        activeWraithCount: 0,
+        battle: createInitialBattleState(),
+        interactPrompt: null,
+      });
+      state.pushToast(
+        isStory
+          ? "Votre lanterne vous arrache au Voile — défiez la Faille Spectrale pour retenter l'épreuve."
+          : 'Votre lanterne dissipe la faille — vitalité restaurée.',
+        'amber'
+      );
+    }
+
+    eventBus.emit('BATTLE_ENDED', { victory, isStoryEncounter: isStory });
+  },
+
+  setBattleState: (patch) => {
+    set((s) => ({
+      battle:
+        typeof patch === 'function' ? patch(s.battle) : { ...s.battle, ...patch },
+    }));
+  },
+
+  selectBattleTarget: (index) => {
+    const b = get().battle;
+    if (!b.active || index < 0 || index >= b.enemies.length) return;
+    if (!b.enemies[index].alive) return;
+    set({ battle: { ...b, selectedTargetIndex: index } });
+  },
+
+  markWraithBanished: (remaining) => {
+    const state = get();
+    set({
+      activeWraithCount: remaining,
+      banishedWraiths: remaining === 0 ? true : state.banishedWraiths,
+    });
+    if (remaining === 0) {
+      state.addLogbookEntry({
+        id: 'wraiths_banished',
+        title: 'Spectres de l’Annwn repoussés',
+        summary:
+          'Les entités surgies du menhir ont été dissipées. L’écho d’Ys vibre désormais vers la chapelle de l’îlot.',
+        category: 'combat',
+        artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+      });
+      eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
+      state.pushToast(
+        'Les Spectres sont bannis ! Rejoignez la barque au ponton pour gagner la chapelle.',
+        'cyan'
+      );
+    }
+  },
+
+  boardBoat: () => {
+    set({ mode: 'BOAT', interactPrompt: null });
+    eventBus.emit('BOAT_BOARDED', undefined);
+    get().pushToast(
+      'À bord de la barque ! Q/D pour barrer, ESPACE au rythme de la houle pour ramer.',
+      'amber'
+    );
+  },
+
+  dockBoat: (pier) => {
+    const state = get();
+    const waterlogged = runtimeState.boat.waterLevel >= 45;
+
+    if (pier === 'chapel') {
+      runtimeState.player.x = 15.6;
+      runtimeState.player.y = 0.85;
+      runtimeState.player.z = -13.3;
+      runtimeState.player.yaw = -0.8;
+      runtimeState.boat.x = WORLD_LANDMARKS.chapelDockBoatPos.x;
+      runtimeState.boat.z = WORLD_LANDMARKS.chapelDockBoatPos.z;
+      runtimeState.boat.vx = 0;
+      runtimeState.boat.vz = 0;
+
+      set({
+        mode: 'FOOT',
+        arrivedByBoat: true,
+        waterloggedBoat: state.waterloggedBoat || waterlogged,
+        interactPrompt: null,
+      });
+
+      state.addLogbookEntry({
+        id: 'chapel_landing',
+        title: 'Accostage à l’Îlot de la Chapelle',
+        summary: waterlogged
+          ? 'Traversée périlleuse dans le clapot de Crozon — la barque a embarqué de l’eau. La chapelle en ruine domine le piton.'
+          : 'Traversée maîtrisée à travers les courants de la crique. Une lanterne vacille devant le porche de la chapelle.',
+        category: 'navigation',
+        artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+      });
+      state.pushToast(
+        'Accosté au ponton de la chapelle ! Montez rencontrer Yann le Veilleur.',
+        'amber'
+      );
+    } else {
+      runtimeState.player.x = -2.2;
+      runtimeState.player.y = 0.85;
+      runtimeState.player.z = 16.6;
+      runtimeState.boat.x = WORLD_LANDMARKS.boatInitialPos.x;
+      runtimeState.boat.z = WORLD_LANDMARKS.boatInitialPos.z;
+      runtimeState.boat.vx = 0;
+      runtimeState.boat.vz = 0;
+      set({ mode: 'FOOT', interactPrompt: null });
+      state.pushToast('Barque amarrée au ponton de la grève.', 'info');
+    }
+
+    eventBus.emit('BOAT_DOCKED', { pier });
+  },
+
+  addLogbookEntry: (entry) => {
+    set((s) => {
+      if (s.logbook.some((e) => e.id === entry.id)) {
+        return {
+          logbook: s.logbook.map((e) =>
+            e.id === entry.id ? { ...e, ...entry, timestamp: nowTimeStr() } : e
+          ),
+        };
+      }
+      return {
+        logbook: [{ ...entry, timestamp: nowTimeStr() }, ...s.logbook],
+      };
+    });
+    eventBus.emit('LOGBOOK_UPDATED', { title: entry.title });
+  },
+
+  grantItem: (itemName) => {
+    set((s) =>
+      s.inventory.includes(itemName) ? s : { inventory: [...s.inventory, itemName] }
+    );
+    get().pushToast(`Objet reçu : ${itemName}`, 'amber');
+  },
+
+  unlockOpenSea: (reason) => {
+    const state = get();
+    if (state.openSeaUnlocked) return;
+    set({ openSeaUnlocked: true });
+    state.addLogbookEntry({
+      id: 'open_sea_route',
+      title: 'La Passe du Large est ouverte',
+      summary: `Yann le Veilleur vous a confié les amers entre les récifs : ${reason}. Les balises s'allument au nord de la crique.`,
+      category: 'yann',
+      artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+    });
+    eventBus.emit('OPEN_SEA_UNLOCKED', { reason });
+    state.pushToast(
+      'Route vers le large débloquée ! Reprenez la barque vers les balises au Nord.',
+      'cyan'
+    );
+  },
+
+  pushToast: (text, tone = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }));
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        get().removeToast(id);
+      }, 4800);
+    }
+  },
+
+  removeToast: (id) => {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+
+  openDialogueWithYann: () => {
+    const state = get();
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    const cls = CHARACTER_CLASSES[state.classId];
+    const hasHistory = state.dialogueHistory.length > 0;
+
+    if (!hasHistory) {
+      let greeting = '';
+      if (state.classId === 'passeur-ecume') {
+        greeting =
+          "Hoo… tu tiens l'aviron comme quelqu'un qui connaît la houle d'Iroise. Approche de la lanterne. Qu'est-ce qu'un Passeur d'Écume vient chercher dans cette crique maudite ?";
+      } else if (state.classId === 'ombrier-yeun') {
+        greeting =
+          "Halte là, marcheur du Yeun Elez ! Je reconnais cette lueur pâle sur ta serpe… Le Voile est déjà assez fin ici sans que tu ramènes les brumes des marais devant ma chapelle.";
+      } else if (state.classId === 'barde-tisseur') {
+        greeting =
+          "Un Barde-Tisseur sous le grain ? Les chants d'Ys font tourner la tête aux fous et noient les barques. Parle clair, si tu veux que j'écoute.";
+      } else {
+        greeting =
+          "Du granit plein les bottes et le marteau lourd à la main… Un Garde-Menhir. Tu viens voir si la pierre tient encore face à la marée d'Ys ?";
+      }
+
+      if (state.menhirActivated) {
+        greeting +=
+          " J'ai senti la terre gronder depuis le promontoire tout à l'heure — c'est toi qui as réveillé le vieux menhir, pas vrai ?";
+      }
+      if (state.waterloggedBoat) {
+        greeting += " Et vu l'eau dans ta barque, la crique t'a déjà souhaité la bienvenue.";
+      }
+
+      set({
+        mode: 'DIALOGUE',
+        interactPrompt: null,
+        dialogueHistory: [
+          {
+            id: 'yann-intro',
+            sender: 'yann',
+            text: greeting,
+          },
+        ],
+      });
+    } else {
+      set({ mode: 'DIALOGUE', interactPrompt: null });
+    }
+  },
+
+  closeDialogue: () => {
+    set({ mode: 'FOOT', pendingTensionChoice: null });
+  },
+
+  setDialogueBusy: (busy) => set({ dialogueBusy: busy }),
+
+  addDialogueMessage: (msg) => {
+    set((s) => ({
+      dialogueHistory: [
+        ...s.dialogueHistory,
+        { ...msg, id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}` },
+      ],
+    }));
+  },
+
+  setPendingTensionChoice: (choice) => set({ pendingTensionChoice: choice }),
+
+  updateYannState: (updater) => {
+    set((s) => ({ yann: updater(s.yann) }));
+  },
+
+  resetSlice: () => {
+    runtimeState.battle = {
+      stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
+      stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
+      stageY: WORLD_LANDMARKS.spectralBreach.y,
+      stageYaw: 0.35,
+      heroAnim: 'idle',
+      heroAnimTimer: 0,
+      activeEnemyIndex: 0,
+      enemyAnims: [],
+      enemyAnimTimers: [],
+      slowMoFactor: 1,
+    };
+    runtimeState.wraiths = [];
+    set({
+      mode: 'CLASS_SELECT',
+      battle: createInitialBattleState(),
+      dialogueHistory: [],
+      logbookOpen: false,
+      settingsOpen: false,
+    });
+  },
+}));

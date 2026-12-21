@@ -1,0 +1,785 @@
+import { useEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { CHARACTER_CLASSES } from '../../config/classes';
+import {
+  getTerrainHeight,
+  getWalkableHeight,
+  WORLD_LANDMARKS,
+} from '../../config/crozonWorld';
+import { eventBus } from '../../state/eventBus';
+import { runtimeState, useGameStore } from '../../state/gameStore';
+import { musicEngine } from '../audio/musicEngine';
+import { soundEngine } from '../audio/soundEngine';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+function canWalkTo(
+  curX: number,
+  curZ: number,
+  curH: number,
+  curOnPier: boolean,
+  nx: number,
+  nz: number
+): { ok: boolean; height: number; onPier: boolean } {
+  if (nx < -36 || nx > 36 || nz < -36 || nz > 34) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  // Solid menhir stone trunk
+  const dMenhir = Math.hypot(nx - WORLD_LANDMARKS.menhir.x, nz - WORLD_LANDMARKS.menhir.z);
+  if (dMenhir < 1.25) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  // Solid chapel walls (Yann stands 5.5m away in front of the porch)
+  const dChapel = Math.hypot(
+    nx - WORLD_LANDMARKS.chapelCenter.x,
+    nz - WORLD_LANDMARKS.chapelCenter.z
+  );
+  if (dChapel < 3.15) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  // Yann body collider
+  const dYann = Math.hypot(nx - WORLD_LANDMARKS.yannPos.x, nz - WORLD_LANDMARKS.yannPos.z);
+  if (dYann < 0.72) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  const next = getWalkableHeight(nx, nz);
+
+  // Prevent walking into deep water unless on pier
+  if (!next.onPier && next.height < 0.15) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  // Prevent climbing sheer outer cliffs
+  if (next.height > 10.5) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  // Forgiving slope check (up to 1.65 so hiking up Menhir bluff & Chapel steps feels effortless)
+  const stepDist = Math.hypot(nx - curX, nz - curZ);
+  if (!next.onPier && !curOnPier && stepDist > 0.001) {
+    const slope = (next.height - curH) / stepDist;
+    if (slope > 1.65) {
+      return { ok: false, height: curH, onPier: curOnPier };
+    }
+  } else if (Math.abs(next.height - curH) > 1.25) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  return { ok: true, height: next.height, onPier: next.onPier };
+}
+
+export function useTpsController(): void {
+  const { camera, gl } = useThree();
+
+  const keysRef = useRef<Set<string>>(new Set());
+  const leftBtnRef = useRef({
+    down: false,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+  });
+  const rightBtnRef = useRef({
+    down: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
+  const velRef = useRef({ x: 0, z: 0 });
+  const manualOrbitCooldownRef = useRef<number>(0);
+
+  const staminaRef = useRef<number>(useGameStore.getState().stamina);
+  const lastClassRef = useRef<string>(useGameStore.getState().classId);
+  const hudSyncAccumRef = useRef<number>(0);
+  const dodgeDirRef = useRef({ x: 0, z: -1 });
+
+  // Reusable vectors — zero allocations in useFrame
+  const camTargetPosRef = useRef(new THREE.Vector3());
+  const camLookAtRef = useRef(new THREE.Vector3());
+  const camCurrentLookRef = useRef(new THREE.Vector3());
+  const camInitRef = useRef(false);
+
+  const performDodge = () => {
+    const store = useGameStore.getState();
+    if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+
+    const p = runtimeState.player;
+    if (p.action === 'dodge' || p.action === 'spell') return;
+
+    const cost = 18;
+    if (staminaRef.current < 12) return;
+    staminaRef.current = Math.max(0, staminaRef.current - cost);
+
+    const keys = keysRef.current;
+    let inX = 0;
+    let inZ = 0;
+    if (keys.has('KeyW')) inZ += 1;
+    if (keys.has('KeyS')) inZ -= 1;
+    if (keys.has('KeyD')) inX += 1;
+    if (keys.has('KeyA')) inX -= 1;
+
+    const camYaw = runtimeState.camera.yaw;
+    const fwdX = -Math.sin(camYaw);
+    const fwdZ = -Math.cos(camYaw);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
+
+    let dx = fwdX * inZ + rightX * inX;
+    let dz = fwdZ * inZ + rightZ * inX;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) {
+      dx = -Math.sin(p.yaw);
+      dz = -Math.cos(p.yaw);
+    } else {
+      dx /= len;
+      dz /= len;
+    }
+
+    dodgeDirRef.current.x = dx;
+    dodgeDirRef.current.z = dz;
+    p.yaw = Math.atan2(-dx, -dz);
+    p.action = 'dodge';
+    p.actionTimer = 0.42;
+    p.invulnTimer = 0.42;
+    soundEngine.playSwing(false);
+  };
+
+  const performExplorationSpell = () => {
+    const store = useGameStore.getState();
+    if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+
+    const p = runtimeState.player;
+    if (p.spellCooldownTimer > 0) return;
+
+    const cls = CHARACTER_CLASSES[store.classId];
+    p.action = 'spell';
+    p.actionTimer = 0.52;
+    p.spellCooldownTimer = cls.stats.spellCooldown;
+    p.yaw = runtimeState.camera.yaw;
+
+    runtimeState.spellVfx.active = true;
+    runtimeState.spellVfx.timer = 1.05;
+    runtimeState.spellVfx.x = p.x;
+    runtimeState.spellVfx.y = p.y + 0.9;
+    runtimeState.spellVfx.z = p.z;
+    runtimeState.spellVfx.color = cls.colors.magic;
+    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.32);
+
+    eventBus.emit('SPELL_CAST', {
+      classId: store.classId,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+    });
+
+    // Aesthetic exploration flourish & class passive utility
+    if (store.classId === 'garde-menhir') {
+      p.invulnTimer = Math.max(p.invulnTimer, 1.5);
+      store.pushToast('Onde de Granit — La pierre de Crozon résonne sous vos pas.', 'cyan');
+    } else if (store.classId === 'ombrier-yeun') {
+      p.veilVisionTimer = 8.0;
+      store.pushToast('Voile des Ronces — Vision spectrale éveillée !', 'cyan');
+    } else if (store.classId === 'barde-tisseur') {
+      store.healPlayer(14);
+      store.pushToast('Accord de Dissonance — Le chant ranime votre souffle.', 'cyan');
+    } else if (store.classId === 'passeur-ecume') {
+      const fwdX = -Math.sin(p.yaw);
+      const fwdZ = -Math.cos(p.yaw);
+      const curWalk = getWalkableHeight(p.x, p.z);
+      const pMut = p as { x: number; y: number; z: number };
+      for (let step = 1; step <= 4; step++) {
+        const tx = pMut.x + fwdX * 0.8;
+        const tz = pMut.z + fwdZ * 0.8;
+        const check = canWalkTo(pMut.x, pMut.z, curWalk.height, curWalk.onPier, tx, tz);
+        if (!check.ok) break;
+        pMut.x = tx;
+        pMut.z = tz;
+        pMut.y = check.height;
+      }
+      store.pushToast('Ruée de Brume !', 'cyan');
+    }
+  };
+
+  const handleInteract = () => {
+    const store = useGameStore.getState();
+    if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+
+    const prompt = store.interactPrompt;
+    if (!prompt) return;
+
+    soundEngine.playUiClick();
+    if (prompt.id === 'menhir') {
+      store.setMode('RITUAL_QTE');
+    } else if (prompt.id === 'breach') {
+      store.startBattle(false);
+    } else if (prompt.id === 'boat') {
+      store.boardBoat();
+    } else if (prompt.id === 'yann') {
+      store.openDialogueWithYann();
+    }
+  };
+
+  useEffect(() => {
+    const dom = gl.domElement;
+
+    const onPointerLockChange = () => {
+      const locked = document.pointerLockElement === dom;
+      useGameStore.getState().setPointerLocked(locked);
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      const store = useGameStore.getState();
+      if (store.logbookOpen || store.settingsOpen) return;
+      if (store.mode !== 'FOOT' && store.mode !== 'BOAT') return;
+
+      soundEngine.init();
+      musicEngine.init();
+
+      if (e.button === 0) {
+        if (document.pointerLockElement === dom) return;
+        leftBtnRef.current = {
+          down: true,
+          dragging: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastY: e.clientY,
+        };
+      } else if (e.button === 2) {
+        // Right-click drag ALWAYS smoothly orbits camera with zero combat conflict
+        rightBtnRef.current = {
+          down: true,
+          lastX: e.clientX,
+          lastY: e.clientY,
+        };
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      const store = useGameStore.getState();
+      if (store.logbookOpen || store.settingsOpen) return;
+      if (store.mode !== 'FOOT' && store.mode !== 'BOAT') return;
+
+      if (document.pointerLockElement === dom) {
+        runtimeState.camera.yaw -= e.movementX * 0.0024;
+        runtimeState.camera.pitch = clamp(
+          runtimeState.camera.pitch + e.movementY * 0.002,
+          -0.25,
+          0.85
+        );
+        manualOrbitCooldownRef.current = 1.6;
+        return;
+      }
+
+      if (rightBtnRef.current.down) {
+        const dx = e.clientX - rightBtnRef.current.lastX;
+        const dy = e.clientY - rightBtnRef.current.lastY;
+        runtimeState.camera.yaw -= dx * 0.0046;
+        runtimeState.camera.pitch = clamp(
+          runtimeState.camera.pitch + dy * 0.0036,
+          -0.25,
+          0.85
+        );
+        rightBtnRef.current.lastX = e.clientX;
+        rightBtnRef.current.lastY = e.clientY;
+        manualOrbitCooldownRef.current = 1.6;
+        return;
+      }
+
+      if (leftBtnRef.current.down) {
+        const dxTotal = e.clientX - leftBtnRef.current.startX;
+        const dyTotal = e.clientY - leftBtnRef.current.startY;
+        if (!leftBtnRef.current.dragging && Math.hypot(dxTotal, dyTotal) > 5) {
+          leftBtnRef.current.dragging = true;
+        }
+        if (leftBtnRef.current.dragging) {
+          const dx = e.clientX - leftBtnRef.current.lastX;
+          const dy = e.clientY - leftBtnRef.current.lastY;
+          runtimeState.camera.yaw -= dx * 0.0042;
+          runtimeState.camera.pitch = clamp(
+            runtimeState.camera.pitch + dy * 0.0034,
+            -0.25,
+            0.85
+          );
+          manualOrbitCooldownRef.current = 1.6;
+        }
+        leftBtnRef.current.lastX = e.clientX;
+        leftBtnRef.current.lastY = e.clientY;
+      }
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        const wasClick = leftBtnRef.current.down && !leftBtnRef.current.dragging;
+        leftBtnRef.current.down = false;
+        leftBtnRef.current.dragging = false;
+
+        if (wasClick && document.pointerLockElement !== dom) {
+          const store = useGameStore.getState();
+          if (
+            !store.logbookOpen &&
+            !store.settingsOpen &&
+            (store.mode === 'FOOT' || store.mode === 'BOAT')
+          ) {
+            dom.requestPointerLock?.();
+          }
+        }
+      } else if (e.button === 2) {
+        rightBtnRef.current.down = false;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      keysRef.current.add(e.code);
+
+      const store = useGameStore.getState();
+      if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+
+      if (
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown'
+      ) {
+        e.preventDefault();
+        return;
+      }
+
+      if (e.repeat) return;
+
+      const keyLower = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        performDodge();
+      } else if (e.code === 'KeyF' || keyLower === 'f') {
+        store.toggleLantern();
+        soundEngine.playUiClick();
+      } else if (e.code === 'KeyR' || keyLower === 'r') {
+        performExplorationSpell();
+      } else if (e.code === 'KeyE' || keyLower === 'e') {
+        handleInteract();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+    };
+
+    const onBlur = () => {
+      keysRef.current.clear();
+      leftBtnRef.current.down = false;
+      leftBtnRef.current.dragging = false;
+      rightBtnRef.current.down = false;
+    };
+
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    dom.addEventListener('contextmenu', onContextMenu);
+    dom.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      dom.removeEventListener('contextmenu', onContextMenu);
+      dom.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gl]);
+
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const t = state.clock.elapsedTime;
+    const store = useGameStore.getState();
+
+    // Sync stamina reset when class changes
+    if (lastClassRef.current !== store.classId) {
+      lastClassRef.current = store.classId;
+      staminaRef.current = store.maxStamina;
+    }
+
+    // Decay global spell VFX and camera shake
+    if (runtimeState.spellVfx.active) {
+      runtimeState.spellVfx.timer -= dt;
+      if (runtimeState.spellVfx.timer <= 0) {
+        runtimeState.spellVfx.active = false;
+        runtimeState.spellVfx.timer = 0;
+      }
+    }
+    if (runtimeState.camera.shake > 0) {
+      runtimeState.camera.shake = Math.max(0, runtimeState.camera.shake - dt * 1.45);
+    }
+    if (runtimeState.menhirPulseTimer > 0) {
+      runtimeState.menhirPulseTimer = Math.max(0, runtimeState.menhirPulseTimer - dt);
+    }
+
+    if (store.mode !== 'FOOT') {
+      camInitRef.current = false;
+      velRef.current.x = 0;
+      velRef.current.z = 0;
+      return;
+    }
+
+    const cls = CHARACTER_CLASSES[store.classId];
+    const p = runtimeState.player;
+    const keys = keysRef.current;
+    const controlsBlocked = store.logbookOpen || store.settingsOpen;
+
+    // Timers decay
+    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+    if (p.counterWindowTimer > 0) p.counterWindowTimer = Math.max(0, p.counterWindowTimer - dt);
+    if (p.spellCooldownTimer > 0) p.spellCooldownTimer = Math.max(0, p.spellCooldownTimer - dt);
+    if (p.veilVisionTimer > 0) p.veilVisionTimer = Math.max(0, p.veilVisionTimer - dt);
+    if (manualOrbitCooldownRef.current > 0) {
+      manualOrbitCooldownRef.current = Math.max(0, manualOrbitCooldownRef.current - dt);
+    }
+
+    if (p.actionTimer > 0) {
+      p.actionTimer -= dt;
+      if (p.actionTimer <= 0) {
+        p.actionTimer = 0;
+        p.action = 'idle';
+      }
+    }
+
+    // Trackpad-friendly keyboard camera turning via Arrow keys
+    if (!controlsBlocked) {
+      let yawTurn = 0;
+      let pitchTurn = 0;
+      if (keys.has('ArrowLeft')) yawTurn += 1;
+      if (keys.has('ArrowRight')) yawTurn -= 1;
+      if (keys.has('ArrowUp')) pitchTurn -= 1;
+      if (keys.has('ArrowDown')) pitchTurn += 1;
+
+      if (yawTurn !== 0) {
+        runtimeState.camera.yaw += yawTurn * 2.15 * dt;
+        manualOrbitCooldownRef.current = 1.4;
+      }
+      if (pitchTurn !== 0) {
+        runtimeState.camera.pitch = clamp(
+          runtimeState.camera.pitch + pitchTurn * 1.35 * dt,
+          -0.25,
+          0.85
+        );
+        manualOrbitCooldownRef.current = 1.4;
+      }
+    }
+
+    // Snappy exploration movement with responsive acceleration & crisp stopping
+    const curWalk = getWalkableHeight(p.x, p.z);
+    let targetVx = 0;
+    let targetVz = 0;
+    let sprinting = false;
+    let hasMoveInput = false;
+    let strafeInput = 0;
+    let forwardInput = 0;
+
+    if (p.action === 'dodge') {
+      const dodgeSpeed = (cls.stats.dodgeDistance / 0.42) * 1.15;
+      velRef.current.x = dodgeDirRef.current.x * dodgeSpeed;
+      velRef.current.z = dodgeDirRef.current.z * dodgeSpeed;
+    } else {
+      if (!controlsBlocked && p.action !== 'spell') {
+        let inX = 0;
+        let inZ = 0;
+        if (keys.has('KeyW')) inZ += 1;
+        if (keys.has('KeyS')) inZ -= 1;
+        if (keys.has('KeyD')) inX += 1;
+        if (keys.has('KeyA')) inX -= 1;
+
+        strafeInput = inX;
+        forwardInput = inZ;
+
+        const inputLen = Math.hypot(inX, inZ);
+        if (inputLen > 0.01) {
+          hasMoveInput = true;
+          inX /= inputLen;
+          inZ /= inputLen;
+
+          const camYaw = runtimeState.camera.yaw;
+          const fwdX = -Math.sin(camYaw);
+          const fwdZ = -Math.cos(camYaw);
+          const rightX = Math.cos(camYaw);
+          const rightZ = -Math.sin(camYaw);
+
+          const dirX = fwdX * inZ + rightX * inX;
+          const dirZ = fwdZ * inZ + rightZ * inX;
+
+          const wantsSprint =
+            (keys.has('ShiftLeft') || keys.has('ShiftRight')) &&
+            p.action === 'idle' &&
+            staminaRef.current > 2;
+          sprinting = wantsSprint;
+
+          const targetSpeed = wantsSprint ? cls.stats.sprintSpeed : cls.stats.moveSpeed;
+          targetVx = dirX * targetSpeed;
+          targetVz = dirZ * targetSpeed;
+
+          if (p.action === 'idle') {
+            const desiredYaw = Math.atan2(-dirX, -dirZ);
+            p.yaw = lerpAngle(p.yaw, desiredYaw, Math.min(1, dt * 16));
+
+            // Gentle auto-follow camera alignment when strafing/moving without manual orbit
+            if (
+              manualOrbitCooldownRef.current <= 0 &&
+              Math.abs(strafeInput) > 0.1 &&
+              forwardInput >= -0.1
+            ) {
+              runtimeState.camera.yaw = lerpAngle(
+                runtimeState.camera.yaw,
+                desiredYaw,
+                Math.min(1, dt * 0.9 * Math.abs(strafeInput))
+              );
+            }
+          }
+        }
+      }
+
+      // Snappy acceleration (18/s) and crisp stopping (24/s) — zero sluggish sliding
+      const rate = hasMoveInput ? 18 : 24;
+      const alpha = 1 - Math.exp(-dt * rate);
+      velRef.current.x += (targetVx - velRef.current.x) * alpha;
+      velRef.current.z += (targetVz - velRef.current.z) * alpha;
+
+      if (!hasMoveInput && Math.hypot(velRef.current.x, velRef.current.z) < 0.05) {
+        velRef.current.x = 0;
+        velRef.current.z = 0;
+      }
+    }
+
+    const moveVx = velRef.current.x;
+    const moveVz = velRef.current.z;
+
+    // Apply movement with smooth axis sliding
+    const pPos = p as { x: number; y: number; z: number };
+    const stepX = moveVx * dt;
+    const stepZ = moveVz * dt;
+    if (Math.abs(stepX) > 0.0001 || Math.abs(stepZ) > 0.0001) {
+      const fullCheck = canWalkTo(
+        pPos.x,
+        pPos.z,
+        curWalk.height,
+        curWalk.onPier,
+        pPos.x + stepX,
+        pPos.z + stepZ
+      );
+      if (fullCheck.ok) {
+        pPos.x += stepX;
+        pPos.z += stepZ;
+        pPos.y = fullCheck.height;
+      } else {
+        const xCheck = canWalkTo(
+          pPos.x,
+          pPos.z,
+          curWalk.height,
+          curWalk.onPier,
+          pPos.x + stepX,
+          pPos.z
+        );
+        if (xCheck.ok) {
+          pPos.x += stepX;
+          pPos.y = xCheck.height;
+          velRef.current.z *= 0.3;
+        } else {
+          const zCheck = canWalkTo(
+            pPos.x,
+            pPos.z,
+            curWalk.height,
+            curWalk.onPier,
+            pPos.x,
+            pPos.z + stepZ
+          );
+          if (zCheck.ok) {
+            pPos.z += stepZ;
+            pPos.y = zCheck.height;
+            velRef.current.x *= 0.3;
+          } else {
+            velRef.current.x *= 0.2;
+            velRef.current.z *= 0.2;
+          }
+        }
+      }
+    } else {
+      pPos.y = curWalk.height;
+    }
+
+    p.vx = moveVx;
+    p.vz = moveVz;
+    p.speed = Math.hypot(moveVx, moveVz);
+
+    // Stamina drain & regeneration
+    if (sprinting) {
+      staminaRef.current = Math.max(0, staminaRef.current - 20 * dt);
+    } else if (p.action === 'idle') {
+      staminaRef.current = Math.min(store.maxStamina, staminaRef.current + 30 * dt);
+    }
+
+    // Context interaction proximity detection
+    const distMenhir = Math.hypot(
+      p.x - WORLD_LANDMARKS.menhir.x,
+      p.z - WORLD_LANDMARKS.menhir.z
+    );
+    const distBreach = Math.hypot(
+      p.x - WORLD_LANDMARKS.spectralBreach.x,
+      p.z - WORLD_LANDMARKS.spectralBreach.z
+    );
+    const distBoat = Math.hypot(p.x - runtimeState.boat.x, p.z - runtimeState.boat.z);
+    const distBoardPier = Math.hypot(
+      p.x - WORLD_LANDMARKS.boardingPierTip.x,
+      p.z - WORLD_LANDMARKS.boardingPierTip.z
+    );
+    const boatNearBoardPier =
+      Math.hypot(
+        runtimeState.boat.x - WORLD_LANDMARKS.boardingPierTip.x,
+        runtimeState.boat.z - WORLD_LANDMARKS.boardingPierTip.z
+      ) < 7.0;
+    const distChapelPier = Math.hypot(
+      p.x - WORLD_LANDMARKS.chapelPierTip.x,
+      p.z - WORLD_LANDMARKS.chapelPierTip.z
+    );
+    const boatNearChapelPier =
+      Math.hypot(
+        runtimeState.boat.x - WORLD_LANDMARKS.chapelPierTip.x,
+        runtimeState.boat.z - WORLD_LANDMARKS.chapelPierTip.z
+      ) < 7.0;
+    const distYann = Math.hypot(p.x - WORLD_LANDMARKS.yannPos.x, p.z - WORLD_LANDMARKS.yannPos.z);
+
+    if (distMenhir < 4.8 && !store.menhirActivated) {
+      store.setInteractPrompt({
+        id: 'menhir',
+        label: '[E] Éveiller le Menhir Runique',
+        sublabel: 'Rituel du Voile',
+      });
+    } else if (distBreach < 4.5) {
+      store.setInteractPrompt({
+        id: 'breach',
+        label: '[E] Défier la Faille Spectrale',
+        sublabel: 'Combat tactique (style Expedition 33)',
+      });
+    } else if (
+      distBoat < 5.5 ||
+      (distBoardPier < 3.8 && boatNearBoardPier) ||
+      (distChapelPier < 3.8 && boatNearChapelPier)
+    ) {
+      store.setInteractPrompt({
+        id: 'boat',
+        label: '[E] Embarquer dans la barque',
+        sublabel: 'Navigation côtière',
+      });
+    } else if (distYann < 4.5) {
+      store.setInteractPrompt({
+        id: 'yann',
+        label: '[E] Parler à Yann le Veilleur',
+        sublabel: 'Chapelle de Crozon',
+      });
+    } else {
+      store.setInteractPrompt(null);
+    }
+
+    // Over-the-shoulder TPS camera (zero allocations)
+    const camYaw = runtimeState.camera.yaw;
+    const camPitch = runtimeState.camera.pitch;
+    const distance = 5.5;
+    const shoulderOffset = 0.62;
+
+    const horizDist = Math.cos(camPitch) * distance;
+    const vertOffset = Math.sin(camPitch) * distance + 2.3;
+
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
+
+    const windSwayX = Math.sin(t * 0.72) * 0.035;
+    const sprintBobY =
+      p.speed > 1.2 ? Math.sin(t * (sprinting ? 13.0 : 8.5)) * (sprinting ? 0.065 : 0.03) : 0;
+
+    let shakeX = 0;
+    let shakeY = 0;
+    if (runtimeState.camera.shake > 0.005) {
+      const s = runtimeState.camera.shake * 0.24;
+      shakeX = Math.sin(t * 67.3) * s;
+      shakeY = Math.cos(t * 81.9) * s;
+    }
+
+    const desiredCamX =
+      p.x + Math.sin(camYaw) * horizDist + rightX * shoulderOffset + windSwayX + shakeX;
+    const desiredCamZ =
+      p.z + Math.cos(camYaw) * horizDist + rightZ * shoulderOffset;
+    const groundAtCam = getTerrainHeight(desiredCamX, desiredCamZ);
+    const desiredCamY = Math.max(
+      p.y + vertOffset + sprintBobY + shakeY,
+      groundAtCam + 0.85,
+      0.85
+    );
+
+    camTargetPosRef.current.set(desiredCamX, desiredCamY, desiredCamZ);
+    camLookAtRef.current.set(
+      p.x + rightX * 0.3 - Math.sin(camYaw) * 1.5,
+      p.y + 1.55,
+      p.z + rightZ * 0.3 - Math.cos(camYaw) * 1.5
+    );
+
+    if (!camInitRef.current) {
+      camera.position.copy(camTargetPosRef.current);
+      camCurrentLookRef.current.copy(camLookAtRef.current);
+      camInitRef.current = true;
+    } else {
+      const posAlpha = 1 - Math.exp(-dt * 12);
+      const lookAlpha = 1 - Math.exp(-dt * 15);
+      camera.position.lerp(camTargetPosRef.current, posAlpha);
+      camCurrentLookRef.current.lerp(camLookAtRef.current, lookAlpha);
+    }
+    camera.lookAt(camCurrentLookRef.current);
+
+    // Throttled HUD sync (~15 Hz)
+    hudSyncAccumRef.current += dt;
+    if (hudSyncAccumRef.current >= 0.066) {
+      hudSyncAccumRef.current = 0;
+      const spellReadyRatio = clamp(
+        1 - p.spellCooldownTimer / cls.stats.spellCooldown,
+        0,
+        1
+      );
+      store.syncHudVitals({
+        stamina: Math.round(staminaRef.current),
+        spellReadyRatio,
+        counterWindowActive: false,
+        veilVisionActive: p.veilVisionTimer > 0,
+      });
+    }
+  });
+}

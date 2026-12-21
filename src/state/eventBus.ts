@@ -1,0 +1,46 @@
+export type GameEventMap = {
+  RUNE_ACTIVATED: { classId: string; perfectCount: number };
+  WRAITHS_SPAWNED: { count: number };
+  WRAITH_BANISHED: { wraithId: string; remaining: number };
+  ALL_WRAITHS_BANISHED: undefined;
+  PERFECT_PARRY: { wraithId: string };
+  PLAYER_HIT: { damage: number };
+  SPELL_CAST: { classId: string; x: number; y: number; z: number };
+  BOAT_BOARDED: undefined;
+  BOAT_DOCKED: { pier: 'boarding' | 'chapel' };
+  ROW_STROKE: { quality: 'perfect' | 'good' | 'miss' };
+  TENSION_RESOLVED: { success: boolean; margin: number; intent: string };
+  LOGBOOK_UPDATED: { title: string };
+  OPEN_SEA_UNLOCKED: { reason: string };
+  OPEN_SEA_REACHED: undefined;
+  TOAST: { text: string; tone?: 'info' | 'cyan' | 'amber' | 'danger' };
+  BATTLE_STARTED: { isStoryEncounter: boolean };
+  BATTLE_ENDED: { victory: boolean; isStoryEncounter: boolean };
+  BATTLE_PARRY: { counterTriggered: boolean };
+  BATTLE_DODGE: undefined;
+  BATTLE_QTE_HIT: { perfect: boolean };
+};
+
+type Listener<T> = (payload: T) => void;
+
+class TypedEventBus {
+  private listeners = new Map<keyof GameEventMap, Set<Listener<never>>>();
+
+  on<K extends keyof GameEventMap>(event: K, listener: Listener<GameEventMap[K]>): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(listener as Listener<never>);
+    return () => {
+      this.listeners.get(event)?.delete(listener as Listener<never>);
+    };
+  }
+
+  emit<K extends keyof GameEventMap>(event: K, payload: GameEventMap[K]): void {
+    this.listeners.get(event)?.forEach((fn) => (fn as Listener<GameEventMap[K]>)(payload));
+  }
+}
+
+export const eventBus = new TypedEventBus();

@@ -1,0 +1,420 @@
+import { useEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { CHARACTER_CLASSES } from '../../config/classes';
+import {
+  checkBoatCollision,
+  getCoastalCurrent,
+  getWaveHeight,
+  WORLD_LANDMARKS,
+} from '../../config/crozonWorld';
+import { eventBus } from '../../state/eventBus';
+import { runtimeState, useGameStore } from '../../state/gameStore';
+import { soundEngine } from '../audio/soundEngine';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export function useBoatController(): void {
+  const { camera, gl } = useThree();
+
+  const keysRef = useRef<Set<string>>(new Set());
+  const rowCooldownRef = useRef<number>(0);
+  const bailCooldownRef = useRef<number>(0);
+  const gateToastCooldownRef = useRef<number>(0);
+  const hudSyncAccumRef = useRef<number>(0);
+  const wasBoatModeRef = useRef<boolean>(false);
+  const victoryTriggeredRef = useRef<boolean>(false);
+
+  // Reusable vectors — zero allocations in useFrame
+  const camTargetPosRef = useRef(new THREE.Vector3());
+  const camLookAtRef = useRef(new THREE.Vector3());
+  const camCurrentLookRef = useRef(new THREE.Vector3());
+
+  const triggerRowStroke = () => {
+    const store = useGameStore.getState();
+    if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+    if (rowCooldownRef.current > 0) return;
+
+    rowCooldownRef.current = 0.36;
+    const cls = CHARACTER_CLASSES[store.classId];
+    const boat = runtimeState.boat;
+
+    // Sweet spot centered at 0.5 on swellPhase (0..1)
+    const dist = Math.abs(boat.swellPhase - 0.5);
+    const perfectHalf = 0.085 * cls.stats.rowingTolerance;
+    const goodHalf = 0.185 * cls.stats.rowingTolerance;
+
+    const fwdX = Math.sin(boat.yaw);
+    const fwdZ = Math.cos(boat.yaw);
+    const floodSlowdown = 1 - (boat.waterLevel / 100) * 0.45;
+
+    let quality: 'perfect' | 'good' | 'miss';
+    if (dist <= perfectHalf) {
+      quality = 'perfect';
+      const impulse = 5.4 * floodSlowdown;
+      boat.vx += fwdX * impulse;
+      boat.vz += fwdZ * impulse;
+      boat.oarStrokeBoost = 1.0;
+      boat.waterLevel = Math.max(0, boat.waterLevel - 3);
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.08);
+    } else if (dist <= goodHalf) {
+      quality = 'good';
+      const impulse = 3.6 * floodSlowdown;
+      boat.vx += fwdX * impulse;
+      boat.vz += fwdZ * impulse;
+      boat.oarStrokeBoost = 0.72;
+    } else {
+      quality = 'miss';
+      const driftSign = Math.sin(boat.swellPhase * Math.PI * 6) >= 0 ? 1 : -1;
+      boat.angularVel += driftSign * 1.15 * cls.stats.seaDriftFactor;
+      boat.vx += fwdX * 0.65;
+      boat.vz += fwdZ * 0.65;
+      boat.waterLevel = Math.min(100, boat.waterLevel + 14 * cls.stats.seaDriftFactor);
+      boat.oarStrokeBoost = 0.32;
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.2);
+    }
+
+    boat.lastRowResult = quality;
+    boat.lastRowTimer = 0.95;
+    eventBus.emit('ROW_STROKE', { quality });
+  };
+
+  const triggerBail = () => {
+    const store = useGameStore.getState();
+    if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+    if (bailCooldownRef.current > 0) return;
+
+    const boat = runtimeState.boat;
+    if (boat.waterLevel <= 1) return;
+
+    bailCooldownRef.current = 0.55;
+    boat.waterLevel = Math.max(0, boat.waterLevel - 18);
+    soundEngine.playOarSplash('good');
+    store.pushToast('Eau écopée hors de la barque !', 'info');
+  };
+
+  const handleBoatInteract = () => {
+    const store = useGameStore.getState();
+    if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+    const prompt = store.interactPrompt;
+    if (!prompt) return;
+
+    soundEngine.playUiClick();
+    if (prompt.id === 'dock_chapel') {
+      store.dockBoat('chapel');
+    } else if (prompt.id === 'dock_beach') {
+      store.dockBoat('boarding');
+    }
+  };
+
+  useEffect(() => {
+    const dom = gl.domElement;
+
+    const onMouseDown = (e: MouseEvent) => {
+      const store = useGameStore.getState();
+      if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+
+      if (e.button === 0 && document.pointerLockElement === dom) {
+        triggerRowStroke();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      keysRef.current.add(e.code);
+
+      const store = useGameStore.getState();
+      if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+      if (e.repeat) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        triggerRowStroke();
+      } else if (e.code === 'KeyB') {
+        triggerBail();
+      } else if (e.code === 'KeyE') {
+        handleBoatInteract();
+      } else if (e.code === 'KeyF') {
+        store.toggleLantern();
+        soundEngine.playUiClick();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+    };
+
+    const onBlur = () => {
+      keysRef.current.clear();
+    };
+
+    dom.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      dom.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gl]);
+
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const t = state.clock.elapsedTime;
+    const store = useGameStore.getState();
+    const boat = runtimeState.boat;
+
+    // 4-point wave buoyancy (always active so the moored boat stays alive in the swell)
+    const sinY = Math.sin(boat.yaw);
+    const cosY = Math.cos(boat.yaw);
+    const halfLen = 2.0;
+    const halfBeam = 0.85;
+
+    const bowH = getWaveHeight(boat.x + sinY * halfLen, boat.z + cosY * halfLen, t);
+    const sternH = getWaveHeight(boat.x - sinY * halfLen, boat.z - cosY * halfLen, t);
+    const portH = getWaveHeight(boat.x + cosY * halfBeam, boat.z - sinY * halfBeam, t);
+    const stbdH = getWaveHeight(boat.x - cosY * halfBeam, boat.z + sinY * halfBeam, t);
+
+    const avgWaveY = (bowH + sternH + portH + stbdH) * 0.25;
+    const waterSink = (boat.waterLevel / 100) * 0.24;
+    const targetY = avgWaveY + 0.14 - waterSink;
+
+    const targetPitch = -Math.atan2(bowH - sternH, halfLen * 2) * 0.82;
+    const targetRoll =
+      Math.atan2(portH - stbdH, halfBeam * 2) * 0.82 +
+      clamp(boat.angularVel * 0.14, -0.18, 0.18);
+
+    const buoyAlpha = 1 - Math.exp(-dt * 7.5);
+    boat.y += (targetY - boat.y) * buoyAlpha;
+    boat.pitch += (targetPitch - boat.pitch) * buoyAlpha;
+    boat.roll += (targetRoll - boat.roll) * buoyAlpha;
+
+    if (store.mode !== 'BOAT') {
+      wasBoatModeRef.current = false;
+      victoryTriggeredRef.current = false;
+      // Gentle idle oar rest
+      boat.oarStrokeBoost = Math.max(0, boat.oarStrokeBoost - dt * 1.5);
+      return;
+    }
+
+    // Align camera smoothly behind the stern on the first frame after boarding
+    if (!wasBoatModeRef.current) {
+      wasBoatModeRef.current = true;
+      runtimeState.camera.yaw = boat.yaw + Math.PI;
+      runtimeState.camera.pitch = 0.24;
+      camCurrentLookRef.current.set(boat.x, boat.y + 1.0, boat.z);
+    }
+
+    const cls = CHARACTER_CLASSES[store.classId];
+    const keys = keysRef.current;
+    const controlsBlocked = store.logbookOpen || store.settingsOpen;
+
+    // Cooldowns & timers
+    if (rowCooldownRef.current > 0) rowCooldownRef.current = Math.max(0, rowCooldownRef.current - dt);
+    if (bailCooldownRef.current > 0) bailCooldownRef.current = Math.max(0, bailCooldownRef.current - dt);
+    if (gateToastCooldownRef.current > 0) {
+      gateToastCooldownRef.current = Math.max(0, gateToastCooldownRef.current - dt);
+    }
+    if (boat.lastRowTimer > 0) {
+      boat.lastRowTimer = Math.max(0, boat.lastRowTimer - dt);
+      if (boat.lastRowTimer <= 0) boat.lastRowResult = '';
+    }
+
+    // Continuous rowing swell cadence cycle (~0.62 cycles/sec)
+    boat.swellPhase = (boat.swellPhase + dt * 0.62) % 1.0;
+
+    // Rudder steering & steady fallback paddling
+    const steerInput =
+      !controlsBlocked
+        ? (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
+          (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)
+        : 0;
+    const paddleFwd =
+      !controlsBlocked && (keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0;
+    const paddleBack =
+      !controlsBlocked && (keys.has('KeyS') || keys.has('ArrowDown')) ? 1 : 0;
+
+    const turnAccel = 2.45;
+    boat.angularVel += steerInput * turnAccel * dt;
+    boat.angularVel *= Math.exp(-dt * 3.1);
+    boat.angularVel = clamp(boat.angularVel, -1.65, 1.65);
+
+    const prevYaw = boat.yaw;
+    boat.yaw += boat.angularVel * dt;
+    // Gently follow boat heading with camera without fighting mouse orbit
+    runtimeState.camera.yaw += (boat.yaw - prevYaw) * 0.62;
+
+    const fwdX = Math.sin(boat.yaw);
+    const fwdZ = Math.cos(boat.yaw);
+    const floodSlowdown = 1 - (boat.waterLevel / 100) * 0.45;
+
+    if (paddleFwd > 0) {
+      const steadyThrust = 2.85 * floodSlowdown;
+      boat.vx += fwdX * steadyThrust * dt;
+      boat.vz += fwdZ * steadyThrust * dt;
+    } else if (paddleBack > 0) {
+      boat.vx -= fwdX * 1.9 * dt;
+      boat.vz -= fwdZ * 1.9 * dt;
+    }
+
+    // Coastal Atlantic wind & current drift (scaled by class seaDriftFactor)
+    const current = getCoastalCurrent(boat.x, boat.z, t);
+    const driftScale = cls.stats.seaDriftFactor * 0.55;
+    boat.vx += current.vx * driftScale * dt;
+    boat.vz += current.vz * driftScale * dt;
+
+    // Water drag (stronger laterally for realistic keel tracking)
+    const forwardSpeed = boat.vx * fwdX + boat.vz * fwdZ;
+    const rightX = Math.cos(boat.yaw);
+    const rightZ = -Math.sin(boat.yaw);
+    const lateralSpeed = boat.vx * rightX + boat.vz * rightZ;
+
+    const dampedFwd = clamp(forwardSpeed * Math.exp(-dt * 1.15), -3.2, 10.5);
+    const dampedLat = lateralSpeed * Math.exp(-dt * 3.2);
+    boat.vx = fwdX * dampedFwd + rightX * dampedLat;
+    boat.vz = fwdZ * dampedFwd + rightZ * dampedLat;
+
+    // Integrate position & check cove collisions
+    const nextX = boat.x + boat.vx * dt;
+    const nextZ = boat.z + boat.vz * dt;
+    const col = checkBoatCollision(nextX, nextZ, store.openSeaUnlocked);
+
+    const boatPos = boat as { x: number; y: number; z: number };
+    if (!col.blocked) {
+      boatPos.x = nextX;
+      boatPos.z = nextZ;
+    } else {
+      // Push smoothly away from reef/shore/gate
+      boatPos.x += col.pushX * dt * 2.2;
+      boatPos.z += col.pushZ * dt * 2.2;
+
+      // Remove velocity component heading into obstacle
+      const pushLen = Math.hypot(col.pushX, col.pushZ) || 1;
+      const nx = col.pushX / pushLen;
+      const nz = col.pushZ / pushLen;
+      const vn = boat.vx * nx + boat.vz * nz;
+      if (vn < 0) {
+        boat.vx -= nx * vn * 1.35;
+        boat.vz -= nz * vn * 1.35;
+      }
+      boat.vx *= 0.72;
+      boat.vz *= 0.72;
+
+      if (
+        col.reason &&
+        col.reason.includes('verrouillée') &&
+        gateToastCooldownRef.current <= 0
+      ) {
+        gateToastCooldownRef.current = 4.2;
+        store.pushToast(col.reason, 'amber');
+      }
+    }
+
+    // Oar stroke animation progression
+    const oarSpeed = 1.1 + boat.oarStrokeBoost * 7.2 + (paddleFwd > 0 ? 2.6 : 0);
+    boat.oarPhase = (boat.oarPhase + dt * oarSpeed) % (Math.PI * 2);
+    boat.oarStrokeBoost = Math.max(0, boat.oarStrokeBoost - dt * 1.65);
+
+    // Keep player coordinates synced with boat for minimap / proximity logic
+    const playerPos = runtimeState.player as { x: number; y: number; z: number };
+    playerPos.x = boatPos.x;
+    playerPos.y = boatPos.y + 0.6;
+    playerPos.z = boatPos.z;
+
+    // Open-sea Victory check!
+    if (store.openSeaUnlocked && boat.z < -41.5 && !victoryTriggeredRef.current) {
+      victoryTriggeredRef.current = true;
+      eventBus.emit('OPEN_SEA_REACHED', undefined);
+      store.setInteractPrompt(null);
+      store.setMode('VICTORY');
+      return;
+    }
+
+    // Docking proximity checks
+    const distChapel = Math.hypot(
+      boat.x - WORLD_LANDMARKS.chapelPierTip.x,
+      boat.z - WORLD_LANDMARKS.chapelPierTip.z
+    );
+    const distBeach = Math.hypot(
+      boat.x - WORLD_LANDMARKS.boardingPierTip.x,
+      boat.z - WORLD_LANDMARKS.boardingPierTip.z
+    );
+
+    if (distChapel < 7.5) {
+      store.setInteractPrompt({
+        id: 'dock_chapel',
+        label: '[E] Accoster au ponton de la Chapelle',
+        sublabel: 'Îlot de Yann le Veilleur',
+      });
+    } else if (distBeach < 7.5) {
+      store.setInteractPrompt({
+        id: 'dock_beach',
+        label: '[E] Amarrer au ponton de la Grève',
+        sublabel: 'Retour sur la plage',
+      });
+    } else {
+      store.setInteractPrompt(null);
+    }
+
+    // Wider trailing nautical TPS camera
+    const camYaw = runtimeState.camera.yaw;
+    const camPitch = clamp(runtimeState.camera.pitch, -0.05, 0.72);
+    const camDist = 9.2;
+    const horizDist = Math.cos(camPitch) * camDist;
+    const vertOffset = Math.sin(camPitch) * camDist + 3.6;
+
+    const waveSwayX = Math.sin(t * 0.9) * 0.14;
+    const waveSwayY = Math.cos(t * 1.15) * 0.09;
+    let shakeX = 0;
+    let shakeY = 0;
+    if (runtimeState.camera.shake > 0.005) {
+      const s = runtimeState.camera.shake * 0.22;
+      shakeX = Math.sin(t * 62.1) * s;
+      shakeY = Math.cos(t * 77.4) * s;
+    }
+
+    const desiredX = boat.x + Math.sin(camYaw) * horizDist + waveSwayX + shakeX;
+    const desiredZ = boat.z + Math.cos(camYaw) * horizDist;
+    const desiredY = Math.max(boat.y + vertOffset + waveSwayY + shakeY, 1.45);
+
+    camTargetPosRef.current.set(desiredX, desiredY, desiredZ);
+    camLookAtRef.current.set(
+      boat.x + fwdX * 3.0,
+      boat.y + 1.15,
+      boat.z + fwdZ * 3.0
+    );
+
+    const posAlpha = 1 - Math.exp(-dt * 6.5);
+    const lookAlpha = 1 - Math.exp(-dt * 8.5);
+    camera.position.lerp(camTargetPosRef.current, posAlpha);
+    camCurrentLookRef.current.lerp(camLookAtRef.current, lookAlpha);
+    camera.lookAt(camCurrentLookRef.current);
+
+    // Throttled HUD sync (~15 Hz)
+    hudSyncAccumRef.current += dt;
+    if (hudSyncAccumRef.current >= 0.066) {
+      hudSyncAccumRef.current = 0;
+      const speedMeters = Math.hypot(boat.vx, boat.vz);
+      store.syncHudVitals({
+        boatSpeedKnots: Number((speedMeters * 1.94384).toFixed(1)),
+        boatWaterPct: Math.round(boat.waterLevel),
+        boatRowFeedback: boat.lastRowResult,
+        boatSwellPhase: boat.swellPhase,
+      });
+    }
+  });
+}
