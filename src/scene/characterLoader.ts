@@ -341,3 +341,69 @@ export function preloadAllCharacterModels(): void {
     });
   }
 }
+
+/**
+ * Zero-allocation bone overlay slot guaranteeing procedural overlays
+ * (Look-At IK, cloak wind, lantern swing) NEVER accumulate across frames,
+ * even when an AnimationClip does not key that bone, is paused, or runs at 0 dt.
+ */
+export interface BoneOverlaySlot {
+  bone: THREE.Object3D | null;
+  restQuat: THREE.Quaternion;
+  savedBaseQuat: THREE.Quaternion;
+  hasSaved: boolean;
+}
+
+export function createBoneOverlaySlot(): BoneOverlaySlot {
+  return {
+    bone: null,
+    restQuat: new THREE.Quaternion(),
+    savedBaseQuat: new THREE.Quaternion(),
+    hasSaved: false,
+  };
+}
+
+export function bindBoneOverlaySlot(slot: BoneOverlaySlot, bone: THREE.Object3D | null): void {
+  slot.bone = bone;
+  slot.hasSaved = false;
+  if (bone) {
+    slot.restQuat.copy(bone.quaternion);
+    slot.savedBaseQuat.copy(bone.quaternion);
+  } else {
+    slot.restQuat.identity();
+    slot.savedBaseQuat.identity();
+  }
+}
+
+/**
+ * MUST be called BEFORE `mixer.update(dt)` to undo last frame's procedural overlay
+ * and leave unkeyed/paused bones cleanly at their true base pose.
+ */
+export function restoreBoneOverlay(slot: BoneOverlaySlot): void {
+  if (slot.bone && slot.hasSaved) {
+    slot.bone.quaternion.copy(slot.savedBaseQuat);
+  }
+}
+
+/**
+ * MUST be called AFTER `mixer.update(dt)` — snapshots the clean post-mixer quaternion,
+ * then multiplies a strictly bounded local Euler overlay quaternion onto it.
+ */
+export function applyBoneOverlay(
+  slot: BoneOverlaySlot,
+  rx: number,
+  ry: number,
+  rz: number,
+  tmpEuler: THREE.Euler,
+  tmpQuat: THREE.Quaternion
+): void {
+  if (!slot.bone) return;
+  slot.savedBaseQuat.copy(slot.bone.quaternion);
+  slot.hasSaved = true;
+  if (Math.abs(rx) > 1e-5 || Math.abs(ry) > 1e-5 || Math.abs(rz) > 1e-5) {
+    tmpEuler.set(rx, ry, rz, 'YXZ');
+    tmpQuat.setFromEuler(tmpEuler);
+    slot.bone.quaternion.multiply(tmpQuat);
+  }
+}
+

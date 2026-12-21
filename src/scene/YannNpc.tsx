@@ -9,9 +9,13 @@ import {
   createToonGradientTexture,
 } from '../engine/shaders/bdMaterials';
 import {
+  applyBoneOverlay,
+  bindBoneOverlaySlot,
+  createBoneOverlaySlot,
   getCharacterAction,
   getCharacterBone,
   loadCharacterModel,
+  restoreBoneOverlay,
   type LoadedCharacterInstance,
 } from './characterLoader';
 
@@ -168,16 +172,14 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
 }
 
 function shortestAngleDelta(from: number, to: number): number {
-  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
 }
 
 /**
  * V7 Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos:
  * Loads Blender 4.0 SubSurf SkinnedMesh `npc_yann.glb`, crossfades `IdleWary` / `IdleTrusting` / `IdleHostile`
- * via THREE.AnimationMixer based on `yann.mood`, adds smooth additive head-tracking toward player/dialogue
- * camera, and illuminates the nautical chart barrel with a calibrated warm brass lantern.
+ * via THREE.AnimationMixer based on `yann.mood`, adds smooth non-accumulating head-tracking toward
+ * player/dialogue camera, and illuminates the nautical chart barrel with a calibrated warm brass lantern.
  */
 export const YannNpc: React.FC = () => {
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
@@ -192,8 +194,10 @@ export const YannNpc: React.FC = () => {
 
   const activeClipRef = useRef<string>('');
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
-  const neckBoneRef = useRef<THREE.Object3D | null>(null);
-  const headBoneRef = useRef<THREE.Object3D | null>(null);
+  const neckSlotRef = useRef(createBoneOverlaySlot());
+  const headSlotRef = useRef(createBoneOverlaySlot());
+  const overlayEulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
+  const overlayQuatRef = useRef(new THREE.Quaternion());
   const headYawRef = useRef<number>(0);
 
   const baseY = useMemo(
@@ -219,8 +223,8 @@ export const YannNpc: React.FC = () => {
           return;
         }
         loaded = inst;
-        neckBoneRef.current = getCharacterBone(inst, 'Neck');
-        headBoneRef.current = getCharacterBone(inst, 'Head');
+        bindBoneOverlaySlot(neckSlotRef.current, getCharacterBone(inst, 'Neck'));
+        bindBoneOverlaySlot(headSlotRef.current, getCharacterBone(inst, 'Head'));
 
         const initialAction =
           getCharacterAction(inst, 'IdleWary', 'IdleTrusting', 'Idle') ??
@@ -241,8 +245,8 @@ export const YannNpc: React.FC = () => {
       cancelled = true;
       activeActionRef.current = null;
       activeClipRef.current = '';
-      neckBoneRef.current = null;
-      headBoneRef.current = null;
+      bindBoneOverlaySlot(neckSlotRef.current, null);
+      bindBoneOverlaySlot(headSlotRef.current, null);
       if (loaded) {
         loaded.dispose();
       }
@@ -347,6 +351,10 @@ export const YannNpc: React.FC = () => {
 
     // 2. Drive THREE.AnimationMixer mood-reactive skeletal clips (`IdleWary` / `IdleTrusting` / `IdleHostile`)
     if (yannModel) {
+      // Restore base pose BEFORE mixer.update so unkeyed idle bones NEVER accumulate!
+      restoreBoneOverlay(neckSlotRef.current);
+      restoreBoneOverlay(headSlotRef.current);
+
       const desiredClip =
         mood === 'hostile'
           ? 'IdleHostile'
@@ -371,18 +379,30 @@ export const YannNpc: React.FC = () => {
 
       yannModel.mixer.update(delta);
 
-      // 3. Smooth additive Head/Neck tracking applied cleanly AFTER mixer.update(delta)
+      // 3. Smooth non-accumulating Head/Neck tracking applied cleanly AFTER mixer.update(delta)
       const desiredHeadYaw = isNear
         ? THREE.MathUtils.clamp(shortestAngleDelta(currentYawRef.current, lookAngle), -0.48, 0.48)
         : Math.sin(t * 0.65) * 0.14;
       headYawRef.current += (desiredHeadYaw - headYawRef.current) * Math.min(1, delta * 5.0);
 
-      if (neckBoneRef.current) {
-        neckBoneRef.current.rotation.y += headYawRef.current * 0.42;
-      }
-      if (headBoneRef.current) {
-        headBoneRef.current.rotation.y += headYawRef.current * 0.58;
-      }
+      const neckYaw = THREE.MathUtils.clamp(headYawRef.current * 0.42, -0.2, 0.2);
+      const headYaw = THREE.MathUtils.clamp(headYawRef.current * 0.58, -0.28, 0.28);
+      applyBoneOverlay(
+        neckSlotRef.current,
+        0,
+        neckYaw,
+        0,
+        overlayEulerRef.current,
+        overlayQuatRef.current
+      );
+      applyBoneOverlay(
+        headSlotRef.current,
+        0,
+        headYaw,
+        0,
+        overlayEulerRef.current,
+        overlayQuatRef.current
+      );
     }
 
     // 4. Calibrated warm brass lantern glow over the nautical chart (prevents orange washout on PBR face!)

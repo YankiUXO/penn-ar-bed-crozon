@@ -7,10 +7,14 @@ import {
 } from '../engine/shaders/bdMaterials';
 import { runtimeState, useGameStore } from '../state/gameStore';
 import {
+  applyBoneOverlay,
+  bindBoneOverlaySlot,
   classIdToModelId,
+  createBoneOverlaySlot,
   getCharacterAction,
   getCharacterBone,
   loadCharacterModel,
+  restoreBoneOverlay,
   type LoadedCharacterInstance,
 } from './characterLoader';
 
@@ -224,9 +228,11 @@ export function BoatEntity() {
 
   const rowActionRef = useRef<THREE.AnimationAction | null>(null);
   const rowDurationRef = useRef<number>(1.0);
-  const cloakMidRef = useRef<THREE.Object3D | null>(null);
-  const cloakHemRef = useRef<THREE.Object3D | null>(null);
-  const headBoneRef = useRef<THREE.Object3D | null>(null);
+  const cloakMidSlotRef = useRef(createBoneOverlaySlot());
+  const cloakHemSlotRef = useRef(createBoneOverlaySlot());
+  const headSlotRef = useRef(createBoneOverlaySlot());
+  const overlayEulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
+  const overlayQuatRef = useRef(new THREE.Quaternion());
 
   // Clone V7 Blender SkinnedMesh hero for rowing aboard the Breton boat
   useEffect(() => {
@@ -250,9 +256,9 @@ export function BoatEntity() {
           inst.backWeaponMesh.visible = true;
         }
 
-        cloakMidRef.current = getCharacterBone(inst, 'CloakMid');
-        cloakHemRef.current = getCharacterBone(inst, 'CloakHem');
-        headBoneRef.current = getCharacterBone(inst, 'Head');
+        bindBoneOverlaySlot(cloakMidSlotRef.current, getCharacterBone(inst, 'CloakMid'));
+        bindBoneOverlaySlot(cloakHemSlotRef.current, getCharacterBone(inst, 'CloakHem'));
+        bindBoneOverlaySlot(headSlotRef.current, getCharacterBone(inst, 'Head'));
 
         const rowAction = getCharacterAction(inst, 'Row', 'Idle');
         if (rowAction) {
@@ -275,9 +281,9 @@ export function BoatEntity() {
     return () => {
       cancelled = true;
       rowActionRef.current = null;
-      cloakMidRef.current = null;
-      cloakHemRef.current = null;
-      headBoneRef.current = null;
+      bindBoneOverlaySlot(cloakMidSlotRef.current, null);
+      bindBoneOverlaySlot(cloakHemSlotRef.current, null);
+      bindBoneOverlaySlot(headSlotRef.current, null);
       if (loaded) {
         loaded.dispose();
       }
@@ -470,6 +476,11 @@ export function BoatEntity() {
     // V7 SkinnedMesh Hero Rowing: Scrub `Row` clip phase-locked to `boat.oarPhase`!
     const boatSpeed = Math.hypot(boat.vx, boat.vz);
     if (isAboard && rowerModel) {
+      // Restore clean base poses BEFORE mixer.update(0) so unkeyed/paused bones NEVER accumulate!
+      restoreBoneOverlay(cloakMidSlotRef.current);
+      restoreBoneOverlay(cloakHemSlotRef.current);
+      restoreBoneOverlay(headSlotRef.current);
+
       const rowAction = rowActionRef.current;
       if (rowAction) {
         const normPhase = (((boat.oarPhase % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
@@ -479,24 +490,29 @@ export function BoatEntity() {
         rowerModel.mixer.update(dt);
       }
 
-      // Additive sea-gale flutter on cloak bones + subtle steering look on Head
+      // Strictly clamped non-accumulating sea-gale flutter on cloak bones + subtle steering look on Head
       const gust = 0.5 + Math.sin(t * 2.1) * 0.22 + Math.min(0.6, boatSpeed * 0.08);
-      if (cloakMidRef.current) {
-        cloakMidRef.current.rotation.x += 0.22 * gust + Math.sin(t * 4.8) * 0.08;
-        cloakMidRef.current.rotation.z +=
-          THREE.MathUtils.clamp(boat.angularVel * 0.16, -0.32, 0.32) + Math.cos(t * 3.6) * 0.06;
-      }
-      if (cloakHemRef.current) {
-        cloakHemRef.current.rotation.x += 0.28 * gust + Math.sin(t * 6.2 - 0.8) * 0.12;
-        cloakHemRef.current.rotation.z += Math.sin(t * 5.1) * 0.09;
-      }
-      if (headBoneRef.current) {
-        headBoneRef.current.rotation.y += THREE.MathUtils.clamp(
-          -boat.angularVel * 0.22,
-          -0.28,
-          0.28
-        );
-      }
+      const oEuler = overlayEulerRef.current;
+      const oQuat = overlayQuatRef.current;
+
+      const midRx = THREE.MathUtils.clamp(0.22 * gust + Math.sin(t * 4.8) * 0.08, -0.25, 0.45);
+      const midRz = THREE.MathUtils.clamp(
+        THREE.MathUtils.clamp(boat.angularVel * 0.16, -0.32, 0.32) + Math.cos(t * 3.6) * 0.06,
+        -0.38,
+        0.38
+      );
+      applyBoneOverlay(cloakMidSlotRef.current, midRx, 0, midRz, oEuler, oQuat);
+
+      const hemRx = THREE.MathUtils.clamp(
+        0.28 * gust + Math.sin(t * 6.2 - 0.8) * 0.12,
+        -0.3,
+        0.55
+      );
+      const hemRz = THREE.MathUtils.clamp(Math.sin(t * 5.1) * 0.09, -0.35, 0.35);
+      applyBoneOverlay(cloakHemSlotRef.current, hemRx, 0, hemRz, oEuler, oQuat);
+
+      const headSteerYaw = THREE.MathUtils.clamp(-boat.angularVel * 0.22, -0.28, 0.28);
+      applyBoneOverlay(headSlotRef.current, 0, headSteerYaw, 0, oEuler, oQuat);
     }
 
     if (bilgeWaterRef.current) {

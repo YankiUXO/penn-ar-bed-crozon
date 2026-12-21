@@ -10,11 +10,16 @@ import {
 import { eventBus } from '../state/eventBus';
 import { BattleHeroAnim, runtimeState, useGameStore } from '../state/gameStore';
 import {
+  applyBoneOverlay,
+  bindBoneOverlaySlot,
   classIdToModelId,
+  createBoneOverlaySlot,
   getCharacterAction,
   getCharacterBone,
   loadCharacterModel,
   preloadAllCharacterModels,
+  restoreBoneOverlay,
+  type BoneOverlaySlot,
   type LoadedCharacterInstance,
 } from './characterLoader';
 
@@ -27,9 +32,7 @@ function clamp01(v: number): number {
 }
 
 function shortestAngleDelta(from: number, to: number): number {
-  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
 }
 
 const SHARD_ANGLES = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
@@ -59,12 +62,12 @@ const HERO_ANIM_DURATIONS: Record<BattleHeroAnim, number> = {
 
 interface CachedHeroBones {
   hips: THREE.Object3D | null;
-  neck: THREE.Object3D | null;
-  head: THREE.Object3D | null;
-  cloakTop: THREE.Object3D | null;
-  cloakMid: THREE.Object3D | null;
-  cloakHem: THREE.Object3D | null;
-  lanternSocket: THREE.Object3D | null;
+  neck: BoneOverlaySlot;
+  head: BoneOverlaySlot;
+  cloakTop: BoneOverlaySlot;
+  cloakMid: BoneOverlaySlot;
+  cloakHem: BoneOverlaySlot;
+  lanternSocket: BoneOverlaySlot;
   hasEmbeddedLanternMesh: boolean;
 }
 
@@ -87,12 +90,12 @@ export function PlayerRig() {
 
   const bonesRef = useRef<CachedHeroBones>({
     hips: null,
-    neck: null,
-    head: null,
-    cloakTop: null,
-    cloakMid: null,
-    cloakHem: null,
-    lanternSocket: null,
+    neck: createBoneOverlaySlot(),
+    head: createBoneOverlaySlot(),
+    cloakTop: createBoneOverlaySlot(),
+    cloakMid: createBoneOverlaySlot(),
+    cloakHem: createBoneOverlaySlot(),
+    lanternSocket: createBoneOverlaySlot(),
     hasEmbeddedLanternMesh: false,
   });
 
@@ -100,8 +103,10 @@ export function PlayerRig() {
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
   const lastOneShotKeyRef = useRef<string>('');
 
-  // Pre-allocated scratch vector for syncing fallback lantern to LanternSocket without GC
+  // Pre-allocated scratch objects for zero-GC bone overlays & LanternSocket sync
   const socketLocalScratchRef = useRef(new THREE.Vector3());
+  const overlayEulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
+  const overlayQuatRef = useRef(new THREE.Quaternion());
 
   // Combat & Exploration VFX refs
   const slashArcRef = useRef<THREE.Mesh>(null);
@@ -210,16 +215,15 @@ export function PlayerRig() {
           });
         }
 
-        bonesRef.current = {
-          hips: getCharacterBone(inst, 'Hips', 'Pelvis'),
-          neck: getCharacterBone(inst, 'Neck'),
-          head: getCharacterBone(inst, 'Head'),
-          cloakTop: getCharacterBone(inst, 'CloakTop'),
-          cloakMid: getCharacterBone(inst, 'CloakMid'),
-          cloakHem: getCharacterBone(inst, 'CloakHem'),
-          lanternSocket: lanternSock,
-          hasEmbeddedLanternMesh: hasEmbeddedLantern,
-        };
+        const bSlots = bonesRef.current;
+        bSlots.hips = getCharacterBone(inst, 'Hips', 'Pelvis');
+        bindBoneOverlaySlot(bSlots.neck, getCharacterBone(inst, 'Neck'));
+        bindBoneOverlaySlot(bSlots.head, getCharacterBone(inst, 'Head'));
+        bindBoneOverlaySlot(bSlots.cloakTop, getCharacterBone(inst, 'CloakTop'));
+        bindBoneOverlaySlot(bSlots.cloakMid, getCharacterBone(inst, 'CloakMid'));
+        bindBoneOverlaySlot(bSlots.cloakHem, getCharacterBone(inst, 'CloakHem'));
+        bindBoneOverlaySlot(bSlots.lanternSocket, lanternSock);
+        bSlots.hasEmbeddedLanternMesh = hasEmbeddedLantern;
         setShowFallbackLanternCage(!hasEmbeddedLantern);
 
         const idleAction =
@@ -246,6 +250,14 @@ export function PlayerRig() {
       activeActionRef.current = null;
       activeClipRef.current = '';
       lastOneShotKeyRef.current = '';
+      const bSlots = bonesRef.current;
+      bSlots.hips = null;
+      bindBoneOverlaySlot(bSlots.neck, null);
+      bindBoneOverlaySlot(bSlots.head, null);
+      bindBoneOverlaySlot(bSlots.cloakTop, null);
+      bindBoneOverlaySlot(bSlots.cloakMid, null);
+      bindBoneOverlaySlot(bSlots.cloakHem, null);
+      bindBoneOverlaySlot(bSlots.lanternSocket, null);
       if (loaded) {
         loaded.dispose();
       }
@@ -832,8 +844,32 @@ export function PlayerRig() {
     anim.prevVz = vz;
     anim.prevYaw = rootYaw;
 
-    // 5. Drive THREE.AnimationMixer clip crossfading & update (strictly scaled by FF7 slow-mo `effDt`!)
+    // 5. Compute lantern pendulum physics BEFORE applying bone overlays
+    const kSpring = 38.0;
+    const damping = 5.6;
+    const walkImpulse = !isBattle && !isShowcase && p.speed > 0.3 ? Math.sin(anim.walkPhase) * 0.78 : 0;
+    const drivePitch = THREE.MathUtils.clamp(-localFwdAcc * 0.042 + walkImpulse * 0.34, -1.1, 1.1);
+    const driveRoll = THREE.MathUtils.clamp(localRightAcc * 0.042 - yawRate * 0.11, -1.0, 1.0);
+
+    anim.lanternPitchVel +=
+      (-kSpring * (anim.lanternPitch - drivePitch * 0.35) - damping * anim.lanternPitchVel) * effDt;
+    anim.lanternRollVel +=
+      (-kSpring * (anim.lanternRoll - driveRoll * 0.35) - damping * anim.lanternRollVel) * effDt;
+    anim.lanternPitch = THREE.MathUtils.clamp(anim.lanternPitch + anim.lanternPitchVel * effDt, -0.7, 0.7);
+    anim.lanternRoll = THREE.MathUtils.clamp(anim.lanternRoll + anim.lanternRollVel * effDt, -0.6, 0.6);
+
+    // 6. Drive THREE.AnimationMixer clip crossfading & strictly non-accumulating bone overlays!
     if (heroModel) {
+      const bones = bonesRef.current;
+
+      // STEP A (BEFORE mixer.update): undo previous frame's overlays so unkeyed/idle bones NEVER accumulate!
+      restoreBoneOverlay(bones.neck);
+      restoreBoneOverlay(bones.head);
+      restoreBoneOverlay(bones.cloakTop);
+      restoreBoneOverlay(bones.cloakMid);
+      restoreBoneOverlay(bones.cloakHem);
+      restoreBoneOverlay(bones.lanternSocket);
+
       const needsSwitch =
         desiredClip !== activeClipRef.current ||
         (!desiredLoop && oneShotKey !== '' && oneShotKey !== lastOneShotKeyRef.current);
@@ -867,12 +903,10 @@ export function PlayerRig() {
         activeActionRef.current.setEffectiveTimeScale(desiredTimeScale);
       }
 
+      // STEP B: Run mixer.update(effDt) on clean base pose
       heroModel.mixer.update(effDt);
 
-      // 6. ADDITIVE REAL-TIME BONE OVERLAYS (applied cleanly AFTER mixer.update, zero allocations!)
-      const bones = bonesRef.current;
-
-      // 6a. Exploration Head / Neck Look-At IK toward nearest interactable within 7.5m
+      // STEP C (AFTER mixer.update): Compute strictly clamped overlays & multiply onto clean post-mixer pose!
       let wantLookYaw = 0;
       let wantLookPitch = 0;
       if (store.mode === 'FOOT' && p.action === 'idle') {
@@ -929,8 +963,8 @@ export function PlayerRig() {
           const targetWorldYaw = Math.atan2(-dx, -dz);
           const relYaw = shortestAngleDelta(rootYaw, targetWorldYaw);
           if (Math.abs(relYaw) < 2.18) {
-            wantLookYaw = THREE.MathUtils.clamp(relYaw, -0.55, 0.55);
-            wantLookPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.28, 0.28);
+            wantLookYaw = THREE.MathUtils.clamp(relYaw, -0.54, 0.54);
+            wantLookPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.18, 0.2);
           }
         }
       }
@@ -939,37 +973,54 @@ export function PlayerRig() {
       anim.lookAtYaw += (wantLookYaw - anim.lookAtYaw) * lookDamp;
       anim.lookAtPitch += (wantLookPitch - anim.lookAtPitch) * lookDamp;
 
-      if (bones.neck) {
-        bones.neck.rotation.y += anim.lookAtYaw * 0.4;
-        bones.neck.rotation.x += anim.lookAtPitch * 0.35;
-      }
-      if (bones.head) {
-        bones.head.rotation.y += anim.lookAtYaw * 0.6;
-        bones.head.rotation.x += anim.lookAtPitch * 0.65;
-      }
+      const oEuler = overlayEulerRef.current;
+      const oQuat = overlayQuatRef.current;
 
-      // 6b. Live Atlantic storm gale flutter layered additively onto CloakTop/Mid/Hem bones!
+      const neckYaw = THREE.MathUtils.clamp(anim.lookAtYaw * 0.4, -0.22, 0.22);
+      const headYaw = THREE.MathUtils.clamp(anim.lookAtYaw * 0.6, -0.32, 0.32);
+      const neckPitch = THREE.MathUtils.clamp(anim.lookAtPitch * 0.35, -0.08, 0.08);
+      const headPitch = THREE.MathUtils.clamp(anim.lookAtPitch * 0.65, -0.12, 0.14);
+
+      applyBoneOverlay(bones.neck, neckPitch, neckYaw, 0, oEuler, oQuat);
+      applyBoneOverlay(bones.head, headPitch, headYaw, 0, oEuler, oQuat);
+
+      // Live Atlantic storm gale flutter on CloakTop/Mid/Hem (strictly clamped, zero accumulation!)
       const stormGust = 0.52 + Math.sin(st * 1.45) * 0.22 + Math.sin(st * 3.1) * 0.14;
       const turnWhip = THREE.MathUtils.clamp(-yawRate * 0.08, -0.35, 0.35);
 
-      if (bones.cloakTop) {
-        bones.cloakTop.rotation.x += 0.06 * stormGust + extraWindBack * 0.14;
-        bones.cloakTop.rotation.z += turnWhip * 0.25;
-      }
-      if (bones.cloakMid) {
-        bones.cloakMid.rotation.x +=
-          0.14 * stormGust + extraWindBack * 0.28 + Math.sin(st * 4.8) * 0.07;
-        bones.cloakMid.rotation.z +=
-          -0.12 * stormGust + turnWhip * 0.55 + extraWindSide * 0.28 + Math.cos(st * 3.7) * 0.06;
-      }
-      if (bones.cloakHem) {
-        bones.cloakHem.rotation.x +=
-          0.18 * stormGust + extraWindBack * 0.32 + Math.sin(st * 6.4 - 0.8) * 0.11;
-        bones.cloakHem.rotation.z +=
-          -0.16 * stormGust + turnWhip * 0.72 + extraWindSide * 0.38 + Math.sin(st * 5.2) * 0.09;
-      }
+      const topRx = THREE.MathUtils.clamp(0.06 * stormGust + extraWindBack * 0.14, -0.18, 0.25);
+      const topRz = THREE.MathUtils.clamp(turnWhip * 0.25, -0.18, 0.18);
+      applyBoneOverlay(bones.cloakTop, topRx, 0, topRz, oEuler, oQuat);
 
-      // 6c. Crimson hurt hit-flash preserving exact original emissive runes!
+      const midRx = THREE.MathUtils.clamp(
+        0.14 * stormGust + extraWindBack * 0.28 + Math.sin(st * 4.8) * 0.07,
+        -0.25,
+        0.45
+      );
+      const midRz = THREE.MathUtils.clamp(
+        -0.12 * stormGust + turnWhip * 0.55 + extraWindSide * 0.28 + Math.cos(st * 3.7) * 0.06,
+        -0.35,
+        0.35
+      );
+      applyBoneOverlay(bones.cloakMid, midRx, 0, midRz, oEuler, oQuat);
+
+      const hemRx = THREE.MathUtils.clamp(
+        0.18 * stormGust + extraWindBack * 0.32 + Math.sin(st * 6.4 - 0.8) * 0.11,
+        -0.3,
+        0.55
+      );
+      const hemRz = THREE.MathUtils.clamp(
+        -0.16 * stormGust + turnWhip * 0.72 + extraWindSide * 0.38 + Math.sin(st * 5.2) * 0.09,
+        -0.42,
+        0.42
+      );
+      applyBoneOverlay(bones.cloakHem, hemRx, 0, hemRz, oEuler, oQuat);
+
+      const lantRx = THREE.MathUtils.clamp(anim.lanternPitch * 0.55, -0.45, 0.45);
+      const lantRz = THREE.MathUtils.clamp(anim.lanternRoll * 0.55, -0.4, 0.4);
+      applyBoneOverlay(bones.lanternSocket, lantRx, 0, lantRz, oEuler, oQuat);
+
+      // Crimson hurt hit-flash preserving exact original emissive runes!
       const records = heroModel.hitFlashRecords;
       for (let i = 0; i < records.length; i++) {
         const rec = records[i];
@@ -983,26 +1034,8 @@ export function PlayerRig() {
       }
     }
 
-    // 7. CALIBRATED SHIELDED BELT LANTERN PENDULUM & LIGHTING (ZERO PUMPKIN-ORANGE BLOWOUT!)
-    const kSpring = 38.0;
-    const damping = 5.6;
-    const walkImpulse = !isBattle && !isShowcase && p.speed > 0.3 ? Math.sin(anim.walkPhase) * 0.78 : 0;
-    const drivePitch = THREE.MathUtils.clamp(-localFwdAcc * 0.042 + walkImpulse * 0.34, -1.1, 1.1);
-    const driveRoll = THREE.MathUtils.clamp(localRightAcc * 0.042 - yawRate * 0.11, -1.0, 1.0);
-
-    anim.lanternPitchVel +=
-      (-kSpring * (anim.lanternPitch - drivePitch * 0.35) - damping * anim.lanternPitchVel) * effDt;
-    anim.lanternRollVel +=
-      (-kSpring * (anim.lanternRoll - driveRoll * 0.35) - damping * anim.lanternRollVel) * effDt;
-    anim.lanternPitch = THREE.MathUtils.clamp(anim.lanternPitch + anim.lanternPitchVel * effDt, -0.7, 0.7);
-    anim.lanternRoll = THREE.MathUtils.clamp(anim.lanternRoll + anim.lanternRollVel * effDt, -0.6, 0.6);
-
-    const lSock = bonesRef.current.lanternSocket;
-    if (lSock) {
-      lSock.rotation.x += anim.lanternPitch * 0.55;
-      lSock.rotation.z += anim.lanternRoll * 0.55;
-    }
-
+    // 7. Sync fallback lantern cage to LanternSocket & update calibrated shielded PointLight
+    const lSock = bonesRef.current.lanternSocket.bone;
     if (lanternPivotRef.current) {
       if (lSock && heroModel && wrapperRef.current) {
         heroModel.root.updateMatrixWorld(true);
