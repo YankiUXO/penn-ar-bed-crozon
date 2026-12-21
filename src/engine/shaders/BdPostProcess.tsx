@@ -4,11 +4,13 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useGameStore } from '../../state/gameStore';
 
 /**
- * V6 Graphics-Preset-Aware Studio Franco-Belgian Dip-Pen & Painterly Bloom Post-Processing Pass:
- * - Supports `graphicsQuality` ('low' skips 9-tap bloom + caps DPR 1.0; 'medium' 1.35 DPR + soft bloom;
- *   'high' 1.75 DPR + full painterly bloom)
- * - Fine 0.72px dip-pen ink silhouettes, broken-stroke shadow pen cross-hatching, bleach-bypass dark-fantasy
- *   color grading, cold-press watercolor grain, and moody vignette.
+ * V7 PBR-Calibrated Franco-Belgian Dip-Pen & Painterly Bloom Post-Processing Pass:
+ * - Tuned for high-poly Blender SubSurf PBR-Ink SkinnedMesh characters + dense foliage:
+ *   crisp outer silhouette & major armor/hood contours via 0.70px log-depth Sobel,
+ *   specular-aware restrained luminance creases (zero muddy noise on smooth faces/cloth/metal!),
+ *   delicate broken-stroke pen cross-hatching in deep shadows, and refined soft selective bloom
+ *   that makes lanterns & runes glow gracefully without washing out characters.
+ * - Supports `graphicsQuality` ('low' skips 9-tap bloom + 1.0 DPR; 'medium' 1.35 DPR; 'high' 1.75 DPR).
  */
 export const BdPostProcess: React.FC = () => {
   const { gl, scene, camera, size, viewport } = useThree();
@@ -50,7 +52,7 @@ export const BdPostProcess: React.FC = () => {
         uCameraNear: { value: (camera as THREE.PerspectiveCamera).near ?? 0.2 },
         uCameraFar: { value: (camera as THREE.PerspectiveCamera).far ?? 220 },
         uExposure: { value: gl.toneMappingExposure || 1.0 },
-        uBloomStrength: { value: 0.44 },
+        uBloomStrength: { value: 0.36 },
         uInkColor: { value: new THREE.Color('#0b0f11') },
       },
       vertexShader: /* glsl */ `
@@ -100,15 +102,16 @@ export const BdPostProcess: React.FC = () => {
           return dot(tm, vec3(0.299, 0.587, 0.114));
         }
 
+        // Refined selective bloom: triggers cleanly on bright emissive lanterns/braziers/runes, never warm leather/skin
         vec3 extractSelectiveBloom(vec2 uv) {
           vec3 hdr = texture2D(tDiffuse, uv).rgb * uExposure;
           float peak = max(hdr.r, max(hdr.g, hdr.b));
-          float warmBias = smoothstep(0.14, 0.55, hdr.r - hdr.b);
-          float cyanBias = smoothstep(0.10, 0.42, max(hdr.g, hdr.b) - hdr.r);
+          float warmBias = smoothstep(0.24, 0.68, hdr.r - hdr.b);
+          float cyanBias = smoothstep(0.12, 0.45, max(hdr.g, hdr.b) - hdr.r);
           float chromaBoost = max(warmBias, cyanBias);
-          float thresh = mix(1.08, 0.56, chromaBoost);
+          float thresh = mix(1.14, 0.72, chromaBoost);
           float weight = smoothstep(thresh, thresh + 0.65, peak);
-          return min(hdr, vec3(2.8)) * weight * (0.55 + chromaBoost * 0.68);
+          return min(hdr, vec3(2.6)) * weight * (0.50 + chromaBoost * 0.62);
         }
 
         float hash21(vec2 p) {
@@ -130,15 +133,16 @@ export const BdPostProcess: React.FC = () => {
 
         void main() {
           vec2 invRes = 1.0 / max(uResolution, vec2(1.0));
-          vec2 texel = invRes * 0.72;
+          // Silky-fine 0.70px dip-pen step tailored for high-poly SubSurf characters & dense foliage
+          vec2 texel = invRes * 0.70;
 
           vec3 hdrColor = texture2D(tDiffuse, vUv).rgb * uExposure;
           float centerDepth = readLinearDepth(vUv);
 
           // Selective 9-tap circular painterly bloom (bypassed cleanly on 'low' graphicsQuality)
           if (uBloomStrength > 0.01) {
-            vec2 r1 = invRes * 3.8;
-            vec2 r2 = invRes * 8.4;
+            vec2 r1 = invRes * 3.6;
+            vec2 r2 = invRes * 8.0;
             vec3 bloomAccum = extractSelectiveBloom(vUv) * 0.22;
             bloomAccum += extractSelectiveBloom(vUv + vec2( r1.x,  0.0 )) * 0.11;
             bloomAccum += extractSelectiveBloom(vUv + vec2(-r1.x,  0.0 )) * 0.11;
@@ -151,7 +155,7 @@ export const BdPostProcess: React.FC = () => {
             hdrColor += bloomAccum * uBloomStrength;
           }
 
-          // 3x3 Sobel on log-depth for silky dip-pen silhouettes
+          // 3x3 Sobel on log-depth for crisp outer silhouettes & major hood/armor edges
           float dTL = log(readLinearDepth(vUv + texel * vec2(-1.0,  1.0)) + 1.0);
           float dTC = log(readLinearDepth(vUv + texel * vec2( 0.0,  1.0)) + 1.0);
           float dTR = log(readLinearDepth(vUv + texel * vec2( 1.0,  1.0)) + 1.0);
@@ -167,8 +171,10 @@ export const BdPostProcess: React.FC = () => {
 
           float fogEdgeFade = 1.0 - smoothstep(20.0, 86.0, centerDepth);
           float nearWeight = mix(0.64, 1.0, 1.0 - smoothstep(3.5, 24.0, centerDepth));
-          float depthEdge = smoothstep(0.24, 0.62, depthGrad) * fogEdgeFade * nearWeight;
+          float depthEdge = smoothstep(0.25, 0.64, depthGrad) * fogEdgeFade * nearWeight;
 
+          // Specular-aware restrained luminance creases (avoids muddy ink noise across smooth faces & metallic glints!)
+          float lCenter = getLuma(vUv);
           float lTL = getLuma(vUv + texel * vec2(-1.0,  1.0));
           float lTC = getLuma(vUv + texel * vec2( 0.0,  1.0));
           float lTR = getLuma(vUv + texel * vec2( 1.0,  1.0));
@@ -183,28 +189,29 @@ export const BdPostProcess: React.FC = () => {
           float lumaGrad = sqrt(gxL * gxL + gyL * gyL);
 
           float notSky = 1.0 - smoothstep(uCameraFar * 0.45, uCameraFar * 0.68, centerDepth);
-          float lumaEdge = smoothstep(0.38, 0.84, lumaGrad) * notSky * fogEdgeFade * 0.34;
+          float specGuard = 1.0 - smoothstep(0.58, 0.88, lCenter);
+          float lumaEdge = smoothstep(0.46, 0.92, lumaGrad) * notSky * fogEdgeFade * specGuard * 0.24;
 
-          float inkMask = clamp(max(depthEdge * 0.66, lumaEdge), 0.0, 0.68);
+          float inkMask = clamp(max(depthEdge * 0.64, lumaEdge), 0.0, 0.66);
 
           vec3 srgb = linearToSrgb(acesFilmic(hdrColor));
           float lum = dot(srgb, vec3(0.299, 0.587, 0.114));
 
-          float warmAmberMask = smoothstep(0.08, 0.26, srgb.r - srgb.b) * smoothstep(0.24, 0.68, srgb.r);
+          float warmAmberMask = smoothstep(0.10, 0.28, srgb.r - srgb.b) * smoothstep(0.28, 0.72, srgb.r);
           float spectralCyanMask = smoothstep(0.06, 0.22, max(srgb.g, srgb.b) - srgb.r) * smoothstep(0.16, 0.55, max(srgb.g, srgb.b));
           float accentProtect = clamp(warmAmberMask + spectralCyanMask, 0.0, 1.0);
 
-          float satFactor = mix(0.80, 1.08, accentProtect);
+          float satFactor = mix(0.82, 1.06, accentProtect);
           srgb = clamp(mix(vec3(lum), srgb, satFactor), 0.0, 1.0);
 
-          float shadowMask = 1.0 - smoothstep(0.0, 0.46, lum);
-          vec3 ironSlateLift = vec3(0.018, 0.024, 0.030) * shadowMask;
+          float shadowMask = 1.0 - smoothstep(0.0, 0.44, lum);
+          vec3 ironSlateLift = vec3(0.016, 0.022, 0.028) * shadowMask;
           srgb = clamp(srgb + ironSlateLift, 0.0, 1.0);
 
-          srgb += vec3(0.045, 0.018, -0.015) * warmAmberMask * smoothstep(0.32, 0.85, lum);
+          srgb += vec3(0.036, 0.015, -0.012) * warmAmberMask * smoothstep(0.36, 0.88, lum);
           srgb = clamp(srgb, 0.0, 1.0);
 
-          // Organic broken-stroke dip-pen shadow cross-hatching (spec-compliant ascending smoothstep)
+          // Delicate organic broken-stroke dip-pen cross-hatching strictly in deep shadow crevices
           vec2 px = gl_FragCoord.xy;
           float organicJitter = (paperNoise(px * 0.05) - 0.5) * 1.5;
           float strokeBreak = smoothstep(0.28, 0.68, paperNoise(px * 0.025 + vec2(3.7, 9.2)));
@@ -214,20 +221,20 @@ export const BdPostProcess: React.FC = () => {
           float lineA = 1.0 - smoothstep(0.16, 0.38, abs(fract(diagA / 6.2) - 0.5) * 2.0);
           float lineB = 1.0 - smoothstep(0.14, 0.36, abs(fract(diagB / 7.0) - 0.5) * 2.0);
 
-          float hatchDepthFade = notSky * (1.0 - smoothstep(14.0, 58.0, centerDepth));
-          float shadowBand1 = 1.0 - smoothstep(0.12, 0.27, lum);
-          float shadowBand2 = 1.0 - smoothstep(0.05, 0.15, lum);
-          float penHatch = clamp(lineA * shadowBand1 * 0.72 + lineB * shadowBand2 * 0.52, 0.0, 1.0);
+          float hatchDepthFade = notSky * (1.0 - smoothstep(14.0, 56.0, centerDepth));
+          float shadowBand1 = 1.0 - smoothstep(0.10, 0.24, lum);
+          float shadowBand2 = 1.0 - smoothstep(0.04, 0.13, lum);
+          float penHatch = clamp(lineA * shadowBand1 * 0.70 + lineB * shadowBand2 * 0.48, 0.0, 1.0);
           penHatch *= hatchDepthFade * (0.45 + 0.55 * strokeBreak) * (1.0 - accentProtect * 0.90);
 
           vec3 inkSrgb = linearToSrgb(uInkColor);
-          float combinedInk = clamp(max(inkMask * (1.0 - accentProtect * 0.45), penHatch * 0.22), 0.0, 0.70);
+          float combinedInk = clamp(max(inkMask * (1.0 - accentProtect * 0.45), penHatch * 0.19), 0.0, 0.68);
           srgb = mix(srgb, inkSrgb, combinedInk);
 
           vec2 paperCoord = px * 0.30;
           float grain = (paperNoise(paperCoord) * 0.65 + paperNoise(paperCoord * 2.15 + vec2(17.3, 9.1)) * 0.35 - 0.5);
           float midMask = smoothstep(0.05, 0.30, lum) * (1.0 - smoothstep(0.75, 0.96, lum));
-          srgb = clamp(srgb + grain * 0.022 * midMask, 0.0, 1.0);
+          srgb = clamp(srgb + grain * 0.020 * midMask, 0.0, 1.0);
 
           vec2 vigUv = vUv * 2.0 - 1.0;
           float vig = 1.0 - smoothstep(0.48, 1.36, length(vigUv * vec2(0.90, 1.02))) * 0.20;
@@ -255,7 +262,6 @@ export const BdPostProcess: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl]);
 
-  // Resize offscreen renderTarget & adjust bloom strength smoothly when graphicsQuality or viewport changes
   useEffect(() => {
     const maxDpr = graphicsQuality === 'low' ? 1.0 : graphicsQuality === 'medium' ? 1.35 : 1.75;
     const dpr = Math.min(viewport.dpr || 1, maxDpr);
@@ -264,7 +270,7 @@ export const BdPostProcess: React.FC = () => {
     renderTarget.setSize(width, height);
     postMaterial.uniforms.uResolution.value.set(width, height);
     postMaterial.uniforms.uBloomStrength.value =
-      graphicsQuality === 'low' ? 0.0 : graphicsQuality === 'medium' ? 0.34 : 0.44;
+      graphicsQuality === 'low' ? 0.0 : graphicsQuality === 'medium' ? 0.26 : 0.36;
   }, [size.width, size.height, viewport.dpr, graphicsQuality, renderTarget, postMaterial]);
 
   useEffect(() => {

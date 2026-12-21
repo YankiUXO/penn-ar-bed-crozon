@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import {
   PIERS,
   WATER_LEVEL,
@@ -2437,9 +2437,90 @@ const BretonStormRain: React.FC<{
  * - Diegetic Micro-Life (Drifting Amber Embers + Boat Gunwale Spray)
  * - Graphics Quality Presets ('low' / 'medium' / 'high') & Zero toNonIndexed() warnings!
  */
+/**
+ * Builds a compact 256x128 zero-network Breton Overcast Storm equirectangular CanvasTexture
+ * fed into THREE.PMREMGenerator so PBR metallic iron helms, steel pauldrons, brass hilts,
+ * gold harp strings, and wet oilskin coats gleam with moody Dark Souls / Bloodborne reflections.
+ */
+function createStormEquirectCanvasTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Vertical Breton storm sky -> misty horizon -> damp dark earth nadir
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#232d33');
+  grad.addColorStop(0.28, '#3a474f');
+  grad.addColorStop(0.47, '#5c6d75');
+  grad.addColorStop(0.52, '#6c7c82');
+  grad.addColorStop(0.57, '#283234');
+  grad.addColorStop(0.75, '#1c2222');
+  grad.addColorStop(1.0, '#181d1c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft pale silver-ochre northern Atlantic cloudbreak highlight (gives forged steel realistic specular sheen!)
+  const drawHighlight = (cx: number, cy: number, rx: number, ry: number, core: string, mid: string) => {
+    for (const ox of [-w, 0, w]) {
+      ctx.save();
+      ctx.translate(cx + ox, cy);
+      ctx.scale(1, ry / rx);
+      const rg = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+      rg.addColorStop(0, core);
+      rg.addColorStop(0.45, mid);
+      rg.addColorStop(1, 'rgba(92, 109, 117, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+
+  // Primary pale silver-ochre cloudbreak specular source
+  drawHighlight(w * 0.62, h * 0.41, 62, 26, 'rgba(232, 226, 208, 0.95)', 'rgba(210, 206, 192, 0.52)');
+  // Secondary soft overcast sky reflection patch opposite so dark armor flanks catch cool storm rim
+  drawHighlight(w * 0.18, h * 0.34, 54, 22, 'rgba(156, 174, 182, 0.58)', 'rgba(104, 122, 130, 0.24)');
+  // Subtle warm-amber low-horizon bounce so lower steel plates & brass trims retain rich depth
+  drawHighlight(w * 0.42, h * 0.56, 48, 16, 'rgba(148, 116, 76, 0.34)', 'rgba(90, 72, 52, 0.12)');
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export const CrozonCove: React.FC = () => {
+  const { gl, scene } = useThree();
   const storyWeatherStage = useGameStore((s) => s.storyWeatherStage);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
+
+  // Build procedural Breton Storm PMREM Environment Map ONCE for PBR metallic/roughness characters
+  useEffect(() => {
+    const equirectTex = createStormEquirectCanvasTexture();
+    if (!equirectTex) return;
+
+    const pmremGenerator = new THREE.PMREMGenerator(gl);
+    pmremGenerator.compileEquirectangularShader();
+    const envRT = pmremGenerator.fromEquirectangular(equirectTex);
+
+    const prevEnv = scene.environment;
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.92;
+
+    return () => {
+      scene.environment = prevEnv;
+      envRT.dispose();
+      equirectTex.dispose();
+      pmremGenerator.dispose();
+    };
+  }, [gl, scene]);
 
   const bgColorRef = useRef<THREE.Color>(null);
   const fogRef = useRef<THREE.Fog>(null);
@@ -2455,20 +2536,20 @@ export const CrozonCove: React.FC = () => {
   const squallWeightRef = useRef<number>(0);
   const stormBreakWeightRef = useRef<number>(0);
   const scratchFogColRef = useRef<THREE.Color>(new THREE.Color('#4b585d'));
-  const scratchDirColRef = useRef<THREE.Color>(new THREE.Color('#c8d3d6'));
-  const scratchHoriColRef = useRef<THREE.Color>(new THREE.Color('#b0bcb6'));
+  const scratchDirColRef = useRef<THREE.Color>(new THREE.Color('#cbd6da'));
+  const scratchHoriColRef = useRef<THREE.Color>(new THREE.Color('#c2c7bd'));
 
   const weatherColors = useMemo(
     () => ({
       fogDrizzle: new THREE.Color('#4b585d'),
       fogSquall: new THREE.Color('#323e44'),
       fogBreak: new THREE.Color('#5b6a70'),
-      dirDrizzle: new THREE.Color('#c8d3d6'),
-      dirSquall: new THREE.Color('#9cb0ba'),
-      dirBreak: new THREE.Color('#e6dfd0'),
-      horiDrizzle: new THREE.Color('#b0bcb6'),
-      horiSquall: new THREE.Color('#899ba3'),
-      horiBreak: new THREE.Color('#ebe0c2'),
+      dirDrizzle: new THREE.Color('#cbd6da'),
+      dirSquall: new THREE.Color('#9fb3bd'),
+      dirBreak: new THREE.Color('#e8e1d2'),
+      horiDrizzle: new THREE.Color('#c2c7bd'),
+      horiSquall: new THREE.Color('#94a6ad'),
+      horiBreak: new THREE.Color('#ede2c4'),
     }),
     []
   );
@@ -2621,11 +2702,11 @@ export const CrozonCove: React.FC = () => {
 
     if (stormLightRef.current) {
       stormLightRef.current.color.copy(dirCol);
-      stormLightRef.current.intensity = 1.78 - sql * 0.38 + brk * 0.48 + flash * 0.62;
+      stormLightRef.current.intensity = 1.84 - sql * 0.38 + brk * 0.46 + flash * 0.62;
     }
     if (horizonFlashLightRef.current) {
       horizonFlashLightRef.current.color.copy(horiCol);
-      horizonFlashLightRef.current.intensity = 0.50 - sql * 0.16 + brk * 0.65 + flash * 1.35;
+      horizonFlashLightRef.current.intensity = 0.64 - sql * 0.18 + brk * 0.62 + flash * 1.35;
     }
     if (hemiLightRef.current) {
       hemiLightRef.current.intensity = 1.18 - sql * 0.24 + brk * 0.22;

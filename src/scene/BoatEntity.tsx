@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -6,16 +6,18 @@ import {
   createInkOutlineMaterial,
 } from '../engine/shaders/bdMaterials';
 import { runtimeState, useGameStore } from '../state/gameStore';
-import { buildHeroRig } from './characterMeshes';
+import {
+  classIdToModelId,
+  getCharacterAction,
+  getCharacterBone,
+  loadCharacterModel,
+  type LoadedCharacterInstance,
+} from './characterLoader';
 
 const WAKE_COUNT = 20;
 const SPLASH_COUNT = 16;
 const OAR_SIDES = [1, -1] as const;
-
-// Exact bone lengths from characterMeshes.ts (shoulder -> elbow = 0.28, elbow -> hand = 0.25)
-const IK_UPPER_ARM_LEN = 0.28;
-const IK_FOREARM_LEN = 0.25;
-const IK_MAX_REACH = IK_UPPER_ARM_LEN + IK_FOREARM_LEN - 0.005;
+const TWO_PI = Math.PI * 2;
 
 interface WakeParticle {
   x: number;
@@ -36,117 +38,6 @@ interface SplashDroplet {
   vz: number;
   age: number;
   life: number;
-}
-
-interface ArmIkScratch {
-  gripWorld: THREE.Vector3;
-  targetLocal: THREE.Vector3;
-  diff: THREE.Vector3;
-  dir: THREE.Vector3;
-  pole: THREE.Vector3;
-  polePerp: THREE.Vector3;
-  elbowPos: THREE.Vector3;
-  uAxis: THREE.Vector3;
-  fAxis: THREE.Vector3;
-  bendDir: THREE.Vector3;
-  xAxis: THREE.Vector3;
-  yAxis: THREE.Vector3;
-  zAxis: THREE.Vector3;
-  basisMat: THREE.Matrix4;
-}
-
-function createArmIkScratch(): ArmIkScratch {
-  return {
-    gripWorld: new THREE.Vector3(),
-    targetLocal: new THREE.Vector3(),
-    diff: new THREE.Vector3(),
-    dir: new THREE.Vector3(),
-    pole: new THREE.Vector3(),
-    polePerp: new THREE.Vector3(),
-    elbowPos: new THREE.Vector3(),
-    uAxis: new THREE.Vector3(),
-    fAxis: new THREE.Vector3(),
-    bendDir: new THREE.Vector3(),
-    xAxis: new THREE.Vector3(),
-    yAxis: new THREE.Vector3(),
-    zAxis: new THREE.Vector3(),
-    basisMat: new THREE.Matrix4(),
-  };
-}
-
-/**
- * Closed-form zero-allocation 2-bone analytical arm IK solver in `chest` local space.
- * Locks `shoulder` quaternion and `elbow.rotation.x` so `hand` grips `gripWorld` to
- * sub-millimeter precision throughout every rowing pull & recovery stroke.
- */
-function solveTwoBoneArmIk(
-  chest: THREE.Object3D,
-  shoulder: THREE.Object3D,
-  elbow: THREE.Object3D,
-  gripWorld: THREE.Vector3,
-  poleX: number,
-  s: ArmIkScratch
-): void {
-  // Convert oar handle world position into chest local space (shoulder's parent space)
-  s.targetLocal.copy(gripWorld);
-  chest.worldToLocal(s.targetLocal);
-
-  s.diff.subVectors(s.targetLocal, shoulder.position);
-  const rawDist = s.diff.length();
-  if (rawDist < 0.001) return;
-
-  s.dir.copy(s.diff).divideScalar(rawDist);
-  const d = THREE.MathUtils.clamp(rawDist, 0.08, IK_MAX_REACH);
-
-  const l1 = IK_UPPER_ARM_LEN;
-  const l2 = IK_FOREARM_LEN;
-
-  // Law of cosines for shoulder offset angle & elbow flexion angle
-  const cosAlpha = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
-  const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
-  const cosBeta = THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1);
-  const elbowFlex = Math.PI - Math.acos(cosBeta);
-
-  // Pole vector biases elbows naturally outward and downward while rowing
-  s.pole.set(poleX, -0.82, 0.42).normalize();
-  const poleDot = s.pole.dot(s.dir);
-  s.polePerp.copy(s.pole).addScaledVector(s.dir, -poleDot);
-  if (s.polePerp.lengthSq() < 1e-5) {
-    s.polePerp.set(poleX, -1, 0);
-  }
-  s.polePerp.normalize();
-
-  // Exact elbow location in chest space
-  s.elbowPos
-    .copy(shoulder.position)
-    .addScaledVector(s.dir, l1 * cosAlpha)
-    .addScaledVector(s.polePerp, l1 * sinAlpha);
-
-  // Build right-handed orthonormal basis where local -Y = upperArm (S->E)
-  // and local -Z = bend plane toward T (so elbow.rotation.x = +elbowFlex hits T exactly!)
-  s.uAxis.subVectors(s.elbowPos, shoulder.position).normalize();
-  s.yAxis.copy(s.uAxis).negate();
-
-  s.fAxis.subVectors(s.targetLocal, s.elbowPos).normalize();
-  const fuDot = s.fAxis.dot(s.uAxis);
-  s.bendDir.copy(s.fAxis).addScaledVector(s.uAxis, -fuDot);
-  if (s.bendDir.lengthSq() < 1e-5) {
-    s.bendDir.copy(s.polePerp).negate();
-  } else {
-    s.bendDir.normalize();
-  }
-
-  s.zAxis.copy(s.bendDir).negate();
-  s.xAxis.crossVectors(s.yAxis, s.zAxis).normalize();
-  s.zAxis.crossVectors(s.xAxis, s.yAxis).normalize();
-
-  s.basisMat.makeBasis(s.xAxis, s.yAxis, s.zAxis);
-  shoulder.quaternion.setFromRotationMatrix(s.basisMat);
-  elbow.rotation.set(elbowFlex, 0, 0);
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 function buildClinkerHullGeometry(): {
@@ -320,64 +211,78 @@ export function BoatEntity() {
 
   const isAboard = mode === 'BOAT';
 
+  const [rowerModel, setRowerModel] = useState<LoadedCharacterInstance | null>(null);
+
   const boatGroupRef = useRef<THREE.Group>(null);
   const portOarRef = useRef<THREE.Group>(null);
   const stbdOarRef = useRef<THREE.Group>(null);
-  const portGripRef = useRef<THREE.Object3D>(null);
-  const stbdGripRef = useRef<THREE.Object3D>(null);
   const rudderRef = useRef<THREE.Group>(null);
   const sailTailRef = useRef<THREE.Mesh>(null);
   const bilgeWaterRef = useRef<THREE.Mesh>(null);
   const bowLightRef = useRef<THREE.PointLight>(null);
   const sternLightRef = useRef<THREE.PointLight>(null);
 
-  const ikScratchRef = useRef<ArmIkScratch>(createArmIkScratch());
+  const rowActionRef = useRef<THREE.AnimationAction | null>(null);
+  const rowDurationRef = useRef<number>(1.0);
+  const cloakMidRef = useRef<THREE.Object3D | null>(null);
+  const cloakHemRef = useRef<THREE.Object3D | null>(null);
+  const headBoneRef = useRef<THREE.Object3D | null>(null);
 
-  const rowerRig = useMemo(() => {
-    const rig = buildHeroRig(classId);
-    rig.weaponInHand.visible = false;
-    if (rig.weaponOnBack) {
-      rig.weaponOnBack.visible = true;
-    }
-    rig.lanternLight.intensity = 0;
+  // Clone V7 Blender SkinnedMesh hero for rowing aboard the Breton boat
+  useEffect(() => {
+    let cancelled = false;
+    let loaded: LoadedCharacterInstance | null = null;
+    const modelId = classIdToModelId(classId);
 
-    rig.pelvis.position.set(0, 0.5, 0);
-    rig.leftHip.rotation.set(1.24, 0, -0.15);
-    rig.rightHip.rotation.set(1.24, 0, 0.15);
-    rig.leftKnee.rotation.x = -1.22;
-    rig.rightKnee.rotation.x = -1.22;
-    rig.leftAnkle.rotation.x = -0.12;
-    rig.rightAnkle.rotation.x = -0.12;
-    return rig;
+    loadCharacterModel(modelId)
+      .then((inst) => {
+        if (cancelled) {
+          inst.dispose();
+          return;
+        }
+        loaded = inst;
+
+        // Stow hand weapon while gripping the wooden oars; keep back gear visible
+        if (inst.handWeaponObj) {
+          inst.handWeaponObj.visible = false;
+        }
+        if (inst.backWeaponMesh) {
+          inst.backWeaponMesh.visible = true;
+        }
+
+        cloakMidRef.current = getCharacterBone(inst, 'CloakMid');
+        cloakHemRef.current = getCharacterBone(inst, 'CloakHem');
+        headBoneRef.current = getCharacterBone(inst, 'Head');
+
+        const rowAction = getCharacterAction(inst, 'Row', 'Idle');
+        if (rowAction) {
+          rowAction.reset();
+          rowAction.setLoop(THREE.LoopRepeat, Infinity);
+          rowAction.play();
+          rowAction.paused = true; // Scrubbed phase-locked to runtimeState.boat.oarPhase!
+          rowActionRef.current = rowAction;
+          rowDurationRef.current = Math.max(0.1, rowAction.getClip().duration);
+        } else {
+          rowActionRef.current = null;
+        }
+
+        setRowerModel(inst);
+      })
+      .catch((err) => {
+        console.warn(`[BoatEntity] Failed to load ${modelId}.glb:`, err);
+      });
+
+    return () => {
+      cancelled = true;
+      rowActionRef.current = null;
+      cloakMidRef.current = null;
+      cloakHemRef.current = null;
+      headBoneRef.current = null;
+      if (loaded) {
+        loaded.dispose();
+      }
+    };
   }, [classId]);
-
-  const rowerCloakMeta = useMemo(() => {
-    const posAttr = rowerRig.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
-    const count = posAttr.count;
-    const segX =
-      typeof rowerRig.cloakMesh.userData.segX === 'number'
-        ? rowerRig.cloakMesh.userData.segX
-        : 16;
-    const segY =
-      typeof rowerRig.cloakMesh.userData.segY === 'number'
-        ? rowerRig.cloakMesh.userData.segY
-        : 20;
-    const uArr = new Float32Array(count);
-    const vArr = new Float32Array(count);
-    const expectedCount = (segX + 1) * (segY + 1);
-    if (count === expectedCount) {
-      for (let i = 0; i < count; i++) {
-        uArr[i] = (i % (segX + 1)) / segX;
-        vArr[i] = Math.floor(i / (segX + 1)) / segY;
-      }
-    } else {
-      for (let i = 0; i < count; i++) {
-        uArr[i] = 0.5;
-        vArr[i] = clamp01(-rowerRig.cloakBasePositions[i * 3 + 1] / 1.25);
-      }
-    }
-    return { uArr, vArr, count };
-  }, [rowerRig]);
 
   const wakeMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const wakePoolRef = useRef<WakeParticle[]>(
@@ -410,7 +315,6 @@ export function BoatEntity() {
   const splashCursorRef = useRef(0);
   const prevOarDipRef = useRef(0);
   const bowSprayTimerRef = useRef(0);
-  const cloakFrameRef = useRef(0);
 
   const { hullGeo, strakeGeo, gunwaleGeo } = useMemo(() => buildClinkerHullGeometry(), []);
 
@@ -503,12 +407,6 @@ export function BoatEntity() {
 
   useEffect(() => {
     return () => {
-      rowerRig.dispose();
-    };
-  }, [rowerRig]);
-
-  useEffect(() => {
-    return () => {
       hullGeo.dispose();
       strakeGeo.dispose();
       gunwaleGeo.dispose();
@@ -569,92 +467,35 @@ export function BoatEntity() {
       sailTailRef.current.rotation.z = Math.sin(t * 3.7) * 0.08;
     }
 
-    // V6 Full-Torso Rowing + True 2-Bone Analytical Arm IK locked onto Oar Looms!
+    // V7 SkinnedMesh Hero Rowing: Scrub `Row` clip phase-locked to `boat.oarPhase`!
     const boatSpeed = Math.hypot(boat.vx, boat.vz);
-    if (isAboard) {
-      const pullCurve = Math.sin(boat.oarPhase);
-      const boost = boat.oarStrokeBoost;
+    if (isAboard && rowerModel) {
+      const rowAction = rowActionRef.current;
+      if (rowAction) {
+        const normPhase = (((boat.oarPhase % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+        rowAction.time = normPhase * rowDurationRef.current;
+        rowerModel.mixer.update(0);
+      } else {
+        rowerModel.mixer.update(dt);
+      }
 
-      // Full spine + chest lean synced to the rowing stroke
-      const spineLean = -0.16 + pullCurve * (0.16 + boost * 0.26);
-      const chestLean = -0.07 + pullCurve * (0.09 + boost * 0.13);
-      const steerBank = THREE.MathUtils.clamp(-boat.angularVel * 0.14, -0.16, 0.16);
-
-      rowerRig.spine.rotation.set(spineLean, 0, steerBank * 0.5);
-      rowerRig.chest.rotation.set(chestLean, 0, steerBank * 0.5);
-      rowerRig.neck.rotation.x = -(spineLean + chestLean) * 0.45;
-      rowerRig.head.rotation.set(
-        -(spineLean + chestLean) * 0.35 + Math.sin(t * 1.8) * 0.025,
-        THREE.MathUtils.clamp(-boat.angularVel * 0.22, -0.28, 0.28),
-        0
-      );
-
-      // Update world matrices once so oar grip anchors & rower chest transforms are exact!
-      if (boatGroupRef.current && portGripRef.current && stbdGripRef.current) {
-        boatGroupRef.current.updateMatrixWorld(true);
-        const ik = ikScratchRef.current;
-
-        // Port oar (+X boat) is on rower's LEFT side (rower faces +Z bow -> local -X is port!)
-        portGripRef.current.getWorldPosition(ik.gripWorld);
-        solveTwoBoneArmIk(
-          rowerRig.chest,
-          rowerRig.leftShoulder,
-          rowerRig.leftElbow,
-          ik.gripWorld,
-          -0.65,
-          ik
+      // Additive sea-gale flutter on cloak bones + subtle steering look on Head
+      const gust = 0.5 + Math.sin(t * 2.1) * 0.22 + Math.min(0.6, boatSpeed * 0.08);
+      if (cloakMidRef.current) {
+        cloakMidRef.current.rotation.x += 0.22 * gust + Math.sin(t * 4.8) * 0.08;
+        cloakMidRef.current.rotation.z +=
+          THREE.MathUtils.clamp(boat.angularVel * 0.16, -0.32, 0.32) + Math.cos(t * 3.6) * 0.06;
+      }
+      if (cloakHemRef.current) {
+        cloakHemRef.current.rotation.x += 0.28 * gust + Math.sin(t * 6.2 - 0.8) * 0.12;
+        cloakHemRef.current.rotation.z += Math.sin(t * 5.1) * 0.09;
+      }
+      if (headBoneRef.current) {
+        headBoneRef.current.rotation.y += THREE.MathUtils.clamp(
+          -boat.angularVel * 0.22,
+          -0.28,
+          0.28
         );
-
-        // Starboard oar (-X boat) is on rower's RIGHT side (local +X is starboard!)
-        stbdGripRef.current.getWorldPosition(ik.gripWorld);
-        solveTwoBoneArmIk(
-          rowerRig.chest,
-          rowerRig.rightShoulder,
-          rowerRig.rightElbow,
-          ik.gripWorld,
-          0.65,
-          ik
-        );
-      }
-
-      rowerRig.lanternFlameMesh.visible = lanternOn;
-
-      // 16×20 vertex-animated tattered cloak streaming sternward
-      const posAttr = rowerRig.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      const basePos = rowerRig.cloakBasePositions;
-      const gust = 0.52 + Math.sin(t * 2.1) * 0.2 + Math.min(0.65, boatSpeed * 0.08);
-      const sideWind = -0.26 * gust + THREE.MathUtils.clamp(boat.angularVel * 0.18, -0.45, 0.45);
-      const backWind = 0.38 * gust;
-
-      for (let i = 0; i < rowerCloakMeta.count; i++) {
-        const v = rowerCloakMeta.vArr[i];
-        const u = rowerCloakMeta.uArr[i];
-        const v2 = v * v;
-        const ripple = Math.sin(v * 6.4 - t * 5.6 + u * 2.8) * 0.075 * v2;
-        const dx = sideWind * v2 + ripple;
-        const dz = backWind * v2 + Math.cos(v * 8.2 - t * 6.4 - u * 3.1) * 0.055 * v2;
-        const liftY = Math.min(0.35, (Math.abs(dx) + Math.abs(dz)) * 0.28) * v;
-        const idx3 = i * 3;
-        arr[idx3] = basePos[idx3] + dx;
-        arr[idx3 + 1] = basePos[idx3 + 1] + liftY;
-        arr[idx3 + 2] = basePos[idx3 + 2] + dz;
-      }
-      posAttr.needsUpdate = true;
-      cloakFrameRef.current = (cloakFrameRef.current + 1) & 1;
-      if (cloakFrameRef.current === 0) {
-        rowerRig.cloakMesh.geometry.computeVertexNormals();
-      }
-
-      const swayParts = rowerRig.secondarySwayParts;
-      for (let i = 0; i < swayParts.length; i++) {
-        const part = swayParts[i];
-        const ud = part.userData;
-        const baseRx = typeof ud.baseRotX === 'number' ? ud.baseRotX : 0;
-        const baseRz = typeof ud.baseRotZ === 'number' ? ud.baseRotZ : 0;
-        const phase = typeof ud.swayPhase === 'number' ? ud.swayPhase : i * 0.85;
-        part.rotation.x = baseRx + 0.14 * gust + Math.sin(t * 4.8 + phase) * 0.08;
-        part.rotation.z = baseRz - 0.12 * gust + Math.cos(t * 3.9 + phase) * 0.07;
       }
     }
 
@@ -668,10 +509,10 @@ export function BoatEntity() {
 
     const flicker = 1 + Math.sin(t * 8.4) * 0.07 + Math.cos(t * 14.1) * 0.04;
     if (bowLightRef.current) {
-      bowLightRef.current.intensity = (lanternOn ? 5.2 : 2.8) * flicker;
+      bowLightRef.current.intensity = (lanternOn ? 4.4 : 2.2) * flicker;
     }
     if (sternLightRef.current) {
-      sternLightRef.current.intensity = (lanternOn ? 2.4 : 1.1) * flicker;
+      sternLightRef.current.intensity = (lanternOn ? 2.0 : 0.9) * flicker;
     }
 
     const sinY = Math.sin(boat.yaw);
@@ -884,11 +725,11 @@ export function BoatEntity() {
           </mesh>
           <pointLight
             ref={bowLightRef}
-            position={[0, 0.04, 0.12]}
-            color="#eb9c38"
-            intensity={5.2}
-            distance={15}
-            decay={1.8}
+            position={[0, 0.04, 0.18]}
+            color="#f0a642"
+            intensity={4.4}
+            distance={14}
+            decay={2.0}
           />
         </group>
 
@@ -909,10 +750,10 @@ export function BoatEntity() {
           <pointLight
             ref={sternLightRef}
             position={[0, -0.02, -0.16]}
-            color="#eb9c38"
-            intensity={2.4}
+            color="#f0a642"
+            intensity={2.0}
             distance={8}
-            decay={2}
+            decay={2.0}
           />
         </group>
 
@@ -982,7 +823,7 @@ export function BoatEntity() {
           <planeGeometry args={[1.45, 3.25]} />
         </mesh>
 
-        {/* Port Oar (+X) with exact loom grip anchor for 2-bone analytical arm IK */}
+        {/* Port Oar (+X) */}
         <group ref={portOarRef} position={[1.05, 0.54, 0.05]}>
           <mesh position={[0.78, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
             <cylinderGeometry args={[0.028, 0.04, 2.98, 7]} />
@@ -990,17 +831,15 @@ export function BoatEntity() {
           <mesh position={[0, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
             <cylinderGeometry args={[0.045, 0.045, 0.22, 6]} />
           </mesh>
-          {/* Wrapped wooden oar grip handle */}
           <mesh position={[-0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
             <cylinderGeometry args={[0.032, 0.028, 0.22, 6]} />
           </mesh>
-          <object3D ref={portGripRef} position={[-0.64, 0, 0]} />
           <mesh position={[2.26, 0, 0]} material={mats.oarWood} castShadow>
             <boxGeometry args={[0.72, 0.038, 0.22]} />
           </mesh>
         </group>
 
-        {/* Starboard Oar (-X) with exact loom grip anchor for 2-bone analytical arm IK */}
+        {/* Starboard Oar (-X) */}
         <group ref={stbdOarRef} position={[-1.05, 0.54, 0.05]}>
           <mesh position={[-0.78, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
             <cylinderGeometry args={[0.028, 0.04, 2.98, 7]} />
@@ -1011,15 +850,14 @@ export function BoatEntity() {
           <mesh position={[0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
             <cylinderGeometry args={[0.032, 0.028, 0.22, 6]} />
           </mesh>
-          <object3D ref={stbdGripRef} position={[0.64, 0, 0]} />
           <mesh position={[-2.26, 0, 0]} material={mats.oarWood} castShadow>
             <boxGeometry args={[0.72, 0.038, 0.22]} />
           </mesh>
         </group>
 
-        {/* HIGH-DETAIL SCULPTED CLASS HERO SEATED & IK-LOCKED TO OAR LOOMS! */}
+        {/* V7 BLENDER 4.0 SKINNEDMESH HERO SEATED & ROWING ABOARD (`Row` clip synced to oarPhase!) */}
         <group position={[0, -0.12, -0.14]} rotation={[0, Math.PI, 0]} visible={isAboard}>
-          <primitive object={rowerRig.root} />
+          {rowerModel && <primitive object={rowerModel.root} />}
         </group>
       </group>
 

@@ -1,0 +1,343 @@
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { ClassId } from '../config/classes';
+
+export type CharacterModelId =
+  | 'hero_garde_menhir'
+  | 'hero_passeur_ecume'
+  | 'hero_barde_tisseur'
+  | 'hero_ombrier_yeun'
+  | 'npc_yann';
+
+export function classIdToModelId(classId: ClassId): CharacterModelId {
+  switch (classId) {
+    case 'garde-menhir':
+      return 'hero_garde_menhir';
+    case 'passeur-ecume':
+      return 'hero_passeur_ecume';
+    case 'barde-tisseur':
+      return 'hero_barde_tisseur';
+    case 'ombrier-yeun':
+      return 'hero_ombrier_yeun';
+  }
+}
+
+export interface HitFlashMatRecord {
+  material: THREE.MeshStandardMaterial;
+  baseEmissiveHex: number;
+  baseEmissiveIntensity: number;
+}
+
+export interface LoadedCharacterInstance {
+  modelId: CharacterModelId;
+  root: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+  mixer: THREE.AnimationMixer;
+  actions: Record<string, THREE.AnimationAction>;
+  bones: Record<string, THREE.Object3D>;
+  sockets: {
+    lantern: THREE.Object3D | null;
+    weapon: THREE.Object3D | null;
+    backWeapon: THREE.Object3D | null;
+  };
+  backWeaponMesh: THREE.Object3D | null;
+  handWeaponObj: THREE.Object3D | null;
+  hitFlashRecords: HitFlashMatRecord[];
+  dispose: () => void;
+}
+
+const gltfLoader = new GLTFLoader();
+const baseGltfPromiseCache = new Map<string, Promise<GLTF>>();
+const customModelUrls = new Map<CharacterModelId, string>();
+
+/**
+ * Registers a custom .glb URL (e.g. Mixamo / Sketchfab drop-in replacement)
+ * for any character model ID. Clears cached entry for that ID cleanly.
+ */
+export function registerCustomModelUrl(id: CharacterModelId, url: string): void {
+  const prevUrl = getModelUrl(id);
+  customModelUrls.set(id, url);
+  baseGltfPromiseCache.delete(prevUrl);
+}
+
+export function getModelUrl(id: CharacterModelId): string {
+  const override = customModelUrls.get(id);
+  if (override) return override;
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}models/${id}.glb`;
+}
+
+function loadBaseGltf(url: string): Promise<GLTF> {
+  const existing = baseGltfPromiseCache.get(url);
+  if (existing) return existing;
+
+  const promise = new Promise<GLTF>((resolve, reject) => {
+    gltfLoader.load(
+      url,
+      (gltf) => resolve(gltf),
+      undefined,
+      (err) => {
+        baseGltfPromiseCache.delete(url);
+        reject(err);
+      }
+    );
+  });
+
+  baseGltfPromiseCache.set(url, promise);
+  return promise;
+}
+
+/**
+ * Enhances a loaded PBR MeshStandardMaterial with a non-destructive Franco-Belgian
+ * wrap-light + cool Breton slate Fresnel rim so sculpted SubSurf silhouettes separate
+ * crisply from dark cliffs while keeping real metallic specular, normal maps,
+ * roughness, emissive runes, and baked vertex AO intact.
+ */
+function enhancePbrCharacterMaterial(mat: THREE.MeshStandardMaterial): void {
+  mat.envMapIntensity = 0.95;
+
+  // Keep dark-fantasy moody material contrast without blowing out specular
+  if (mat.roughness < 0.18) {
+    mat.roughness = 0.18;
+  }
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile(shader, renderer);
+    }
+
+    shader.uniforms.uBdRimColor = { value: new THREE.Color('#7a929c') };
+    shader.uniforms.uBdRimStrength = { value: 0.24 };
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      /* glsl */ `
+      #include <common>
+      uniform vec3 uBdRimColor;
+      uniform float uBdRimStrength;
+      `
+    );
+
+    // Subtle soft wrap-fill in shadow crevices + cool overcast Breton slate Fresnel rim
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      /* glsl */ `
+      {
+        vec3 bdN = normalize(normal);
+        vec3 bdV = normalize(vViewPosition);
+        float bdNdv = clamp(dot(bdN, bdV), 0.0, 1.0);
+        // Grazing slate overcast rim scaled slightly down on very dark shadow cavities
+        float bdRim = pow(1.0 - bdNdv, 3.1) * uBdRimStrength;
+        float bdUpBias = clamp(bdN.y * 0.45 + 0.65, 0.2, 1.0);
+        gl_FragColor.rgb += uBdRimColor * (bdRim * bdUpBias * (0.45 + 0.55 * (1.0 - metalness * 0.35)));
+      }
+      #include <dithering_fragment>
+      `
+    );
+  };
+
+  mat.customProgramCacheKey = () => 'pab_v7_pbr_ink_hybrid_v1';
+  mat.needsUpdate = true;
+}
+
+/**
+ * Finds a named node inside the cloned hierarchy with exact match first,
+ * falling back to case-insensitive / suffix / Mixamo-stripped match.
+ */
+function findBoneFlexible(
+  bones: Record<string, THREE.Object3D>,
+  names: string[]
+): THREE.Object3D | null {
+  for (let i = 0; i < names.length; i++) {
+    const exact = bones[names[i]];
+    if (exact) return exact;
+  }
+  const lowerKeys = Object.keys(bones);
+  for (let i = 0; i < names.length; i++) {
+    const target = names[i].toLowerCase();
+    for (let j = 0; j < lowerKeys.length; j++) {
+      const k = lowerKeys[j];
+      const kl = k.toLowerCase();
+      if (kl === target || kl.endsWith(target)) {
+        return bones[k];
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Asynchronously loads, caches, and clones a Blender 4.0 .glb SkinnedMesh character
+ * with enhanced Painterly PBR-Ink materials, AnimationMixer + named Actions, bone/socket maps,
+ * and clean instance-scoped disposal.
+ */
+export async function loadCharacterModel(
+  modelId: CharacterModelId
+): Promise<LoadedCharacterInstance> {
+  const url = getModelUrl(modelId);
+  const gltf = await loadBaseGltf(url);
+
+  // SkeletonUtils.clone preserves SkinnedMesh skeleton bindings safely for multiple instances
+  const root = SkeletonUtils.clone(gltf.scene);
+
+  const bones: Record<string, THREE.Object3D> = {};
+  const clonedMaterials: THREE.Material[] = [];
+  const hitFlashRecords: HitFlashMatRecord[] = [];
+  let backWeaponMesh: THREE.Object3D | null = null;
+  let handWeaponObj: THREE.Object3D | null = null;
+
+  root.traverse((obj) => {
+    if (obj.name) {
+      if (!bones[obj.name]) {
+        bones[obj.name] = obj;
+      }
+      const lower = obj.name.toLowerCase();
+      if (lower.includes('backweaponmesh') || lower === 'backweapon') {
+        backWeaponMesh = obj;
+      }
+      if (lower.includes('handweaponmesh') || lower === 'weaponmesh') {
+        handWeaponObj = obj;
+      }
+    }
+
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        // Crucial so animated SkinnedMeshes never vanish during battle camera swings or leaps
+        mesh.frustumCulled = false;
+      }
+
+      const processMat = (rawMat: THREE.Material): THREE.Material => {
+        const cloned = rawMat.clone();
+        clonedMaterials.push(cloned);
+        if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          const std = cloned as THREE.MeshStandardMaterial;
+          enhancePbrCharacterMaterial(std);
+          hitFlashRecords.push({
+            material: std,
+            baseEmissiveHex: std.emissive.getHex(),
+            baseEmissiveIntensity: std.emissiveIntensity,
+          });
+        }
+        return cloned;
+      };
+
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map(processMat);
+      } else if (mesh.material) {
+        mesh.material = processMat(mesh.material);
+      }
+    }
+  });
+
+  const lanternSocket = findBoneFlexible(bones, ['LanternSocket', 'Lantern_Socket']);
+  const weaponSocket = findBoneFlexible(bones, ['WeaponSocket', 'Weapon_Socket']);
+  const backWeaponSocket = findBoneFlexible(bones, ['BackWeaponSocket', 'BackWeapon_Socket']);
+
+  if (!handWeaponObj && weaponSocket) {
+    handWeaponObj = weaponSocket;
+  }
+  if (!backWeaponMesh && backWeaponSocket && backWeaponSocket.children.length > 0) {
+    backWeaponMesh = backWeaponSocket;
+  }
+
+  // Bind AnimationMixer and register every embedded Blender Action clip
+  const mixer = new THREE.AnimationMixer(root);
+  const actions: Record<string, THREE.AnimationAction> = {};
+  const animations = gltf.animations || [];
+
+  for (let i = 0; i < animations.length; i++) {
+    const clip = animations[i];
+    const action = mixer.clipAction(clip);
+    actions[clip.name] = action;
+    // Also index stripped suffix names in case Blender appends .001 or Armature| prefix
+    const cleanName = clip.name.replace(/^.*\|/, '').replace(/\.\d+$/, '');
+    if (cleanName && !actions[cleanName]) {
+      actions[cleanName] = action;
+    }
+  }
+
+  const dispose = () => {
+    mixer.stopAllAction();
+    mixer.uncacheRoot(root);
+    for (let i = 0; i < clonedMaterials.length; i++) {
+      clonedMaterials[i].dispose();
+    }
+  };
+
+  return {
+    modelId,
+    root,
+    animations,
+    mixer,
+    actions,
+    bones,
+    sockets: {
+      lantern: lanternSocket,
+      weapon: weaponSocket,
+      backWeapon: backWeaponSocket,
+    },
+    backWeaponMesh,
+    handWeaponObj,
+    hitFlashRecords,
+    dispose,
+  };
+}
+
+/**
+ * Helper to look up a bone on a LoadedCharacterInstance by exact or fallback names.
+ */
+export function getCharacterBone(
+  inst: LoadedCharacterInstance,
+  ...names: string[]
+): THREE.Object3D | null {
+  return findBoneFlexible(inst.bones, names);
+}
+
+/**
+ * Helper to resolve an AnimationAction by preferred names (case-insensitive fallback).
+ */
+export function getCharacterAction(
+  inst: LoadedCharacterInstance,
+  ...names: string[]
+): THREE.AnimationAction | null {
+  for (let i = 0; i < names.length; i++) {
+    const exact = inst.actions[names[i]];
+    if (exact) return exact;
+  }
+  const keys = Object.keys(inst.actions);
+  for (let i = 0; i < names.length; i++) {
+    const lower = names[i].toLowerCase();
+    for (let j = 0; j < keys.length; j++) {
+      if (keys[j].toLowerCase() === lower) {
+        return inst.actions[keys[j]];
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Preloads hero & NPC .glb files in the background so switching classes in CLASS_SELECT
+ * is instantaneous with zero hitch.
+ */
+export function preloadAllCharacterModels(): void {
+  const ids: CharacterModelId[] = [
+    'hero_garde_menhir',
+    'hero_passeur_ecume',
+    'hero_barde_tisseur',
+    'hero_ombrier_yeun',
+    'npc_yann',
+  ];
+  for (let i = 0; i < ids.length; i++) {
+    loadBaseGltf(getModelUrl(ids[i])).catch(() => {
+      // Silently ignore preload race; component mount will retry cleanly
+    });
+  }
+}

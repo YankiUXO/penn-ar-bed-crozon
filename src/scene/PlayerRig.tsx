@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CHARACTER_CLASSES } from '../config/classes';
@@ -9,7 +9,14 @@ import {
 } from '../config/crozonWorld';
 import { eventBus } from '../state/eventBus';
 import { BattleHeroAnim, runtimeState, useGameStore } from '../state/gameStore';
-import { buildHeroRig } from './characterMeshes';
+import {
+  classIdToModelId,
+  getCharacterAction,
+  getCharacterBone,
+  loadCharacterModel,
+  preloadAllCharacterModels,
+  type LoadedCharacterInstance,
+} from './characterLoader';
 
 function nowSec(): number {
   return typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
@@ -17,11 +24,6 @@ function nowSec(): number {
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function smoothstep01(t: number): number {
-  const c = clamp01(t);
-  return c * c * (3 - 2 * c);
 }
 
 function shortestAngleDelta(from: number, to: number): number {
@@ -32,19 +34,7 @@ function shortestAngleDelta(from: number, to: number): number {
 
 const SHARD_ANGLES = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
 const SPARK_ANGLES = [0, 1.047, 2.094, 3.142, 4.189, 5.236];
-const BREATH_POOL_SIZE = 6;
 const MUD_SPLASH_POOL_SIZE = 10;
-
-interface BreathPuff {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-}
 
 interface MudDroplet {
   x: number;
@@ -67,127 +57,15 @@ const HERO_ANIM_DURATIONS: Record<BattleHeroAnim, number> = {
   hurt: 0.44,
 };
 
-interface PoseState {
-  pelvisX: number;
-  pelvisYOffset: number;
-  pelvisZ: number;
-  pelvisPitch: number;
-  pelvisYaw: number;
-  pelvisRoll: number;
-  spinePitch: number;
-  spineYaw: number;
-  spineRoll: number;
-  chestPitch: number;
-  chestYaw: number;
-  chestRoll: number;
-  neckPitch: number;
-  neckYaw: number;
-  headPitch: number;
-  headYaw: number;
-  headRoll: number;
-  lShX: number;
-  lShY: number;
-  lShZ: number;
-  lElbX: number;
-  lHandX: number;
-  rShX: number;
-  rShY: number;
-  rShZ: number;
-  rElbX: number;
-  rHandX: number;
-  lHipX: number;
-  lHipZ: number;
-  lKneeX: number;
-  lAnkX: number;
-  rHipX: number;
-  rHipZ: number;
-  rKneeX: number;
-  rAnkX: number;
-}
-
-function createZeroPose(): PoseState {
-  return {
-    pelvisX: 0,
-    pelvisYOffset: 0,
-    pelvisZ: 0,
-    pelvisPitch: 0,
-    pelvisYaw: 0,
-    pelvisRoll: 0,
-    spinePitch: 0,
-    spineYaw: 0,
-    spineRoll: 0,
-    chestPitch: 0,
-    chestYaw: 0,
-    chestRoll: 0,
-    neckPitch: 0,
-    neckYaw: 0,
-    headPitch: 0,
-    headYaw: 0,
-    headRoll: 0,
-    lShX: 0,
-    lShY: 0,
-    lShZ: 0.08,
-    lElbX: 0.2,
-    lHandX: 0,
-    rShX: 0,
-    rShY: 0,
-    rShZ: -0.08,
-    rElbX: 0.28,
-    rHandX: 0,
-    lHipX: 0,
-    lHipZ: -0.02,
-    lKneeX: -0.06,
-    lAnkX: 0.04,
-    rHipX: 0,
-    rHipZ: 0.02,
-    rKneeX: -0.06,
-    rAnkX: 0.04,
-  };
-}
-
-function dampPose(cur: PoseState, tgt: PoseState, alpha: number): void {
-  cur.pelvisX += (tgt.pelvisX - cur.pelvisX) * alpha;
-  cur.pelvisYOffset += (tgt.pelvisYOffset - cur.pelvisYOffset) * alpha;
-  cur.pelvisZ += (tgt.pelvisZ - cur.pelvisZ) * alpha;
-  cur.pelvisPitch += (tgt.pelvisPitch - cur.pelvisPitch) * alpha;
-  cur.pelvisYaw += (tgt.pelvisYaw - cur.pelvisYaw) * alpha;
-  cur.pelvisRoll += (tgt.pelvisRoll - cur.pelvisRoll) * alpha;
-
-  cur.spinePitch += (tgt.spinePitch - cur.spinePitch) * alpha;
-  cur.spineYaw += (tgt.spineYaw - cur.spineYaw) * alpha;
-  cur.spineRoll += (tgt.spineRoll - cur.spineRoll) * alpha;
-
-  cur.chestPitch += (tgt.chestPitch - cur.chestPitch) * alpha;
-  cur.chestYaw += (tgt.chestYaw - cur.chestYaw) * alpha;
-  cur.chestRoll += (tgt.chestRoll - cur.chestRoll) * alpha;
-
-  cur.neckPitch += (tgt.neckPitch - cur.neckPitch) * alpha;
-  cur.neckYaw += (tgt.neckYaw - cur.neckYaw) * alpha;
-  cur.headPitch += (tgt.headPitch - cur.headPitch) * alpha;
-  cur.headYaw += (tgt.headYaw - cur.headYaw) * alpha;
-  cur.headRoll += (tgt.headRoll - cur.headRoll) * alpha;
-
-  cur.lShX += (tgt.lShX - cur.lShX) * alpha;
-  cur.lShY += (tgt.lShY - cur.lShY) * alpha;
-  cur.lShZ += (tgt.lShZ - cur.lShZ) * alpha;
-  cur.lElbX += (tgt.lElbX - cur.lElbX) * alpha;
-  cur.lHandX += (tgt.lHandX - cur.lHandX) * alpha;
-
-  cur.rShX += (tgt.rShX - cur.rShX) * alpha;
-  cur.rShY += (tgt.rShY - cur.rShY) * alpha;
-  cur.rShZ += (tgt.rShZ - cur.rShZ) * alpha;
-  cur.rElbX += (tgt.rElbX - cur.rElbX) * alpha;
-  cur.rHandX += (tgt.rHandX - cur.rHandX) * alpha;
-
-  cur.lHipX += (tgt.lHipX - cur.lHipX) * alpha;
-  cur.lHipZ += (tgt.lHipZ - cur.lHipZ) * alpha;
-  cur.lKneeX += (tgt.lKneeX - cur.lKneeX) * alpha;
-  cur.lAnkX += (tgt.lAnkX - cur.lAnkX) * alpha;
-
-  cur.rHipX += (tgt.rHipX - cur.rHipX) * alpha;
-  cur.rHipZ += (tgt.rHipZ - cur.rHipZ) * alpha;
-  cur.rKneeX += (tgt.rKneeX - cur.rKneeX) * alpha;
-  cur.rAnkX += (tgt.rAnkX - cur.rAnkX) * alpha;
+interface CachedHeroBones {
+  hips: THREE.Object3D | null;
+  neck: THREE.Object3D | null;
+  head: THREE.Object3D | null;
+  cloakTop: THREE.Object3D | null;
+  cloakMid: THREE.Object3D | null;
+  cloakHem: THREE.Object3D | null;
+  lanternSocket: THREE.Object3D | null;
+  hasEmbeddedLanternMesh: boolean;
 }
 
 export function PlayerRig() {
@@ -196,61 +74,34 @@ export function PlayerRig() {
   const lanternOn = useGameStore((s) => s.lanternOn);
 
   const cls = CHARACTER_CLASSES[classId];
-  // V6: Keep hero VISIBLE in CLASS_SELECT for the Live 3D Class Showcase on the stormy bluff!
   const visible = mode !== 'BOAT';
   const isOmbrier = classId === 'ombrier-yeun';
+  const lanternHex = isOmbrier ? '#4ff0b0' : '#f0a642';
 
-  const handles = useMemo(() => buildHeroRig(classId), [classId]);
-  const basePelvisY = useMemo(() => handles.pelvis.position.y, [handles]);
-
-  const menhirFacingYaw = useMemo(
-    () =>
-      Math.atan2(
-        WORLD_LANDMARKS.playerSpawn.x - WORLD_LANDMARKS.menhir.x,
-        WORLD_LANDMARKS.playerSpawn.z - WORLD_LANDMARKS.menhir.z
-      ),
-    []
-  );
-
-  const cloakMeta = useMemo(() => {
-    const posAttr = handles.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
-    const count = posAttr.count;
-    const segX =
-      typeof handles.cloakMesh.userData.segX === 'number'
-        ? handles.cloakMesh.userData.segX
-        : 16;
-    const segY =
-      typeof handles.cloakMesh.userData.segY === 'number'
-        ? handles.cloakMesh.userData.segY
-        : 20;
-    const uArr = new Float32Array(count);
-    const vArr = new Float32Array(count);
-    const expectedCount = (segX + 1) * (segY + 1);
-    if (count === expectedCount) {
-      for (let i = 0; i < count; i++) {
-        uArr[i] = (i % (segX + 1)) / segX;
-        vArr[i] = Math.floor(i / (segX + 1)) / segY;
-      }
-    } else {
-      let minY = 0;
-      let maxY = 0;
-      for (let i = 0; i < count; i++) {
-        const y = handles.cloakBasePositions[i * 3 + 1];
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-      const spanY = Math.max(0.1, maxY - minY);
-      for (let i = 0; i < count; i++) {
-        const x = handles.cloakBasePositions[i * 3];
-        const y = handles.cloakBasePositions[i * 3 + 1];
-        uArr[i] = clamp01(x * 0.8 + 0.5);
-        vArr[i] = clamp01((maxY - y) / spanY);
-      }
-    }
-    return { uArr, vArr, count };
-  }, [handles]);
+  const [heroModel, setHeroModel] = useState<LoadedCharacterInstance | null>(null);
+  const [showFallbackLanternCage, setShowFallbackLanternCage] = useState(true);
 
   const wrapperRef = useRef<THREE.Group>(null);
+  const lanternPivotRef = useRef<THREE.Group>(null);
+  const lanternLightRef = useRef<THREE.PointLight>(null);
+
+  const bonesRef = useRef<CachedHeroBones>({
+    hips: null,
+    neck: null,
+    head: null,
+    cloakTop: null,
+    cloakMid: null,
+    cloakHem: null,
+    lanternSocket: null,
+    hasEmbeddedLanternMesh: false,
+  });
+
+  const activeClipRef = useRef<string>('');
+  const activeActionRef = useRef<THREE.AnimationAction | null>(null);
+  const lastOneShotKeyRef = useRef<string>('');
+
+  // Pre-allocated scratch vector for syncing fallback lantern to LanternSocket without GC
+  const socketLocalScratchRef = useRef(new THREE.Vector3());
 
   // Combat & Exploration VFX refs
   const slashArcRef = useRef<THREE.Mesh>(null);
@@ -271,20 +122,6 @@ export function PlayerRig() {
   const spellDomeRef = useRef<THREE.Mesh>(null);
   const shardRefs = useRef<(THREE.Mesh | null)[]>([]);
 
-  // V6 Pre-allocated Cold-Air Breath Vapor & Sprint Mud Splash pools (zero useFrame allocations!)
-  const breathMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const breathPoolRef = useRef<BreathPuff[]>(
-    Array.from({ length: BREATH_POOL_SIZE }, () => ({
-      x: 0,
-      y: -10,
-      z: 0,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      age: 99,
-      life: 1.5,
-    }))
-  );
   const mudMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const mudPoolRef = useRef<MudDroplet[]>(
     Array.from({ length: MUD_SPLASH_POOL_SIZE }, () => ({
@@ -299,14 +136,19 @@ export function PlayerRig() {
     }))
   );
 
-  const curPoseRef = useRef<PoseState>(createZeroPose());
-  const tgtPoseRef = useRef<PoseState>(createZeroPose());
+  const menhirFacingYaw = useMemo(
+    () =>
+      Math.atan2(
+        WORLD_LANDMARKS.playerSpawn.x - WORLD_LANDMARKS.menhir.x,
+        WORLD_LANDMARKS.playerSpawn.z - WORLD_LANDMARKS.menhir.z
+      ),
+    []
+  );
+
   const animStateRef = useRef({
     walkPhase: 0,
     prevWalkSin: 0,
     footstepCooldown: 0,
-    breathTimer: 1.4,
-    breathCursor: 0,
     mudCursor: 0,
     lookAtYaw: 0,
     lookAtPitch: 0,
@@ -316,8 +158,6 @@ export function PlayerRig() {
     prevYaw: 0,
     prevVx: 0,
     prevVz: 0,
-    smoothTurnRoll: 0,
-    smoothSlopePitch: 0,
     lanternPitch: 0,
     lanternPitchVel: 0,
     lanternRoll: 0,
@@ -327,9 +167,90 @@ export function PlayerRig() {
     battleAnimElapsed: 0,
     battleAnimDur: 0.78,
     dodgeSide: 1,
-    frameCounter: 0,
     initDone: false,
   });
+
+  // Preload all 5 Blender .glb character models in the background on initial mount
+  useEffect(() => {
+    preloadAllCharacterModels();
+  }, []);
+
+  // Load current class Blender 4.0 SkinnedMesh .glb cleanly
+  useEffect(() => {
+    let cancelled = false;
+    let loaded: LoadedCharacterInstance | null = null;
+    const modelId = classIdToModelId(classId);
+
+    loadCharacterModel(modelId)
+      .then((inst) => {
+        if (cancelled) {
+          inst.dispose();
+          return;
+        }
+        loaded = inst;
+
+        const lanternSock = inst.sockets.lantern;
+        let hasEmbeddedLantern = false;
+        if (lanternSock) {
+          lanternSock.traverse((child) => {
+            if (child !== lanternSock && (child as THREE.Mesh).isMesh) {
+              hasEmbeddedLantern = true;
+            }
+          });
+        }
+        // Also check if a lantern mesh exists anywhere in the hierarchy
+        if (!hasEmbeddedLantern) {
+          inst.root.traverse((child) => {
+            if (
+              (child as THREE.Mesh).isMesh &&
+              child.name.toLowerCase().includes('lantern')
+            ) {
+              hasEmbeddedLantern = true;
+            }
+          });
+        }
+
+        bonesRef.current = {
+          hips: getCharacterBone(inst, 'Hips', 'Pelvis'),
+          neck: getCharacterBone(inst, 'Neck'),
+          head: getCharacterBone(inst, 'Head'),
+          cloakTop: getCharacterBone(inst, 'CloakTop'),
+          cloakMid: getCharacterBone(inst, 'CloakMid'),
+          cloakHem: getCharacterBone(inst, 'CloakHem'),
+          lanternSocket: lanternSock,
+          hasEmbeddedLanternMesh: hasEmbeddedLantern,
+        };
+        setShowFallbackLanternCage(!hasEmbeddedLantern);
+
+        const idleAction =
+          getCharacterAction(inst, 'Idle', 'BattleIdle') ??
+          Object.values(inst.actions)[0] ??
+          null;
+        if (idleAction) {
+          idleAction.reset().play();
+          activeActionRef.current = idleAction;
+          activeClipRef.current = 'Idle';
+        } else {
+          activeActionRef.current = null;
+          activeClipRef.current = '';
+        }
+        lastOneShotKeyRef.current = '';
+        setHeroModel(inst);
+      })
+      .catch((err) => {
+        console.warn(`[PlayerRig] Failed to load ${modelId}.glb:`, err);
+      });
+
+    return () => {
+      cancelled = true;
+      activeActionRef.current = null;
+      activeClipRef.current = '';
+      lastOneShotKeyRef.current = '';
+      if (loaded) {
+        loaded.dispose();
+      }
+    };
+  }, [classId]);
 
   const vfxMats = useMemo(() => {
     const magicHex =
@@ -338,6 +259,19 @@ export function PlayerRig() {
         : classId === 'barde-tisseur'
         ? '#a6ebd2'
         : '#5ccbc2';
+    const lanternCageIron = new THREE.MeshStandardMaterial({
+      color: '#23292e',
+      metalness: 0.78,
+      roughness: 0.44,
+    });
+    const lanternBrass = new THREE.MeshStandardMaterial({
+      color: '#9c7c3e',
+      metalness: 0.72,
+      roughness: 0.38,
+    });
+    const lanternFlame = new THREE.MeshBasicMaterial({ color: lanternHex });
+    const lanternOff = new THREE.MeshBasicMaterial({ color: '#383028' });
+
     const slashMat = new THREE.MeshBasicMaterial({
       color: magicHex,
       transparent: true,
@@ -405,19 +339,18 @@ export function PlayerRig() {
       opacity: 0.88,
       depthWrite: false,
     });
-    const breathMat = new THREE.MeshBasicMaterial({
-      color: '#cdd8dc',
-      transparent: true,
-      opacity: 0.22,
-      depthWrite: false,
-    });
     const mudMat = new THREE.MeshBasicMaterial({
       color: '#2c261f',
       transparent: true,
       opacity: 0.78,
       depthWrite: false,
     });
+
     return {
+      lanternCageIron,
+      lanternBrass,
+      lanternFlame,
+      lanternOff,
       slashMat,
       counterSlashMat,
       parryRingMat,
@@ -428,19 +361,16 @@ export function PlayerRig() {
       spellRingMat,
       spellDomeMat,
       shardMat,
-      breathMat,
       mudMat,
     };
-  }, [classId]);
+  }, [classId, lanternHex]);
 
   useEffect(() => {
     return () => {
-      handles.dispose();
-    };
-  }, [handles]);
-
-  useEffect(() => {
-    return () => {
+      vfxMats.lanternCageIron.dispose();
+      vfxMats.lanternBrass.dispose();
+      vfxMats.lanternFlame.dispose();
+      vfxMats.lanternOff.dispose();
       vfxMats.slashMat.dispose();
       vfxMats.counterSlashMat.dispose();
       vfxMats.parryRingMat.dispose();
@@ -451,7 +381,6 @@ export function PlayerRig() {
       vfxMats.spellRingMat.dispose();
       vfxMats.spellDomeMat.dispose();
       vfxMats.shardMat.dispose();
-      vfxMats.breathMat.dispose();
       vfxMats.mudMat.dispose();
     };
   }, [vfxMats]);
@@ -470,6 +399,7 @@ export function PlayerRig() {
     const isRitual = store.mode === 'RITUAL_QTE';
     const isDialogue = store.mode === 'DIALOGUE';
 
+    // Strictly obey FF7 slow-motion timeScale & hitStopTimer!
     const cinScale =
       isBattle && cin
         ? cin.hitStopTimer > 0
@@ -522,65 +452,36 @@ export function PlayerRig() {
 
     if (!visible || !wrapperRef.current) return;
 
-    // 2. Toggle Passeur d'Écume back-scabbard vs drawn boarding saber seamlessly
-    // In CLASS_SELECT & BATTLE draw the ornate saber so players see it proudly; sheath on back in FOOT!
-    const weaponDrawn =
-      classId !== 'passeur-ecume' ||
-      isBattle ||
-      isShowcase ||
-      p.action === 'light_attack' ||
-      p.action === 'heavy_attack' ||
-      p.action === 'guard' ||
-      p.action === 'parry_success';
-    handles.weaponInHand.visible = weaponDrawn;
-    if (handles.weaponOnBack) {
-      handles.weaponOnBack.visible = !weaponDrawn;
+    // 2. Toggle Passeur d'Écume BackWeaponMesh vs hand saber cleanly between FOOT and BATTLE/CLASS_SELECT
+    if (heroModel) {
+      const weaponDrawn =
+        classId !== 'passeur-ecume' ||
+        isBattle ||
+        isShowcase ||
+        p.action === 'light_attack' ||
+        p.action === 'heavy_attack' ||
+        p.action === 'guard' ||
+        p.action === 'parry_success';
+      if (heroModel.handWeaponObj) {
+        heroModel.handWeaponObj.visible = weaponDrawn;
+      }
+      if (heroModel.backWeaponMesh) {
+        heroModel.backWeaponMesh.visible = !weaponDrawn;
+      }
     }
 
-    // 3. Compute world root transform & target 18-joint pose
+    // 3. Determine Root Transform + Target Skeletal Animation Clip + Playback Speed + VFX
     let rootX = p.x;
     let rootY = p.y;
     let rootZ = p.z;
     let rootYaw = p.yaw;
 
-    const tgt = tgtPoseRef.current;
-    tgt.pelvisX = 0;
-    tgt.pelvisYOffset = 0;
-    tgt.pelvisZ = 0;
-    tgt.pelvisPitch = 0;
-    tgt.pelvisYaw = 0;
-    tgt.pelvisRoll = 0;
-    tgt.spinePitch = 0;
-    tgt.spineYaw = 0;
-    tgt.spineRoll = 0;
-    tgt.chestPitch = 0;
-    tgt.chestYaw = 0;
-    tgt.chestRoll = 0;
-    tgt.neckPitch = 0;
-    tgt.neckYaw = 0;
-    tgt.headPitch = 0;
-    tgt.headYaw = 0;
-    tgt.headRoll = 0;
-    tgt.lShX = 0;
-    tgt.lShY = 0;
-    tgt.lShZ = 0.08;
-    tgt.lElbX = 0.22;
-    tgt.lHandX = 0;
-    tgt.rShX = 0;
-    tgt.rShY = 0;
-    tgt.rShZ = -0.08;
-    tgt.rElbX = 0.28;
-    tgt.rHandX = 0;
-    tgt.lHipX = 0;
-    tgt.lHipZ = -0.03;
-    tgt.lKneeX = -0.06;
-    tgt.lAnkX = 0.04;
-    tgt.rHipX = 0;
-    tgt.rHipZ = 0.03;
-    tgt.rKneeX = -0.06;
-    tgt.rAnkX = 0.04;
+    let desiredClip = 'Idle';
+    let desiredLoop = true;
+    let desiredTimeScale = 1.0;
+    let crossFadeDur = 0.18;
+    let oneShotKey = '';
 
-    let blendRate = 12.5;
     let slashOpacity = 0;
     let slashScale = 1.0;
     let slashRotZ = 0;
@@ -599,149 +500,25 @@ export function PlayerRig() {
     let extraWindSide = 0;
     let isHurtFlash = p.hitFlash > 0;
 
-    // Helper for applying each class's proud grounded idle stance
-    const applyClassIdlePose = (breathe: number, shift: number, scan: number, proudBoost: number) => {
-      if (classId === 'garde-menhir') {
-        tgt.pelvisYOffset = -0.02 + breathe * 0.009;
-        tgt.pelvisYaw = 0.14;
-        tgt.spinePitch = -0.01 + breathe * 0.014;
-        tgt.chestPitch = 0.02 * proudBoost + breathe * 0.02;
-        tgt.chestYaw = -0.1 + shift * 0.03;
-        tgt.headYaw = scan * 0.1;
-        tgt.headPitch = 0.03 + breathe * 0.015;
-        tgt.lHipX = 0.09;
-        tgt.lHipZ = -0.085;
-        tgt.lKneeX = -0.12;
-        tgt.rHipX = -0.08;
-        tgt.rHipZ = 0.085;
-        tgt.rKneeX = -0.1;
-        tgt.rShX = 0.24 + proudBoost * 0.12 + breathe * 0.022;
-        tgt.rShZ = -0.15;
-        tgt.rElbX = 0.48 + proudBoost * 0.12;
-        tgt.lShX = 0.05 - breathe * 0.02;
-        tgt.lShZ = 0.15;
-        tgt.lElbX = 0.28;
-      } else if (classId === 'passeur-ecume') {
-        tgt.pelvisYOffset = -0.015 + breathe * 0.008;
-        tgt.pelvisX = shift * 0.022;
-        tgt.pelvisRoll = -shift * 0.024;
-        tgt.pelvisYaw = 0.16;
-        tgt.spinePitch = -0.05 + breathe * 0.014;
-        tgt.chestPitch = -0.02 + breathe * 0.016;
-        tgt.chestYaw = -0.12 + shift * 0.04;
-        tgt.headYaw = scan * 0.12;
-        tgt.headPitch = 0.05;
-        tgt.lHipX = 0.12;
-        tgt.lHipZ = -0.06;
-        tgt.lKneeX = -0.14;
-        tgt.rHipX = -0.1;
-        tgt.rHipZ = 0.06;
-        tgt.rKneeX = -0.1;
-        tgt.rShX = 0.22 + proudBoost * 0.16 + breathe * 0.02;
-        tgt.rShZ = -0.14;
-        tgt.rElbX = 0.56;
-        tgt.lShX = -0.04 - breathe * 0.02;
-        tgt.lShZ = 0.12;
-        tgt.lElbX = 0.26;
-      } else if (classId === 'barde-tisseur') {
-        tgt.pelvisYOffset = breathe * 0.008;
-        tgt.pelvisX = shift * 0.016;
-        tgt.pelvisYaw = 0.16;
-        tgt.spinePitch = 0.01 + breathe * 0.014;
-        tgt.chestPitch = breathe * 0.016;
-        tgt.chestYaw = -0.12 + shift * 0.03;
-        tgt.headYaw = scan * 0.1;
-        tgt.headRoll = Math.sin(t * 0.75) * 0.045;
-        tgt.lHipX = 0.1;
-        tgt.lKneeX = -0.1;
-        tgt.rHipX = -0.06;
-        tgt.rKneeX = -0.06;
-        tgt.rShX = 0.36 + proudBoost * 0.14 + breathe * 0.025;
-        tgt.rShZ = -0.14;
-        tgt.rElbX = 0.66;
-        tgt.lShX = 0.08 + breathe * 0.02;
-        tgt.lShZ = 0.1;
-        tgt.lElbX = 0.32;
-      } else {
-        tgt.pelvisYOffset = -0.055 + breathe * 0.009;
-        tgt.pelvisYaw = 0.08;
-        tgt.spinePitch = -0.08 + breathe * 0.015;
-        tgt.chestPitch = -0.05 + breathe * 0.015;
-        tgt.chestYaw = -0.06 + shift * 0.03;
-        tgt.headPitch = 0.07;
-        tgt.headYaw = scan * 0.09;
-        tgt.headRoll = Math.sin(t * 0.55) * 0.06;
-        tgt.lHipX = 0.16;
-        tgt.lKneeX = -0.24;
-        tgt.rHipX = -0.1;
-        tgt.rKneeX = -0.18;
-        tgt.rShX = -0.12 + proudBoost * 0.22 + breathe * 0.02;
-        tgt.rShZ = -0.12;
-        tgt.rElbX = 0.36;
-        tgt.lShX = 0.16 - breathe * 0.02;
-        tgt.lShZ = 0.14;
-        tgt.lElbX = 0.44;
-      }
-    };
-
     if (isShowcase) {
-      // =======================================================================
-      // V6 LIVE 3D CLASS SHOWCASE ON STORMY BLUFF (CLASS_SELECT)
-      // =======================================================================
+      // Live 3D Class Showcase on stormy bluff (synced with useBattleCamera.ts!)
       rootX = WORLD_LANDMARKS.playerSpawn.x;
       rootZ = WORLD_LANDMARKS.playerSpawn.z;
       rootY = getWalkableHeight(rootX, rootZ).height;
       rootYaw = 0.35;
-
-      const breathe = Math.sin(t * 1.7);
-      const shift = Math.sin(t * 0.58);
-      const scan = Math.sin(t * 0.42) * 0.6;
-      applyClassIdlePose(breathe, shift, scan, 1.0);
-      extraWindBack = 0.38; // Dramatic Finistère bluff storm wind billowing the 16x20 cloak!
-      blendRate = 10.0;
+      desiredClip = 'Idle';
+      extraWindBack = 0.38;
     } else if (isRitual) {
-      // =======================================================================
-      // V6 MENHIR PALM-ON-STONE RITUAL CHANNELING POSE (ritual-menhir.jpeg!)
-      // =======================================================================
+      // Menhir Palm-on-Stone Ritual Channeling
       rootX = WORLD_LANDMARKS.menhir.x + Math.sin(menhirFacingYaw) * 1.45;
       rootZ = WORLD_LANDMARKS.menhir.z + Math.cos(menhirFacingYaw) * 1.45;
       rootY = getWalkableHeight(rootX, rootZ).height;
       rootYaw = menhirFacingYaw;
-
-      const pulse = Math.sin(t * 3.4);
-      tgt.pelvisYOffset = -0.05 + pulse * 0.008;
-      tgt.pelvisYaw = -0.16;
-      tgt.spinePitch = -0.09 + pulse * 0.015;
-      tgt.chestPitch = -0.06;
-      tgt.chestYaw = 0.18;
-      tgt.neckPitch = 0.12;
-      tgt.headPitch = 0.14 + pulse * 0.02;
-      tgt.headYaw = -0.04;
-
-      // Grounded forward-braced channeling stance
-      tgt.lHipX = 0.28;
-      tgt.lHipZ = -0.06;
-      tgt.lKneeX = -0.32;
-      tgt.rHipX = -0.22;
-      tgt.rHipZ = 0.08;
-      tgt.rKneeX = -0.24;
-
-      // Left arm extended straight forward pressing palm onto the glowing carved Triskell runes!
-      tgt.lShX = 1.54 + pulse * 0.035;
-      tgt.lShY = -0.14;
-      tgt.lShZ = 0.06;
-      tgt.lElbX = 0.24;
-      tgt.lHandX = -0.58;
-
-      // Right arm holds weapon reverently low at side
-      tgt.rShX = 0.18;
-      tgt.rShZ = -0.18;
-      tgt.rElbX = 0.44;
-
-      castCircleOpacity = 0.56 + (pulse * 0.5 + 0.5) * 0.3;
-      castCircleScale = 1.05 + pulse * 0.06;
-      extraWindBack = 0.48 + (pulse * 0.5 + 0.5) * 0.24;
-      blendRate = 10.0;
+      desiredClip = 'Ritual';
+      const pulse = Math.sin(t * 3.4) * 0.5 + 0.5;
+      castCircleOpacity = 0.56 + pulse * 0.3;
+      castCircleScale = 1.05 + pulse * 0.08;
+      extraWindBack = 0.48 + pulse * 0.24;
     } else if (isBattle) {
       const stageYaw = b.stageYaw;
       const fwdX = -Math.sin(stageYaw);
@@ -776,41 +553,9 @@ export function PlayerRig() {
       rootY = homeY;
       rootZ = homeZ;
       rootYaw = stageYaw;
-
-      const breathe = Math.sin(st * 2.1);
-      tgt.pelvisYOffset = -0.075 + breathe * 0.012;
-      tgt.pelvisYaw = 0.28;
-      tgt.spinePitch = -0.1 + breathe * 0.016;
-      tgt.chestPitch = -0.06 + breathe * 0.015;
-      tgt.chestYaw = -0.18;
-      tgt.neckPitch = 0.08;
-      tgt.headPitch = 0.06;
-      tgt.headYaw = -0.1;
-
-      tgt.lHipX = 0.34;
-      tgt.lHipZ = -0.12;
-      tgt.lKneeX = -0.4;
-      tgt.lAnkX = 0.1;
-      tgt.rHipX = -0.26;
-      tgt.rHipZ = 0.12;
-      tgt.rKneeX = -0.34;
-      tgt.rAnkX = 0.14;
-
-      tgt.rShX = 0.54 + breathe * 0.04;
-      tgt.rShY = -0.16;
-      tgt.rShZ = -0.2;
-      tgt.rElbX = 0.68;
-      tgt.rHandX = 0.12;
-
-      tgt.lShX = 0.44 - breathe * 0.03;
-      tgt.lShY = 0.22;
-      tgt.lShZ = 0.28;
-      tgt.lElbX = 0.82;
-
+      desiredClip = 'BattleIdle';
       extraWindBack = 0.28;
-      blendRate = 16.0;
 
-      // V5/V6 18-joint FF7 slow-motion battle choreography
       const cinActive =
         cin &&
         cin.kind !== 'none' &&
@@ -820,7 +565,6 @@ export function PlayerRig() {
       if (cinActive) {
         const sub = cin.subPhase;
         const pp = clamp01(cin.phaseProgress);
-        const sPP = smoothstep01(pp);
 
         rootX = homeX + fwdX * cin.heroOffsetFwd + rightX * cin.heroOffsetSide;
         rootZ = homeZ + fwdZ * cin.heroOffsetFwd + rightZ * cin.heroOffsetSide;
@@ -828,541 +572,176 @@ export function PlayerRig() {
 
         const latAim = cin.heroOffsetFwd > 0.4 ? -Math.atan2(cin.heroOffsetSide * 0.35, 4.8) : 0;
         rootYaw = stageYaw + latAim;
-        blendRate = sub === 'impact_slowmo' ? 26.0 : 19.0;
+        crossFadeDur = 0.12;
 
         if (cin.kind === 'basic_attack') {
-          if (sub === 'windup') {
-            tgt.pelvisYOffset = -0.11 - sPP * 0.04;
-            tgt.pelvisYaw = -0.32 * sPP;
-            tgt.spinePitch = -0.12 * sPP;
-            tgt.spineYaw = -0.35 * sPP;
-            tgt.chestYaw = -0.45 * sPP;
-            tgt.headYaw = 0.68 * sPP;
-            tgt.rShX = 0.54 + sPP * 1.25;
-            tgt.rShY = -0.16 - sPP * 0.72;
-            tgt.rShZ = -0.22 - sPP * 0.42;
-            tgt.rElbX = 0.58;
-            tgt.lShX = 0.2 - sPP * 0.55;
-            tgt.lElbX = 0.5;
-            extraWindBack = 0.45 + sPP * 0.35;
+          if (sub === 'return') {
+            desiredClip = 'BattleIdle';
           } else if (sub === 'approach') {
-            const stride = Math.sin(pp * Math.PI * 3.0);
-            tgt.pelvisYOffset = -0.12 + Math.abs(stride) * 0.06;
-            tgt.spinePitch = -0.22;
-            tgt.chestPitch = -0.16;
-            tgt.chestYaw = -0.64;
-            tgt.headYaw = 0.54;
-            tgt.headPitch = 0.22;
-            tgt.lHipX = stride * 0.72;
-            tgt.rHipX = -stride * 0.72;
-            tgt.lKneeX = -0.54 - Math.max(0, stride) * 0.48;
-            tgt.rKneeX = -0.54 - Math.max(0, -stride) * 0.48;
-            tgt.rShX = 1.85;
-            tgt.rShY = -0.92;
-            tgt.rShZ = -0.58;
-            tgt.rElbX = 0.42;
-            tgt.lShX = -0.35;
-            extraWindBack = 0.96;
-          } else if (sub === 'impact_slowmo') {
-            const sw = smoothstep01(Math.min(1, pp * 1.35));
-            const peak = Math.sin(clamp01(pp * 1.15) * Math.PI);
-            tgt.pelvisYOffset = -0.12 + peak * 0.06;
-            tgt.pelvisYaw = -0.26 + sw * 0.82;
-            tgt.spinePitch = -0.18 - peak * 0.1;
-            tgt.chestPitch = -0.12 - peak * 0.08;
-            tgt.spineYaw = -0.3 + sw * 0.72;
-            tgt.chestYaw = -0.45 + sw * 1.0;
-            tgt.headYaw = -(tgt.spineYaw + tgt.chestYaw) * 0.55;
-            tgt.lHipX = 0.52;
-            tgt.rHipX = -0.45;
-            tgt.lKneeX = -0.56;
-            tgt.rKneeX = -0.36;
-            tgt.rShX = 1.92 - sw * 2.55;
-            tgt.rShY = -0.95 + sw * 2.2;
-            tgt.rShZ = -0.48 + sw * 0.34;
-            tgt.rElbX = 0.22;
-            tgt.rHandX = 0.25;
-            tgt.lShX = 0.28 - sw * 0.88;
-            tgt.lShZ = 0.44;
-            slashOpacity = Math.max(0.25, peak * 0.9);
-            slashScale = cin.isCrit ? 1.55 : 1.32;
-            slashRotZ = -0.28;
-            extraWindBack = 0.94;
-            extraWindSide = -0.68 * peak;
-          } else if (sub === 'follow_through') {
-            tgt.pelvisYOffset = -0.1;
-            tgt.pelvisYaw = 0.52;
-            tgt.spinePitch = -0.14;
-            tgt.chestPitch = -0.1;
-            tgt.chestYaw = 0.78;
-            tgt.headYaw = -0.58;
-            tgt.rShX = -0.55;
-            tgt.rShY = 1.15;
-            tgt.rShZ = -0.14;
-            tgt.rElbX = 0.26;
-            tgt.lShX = -0.52;
-            tgt.lShZ = 0.42;
-            slashOpacity = (1 - pp) * 0.38;
-            extraWindBack = 0.62;
+            desiredClip = 'Run';
+            desiredTimeScale = 1.25;
+            extraWindBack = 0.92;
           } else {
-            const hop = Math.sin(pp * Math.PI);
-            tgt.pelvisYOffset = -0.075 + hop * 0.2;
-            tgt.spinePitch = -0.1 + hop * 0.14;
-            tgt.chestYaw = THREE.MathUtils.lerp(0.62, -0.18, sPP);
-            tgt.pelvisYaw = THREE.MathUtils.lerp(0.42, 0.28, sPP);
-            tgt.rShX = THREE.MathUtils.lerp(-0.4, 0.54, sPP);
-            extraWindBack = 0.45 + hop * 0.4;
+            desiredClip = 'Attack';
+            desiredLoop = false;
+            oneShotKey = `atk_${cin.targetIndex}_${cin.isCrit ? 1 : 0}`;
+            if (sub === 'impact_slowmo') {
+              const peak = Math.sin(clamp01(pp * 1.15) * Math.PI);
+              slashOpacity = Math.max(0.25, peak * 0.9);
+              slashScale = cin.isCrit ? 1.55 : 1.32;
+              slashRotZ = -0.28;
+              extraWindBack = 0.94;
+              extraWindSide = -0.68 * peak;
+            }
           }
         } else if (cin.kind === 'skill') {
-          const sid = cin.skillId;
-
-          if (sid === 'brise-menhir') {
-            if (sub === 'windup') {
-              tgt.pelvisYOffset = -0.22 - sPP * 0.06;
-              tgt.spinePitch = -0.22;
-              tgt.chestPitch = -0.14;
-              tgt.headPitch = 0.26;
-              tgt.lHipX = 0.52;
-              tgt.rHipX = -0.38;
-              tgt.lKneeX = -0.82;
-              tgt.rKneeX = -0.78;
-              tgt.rShX = 0.85 + sPP * 0.65;
-              tgt.rShY = 0.3;
-              tgt.rElbX = 0.72;
-              tgt.lShX = 0.82 + sPP * 0.6;
-              tgt.lShY = -0.3;
-              tgt.lElbX = 0.75;
-              castCircleOpacity = sPP * 0.78;
-              castCircleScale = 0.7 + sPP * 0.5;
-            } else if (sub === 'approach') {
-              tgt.pelvisYOffset = -0.04;
-              tgt.spinePitch = 0.16 * Math.sin(pp * Math.PI);
-              tgt.chestPitch = 0.14 * Math.sin(pp * Math.PI);
-              tgt.headPitch = -0.16;
-              tgt.lHipX = 0.62;
-              tgt.rHipX = -0.32;
-              tgt.lKneeX = -0.92;
-              tgt.rKneeX = -0.62;
-              tgt.lAnkX = -0.35;
-              tgt.rAnkX = -0.35;
-              tgt.rShX = 2.72;
-              tgt.rShY = 0.18;
-              tgt.rShZ = -0.16;
-              tgt.rElbX = 0.28;
-              tgt.lShX = 2.6;
-              tgt.lShY = -0.22;
-              tgt.lShZ = 0.2;
-              tgt.lElbX = 0.3;
-              extraWindBack = 1.2;
-            } else if (sub === 'impact_slowmo') {
-              const slam = smoothstep01(Math.min(1, pp * 1.45));
-              tgt.pelvisYOffset = -0.22;
-              tgt.spinePitch = 0.16 - slam * 0.44;
-              tgt.chestPitch = 0.14 - slam * 0.36;
-              tgt.headPitch = 0.32;
-              tgt.lHipX = 0.58;
-              tgt.rHipX = -0.46;
-              tgt.lKneeX = -0.88;
-              tgt.rKneeX = -0.78;
-              tgt.rShX = 2.72 - slam * 3.15;
-              tgt.rShY = 0.16;
-              tgt.rElbX = 0.2;
-              tgt.lShX = 2.6 - slam * 2.95;
-              tgt.lShY = -0.18;
-              tgt.lElbX = 0.22;
-              slashOpacity = Math.sin(clamp01(pp * 1.2) * Math.PI) * 0.9;
-              slashScale = 1.65;
-              slashRotZ = 1.1;
-              slashRotX = Math.PI * 0.32;
-              extraWindBack = 1.1;
-            } else if (sub === 'follow_through') {
-              tgt.pelvisYOffset = -0.2;
-              tgt.spinePitch = -0.26;
-              tgt.chestPitch = -0.18;
-              tgt.lKneeX = -0.78;
-              tgt.rKneeX = -0.72;
-              tgt.rShX = -0.42;
-              tgt.lShX = -0.35;
-              extraWindBack = 0.65;
-            } else {
-              const hop = Math.sin(pp * Math.PI);
-              tgt.pelvisYOffset = -0.075 + hop * 0.22;
-              tgt.spinePitch = THREE.MathUtils.lerp(-0.22, -0.1, sPP);
-              tgt.rShX = THREE.MathUtils.lerp(-0.3, 0.54, sPP);
-              extraWindBack = 0.55;
-            }
-          } else if (sid === 'estoc-ecume') {
-            if (sub === 'windup') {
-              tgt.pelvisYOffset = -0.18;
-              tgt.spinePitch = -0.24;
-              tgt.chestPitch = -0.16;
-              tgt.chestYaw = -0.58 * sPP;
-              tgt.headYaw = 0.48 * sPP;
-              tgt.lKneeX = -0.72;
-              tgt.rKneeX = -0.68;
-              tgt.rShX = 0.35;
-              tgt.rShY = 0.85 * sPP;
-              tgt.rElbX = 0.95;
-              extraWindBack = 0.65;
-            } else if (sub === 'approach') {
-              tgt.pelvisYOffset = -0.2;
-              tgt.spinePitch = -0.32;
-              tgt.chestPitch = -0.22;
-              tgt.chestYaw = -0.62;
-              tgt.headPitch = 0.32;
-              tgt.lHipX = 0.72;
-              tgt.rHipX = -0.68;
-              tgt.lKneeX = -0.76;
-              tgt.rKneeX = -0.48;
-              tgt.rShX = -0.52;
-              tgt.rShY = -0.82;
-              tgt.rShZ = -0.52;
-              mistOpacity = 0.58;
-              extraWindBack = 1.18;
-            } else if (sub === 'impact_slowmo') {
-              const flurry = Math.sin(pp * Math.PI * 2.5);
-              tgt.pelvisYOffset = -0.12;
-              tgt.spinePitch = -0.18;
-              tgt.chestYaw = flurry * 0.88;
-              tgt.headYaw = -flurry * 0.55;
-              tgt.rShX = 1.15 - flurry * 1.35;
-              tgt.rShY = flurry * 1.45;
-              tgt.rShZ = -0.34;
-              tgt.rElbX = 0.24;
-              slashOpacity = 0.92;
-              slashScale = 1.55;
-              slashRotZ = flurry * 0.75;
-              counterSlashOpacity = 0.68;
-              counterSlashScale = 1.45;
-              extraWindBack = 0.98;
-              extraWindSide = flurry * 0.72;
-            } else if (sub === 'follow_through') {
-              tgt.pelvisYOffset = -0.1;
-              tgt.chestYaw = 0.65;
-              tgt.rShX = 0.22;
-              tgt.rShY = 0.92;
-              extraWindBack = 0.58;
-            } else {
-              const hop = Math.sin(pp * Math.PI);
-              tgt.pelvisYOffset = -0.075 + hop * 0.22;
-              tgt.chestYaw = THREE.MathUtils.lerp(0.55, -0.18, sPP);
-              extraWindBack = 0.5;
-            }
-          } else if (sid === 'harpon-abysses') {
-            if (sub === 'windup' || sub === 'approach') {
-              const c = sub === 'windup' ? sPP : 1.0;
-              tgt.pelvisYOffset = -0.1;
-              tgt.pelvisYaw = -0.45 * c;
-              tgt.spineYaw = -0.42 * c;
-              tgt.chestYaw = -0.55 * c;
-              tgt.chestPitch = 0.18 * c;
-              tgt.headYaw = 0.85 * c;
-              tgt.rShX = 2.15 * c;
-              tgt.rShY = -0.55 * c;
-              tgt.rShZ = -0.48 * c;
-              tgt.rElbX = 0.88 * c;
-              tgt.lShX = 1.25 * c;
-              tgt.lElbX = 0.15;
-              castCircleOpacity = c * 0.75;
-              castCircleScale = 0.75 + c * 0.55;
-              extraWindBack = 0.65 * c;
-            } else if (sub === 'impact_slowmo') {
-              const hurl = smoothstep01(Math.min(1, pp * 1.45));
-              tgt.pelvisYOffset = -0.14;
-              tgt.pelvisYaw = -0.45 + hurl * 0.95;
-              tgt.spinePitch = -0.22 * hurl;
-              tgt.chestYaw = -0.55 + hurl * 1.25;
-              tgt.headYaw = -0.45 * hurl;
-              tgt.lHipX = 0.56;
-              tgt.rHipX = -0.48;
-              tgt.lKneeX = -0.62;
-              tgt.rShX = 2.15 - hurl * 1.45;
-              tgt.rShY = -0.55 + hurl * 0.92;
-              tgt.rElbX = 0.88 - hurl * 0.72;
-              tgt.lShX = 1.25 - hurl * 1.65;
-              extraWindBack = 1.05;
-            } else {
-              tgt.pelvisYOffset = -0.09;
-              tgt.chestYaw = THREE.MathUtils.lerp(0.6, -0.18, sPP);
-              extraWindBack = 0.45;
-            }
-          } else if (sid === 'etreinte-ronces') {
-            if (sub === 'windup' || sub === 'approach') {
-              const rise = sub === 'windup' ? sPP : 1.0;
-              tgt.pelvisYOffset = -0.04;
-              tgt.spinePitch = 0.12 * rise;
-              tgt.chestPitch = 0.12 * rise;
-              tgt.headPitch = 0.18 * rise;
-              tgt.rShX = 0.54 + 2.0 * rise;
-              tgt.rShZ = -0.28 * rise;
-              tgt.rElbX = 0.35;
-              tgt.lShX = 0.44 + 1.55 * rise;
-              tgt.lShZ = 0.35 * rise;
-              castCircleOpacity = rise * 0.9;
-              castCircleScale = 0.8 + rise * 0.65;
-              extraWindBack = 0.65 * rise;
-            } else if (sub === 'impact_slowmo') {
-              const plunge = smoothstep01(Math.min(1, pp * 1.4));
-              tgt.pelvisYOffset = -0.26 * plunge;
-              tgt.spinePitch = -0.34 * plunge;
-              tgt.chestPitch = -0.22 * plunge;
-              tgt.lHipX = 0.62 * plunge;
-              tgt.lKneeX = -0.95 * plunge;
-              tgt.rKneeX = -0.82 * plunge;
-              tgt.rShX = 2.54 - plunge * 1.95;
-              tgt.rElbX = 0.18;
-              tgt.lShX = 1.99 - plunge * 1.4;
-              castCircleOpacity = (1 - pp * 0.4) * 0.95;
-              castCircleScale = 1.45 + pp * 0.5;
-              extraWindBack = 0.95;
-            } else {
-              tgt.pelvisYOffset = THREE.MathUtils.lerp(-0.22, -0.075, sPP);
-              tgt.spinePitch = THREE.MathUtils.lerp(-0.28, -0.1, sPP);
-              extraWindBack = 0.45;
-            }
-          } else if (sid === 'egide-granit' || sid === 'chant-apaisement') {
-            const rise =
-              sub === 'windup'
-                ? sPP
-                : sub === 'approach' || sub === 'impact_slowmo'
-                ? 1.0
-                : sub === 'follow_through'
-                ? 1 - sPP * 0.4
-                : 1 - sPP;
-            tgt.pelvisYOffset = -0.04 + rise * 0.04;
-            tgt.pelvisYaw = 0.08;
-            tgt.spinePitch = 0.1 * rise;
-            tgt.chestPitch = 0.09 * rise;
-            tgt.headPitch = 0.18 * rise;
-            tgt.rShX = 0.54 + 1.92 * rise;
-            tgt.rShZ = -0.25 * rise;
-            tgt.rElbX = 0.25;
-            tgt.lShX = 0.44 + 1.65 * rise;
-            tgt.lShZ = 0.34 * rise;
-            tgt.lElbX = 0.28;
-            castCircleOpacity = rise * 0.9;
-            castCircleScale = 0.8 + rise * 0.65;
-            extraWindBack = 0.55 * rise;
+          const isMeleeLeap = cin.skillId === 'brise-menhir' || cin.skillId === 'estoc-ecume';
+          if (sub === 'return') {
+            desiredClip = 'BattleIdle';
+          } else if (isMeleeLeap && sub === 'approach') {
+            desiredClip = cin.skillId === 'brise-menhir' ? 'Attack' : 'Run';
+            desiredLoop = cin.skillId !== 'brise-menhir';
+            oneShotKey = `skill_app_${cin.skillId}_${cin.targetIndex}`;
+            extraWindBack = 1.15;
+            if (cin.skillId === 'estoc-ecume') mistOpacity = 0.56;
           } else {
-            if (sub === 'windup' || sub === 'approach') {
-              const rise = sub === 'windup' ? sPP : 1.0;
-              tgt.pelvisYOffset = -0.05;
-              tgt.spinePitch = 0.1 * rise;
-              tgt.chestPitch = 0.1 * rise;
-              tgt.chestYaw = -0.35 * rise;
-              tgt.headPitch = 0.18 * rise;
-              tgt.rShX = 0.54 + 1.95 * rise;
-              tgt.rShZ = -0.32 * rise;
-              tgt.rElbX = 0.24;
-              tgt.lShX = 0.44 + 1.45 * rise;
-              tgt.lShZ = 0.38 * rise;
-              castCircleOpacity = rise * 0.92;
-              castCircleScale = 0.78 + rise * 0.72;
-              extraWindBack = 0.62 * rise;
-            } else if (sub === 'impact_slowmo') {
-              const rel = smoothstep01(Math.min(1, pp * 1.4));
-              tgt.pelvisYOffset = -0.1;
-              tgt.spinePitch = 0.1 - rel * 0.28;
-              tgt.chestPitch = 0.1 - rel * 0.22;
-              tgt.chestYaw = -0.35 + rel * 0.95;
-              tgt.lHipX = 0.46;
-              tgt.rHipX = -0.42;
-              tgt.rShX = 2.48 - rel * 1.55;
-              tgt.rShY = rel * 0.72;
-              tgt.rElbX = 0.16;
-              tgt.lShX = 1.88 - rel * 0.95;
-              castCircleOpacity = (1 - pp * 0.45) * 0.95;
-              castCircleScale = 1.45 + pp * 0.45;
-              extraWindBack = 0.98;
-            } else if (sub === 'follow_through') {
-              tgt.pelvisYOffset = -0.09;
-              tgt.spinePitch = -0.15;
-              tgt.chestYaw = 0.48;
-              tgt.rShX = 0.85;
-              tgt.lShX = 0.92;
-              castCircleOpacity = (1 - pp) * 0.48;
-              extraWindBack = 0.6;
-            } else {
-              tgt.pelvisYOffset = THREE.MathUtils.lerp(-0.09, -0.075, sPP);
-              tgt.rShX = THREE.MathUtils.lerp(0.85, 0.54, sPP);
-              extraWindBack = 0.35;
+            desiredClip = isMeleeLeap ? 'Attack' : 'SkillCast';
+            desiredLoop = false;
+            oneShotKey = `skill_${cin.skillId}_${cin.targetIndex}`;
+            if (sub === 'windup' || sub === 'impact_slowmo') {
+              castCircleOpacity = isMeleeLeap ? 0.55 : 0.9;
+              castCircleScale = 0.9 + pp * 0.55;
             }
+            if (isMeleeLeap && sub === 'impact_slowmo') {
+              slashOpacity = Math.sin(clamp01(pp * 1.2) * Math.PI) * 0.9;
+              slashScale = 1.62;
+              slashRotZ = cin.skillId === 'brise-menhir' ? 1.1 : 0.4;
+              if (cin.skillId === 'estoc-ecume') {
+                counterSlashOpacity = 0.65;
+                counterSlashScale = 1.45;
+              }
+            }
+            extraWindBack = 0.95;
           }
         } else if (cin.kind === 'lantern_heal') {
-          const rise =
-            sub === 'windup'
-              ? sPP
-              : sub === 'approach' || sub === 'impact_slowmo'
-              ? 1.0
-              : 1 - sPP;
-          tgt.pelvisYOffset = -0.05;
-          tgt.spinePitch = 0.08 * rise;
-          tgt.rShX = 0.54 + 0.85 * rise;
-          tgt.lShX = 0.44 + 1.45 * rise;
-          castCircleOpacity = rise * 0.82;
-          castCircleScale = 0.72 + rise * 0.55;
-          extraWindBack = 0.42 * rise;
+          desiredClip = sub === 'return' ? 'BattleIdle' : 'SkillCast';
+          desiredLoop = false;
+          oneShotKey = 'lantern_heal';
+          if (sub !== 'return') {
+            castCircleOpacity = 0.8;
+            castCircleScale = 0.9 + pp * 0.4;
+          }
         } else if (cin.kind === 'parry_counter') {
           if (sub === 'windup') {
-            tgt.pelvisYOffset = -0.15;
-            tgt.pelvisYaw = -0.26;
-            tgt.spinePitch = -0.12;
-            tgt.chestYaw = 0.38;
-            tgt.rShX = 1.28;
-            tgt.rShY = 0.86;
-            tgt.rShZ = 0.46;
-            tgt.rElbX = 0.84;
-            tgt.lShX = 1.16;
-            tgt.lShY = -0.52;
-            tgt.lShZ = -0.32;
-            tgt.lElbX = 0.86;
+            desiredClip = 'Parry';
+            desiredLoop = false;
+            oneShotKey = 'counter_parry';
             parryOpacity = Math.max(0.25, 1 - pp * 0.8);
             parryBurstProgress = pp;
             extraWindBack = 0.78;
-          } else if (sub === 'approach') {
-            tgt.pelvisYOffset = -0.08;
-            tgt.spinePitch = -0.2;
-            tgt.chestPitch = -0.16;
-            tgt.chestYaw = -0.68;
-            tgt.lHipX = 0.58;
-            tgt.rHipX = -0.45;
-            tgt.lKneeX = -0.78;
-            tgt.rKneeX = -0.52;
-            tgt.rShX = 2.38;
-            tgt.rShY = -0.55;
-            tgt.rShZ = -0.35;
-            tgt.lShX = 1.38;
-            extraWindBack = 1.12;
-          } else if (sub === 'impact_slowmo') {
-            const sw = smoothstep01(Math.min(1, pp * 1.35));
-            const peak = Math.sin(clamp01(pp * 1.15) * Math.PI);
-            tgt.pelvisYOffset = -0.12 + peak * 0.1;
-            tgt.pelvisYaw = -0.24 + sw * 0.92;
-            tgt.spinePitch = -0.16 - peak * 0.12;
-            tgt.chestPitch = -0.12 - peak * 0.1;
-            tgt.chestYaw = -0.72 + sw * 1.68;
-            tgt.rShX = 2.42 - sw * 3.1;
-            tgt.rShY = -0.65 + sw * 1.75;
-            tgt.rShZ = -0.34;
-            tgt.rElbX = 0.18;
-            tgt.lShX = 1.2 - sw * 1.65;
-            slashOpacity = Math.max(0.3, peak * 0.95);
-            slashScale = 1.68;
-            slashRotZ = 0.78;
-            slashRotX = Math.PI * 0.36;
-            counterSlashOpacity = Math.max(0.35, peak * 0.96);
-            counterSlashScale = 1.82;
-            extraWindBack = 1.16;
-            extraWindSide = 0.74;
-          } else if (sub === 'follow_through') {
-            tgt.pelvisYOffset = -0.13;
-            tgt.pelvisYaw = 0.58;
-            tgt.spinePitch = -0.16;
-            tgt.chestYaw = 0.85;
-            tgt.rShX = -0.62;
-            tgt.rShY = 1.05;
-            counterSlashOpacity = (1 - pp) * 0.45;
-            extraWindBack = 0.7;
+          } else if (sub === 'return') {
+            desiredClip = 'BattleIdle';
           } else {
-            const hop = Math.sin(pp * Math.PI);
-            tgt.pelvisYOffset = -0.075 + hop * 0.24;
-            tgt.chestYaw = THREE.MathUtils.lerp(0.65, -0.18, sPP);
-            tgt.rShX = THREE.MathUtils.lerp(-0.45, 0.54, sPP);
-            extraWindBack = 0.5;
+            desiredClip = 'Attack';
+            desiredLoop = false;
+            oneShotKey = 'counter_slash';
+            if (sub === 'impact_slowmo') {
+              const peak = Math.sin(clamp01(pp * 1.15) * Math.PI);
+              slashOpacity = Math.max(0.3, peak * 0.95);
+              slashScale = 1.68;
+              slashRotZ = 0.78;
+              slashRotX = Math.PI * 0.36;
+              counterSlashOpacity = Math.max(0.35, peak * 0.96);
+              counterSlashScale = 1.82;
+            }
+            extraWindBack = 1.12;
           }
         }
       } else if (hAnim === 'parry') {
-        const impact = Math.sin(prog * Math.PI);
-        tgt.pelvisYOffset = -0.14 - impact * 0.05;
-        tgt.pelvisZ = impact * 0.15;
-        tgt.pelvisYaw = -0.22;
-        tgt.spinePitch = -0.12;
-        tgt.chestYaw = 0.36;
-        tgt.rShX = 1.26;
-        tgt.rShY = 0.84;
-        tgt.rShZ = 0.48;
-        tgt.rElbX = 0.82;
-        tgt.lShX = 1.14;
-        tgt.lShY = -0.5;
-        tgt.lShZ = -0.32;
-        tgt.lElbX = 0.86;
+        desiredClip = 'Parry';
+        desiredLoop = false;
+        crossFadeDur = 0.08;
+        oneShotKey = `parry_${Math.floor(b.heroAnimTimer * 10)}`;
         parryOpacity = Math.max(0, 1 - prog * 0.95);
         parryBurstProgress = prog;
-        extraWindBack = 0.55 + impact * 0.35;
+        extraWindBack = 0.65;
       } else if (hAnim === 'dodge') {
+        desiredClip = 'Dodge';
+        desiredLoop = false;
+        crossFadeDur = 0.08;
+        oneShotKey = `dodge_${anim.dodgeSide}`;
         const arc = Math.sin(prog * Math.PI);
-        const side = anim.dodgeSide;
-        const shift = side * 1.35 * arc;
+        const shift = anim.dodgeSide * 1.35 * arc;
         rootX = homeX + rightX * shift;
         rootZ = homeZ + rightZ * shift;
         rootY = getWalkableHeight(rootX, rootZ).height;
-        tgt.pelvisYOffset = -0.2 * arc - 0.07;
-        tgt.pelvisRoll = -side * 0.28 * arc;
-        tgt.spinePitch = -0.24 * arc;
-        tgt.chestPitch = -0.16 * arc;
-        tgt.chestYaw = side * 0.42 * arc;
-        tgt.lHipX = 0.52 * arc;
-        tgt.rHipX = -0.46 * arc;
-        tgt.lKneeX = -0.72 * arc;
-        tgt.rKneeX = -0.68 * arc;
-        tgt.rShX = -0.32 * arc;
-        tgt.rShZ = -0.4 * arc;
-        tgt.lShX = 0.52 * arc;
-        tgt.lShZ = 0.5 * arc;
         mistOpacity = arc * (isOmbrier ? 0.68 : 0.42);
-        mistOffsetX = -side * 0.62;
+        mistOffsetX = -anim.dodgeSide * 0.62;
         mistOffsetZ = 0.25;
-        extraWindBack = 0.7 * arc;
-        extraWindSide = -side * 0.72 * arc;
+        extraWindBack = 0.72 * arc;
+        extraWindSide = -anim.dodgeSide * 0.72 * arc;
       } else if (hAnim === 'hurt') {
-        const recoil = Math.sin(prog * Math.PI);
-        tgt.pelvisYOffset = -0.09 - recoil * 0.05;
-        tgt.pelvisZ = recoil * 0.42;
-        tgt.spinePitch = 0.22 * recoil;
-        tgt.chestPitch = 0.18 * recoil;
-        tgt.chestRoll = Math.sin(prog * Math.PI * 2) * 0.16;
-        tgt.headPitch = 0.22 * recoil;
-        tgt.rShX = 0.22 - recoil * 0.75;
-        tgt.rShZ = -0.42 * recoil;
-        tgt.lShX = 0.14 - recoil * 0.65;
-        tgt.lShZ = 0.5 * recoil;
+        desiredClip = 'Hurt';
+        desiredLoop = false;
+        crossFadeDur = 0.08;
+        oneShotKey = `hurt_${Math.floor(anim.battleAnimDur * 100)}`;
         isHurtFlash = true;
-        extraWindBack = 0.45 * recoil;
+        extraWindBack = 0.45;
       }
     } else {
       // =======================================================================
-      // V6 EXPLORATION LOCOMOTION + FOOTSTEPS + HEAD/NECK LOOK-AT IK
+      // FOOT EXPLORATION / DIALOGUE
       // =======================================================================
       const speed = isDialogue ? 0 : p.speed;
       const moving = speed > 0.22;
       const sprinting = speed > cls.stats.moveSpeed + 0.85;
 
-      // In DIALOGUE, turn smoothly to face Yann le Veilleur
       if (isDialogue) {
         const dxY = WORLD_LANDMARKS.yannPos.x - rootX;
         const dzY = WORLD_LANDMARKS.yannPos.z - rootZ;
         rootYaw = Math.atan2(-dxY, -dzY);
       }
 
-      const fwdX = -Math.sin(rootYaw);
-      const fwdZ = -Math.cos(rootYaw);
-      const aheadY = getWalkableHeight(rootX + fwdX * 0.65, rootZ + fwdZ * 0.65).height;
-      const rawSlope = THREE.MathUtils.clamp((aheadY - rootY) / 0.65, -0.45, 0.55);
-      anim.smoothSlopePitch += (rawSlope - anim.smoothSlopePitch) * Math.min(1, dt * 6);
+      if (p.action === 'dodge') {
+        desiredClip = 'Dodge';
+        desiredLoop = false;
+        crossFadeDur = 0.08;
+        const prog = clamp01(1 - p.actionTimer / 0.44);
+        const arc = Math.sin(prog * Math.PI);
+        mistOpacity = arc * (isOmbrier ? 0.62 : 0.36);
+        extraWindBack = 0.85 * arc;
+      } else if (p.action === 'spell') {
+        desiredClip = 'SkillCast';
+        desiredLoop = false;
+        crossFadeDur = 0.1;
+        const prog = clamp01(1 - p.actionTimer / 0.55);
+        castCircleOpacity = Math.sin(prog * Math.PI) * 0.82;
+        castCircleScale = 0.7 + prog * 0.85;
+        extraWindBack = 0.55;
+      } else if (p.action === 'guard' || p.action === 'parry_success') {
+        desiredClip = 'Parry';
+        const inParryWindow = nowSec() - p.guardStartTime <= cls.stats.parryWindowSec;
+        parryOpacity = inParryWindow ? 0.65 : 0.2;
+        parryBurstProgress = 0.25;
+      } else if (p.action === 'light_attack' || p.action === 'heavy_attack') {
+        desiredClip = 'Attack';
+        desiredLoop = false;
+        crossFadeDur = 0.08;
+      } else if (moving) {
+        const baseWalk = Math.max(1.5, cls.stats.moveSpeed);
+        if (sprinting) {
+          desiredClip = 'Run';
+          desiredTimeScale = THREE.MathUtils.clamp(speed / (baseWalk * 1.45), 0.85, 1.38);
+        } else {
+          desiredClip = 'Walk';
+          desiredTimeScale = THREE.MathUtils.clamp(speed / baseWalk, 0.72, 1.28);
+        }
+        extraWindBack = Math.min(0.8, speed * 0.075);
 
-      if (moving) {
-        const speedNorm = Math.min(1.3, speed / Math.max(1, cls.stats.moveSpeed));
-        const phaseRate = sprinting ? 11.4 : 7.8 * speedNorm;
+        // Stride-phase footsteps + sprint mud heel droplets!
+        const phaseRate = sprinting ? 11.2 : 7.6 * Math.min(1.25, speed / baseWalk);
         anim.walkPhase += dt * phaseRate;
-        const wp = anim.walkPhase;
-
-        const strideFactor = Math.min(1, speed / Math.max(1, cls.stats.moveSpeed));
-        const strideAmp = sprinting ? 0.76 : 0.48 * strideFactor;
-
-        const s = Math.sin(wp);
-        const c = Math.cos(wp);
-
-        // V6 STRIDE-PHASE FOOTSTEP FOLEY & SPRINT MUD SPLASHES (zero allocations!)
+        const s = Math.sin(anim.walkPhase);
         const crossedZero =
           (anim.prevWalkSin <= 0 && s > 0) || (anim.prevWalkSin >= 0 && s < 0);
         anim.prevWalkSin = s;
@@ -1392,11 +771,12 @@ export function PlayerRig() {
           }
           eventBus.emit('FOOTSTEP', { surface, sprint: sprinting });
 
-          // Kick up tiny dark wet mud/water droplets off boot heel while sprinting!
           if (sprinting && surface !== 'wood') {
-            const footSide = s > 0 ? -1 : 1;
+            const fwdX = -Math.sin(rootYaw);
+            const fwdZ = -Math.cos(rootYaw);
             const rgtX = Math.cos(rootYaw);
             const rgtZ = -Math.sin(rootYaw);
+            const footSide = s > 0 ? -1 : 1;
             const mPool = mudPoolRef.current;
             for (let k = 0; k < 3; k++) {
               const idx = anim.mudCursor % MUD_SPLASH_POOL_SIZE;
@@ -1414,55 +794,85 @@ export function PlayerRig() {
             }
           }
         }
-
-        tgt.lHipX = s * strideAmp;
-        tgt.rHipX = -s * strideAmp;
-        tgt.lKneeX = -0.12 - Math.max(0, c) * (sprinting ? 0.96 : 0.62) * strideFactor;
-        tgt.rKneeX = -0.12 - Math.max(0, -c) * (sprinting ? 0.96 : 0.62) * strideFactor;
-        tgt.lAnkX = Math.sin(wp - 0.55) * (sprinting ? 0.34 : 0.22) * strideFactor;
-        tgt.rAnkX = -Math.sin(wp - 0.55) * (sprinting ? 0.34 : 0.22) * strideFactor;
-
-        tgt.pelvisYOffset =
-          Math.abs(c) * (sprinting ? 0.065 : 0.036) * strideFactor - (sprinting ? 0.05 : 0.015);
-        tgt.pelvisX = s * (sprinting ? 0.022 : 0.015) * strideFactor;
-        tgt.pelvisRoll = s * (sprinting ? 0.048 : 0.028) * strideFactor + anim.smoothTurnRoll * 0.45;
-        tgt.pelvisYaw = -s * (sprinting ? 0.12 : 0.075) * strideFactor;
-
-        const slopeLean = Math.max(0, anim.smoothSlopePitch) * 0.26;
-        const forwardLean = (sprinting ? 0.24 : 0.08 * strideFactor) + slopeLean;
-        tgt.spinePitch = -forwardLean * 0.58;
-        tgt.chestPitch = -forwardLean * 0.42;
-        tgt.spineYaw = s * (sprinting ? 0.09 : 0.05) * strideFactor;
-        tgt.chestYaw = s * (sprinting ? 0.14 : 0.085) * strideFactor;
-        tgt.chestRoll = anim.smoothTurnRoll * 0.55;
-        tgt.neckPitch = forwardLean * 0.48;
-        tgt.headPitch = forwardLean * 0.35;
-        tgt.headYaw = -tgt.chestYaw * 0.6;
-
-        tgt.lShX = -s * (sprinting ? 0.68 : 0.42) * strideFactor;
-        tgt.lShZ = 0.11;
-        tgt.lElbX = 0.26 + Math.max(0, -s) * (sprinting ? 0.66 : 0.34);
-
-        const holdingWeapon = weaponDrawn;
-        tgt.rShX =
-          s * (sprinting ? 0.44 : holdingWeapon ? 0.24 : 0.4) * strideFactor +
-          (holdingWeapon ? 0.14 : 0.02);
-        tgt.rShZ = -0.12;
-        tgt.rElbX = holdingWeapon
-          ? 0.38 + Math.max(0, s) * 0.22
-          : 0.26 + Math.max(0, s) * 0.34;
-
-        extraWindBack = Math.min(0.8, speed * 0.075);
-        blendRate = 14.5;
       } else {
-        const breathe = Math.sin(t * 1.75);
-        const shift = Math.sin(t * 0.62);
-        const scan = isDialogue ? 0 : Math.sin(t * 0.38);
-        applyClassIdlePose(breathe, shift, scan, 0);
-        blendRate = 8.5;
+        desiredClip = 'Idle';
+      }
+    }
+
+    // 4. Apply world root transform & compute inertia for cloak/lantern physics
+    wrapperRef.current.position.set(rootX, rootY, rootZ);
+    wrapperRef.current.rotation.y = rootYaw;
+
+    if (!anim.initDone) {
+      anim.prevX = rootX;
+      anim.prevZ = rootZ;
+      anim.prevYaw = rootYaw;
+      anim.initDone = true;
+    }
+
+    const invDt = dt > 0.001 ? 1 / dt : 60;
+    const vx = (rootX - anim.prevX) * invDt;
+    const vz = (rootZ - anim.prevZ) * invDt;
+    const ax = THREE.MathUtils.clamp((vx - anim.prevVx) * invDt, -26, 26);
+    const az = THREE.MathUtils.clamp((vz - anim.prevVz) * invDt, -26, 26);
+
+    const sinY = Math.sin(rootYaw);
+    const cosY = Math.cos(rootYaw);
+    const localFwdAcc = -sinY * ax - cosY * az;
+    const localRightAcc = cosY * ax - sinY * az;
+
+    let yawDelta = rootYaw - anim.prevYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    const yawRate = THREE.MathUtils.clamp(yawDelta * invDt, -10, 10);
+
+    anim.prevX = rootX;
+    anim.prevZ = rootZ;
+    anim.prevVx = vx;
+    anim.prevVz = vz;
+    anim.prevYaw = rootYaw;
+
+    // 5. Drive THREE.AnimationMixer clip crossfading & update (strictly scaled by FF7 slow-mo `effDt`!)
+    if (heroModel) {
+      const needsSwitch =
+        desiredClip !== activeClipRef.current ||
+        (!desiredLoop && oneShotKey !== '' && oneShotKey !== lastOneShotKeyRef.current);
+
+      if (needsSwitch) {
+        const nextAction =
+          getCharacterAction(heroModel, desiredClip, isBattle ? 'BattleIdle' : 'Idle', 'Idle') ??
+          activeActionRef.current;
+
+        if (nextAction) {
+          nextAction.setLoop(
+            desiredLoop ? THREE.LoopRepeat : THREE.LoopOnce,
+            desiredLoop ? Infinity : 1
+          );
+          nextAction.clampWhenFinished = !desiredLoop;
+          nextAction.reset();
+          nextAction.setEffectiveWeight(1);
+          nextAction.setEffectiveTimeScale(desiredTimeScale);
+          nextAction.play();
+
+          if (activeActionRef.current && activeActionRef.current !== nextAction) {
+            activeActionRef.current.crossFadeTo(nextAction, crossFadeDur, true);
+          }
+          activeActionRef.current = nextAction;
+          activeClipRef.current = desiredClip;
+          if (!desiredLoop) {
+            lastOneShotKeyRef.current = oneShotKey;
+          }
+        }
+      } else if (activeActionRef.current) {
+        activeActionRef.current.setEffectiveTimeScale(desiredTimeScale);
       }
 
-      // V6 EXPLORATION HEAD / NECK LOOK-AT IK toward nearest landmark/interactable within 7.5m!
+      heroModel.mixer.update(effDt);
+
+      // 6. ADDITIVE REAL-TIME BONE OVERLAYS (applied cleanly AFTER mixer.update, zero allocations!)
+      const bones = bonesRef.current;
+
+      // 6a. Exploration Head / Neck Look-At IK toward nearest interactable within 7.5m
       let wantLookYaw = 0;
       let wantLookPitch = 0;
       if (store.mode === 'FOOT' && p.action === 'idle') {
@@ -1518,7 +928,6 @@ export function PlayerRig() {
           const horizDist = Math.max(0.5, Math.hypot(dx, dz));
           const targetWorldYaw = Math.atan2(-dx, -dz);
           const relYaw = shortestAngleDelta(rootYaw, targetWorldYaw);
-          // Only turn head naturally if landmark isn't straight behind the hero (> 125 deg)
           if (Math.abs(relYaw) < 2.18) {
             wantLookYaw = THREE.MathUtils.clamp(relYaw, -0.55, 0.55);
             wantLookPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.28, 0.28);
@@ -1530,182 +939,51 @@ export function PlayerRig() {
       anim.lookAtYaw += (wantLookYaw - anim.lookAtYaw) * lookDamp;
       anim.lookAtPitch += (wantLookPitch - anim.lookAtPitch) * lookDamp;
 
-      tgt.neckYaw += anim.lookAtYaw * 0.4;
-      tgt.headYaw += anim.lookAtYaw * 0.6;
-      tgt.neckPitch += anim.lookAtPitch * 0.35;
-      tgt.headPitch += anim.lookAtPitch * 0.65;
+      if (bones.neck) {
+        bones.neck.rotation.y += anim.lookAtYaw * 0.4;
+        bones.neck.rotation.x += anim.lookAtPitch * 0.35;
+      }
+      if (bones.head) {
+        bones.head.rotation.y += anim.lookAtYaw * 0.6;
+        bones.head.rotation.x += anim.lookAtPitch * 0.65;
+      }
 
-      if (p.action === 'dodge') {
-        const prog = clamp01(1 - p.actionTimer / 0.44);
-        const arc = Math.sin(prog * Math.PI);
-        tgt.pelvisYOffset = -0.3 * arc;
-        tgt.pelvisPitch = -0.48 * arc;
-        tgt.pelvisRoll = Math.sin(prog * Math.PI * 2) * 0.24;
-        tgt.spinePitch = -0.24 * arc;
-        tgt.lHipX = 0.58 * arc;
-        tgt.rHipX = -0.48 * arc;
-        tgt.lKneeX = -0.84 * arc;
-        tgt.rKneeX = -0.74 * arc;
-        tgt.rShX = -0.48;
-        tgt.lShX = 0.58;
-        mistOpacity = arc * (isOmbrier ? 0.62 : 0.36);
-        extraWindBack = 0.85 * arc;
-        blendRate = 20.0;
-      } else if (p.action === 'spell') {
-        const prog = clamp01(1 - p.actionTimer / 0.55);
-        const arc = Math.sin(prog * Math.PI);
-        tgt.rShX = 2.25 - prog * 0.42;
-        tgt.rElbX = 0.18;
-        tgt.lShX = 1.72;
-        tgt.lElbX = 0.24;
-        tgt.spinePitch = 0.1 * arc;
-        tgt.chestPitch = 0.08 * arc;
-        castCircleOpacity = arc * 0.82;
-        castCircleScale = 0.7 + prog * 0.85;
-        extraWindBack = 0.55 * arc;
-        blendRate = 18.0;
-      } else if (p.action === 'guard') {
-        tgt.rShX = 1.16;
-        tgt.rShY = 0.74;
-        tgt.rShZ = 0.44;
-        tgt.rElbX = 0.78;
-        tgt.lShX = 0.96;
-        tgt.lShZ = -0.32;
-        const inParryWindow = nowSec() - p.guardStartTime <= cls.stats.parryWindowSec;
-        parryOpacity = inParryWindow ? 0.65 : 0.2;
-        parryBurstProgress = 0.25;
+      // 6b. Live Atlantic storm gale flutter layered additively onto CloakTop/Mid/Hem bones!
+      const stormGust = 0.52 + Math.sin(st * 1.45) * 0.22 + Math.sin(st * 3.1) * 0.14;
+      const turnWhip = THREE.MathUtils.clamp(-yawRate * 0.08, -0.35, 0.35);
+
+      if (bones.cloakTop) {
+        bones.cloakTop.rotation.x += 0.06 * stormGust + extraWindBack * 0.14;
+        bones.cloakTop.rotation.z += turnWhip * 0.25;
+      }
+      if (bones.cloakMid) {
+        bones.cloakMid.rotation.x +=
+          0.14 * stormGust + extraWindBack * 0.28 + Math.sin(st * 4.8) * 0.07;
+        bones.cloakMid.rotation.z +=
+          -0.12 * stormGust + turnWhip * 0.55 + extraWindSide * 0.28 + Math.cos(st * 3.7) * 0.06;
+      }
+      if (bones.cloakHem) {
+        bones.cloakHem.rotation.x +=
+          0.18 * stormGust + extraWindBack * 0.32 + Math.sin(st * 6.4 - 0.8) * 0.11;
+        bones.cloakHem.rotation.z +=
+          -0.16 * stormGust + turnWhip * 0.72 + extraWindSide * 0.38 + Math.sin(st * 5.2) * 0.09;
+      }
+
+      // 6c. Crimson hurt hit-flash preserving exact original emissive runes!
+      const records = heroModel.hitFlashRecords;
+      for (let i = 0; i < records.length; i++) {
+        const rec = records[i];
+        if (isHurtFlash) {
+          rec.material.emissive.setHex(0x8c1e1e);
+          rec.material.emissiveIntensity = 0.72;
+        } else {
+          rec.material.emissive.setHex(rec.baseEmissiveHex);
+          rec.material.emissiveIntensity = rec.baseEmissiveIntensity;
+        }
       }
     }
 
-    // 4. Apply root transform & compute acceleration / angular turn rate for physics
-    wrapperRef.current.position.set(rootX, rootY, rootZ);
-    wrapperRef.current.rotation.y = rootYaw;
-
-    if (!anim.initDone) {
-      anim.prevX = rootX;
-      anim.prevZ = rootZ;
-      anim.prevYaw = rootYaw;
-      anim.initDone = true;
-    }
-
-    const invDt = dt > 0.001 ? 1 / dt : 60;
-    const vx = (rootX - anim.prevX) * invDt;
-    const vz = (rootZ - anim.prevZ) * invDt;
-    const ax = THREE.MathUtils.clamp((vx - anim.prevVx) * invDt, -26, 26);
-    const az = THREE.MathUtils.clamp((vz - anim.prevVz) * invDt, -26, 26);
-
-    const sinY = Math.sin(rootYaw);
-    const cosY = Math.cos(rootYaw);
-    const localFwdAcc = -sinY * ax - cosY * az;
-    const localRightAcc = cosY * ax - sinY * az;
-
-    let yawDelta = rootYaw - anim.prevYaw;
-    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
-    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
-    const yawRate = THREE.MathUtils.clamp(yawDelta * invDt, -10, 10);
-
-    const targetTurnRoll = THREE.MathUtils.clamp(yawRate * 0.055, -0.14, 0.14);
-    anim.smoothTurnRoll += (targetTurnRoll - anim.smoothTurnRoll) * Math.min(1, dt * 8);
-
-    anim.prevX = rootX;
-    anim.prevZ = rootZ;
-    anim.prevVx = vx;
-    anim.prevVz = vz;
-    anim.prevYaw = rootYaw;
-
-    // 5. Critically-damped smooth cross-blend across ALL 18 joints!
-    const alpha = 1 - Math.exp(-blendRate * Math.max(0.001, effDt));
-    const cur = curPoseRef.current;
-    dampPose(cur, tgt, alpha);
-
-    handles.pelvis.position.set(cur.pelvisX, basePelvisY + cur.pelvisYOffset, cur.pelvisZ);
-    handles.pelvis.rotation.set(cur.pelvisPitch, cur.pelvisYaw, cur.pelvisRoll);
-
-    handles.spine.rotation.set(cur.spinePitch, cur.spineYaw, cur.spineRoll);
-    handles.chest.rotation.set(cur.chestPitch, cur.chestYaw, cur.chestRoll);
-    handles.neck.rotation.set(cur.neckPitch, cur.neckYaw, 0);
-    handles.head.rotation.set(cur.headPitch, cur.headYaw, cur.headRoll);
-
-    handles.leftShoulder.rotation.set(cur.lShX, cur.lShY, cur.lShZ);
-    handles.leftElbow.rotation.x = cur.lElbX;
-    handles.leftHand.rotation.x = cur.lHandX;
-
-    handles.rightShoulder.rotation.set(cur.rShX, cur.rShY, cur.rShZ);
-    handles.rightElbow.rotation.x = cur.rElbX;
-    handles.rightHand.rotation.x = cur.rHandX;
-
-    handles.leftHip.rotation.set(cur.lHipX, 0, cur.lHipZ);
-    handles.leftKnee.rotation.x = cur.lKneeX;
-    handles.leftAnkle.rotation.x = cur.lAnkX;
-
-    handles.rightHip.rotation.set(cur.rHipX, 0, cur.rHipZ);
-    handles.rightKnee.rotation.x = cur.rKneeX;
-    handles.rightAnkle.rotation.x = cur.rAnkX;
-
-    // 6. HIGH-RES 16×20 VERTEX-ANIMATED TATTERED CLOAK
-    const posAttr = handles.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    const basePos = handles.cloakBasePositions;
-    const { uArr, vArr, count } = cloakMeta;
-
-    const stormGust = 0.56 + Math.sin(st * 1.45) * 0.24 + Math.sin(st * 3.1) * 0.14;
-    const windSideX =
-      -0.46 * stormGust + THREE.MathUtils.clamp(-yawRate * 0.14, -0.58, 0.58) + extraWindSide;
-    const windBackZ = 0.28 * stormGust + extraWindBack;
-    const waveTime = st * 5.4;
-
-    for (let i = 0; i < count; i++) {
-      const v = vArr[i];
-      const u = uArr[i];
-      const v2 = v * v;
-      const v3 = v2 * v;
-
-      const travel1 = Math.sin(v * 6.8 - waveTime + u * 2.7);
-      const travel2 = Math.cos(v * 11.4 - waveTime * 1.45 - u * 4.2);
-      const hemFlutter = (travel1 * 0.08 + travel2 * 0.035) * (0.35 + stormGust * 0.65);
-
-      const dx = windSideX * v2 + travel1 * 0.058 * v2;
-      const dz = windBackZ * v2 + hemFlutter * v + Math.abs(windSideX) * 0.12 * v3;
-      const liftY = Math.min(0.42, (Math.abs(dx) + Math.abs(dz)) * 0.25) * v;
-
-      const idx3 = i * 3;
-      arr[idx3] = basePos[idx3] + dx;
-      arr[idx3 + 1] = basePos[idx3 + 1] + liftY;
-      arr[idx3 + 2] = basePos[idx3 + 2] + dz;
-    }
-    posAttr.needsUpdate = true;
-    anim.frameCounter = (anim.frameCounter + 1) & 1;
-    if (anim.frameCounter === 0) {
-      handles.cloakMesh.geometry.computeVertexNormals();
-    }
-
-    // 7. SPRING-DAMPED SECONDARY CLOTH, HAIR BRAIDS, TASSETS & RIBBONS PHYSICS
-    const legClearance = Math.max(Math.abs(cur.lHipX), Math.abs(cur.rHipX));
-    const swayParts = handles.secondarySwayParts;
-    for (let i = 0; i < swayParts.length; i++) {
-      const part = swayParts[i];
-      const ud = part.userData;
-      const baseRx = typeof ud.baseRotX === 'number' ? ud.baseRotX : 0;
-      const baseRz = typeof ud.baseRotZ === 'number' ? ud.baseRotZ : 0;
-      const phase = typeof ud.swayPhase === 'number' ? ud.swayPhase : i * 0.9;
-      const kind = typeof ud.swayKind === 'string' ? ud.swayKind : 'cloth';
-
-      const flutter = Math.sin(st * 4.4 + phase) * 0.09 + Math.cos(st * 7.2 + phase) * 0.04;
-      const turnWhip = THREE.MathUtils.clamp(-yawRate * 0.075, -0.35, 0.35);
-
-      if (kind === 'tasset' || kind === 'coattail' || kind === 'tabard' || kind === 'coat') {
-        part.rotation.x = baseRx + legClearance * 0.42 + extraWindBack * 0.24 + flutter * 0.55;
-        part.rotation.z = baseRz + turnWhip * 0.65 + Math.cos(st * 3.1 + phase) * 0.05;
-      } else if (kind === 'hair' || kind === 'braid') {
-        part.rotation.x = baseRx + extraWindBack * 0.45 + flutter * 0.9;
-        part.rotation.z = baseRz + turnWhip * 0.85 - 0.1 * stormGust + Math.cos(st * 3.6 + phase) * 0.07;
-      } else {
-        part.rotation.x = baseRx + extraWindBack * 0.55 + flutter * 1.25;
-        part.rotation.z = baseRz + turnWhip * 0.9 - 0.18 * stormGust + Math.sin(st * 5.2 + phase) * 0.12;
-      }
-    }
-
-    // 8. SWINGING BELT LANTERN PENDULUM PHYSICS + FLICKERING FLAME
+    // 7. CALIBRATED SHIELDED BELT LANTERN PENDULUM & LIGHTING (ZERO PUMPKIN-ORANGE BLOWOUT!)
     const kSpring = 38.0;
     const damping = 5.6;
     const walkImpulse = !isBattle && !isShowcase && p.speed > 0.3 ? Math.sin(anim.walkPhase) * 0.78 : 0;
@@ -1719,55 +997,35 @@ export function PlayerRig() {
     anim.lanternPitch = THREE.MathUtils.clamp(anim.lanternPitch + anim.lanternPitchVel * effDt, -0.7, 0.7);
     anim.lanternRoll = THREE.MathUtils.clamp(anim.lanternRoll + anim.lanternRollVel * effDt, -0.6, 0.6);
 
-    handles.lanternPivot.rotation.set(
-      anim.lanternPitch + Math.sin(st * 2.5) * 0.024,
-      0,
-      anim.lanternRoll + 0.06
-    );
-    const flicker = 1 + Math.sin(t * 9.2) * 0.065 + Math.cos(t * 15.1) * 0.04;
-    handles.lanternLight.intensity = lanternOn ? (isOmbrier ? 5.0 : 4.6) * flicker : 0;
-    handles.lanternFlameMesh.visible = lanternOn;
-
-    // 9. V6 COLD-AIR BREATH VAPOR PUFFS (~3.2s cadence) & SPRINT MUD DROPLETS
-    anim.breathTimer -= dt;
-    if (anim.breathTimer <= 0 && !isBattle) {
-      anim.breathTimer = 3.1 + Math.sin(t * 1.3) * 0.45;
-      const bPool = breathPoolRef.current;
-      const idx = anim.breathCursor % BREATH_POOL_SIZE;
-      anim.breathCursor++;
-      const puff = bPool[idx];
-      const fX = -Math.sin(rootYaw);
-      const fZ = -Math.cos(rootYaw);
-      puff.x = rootX + fX * 0.19;
-      puff.y = rootY + 1.62;
-      puff.z = rootZ + fZ * 0.19;
-      puff.vx = fX * 0.24 - 0.18;
-      puff.vy = 0.22;
-      puff.vz = fZ * 0.24 + 0.08;
-      puff.age = 0;
-      puff.life = 1.45;
+    const lSock = bonesRef.current.lanternSocket;
+    if (lSock) {
+      lSock.rotation.x += anim.lanternPitch * 0.55;
+      lSock.rotation.z += anim.lanternRoll * 0.55;
     }
 
-    const bPool = breathPoolRef.current;
-    for (let i = 0; i < BREATH_POOL_SIZE; i++) {
-      const puff = bPool[i];
-      const mesh = breathMeshRefs.current[i];
-      if (!mesh) continue;
-      if (puff.age < puff.life) {
-        puff.age += dt;
-        puff.x += puff.vx * dt;
-        puff.y += puff.vy * dt;
-        puff.z += puff.vz * dt;
-        const norm = puff.age / puff.life;
-        mesh.visible = true;
-        mesh.position.set(puff.x, puff.y, puff.z);
-        const sc = 0.055 + norm * 0.19;
-        mesh.scale.setScalar(sc * (1 - norm * 0.35));
+    if (lanternPivotRef.current) {
+      if (lSock && heroModel && wrapperRef.current) {
+        heroModel.root.updateMatrixWorld(true);
+        lSock.getWorldPosition(socketLocalScratchRef.current);
+        wrapperRef.current.worldToLocal(socketLocalScratchRef.current);
+        lanternPivotRef.current.position.copy(socketLocalScratchRef.current);
       } else {
-        mesh.visible = false;
+        lanternPivotRef.current.position.set(0.22, 0.94, 0.05);
       }
+      lanternPivotRef.current.rotation.set(
+        anim.lanternPitch + Math.sin(st * 2.5) * 0.024,
+        0,
+        anim.lanternRoll + 0.06
+      );
     }
 
+    if (lanternLightRef.current) {
+      const flicker = 1 + Math.sin(t * 9.2) * 0.055 + Math.cos(t * 15.1) * 0.035;
+      // Calibrated 1.65 intensity (1.85 for Ombrier emerald) with distance 7.5 & decay 2.0
+      lanternLightRef.current.intensity = lanternOn ? (isOmbrier ? 1.85 : 1.65) * flicker : 0;
+    }
+
+    // 8. Sprint mud droplets
     const mPool = mudPoolRef.current;
     for (let i = 0; i < MUD_SPLASH_POOL_SIZE; i++) {
       const d = mPool[i];
@@ -1788,7 +1046,7 @@ export function PlayerRig() {
       }
     }
 
-    // 10. Update combat VFX meshes
+    // 9. Update combat VFX meshes
     if (slashArcRef.current) {
       vfxMats.slashMat.opacity = slashOpacity;
       slashArcRef.current.visible = slashOpacity > 0.02;
@@ -1847,25 +1105,51 @@ export function PlayerRig() {
         castInnerRingRef.current.rotation.z = -st * 3.1;
       }
     }
-
-    // 11. Crimson hurt hit-flash across rig materials
-    const flashMats = handles.hitFlashMaterials;
-    for (let i = 0; i < flashMats.length; i++) {
-      const m = flashMats[i];
-      if (isHurtFlash) {
-        m.emissive.setHex(0x8c1e1e);
-        m.emissiveIntensity = 0.72;
-      } else {
-        m.emissive.setHex(0x000000);
-        m.emissiveIntensity = 0;
-      }
-    }
   });
 
   return (
     <>
       <group ref={wrapperRef} visible={visible}>
-        <primitive object={handles.root} />
+        {/* V7 Blender 4.0 SubSurf SkinnedMesh Hero */}
+        {heroModel && <primitive object={heroModel.root} />}
+
+        {/* Swinging Wrought-Iron & Brass Belt Lantern Cage (rendered when LanternSocket has no embedded cage) */}
+        <group ref={lanternPivotRef} position={[0.22, 0.94, 0.05]} visible={showFallbackLanternCage}>
+          <mesh position={[0, -0.02, 0]} material={vfxMats.lanternCageIron}>
+            <torusGeometry args={[0.022, 0.005, 6, 10]} />
+          </mesh>
+          <mesh position={[0, -0.062, 0]} material={vfxMats.lanternCageIron} castShadow>
+            <coneGeometry args={[0.068, 0.055, 6]} />
+          </mesh>
+          <mesh
+            position={[0, -0.135, 0]}
+            material={lanternOn ? vfxMats.lanternFlame : vfxMats.lanternOff}
+          >
+            <cylinderGeometry args={[0.048, 0.042, 0.115, 6]} />
+          </mesh>
+          {[0, 1.57, 3.14, 4.71].map((ang, i) => (
+            <mesh
+              key={i}
+              position={[Math.cos(ang) * 0.05, -0.135, Math.sin(ang) * 0.05]}
+              material={vfxMats.lanternCageIron}
+            >
+              <boxGeometry args={[0.009, 0.125, 0.009]} />
+            </mesh>
+          ))}
+          <mesh position={[0, -0.202, 0]} material={vfxMats.lanternBrass}>
+            <cylinderGeometry args={[0.054, 0.044, 0.026, 6]} />
+          </mesh>
+        </group>
+
+        {/* CALIBRATED SHIELDED BELT LANTERN LIGHT — offset outward & downward (+0.32 right, -0.18 down from hip, forward) */}
+        <pointLight
+          ref={lanternLightRef}
+          position={[0.52, 0.78, -0.12]}
+          color={lanternHex}
+          intensity={lanternOn ? (isOmbrier ? 1.85 : 1.65) : 0}
+          distance={7.5}
+          decay={2.0}
+        />
 
         <mesh
           ref={slashArcRef}
@@ -1931,20 +1215,6 @@ export function PlayerRig() {
           </mesh>
         </group>
       </group>
-
-      {/* World-Space Cold-Air Breath Vapor Puffs */}
-      {Array.from({ length: BREATH_POOL_SIZE }).map((_, idx) => (
-        <mesh
-          key={`breath-${idx}`}
-          ref={(el) => {
-            breathMeshRefs.current[idx] = el;
-          }}
-          material={vfxMats.breathMat}
-          visible={false}
-        >
-          <sphereGeometry args={[1, 7, 6]} />
-        </mesh>
-      ))}
 
       {/* World-Space Sprint Mud/Water Boot Heel Splash Droplets */}
       {Array.from({ length: MUD_SPLASH_POOL_SIZE }).map((_, idx) => (

@@ -139,15 +139,19 @@ export function useBattleCamera(): void {
       const rightX = Math.cos(heroYaw);
       const rightZ = -Math.sin(heroYaw);
 
-      // Front-3/4 camera at ~3.85m distance, gently orbiting the live sculpted hero
-      const orbitAng = 0.34 + Math.sin(t * 0.26) * 0.18;
-      const dist = 3.85;
+      // Front-right 3/4 showcase along the boulder-free beaten trail / Dolmen clearing (~47 deg off front-right)
+      // Elevated cleanly above the mid-trail terrain (+0.92m clearance) so ZERO foreground rocks or hills
+      // ever obscure the hero's weathered boots, shins, cloak hem, or weapon!
+      const orbitAng = 0.82 + Math.sin(t * 0.24) * 0.14;
+      const dist = 3.5;
       const cosA = Math.cos(orbitAng);
       const sinA = Math.sin(orbitAng);
 
       const camX = sp.x + (fwdX * cosA + rightX * sinA) * dist;
       const camZ = sp.z + (fwdZ * cosA + rightZ * sinA) * dist;
-      tp.set(camX, heroY + 1.2 + Math.sin(t * 0.45) * 0.05, camZ);
+      const camGround = Math.max(getTerrainHeight(camX, camZ), getWalkableHeight(camX, camZ).height);
+      const camY = Math.max(heroY + 1.44, camGround + 0.92) + Math.sin(t * 0.45) * 0.04;
+      tp.set(camX, camY, camZ);
 
       // Compute exact camera-left horizontal unit vector:
       // viewDir = normalize(sp - camPos) = (vx, vz), camRight = (-vz, vx) -> camLeft = (vz, -vx)
@@ -159,15 +163,15 @@ export function useBattleCamera(): void {
       const camLeftX = vz;
       const camLeftZ = -vx;
 
-      // Shift lookAt ~1.12m to the CAMERA'S LEFT so the full sculpted hero stands
-      // prominently in the open right ~45% of the viewport, clear of left-side cards!
+      // Shift lookAt ~1.02m to the CAMERA'S LEFT so the full sculpted Blender character
+      // (helm/antlers/hood down to boots) stands proudly in the open right half of the viewport!
       tl.set(
-        sp.x + camLeftX * 1.12,
-        heroY + 1.06,
-        sp.z + camLeftZ * 1.12
+        sp.x + camLeftX * 1.02,
+        heroY + 1.04,
+        sp.z + camLeftZ * 1.02
       );
       targetFov = 44;
-      targetRoll = -0.01;
+      targetRoll = -0.008;
       lerpSpeed = 4.6;
     }
     // =========================================================================
@@ -206,21 +210,21 @@ export function useBattleCamera(): void {
     else if (directorMode === 'DIALOGUE') {
       const yann = WORLD_LANDMARKS.yannPos;
       const yannY = getWalkableHeight(yann.x, yann.z).height;
-      const sway = Math.sin(t * 0.48) * 0.1;
+      const sway = Math.sin(t * 0.48) * 0.09;
       const vert = Math.cos(t * 0.38) * 0.03;
 
-      // Front-west porch camera ~2.28m out along (-0.72, +0.69) from Yann, offset slightly
-      // off-axis so Yann ALWAYS faces the lens showing his sculpted bearded face, eye-patch,
-      // warm glowing lantern & candlelit chapel doorway in the upper 56% above bottom UI!
+      // Front-west porch medium close-up ~2.26m out along (-0.72, +0.69) from npc_yann.glb,
+      // framing Yann's sculpted silver beard, leather eye-patch, gesturing hands over the
+      // nautical chart barrel, warm lantern & candlelit chapel doorway in the upper 56%!
       tp.set(
-        yann.x - 0.72 * 2.28 - 0.25 + sway,
-        yannY + 1.56 + vert,
-        yann.z + 0.69 * 2.28 - 0.22 + sway * 0.4
+        yann.x - 0.72 * 2.26 - 0.22 + sway,
+        yannY + 1.54 + vert,
+        yann.z + 0.69 * 2.26 - 0.2 + sway * 0.35
       );
       tl.set(
-        yann.x + 0.12,
-        yannY + 1.24,
-        yann.z - 0.12
+        yann.x + 0.1,
+        yannY + 1.22,
+        yann.z - 0.1
       );
       targetFov = 41;
       targetRoll = -0.01;
@@ -289,17 +293,17 @@ export function useBattleCamera(): void {
       if (cin.kind === 'basic_attack' && cin.subPhase !== 'none') {
         if (cin.subPhase === 'windup') {
           const pan = cin.phaseProgress * 0.25;
-          const fwdDist = 2.45 - pan * 0.5;
-          const sideDist = 2.05 + pan * 0.45;
+          const fwdDist = 2.32 - pan * 0.42;
+          const sideDist = 1.92 + pan * 0.42;
           tp.set(
             heroLiveX + fwdX * fwdDist + rightX * sideDist,
-            heroLiveY + 1.24,
+            heroLiveY + 1.28,
             heroLiveZ + fwdZ * fwdDist + rightZ * sideDist
           );
           tl.set(heroLiveX, heroLiveY + 1.44, heroLiveZ);
-          targetFov = 43;
+          targetFov = 41;
           targetRoll = -0.025;
-          lerpSpeed = 8.5;
+          lerpSpeed = 8.8;
         } else if (cin.subPhase === 'approach') {
           const anchorX = heroLiveX * 0.55 + enemyHomeX * 0.45;
           const anchorZ = heroLiveZ * 0.55 + enemyHomeZ * 0.45;
@@ -355,7 +359,7 @@ export function useBattleCamera(): void {
 
         if (selfOrbital) {
           const arcAngle = -0.45 + cin.progress * 1.45;
-          const dist = 3.45 - Math.sin(cin.progress * Math.PI) * 0.25;
+          const dist = 3.35 - Math.sin(cin.progress * Math.PI) * 0.25;
           const cosA = Math.cos(arcAngle);
           const sinA = Math.sin(arcAngle);
           tp.set(
@@ -363,24 +367,25 @@ export function useBattleCamera(): void {
             heroLiveY + 1.32 + Math.sin(cin.progress * Math.PI) * 0.22,
             heroLiveZ + (fwdZ * cosA + rightZ * sinA) * dist
           );
-          tl.set(heroLiveX, heroLiveY + 1.36, heroLiveZ);
-          targetFov = cin.subPhase === 'impact_slowmo' ? 41 : 44;
+          tl.set(heroLiveX, heroLiveY + 1.38, heroLiveZ);
+          targetFov = cin.subPhase === 'impact_slowmo' ? 40 : 43;
           targetRoll = -0.032;
           lerpSpeed = 7.5;
         } else if (cin.subPhase === 'windup') {
-          const arcAng = 0.52 + cin.phaseProgress * 0.36;
-          const dist = 3.2;
+          // Heroic 3/4 medium close-up showcasing V7 Blender metallic iron helms, hoods, antlers & glowing weapon
+          const arcAng = 0.48 + cin.phaseProgress * 0.36;
+          const dist = 3.0;
           const cosA = Math.cos(arcAng);
           const sinA = Math.sin(arcAng);
           tp.set(
             heroLiveX + (fwdX * cosA + rightX * sinA) * dist,
-            heroLiveY + 1.24,
+            heroLiveY + 1.28,
             heroLiveZ + (fwdZ * cosA + rightZ * sinA) * dist
           );
-          tl.set(heroLiveX, heroLiveY + 1.46, heroLiveZ);
-          targetFov = 42;
+          tl.set(heroLiveX, heroLiveY + 1.44, heroLiveZ);
+          targetFov = 41;
           targetRoll = -0.028;
-          lerpSpeed = 8.2;
+          lerpSpeed = 8.6;
         } else if (isBriseMenhir && cin.subPhase === 'approach') {
           const anchorX = heroLiveX * 0.5 + enemyHomeX * 0.5;
           const anchorZ = heroLiveZ * 0.5 + enemyHomeZ * 0.5;

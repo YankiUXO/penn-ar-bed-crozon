@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { WORLD_LANDMARKS, getTerrainHeight } from '../config/crozonWorld';
@@ -8,7 +8,12 @@ import {
   createInkOutlineMaterial,
   createToonGradientTexture,
 } from '../engine/shaders/bdMaterials';
-import { buildYannCharacterGroup } from './characterMeshes';
+import {
+  getCharacterAction,
+  getCharacterBone,
+  loadCharacterModel,
+  type LoadedCharacterInstance,
+} from './characterLoader';
 
 /**
  * 512px weathered inked parchment nautical chart texture echoing yann-tavern.jpeg.
@@ -169,19 +174,27 @@ function shortestAngleDelta(from: number, to: number): number {
 }
 
 /**
- * V6 Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos:
- * Powered by `buildYannCharacterGroup()` with mood-reactive cinematic body language
- * (`wary`/`guarded`, `intrigued`/`trusting`, `hostile`), smooth damped posture shifts,
- * eye-tracking toward player/dialogue camera, and warm flickering chart lantern.
+ * V7 Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos:
+ * Loads Blender 4.0 SubSurf SkinnedMesh `npc_yann.glb`, crossfades `IdleWary` / `IdleTrusting` / `IdleHostile`
+ * via THREE.AnimationMixer based on `yann.mood`, adds smooth additive head-tracking toward player/dialogue
+ * camera, and illuminates the nautical chart barrel with a calibrated warm brass lantern.
  */
 export const YannNpc: React.FC = () => {
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
   const mode = useGameStore((s) => s.mode);
 
+  const [yannModel, setYannModel] = useState<LoadedCharacterInstance | null>(null);
+
   const figureRef = useRef<THREE.Group>(null);
   const lanternLightRef = useRef<THREE.PointLight>(null);
   const beaconGroupRef = useRef<THREE.Group>(null);
   const beaconRingRef = useRef<THREE.Mesh>(null);
+
+  const activeClipRef = useRef<string>('');
+  const activeActionRef = useRef<THREE.AnimationAction | null>(null);
+  const neckBoneRef = useRef<THREE.Object3D | null>(null);
+  const headBoneRef = useRef<THREE.Object3D | null>(null);
+  const headYawRef = useRef<number>(0);
 
   const baseY = useMemo(
     () => getTerrainHeight(WORLD_LANDMARKS.yannPos.x, WORLD_LANDMARKS.yannPos.z),
@@ -194,24 +207,47 @@ export const YannNpc: React.FC = () => {
   );
   const currentYawRef = useRef<number>(defaultYaw);
 
-  // Zero-allocation damped posture state for smooth mood transitions
-  const poseRef = useRef({
-    torsoPitch: 0.05,
-    torsoRoll: 0,
-    torsoYaw: 0,
-    headPitch: 0.06,
-    headYaw: 0,
-    headRoll: 0,
-    lArmX: -0.44,
-    lArmY: 0,
-    lArmZ: 0.13,
-    rArmX: -0.36,
-    rArmY: 0,
-    rArmZ: -0.12,
-  });
+  // Load Blender 4.0 SkinnedMesh npc_yann.glb asynchronously
+  useEffect(() => {
+    let cancelled = false;
+    let loaded: LoadedCharacterInstance | null = null;
 
-  const yannRig = useMemo(() => buildYannCharacterGroup(), []);
-  const baseTorsoY = useMemo(() => yannRig.torso.position.y, [yannRig]);
+    loadCharacterModel('npc_yann')
+      .then((inst) => {
+        if (cancelled) {
+          inst.dispose();
+          return;
+        }
+        loaded = inst;
+        neckBoneRef.current = getCharacterBone(inst, 'Neck');
+        headBoneRef.current = getCharacterBone(inst, 'Head');
+
+        const initialAction =
+          getCharacterAction(inst, 'IdleWary', 'IdleTrusting', 'Idle') ??
+          Object.values(inst.actions)[0] ??
+          null;
+        if (initialAction) {
+          initialAction.reset().play();
+          activeActionRef.current = initialAction;
+          activeClipRef.current = 'IdleWary';
+        }
+        setYannModel(inst);
+      })
+      .catch((err) => {
+        console.warn('[YannNpc] Failed to load npc_yann.glb:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      activeActionRef.current = null;
+      activeClipRef.current = '';
+      neckBoneRef.current = null;
+      headBoneRef.current = null;
+      if (loaded) {
+        loaded.dispose();
+      }
+    };
+  }, []);
 
   const { mats, outlineMat, chartTex, barrelGeom } = useMemo(() => {
     const barrelPts = [
@@ -261,12 +297,12 @@ export const YannNpc: React.FC = () => {
         }),
         lanternGlow: createBdToonMaterial('#f7c268', {
           emissive: '#e89635',
-          emissiveIntensity: 2.6,
+          emissiveIntensity: 2.2,
         }),
         chartMat: new THREE.MeshToonMaterial(chartMatParams),
         beaconMat: createBdToonMaterial('#e8a845', {
           emissive: '#e89635',
-          emissiveIntensity: 1.9,
+          emissiveIntensity: 1.8,
         }),
       },
     };
@@ -274,12 +310,11 @@ export const YannNpc: React.FC = () => {
 
   useEffect(() => {
     return () => {
-      yannRig.dispose();
       barrelGeom.dispose();
       chartTex?.dispose();
       Object.values(mats).forEach((m) => m.dispose());
     };
-  }, [yannRig, barrelGeom, chartTex, mats]);
+  }, [barrelGeom, chartTex, mats]);
 
   useFrame(({ clock, camera }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -287,14 +322,13 @@ export const YannNpc: React.FC = () => {
     const store = useGameStore.getState();
     const isDialogue = store.mode === 'DIALOGUE';
     const mood = store.yann.mood;
-    const busy = store.dialogueBusy;
 
-    // Track player in exploration, or smoothly meet the cinematic RPG dialogue camera & hero!
+    // 1. Track player in exploration, or smoothly meet the cinematic RPG dialogue camera
     const targetX = isDialogue
-      ? runtimeState.player.x * 0.55 + camera.position.x * 0.45
+      ? runtimeState.player.x * 0.45 + camera.position.x * 0.55
       : runtimeState.player.x;
     const targetZ = isDialogue
-      ? runtimeState.player.z * 0.55 + camera.position.z * 0.45
+      ? runtimeState.player.z * 0.45 + camera.position.z * 0.55
       : runtimeState.player.z;
 
     const dx = targetX - WORLD_LANDMARKS.yannPos.x;
@@ -305,101 +339,56 @@ export const YannNpc: React.FC = () => {
     const lookAngle = Math.atan2(dx, dz);
     const targetBodyYaw = isNear ? lookAngle : defaultYaw;
     const bodyDiff = shortestAngleDelta(currentYawRef.current, targetBodyYaw);
-    currentYawRef.current += bodyDiff * Math.min(1, delta * (isDialogue ? 4.5 : 3.2));
+    currentYawRef.current += bodyDiff * Math.min(1, delta * (isDialogue ? 4.8 : 3.2));
 
     if (figureRef.current) {
       figureRef.current.rotation.y = currentYawRef.current;
     }
 
-    const desiredHeadYaw = isNear
-      ? Math.max(-0.54, Math.min(0.54, shortestAngleDelta(currentYawRef.current, lookAngle)))
-      : Math.sin(t * 0.68) * 0.16;
+    // 2. Drive THREE.AnimationMixer mood-reactive skeletal clips (`IdleWary` / `IdleTrusting` / `IdleHostile`)
+    if (yannModel) {
+      const desiredClip =
+        mood === 'hostile'
+          ? 'IdleHostile'
+          : mood === 'intrigued' || mood === 'trusting'
+          ? 'IdleTrusting'
+          : 'IdleWary';
 
-    const breath = Math.sin(t * 1.9);
-    const speakPulse = isDialogue ? (busy ? 1.55 : 1.15) : 0.7;
+      if (desiredClip !== activeClipRef.current) {
+        const nextAction = getCharacterAction(yannModel, desiredClip, 'IdleWary', 'Idle');
+        if (nextAction && nextAction !== activeActionRef.current) {
+          nextAction.reset();
+          nextAction.setEffectiveTimeScale(1);
+          nextAction.setEffectiveWeight(1);
+          nextAction.play();
+          if (activeActionRef.current) {
+            activeActionRef.current.crossFadeTo(nextAction, 0.35, true);
+          }
+          activeActionRef.current = nextAction;
+          activeClipRef.current = desiredClip;
+        }
+      }
 
-    // Mood-Reactive Cinematic Body Language targets!
-    let tgtTorsoPitch = 0.05;
-    let tgtTorsoRoll = Math.sin(t * 0.8) * 0.015;
-    let tgtTorsoYaw = 0;
-    let tgtHeadPitch = isNear ? 0.0 : 0.12;
-    let tgtHeadRoll = Math.sin(t * 0.85) * 0.025;
-    let tgtLArmX = -0.42;
-    let tgtLArmY = 0;
-    let tgtLArmZ = 0.14;
-    let tgtRArmX = -0.34;
-    let tgtRArmY = 0;
-    let tgtRArmZ = -0.14;
+      yannModel.mixer.update(delta);
 
-    if (mood === 'hostile') {
-      // Rigid upright confrontational stance + sharp warning hand gesture!
-      tgtTorsoPitch = -0.04 + breath * 0.014;
-      tgtTorsoYaw = 0.1;
-      tgtHeadPitch = -0.06 + Math.sin(t * 2.4) * 0.03;
-      tgtHeadRoll = -0.05;
-      // Right arm raised in a sharp accusatory/warning gesture
-      tgtRArmX = -0.92 + Math.sin(t * 3.4) * 0.14 * speakPulse;
-      tgtRArmY = -0.18;
-      tgtRArmZ = -0.24;
-      // Left arm clenched stiffly at hip/belt
-      tgtLArmX = -0.22;
-      tgtLArmZ = 0.28;
-    } else if (mood === 'wary' || mood === 'guarded') {
-      // Cautious leaned-back stance, arms drawn closer across chest/barrel edge, skeptical slow head tilts
-      tgtTorsoPitch = -0.055 + breath * 0.012;
-      tgtTorsoYaw = -0.08;
-      tgtHeadPitch = (isDialogue ? -0.02 : 0.08) + Math.sin(t * 1.1) * 0.024;
-      tgtHeadRoll = 0.09 + Math.sin(t * 0.65) * 0.055; // Skeptical slow head tilt!
-      tgtLArmX = -0.64 + Math.sin(t * 1.4) * 0.045 * speakPulse;
-      tgtLArmY = -0.34;
-      tgtLArmZ = -0.06;
-      tgtRArmX = -0.58 + Math.cos(t * 1.3) * 0.045 * speakPulse;
-      tgtRArmY = 0.32;
-      tgtRArmZ = 0.06;
-    } else {
-      // 'intrigued' | 'trusting': Leaning warmly forward over the illuminated nautical chart,
-      // expressive sweeping/pointing right-hand gestures explaining the northern bearings!
-      const isTrust = mood === 'trusting';
-      tgtTorsoPitch = (isTrust ? 0.14 : 0.09) + breath * 0.018;
-      tgtTorsoYaw = Math.sin(t * 0.9) * 0.05;
-      tgtHeadPitch = (isDialogue ? 0.04 : 0.14) + Math.sin(t * 1.6) * 0.035;
-      tgtHeadRoll = -0.04 + Math.sin(t * 1.1) * 0.04;
-      // Left hand resting/tapping warmly near the illuminated nautical chart barrel
-      tgtLArmX = -0.56 + Math.sin(t * 1.8) * 0.08 * speakPulse;
-      tgtLArmY = 0.14;
-      tgtLArmZ = 0.18;
-      // Right hand sweeping outward & pointing toward the northern sea bearings!
-      tgtRArmX = (isTrust ? -0.82 : -0.66) + Math.sin(t * 2.1 + 0.6) * 0.18 * speakPulse;
-      tgtRArmY = -0.25 + Math.cos(t * 1.5) * 0.22 * speakPulse;
-      tgtRArmZ = -0.24 - Math.sin(t * 1.7) * 0.08;
+      // 3. Smooth additive Head/Neck tracking applied cleanly AFTER mixer.update(delta)
+      const desiredHeadYaw = isNear
+        ? THREE.MathUtils.clamp(shortestAngleDelta(currentYawRef.current, lookAngle), -0.48, 0.48)
+        : Math.sin(t * 0.65) * 0.14;
+      headYawRef.current += (desiredHeadYaw - headYawRef.current) * Math.min(1, delta * 5.0);
+
+      if (neckBoneRef.current) {
+        neckBoneRef.current.rotation.y += headYawRef.current * 0.42;
+      }
+      if (headBoneRef.current) {
+        headBoneRef.current.rotation.y += headYawRef.current * 0.58;
+      }
     }
 
-    // Critically-damped smooth transitions so mood changes animate fluidly
-    const damp = 1 - Math.exp(-5.5 * delta);
-    const pr = poseRef.current;
-    pr.torsoPitch += (tgtTorsoPitch - pr.torsoPitch) * damp;
-    pr.torsoRoll += (tgtTorsoRoll - pr.torsoRoll) * damp;
-    pr.torsoYaw += (tgtTorsoYaw - pr.torsoYaw) * damp;
-    pr.headPitch += (tgtHeadPitch - pr.headPitch) * damp;
-    pr.headYaw += (desiredHeadYaw - pr.headYaw) * damp;
-    pr.headRoll += (tgtHeadRoll - pr.headRoll) * damp;
-    pr.lArmX += (tgtLArmX - pr.lArmX) * damp;
-    pr.lArmY += (tgtLArmY - pr.lArmY) * damp;
-    pr.lArmZ += (tgtLArmZ - pr.lArmZ) * damp;
-    pr.rArmX += (tgtRArmX - pr.rArmX) * damp;
-    pr.rArmY += (tgtRArmY - pr.rArmY) * damp;
-    pr.rArmZ += (tgtRArmZ - pr.rArmZ) * damp;
-
-    yannRig.torso.position.y = baseTorsoY + breath * 0.011;
-    yannRig.torso.rotation.set(pr.torsoPitch, pr.torsoYaw, pr.torsoRoll);
-    yannRig.head.rotation.set(pr.headPitch, pr.headYaw, pr.headRoll);
-    yannRig.leftArm.rotation.set(pr.lArmX, pr.lArmY, pr.lArmZ);
-    yannRig.rightArm.rotation.set(pr.rArmX, pr.rArmY, pr.rArmZ);
-
-    // Flickering warm brass lantern glow over the nautical chart
+    // 4. Calibrated warm brass lantern glow over the nautical chart (prevents orange washout on PBR face!)
     if (lanternLightRef.current) {
       lanternLightRef.current.intensity =
-        9.6 + Math.sin(t * 7.2) * 0.85 + Math.cos(t * 13.5) * 0.35;
+        3.2 + Math.sin(t * 7.2) * 0.28 + Math.cos(t * 13.5) * 0.14;
     }
 
     if (beaconGroupRef.current) {
@@ -421,12 +410,12 @@ export const YannNpc: React.FC = () => {
 
   return (
     <group position={[WORLD_LANDMARKS.yannPos.x, baseY, WORLD_LANDMARKS.yannPos.z]}>
-      {/* V6 Sculpted Franco-Belgian Yann le Veilleur with Mood-Reactive Acting */}
+      {/* V7 Blender 4.0 SubSurf SkinnedMesh Yann le Veilleur */}
       <group ref={figureRef} rotation={[0, defaultYaw, 0]}>
-        <primitive object={yannRig.root} />
+        {yannModel && <primitive object={yannModel.root} />}
       </group>
 
-      {/* Dark Tarred Oak Chart Barrel, Parchment Chart & Warm Amber Square Iron Lantern */}
+      {/* Dark Tarred Oak Chart Barrel, Parchment Chart & Calibrated Warm Amber Square Iron Lantern */}
       <group position={[barrelOffsetX, 0, barrelOffsetZ]}>
         <mesh geometry={barrelGeom} material={mats.barrelWood} castShadow receiveShadow />
         <mesh geometry={barrelGeom} material={outlineMat} scale={[1.018, 1.008, 1.018]} />
@@ -480,11 +469,11 @@ export const YannNpc: React.FC = () => {
           </mesh>
           <pointLight
             ref={lanternLightRef}
-            position={[0, 0.28, 0]}
-            color="#e89635"
-            intensity={9.6}
-            distance={16}
-            decay={1.65}
+            position={[0.06, 0.32, 0.1]}
+            color="#f0a642"
+            intensity={3.2}
+            distance={10.5}
+            decay={2.0}
           />
         </group>
       </group>
