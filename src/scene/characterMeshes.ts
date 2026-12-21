@@ -437,7 +437,7 @@ function addSculptedFacialFeatures(
   }
 
   // Sculpted expressive eyes (subtly tucked in orbital sockets)
-  const scleraMat = ctx.trackMat(createBdToonMaterial('#d9d6cc', { rimStrength: 0 }));
+  const scleraMat = ctx.trackMat(createBdToonMaterial('#b5b0a4', { rimStrength: 0 }));
   const irisMat = ctx.trackMat(createBdToonMaterial(opts?.eyeColor ?? '#34474e', { rimStrength: 0 }));
   const pupilMat = ctx.trackMat(createBdToonMaterial('#0e1215', { rimStrength: 0 }));
   const eyeGeo = ctx.trackGeo(new THREE.SphereGeometry(0.0135, 10, 8));
@@ -991,16 +991,16 @@ function buildGardeMenhirDetails(
     beardMat: mats.hair,
   });
 
-  // Shaved temple buzz contour (subtle close-cropped side-fade)
+  // Shaved temple buzz contour (subtle close-cropped side-fade hugging cranium cleanly)
   const buzzMat = ctx.trackMat(
-    getCharMaterial('shavedHairBraids', '#8e775c', { repeat: [2, 2], rimStrength: 0.14 })
+    getCharMaterial('shavedHairBraids', '#6e5640', { repeat: [2, 2], rimColor: '#6b5744', rimStrength: 0.06 })
   );
   const buzzGeo = ctx.trackGeo(
-    new THREE.SphereGeometry(0.093, 18, 12, 0, Math.PI * 2, 0.18, Math.PI * 0.5)
+    new THREE.SphereGeometry(0.091, 18, 12, 0, Math.PI * 2, 0.2, Math.PI * 0.44)
   );
   ctx.addMesh(parts.head, buzzGeo, buzzMat, {
-    pos: [0, 0.165, 0.012],
-    scale: [0.95, 0.92, 1.07],
+    pos: [0, 0.168, 0.015],
+    scale: [0.9, 0.88, 1.03],
     castShadow: false,
   });
 
@@ -2535,38 +2535,38 @@ export function buildHeroRig(classId: ClassId): HeroRigHandles {
 
   // Build rich hand-inked 512px character materials using characterTextures.ts!
   const skinMat = ctx.trackMat(
-    getCharMaterial('weatheredSkin', '#f2dfd0', {
-      rimColor: '#c9b5a6',
-      rimStrength: 0.16,
+    getCharMaterial('weatheredSkin', '#b89278', {
+      rimColor: '#916d56',
+      rimStrength: 0.08,
     })
   );
   const hairWarriorMat = ctx.trackMat(
-    getCharMaterial('shavedHairBraids', '#d6bf96', {
+    getCharMaterial('shavedHairBraids', '#9e8266', {
       repeat: [1, 2],
-      rimColor: '#c7b28a',
-      rimStrength: 0.2,
+      rimColor: '#7d664f',
+      rimStrength: 0.08,
     })
   );
   const hairDarkMat = ctx.trackMat(
     getCharMaterial('darkSkaldHair', '#464a54', {
       repeat: [1, 2],
       rimColor: '#8d9ba8',
-      rimStrength: 0.26,
+      rimStrength: 0.24,
     })
   );
   const wolfFurMat = ctx.trackMat(
-    getCharMaterial('wolfFur', '#dcd6ca', {
+    getCharMaterial('wolfFur', '#b4ada2', {
       repeat: [2, 2],
-      rimColor: '#b5b2a6',
-      rimStrength: 0.28,
+      rimColor: '#8d8b84',
+      rimStrength: 0.16,
     }),
     true
   );
   const brigandineMat = ctx.trackMat(
-    getCharMaterial('brigandineLeather', '#d4b8a0', {
+    getCharMaterial('brigandineLeather', '#947862', {
       repeat: [2, 2],
-      rimColor: '#9c8d80',
-      rimStrength: 0.22,
+      rimColor: '#786b60',
+      rimStrength: 0.14,
     }),
     true
   );
@@ -2633,18 +2633,18 @@ export function buildHeroRig(classId: ClassId): HeroRigHandles {
     true
   );
   const leatherDarkMat = ctx.trackMat(
-    getCharMaterial('brigandineLeather', '#6e5748', {
+    getCharMaterial('brigandineLeather', '#644f41', {
       repeat: [2, 2],
-      rimColor: '#7e868a',
-      rimStrength: 0.22,
+      rimColor: '#757c80',
+      rimStrength: 0.16,
     }),
     true
   );
   const leatherMidMat = ctx.trackMat(
-    getCharMaterial('brigandineLeather', '#a8866c', {
+    getCharMaterial('brigandineLeather', '#967860', {
       repeat: [2, 2],
-      rimColor: '#988b7c',
-      rimStrength: 0.22,
+      rimColor: '#8c8072',
+      rimStrength: 0.16,
     }),
     true
   );
@@ -2658,17 +2658,17 @@ export function buildHeroRig(classId: ClassId): HeroRigHandles {
   const sleeveMat = ctx.trackMat(
     getCharMaterial(
       isPasseur ? 'maritimeOilskin' : isBarde ? 'skaldEmbroidery' : isOmbrier ? 'marshPeatCloth' : 'brigandineLeather',
-      isGarde ? '#b49c82' : isPasseur ? '#627985' : isBarde ? '#b6a0ba' : '#859680',
-      { repeat: [2, 2], rimColor: '#8d9ca2', rimStrength: 0.2 }
+      isGarde ? '#826c58' : isPasseur ? '#627985' : isBarde ? '#b6a0ba' : '#859680',
+      { repeat: [2, 2], rimColor: '#7c888c', rimStrength: 0.14 }
     ),
     true
   );
   const pauldronSteelMat = ctx.trackMat(
-    getCharMaterial('forgedRunicSteel', '#8a969e', {
+    getCharMaterial('forgedRunicSteel', '#6a767e', {
       repeat: [2, 2],
-      rimColor: '#b8ccd4',
-      rimStrength: 0.38,
-      rimPower: 2.6,
+      rimColor: '#92a6b0',
+      rimStrength: 0.22,
+      rimPower: 2.8,
     }),
     true
   );
@@ -3105,23 +3105,23 @@ export function buildYannCharacterGroup(): YannRigHandles {
   const ctx = createRigContext();
 
   const skinMat = ctx.trackMat(
-    getCharMaterial('weatheredSkin', '#eccdb6', {
-      rimColor: '#e2bea0',
-      rimStrength: 0.16,
+    getCharMaterial('weatheredSkin', '#c29b82', {
+      rimColor: '#9e7a64',
+      rimStrength: 0.08,
     })
   );
   const grizzledHairMat = ctx.trackMat(
     getCharMaterial('darkSkaldHair', '#c4cbce', {
       repeat: [1, 2],
-      rimColor: '#e0e7e8',
-      rimStrength: 0.22,
+      rimColor: '#dce3e5',
+      rimStrength: 0.16,
     })
   );
   const beardBraidMat = ctx.trackMat(
-    getCharMaterial('shavedHairBraids', '#d2d8da', {
+    getCharMaterial('darkSkaldHair', '#c8cfd1', {
       repeat: [1, 2],
-      rimColor: '#e2e8ea',
-      rimStrength: 0.2,
+      rimColor: '#dce3e5',
+      rimStrength: 0.14,
     })
   );
   const coatMat = ctx.trackMat(

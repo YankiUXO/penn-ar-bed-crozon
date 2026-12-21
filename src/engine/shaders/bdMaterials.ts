@@ -1093,15 +1093,15 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uLightning: { value: 0 },
-      uDeepColor: { value: new THREE.Color('#0d1e25') },
-      uMidColor: { value: new THREE.Color('#1b3b44') },
-      uBacklitCrestColor: { value: new THREE.Color('#36656c') },
-      uFoamColor: { value: new THREE.Color('#cad6d4') },
-      uSunReflectColor: { value: new THREE.Color('#c2c2ae') },
+      uDeepColor: { value: new THREE.Color('#0e1f26') },
+      uMidColor: { value: new THREE.Color('#1a3841') },
+      uBacklitCrestColor: { value: new THREE.Color('#2f5a62') },
+      uFoamColor: { value: new THREE.Color('#c8d4d2') },
+      uSunReflectColor: { value: new THREE.Color('#8ea2a4') },
       uInkColor: { value: new THREE.Color('#071014') },
       uFogColor: { value: new THREE.Color('#4a575c') },
-      uFogNear: { value: 24.0 },
-      uFogFar: { value: 108.0 },
+      uFogNear: { value: 34.0 },
+      uFogFar: { value: 132.0 },
       uLightDir: { value: new THREE.Vector3(-0.36, 0.78, 0.48).normalize() },
       uCloudBreakDir: { value: new THREE.Vector3(0.42, 0.22, -0.88).normalize() },
       uSeaStacks: { value: stackVecs },
@@ -1213,7 +1213,7 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         vec3 breakD = normalize(uCloudBreakDir);
 
         float ndl = clamp(dot(N, L), 0.0, 1.0);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
 
         // Domain-warped gale-streaked coordinates for swirling lacy whitewater foam webs
         vec2 windUv = vec2(vWorldPos.x * 0.24 + vWorldPos.z * 0.08, -vWorldPos.x * 0.08 + vWorldPos.z * 0.32);
@@ -1225,13 +1225,13 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float swirlB = fbm(windUv * 3.5 - (warp - 0.5) * 1.7 + vec2(-uTime * 0.30, uTime * 0.19));
         float fineSpray = vnoise(vWorldPos.xz * 1.55 - vec2(uTime * 0.55, -uTime * 0.36));
 
-        // Rich multi-layer Atlantic depth: deep brooding trough -> swirling slate-emerald -> backlit translucent sea-green crests!
+        // Rich multi-layer stormy Atlantic depth (#0e1f26 -> #1a3841 -> #2f5a62)
         float depthBand = vWaveH * 1.35 + ndl * 0.38 + (swirlA - 0.5) * 0.38;
         vec3 waterCol = mix(uDeepColor, uMidColor, smoothstep(0.06, 0.42, depthBand));
 
-        // Subsurface translucent backlit sea-green glow where sky light pierces thin curling wave crests
-        float crestTranslucency = smoothstep(0.10, 0.46, vWaveH + (swirlA - 0.5) * 0.22) * (0.45 + 0.55 * pow(max(dot(-V, breakD), 0.0), 1.5));
-        waterCol = mix(waterCol, uBacklitCrestColor, clamp(crestTranslucency * 0.92 + smoothstep(0.48, 0.72, depthBand) * 0.55, 0.0, 1.0));
+        // Subtle backlit stormy slate-teal glow on upper curling wave crests
+        float crestTranslucency = smoothstep(0.14, 0.48, vWaveH + (swirlA - 0.5) * 0.22);
+        waterCol = mix(waterCol, uBacklitCrestColor, clamp(crestTranslucency * 0.78 + smoothstep(0.50, 0.74, depthBand) * 0.45, 0.0, 1.0));
 
         // Fine pen-and-ink cross-hatching in deep brooding wave troughs
         float troughMask = 1.0 - smoothstep(-0.24, 0.05, vWaveH);
@@ -1240,20 +1240,20 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float troughInk = clamp(hatchA * 0.75 + hatchB * 0.55 * (1.0 - smoothstep(-0.30, -0.08, vWaveH)), 0.0, 1.0);
         waterCol = mix(waterCol, uInkColor, troughMask * troughInk * 0.56);
 
-        // Swirling hand-inked lacy whitewater foam webs (crisp filaments, zero big blobs!)
+        // Narrow crisp hand-inked lacy whitewater foam veins across upper swells
         float ridgeA = 1.0 - abs(swirlA * 2.0 - 1.0);
         float ridgeB = 1.0 - abs(swirlB * 2.0 - 1.0);
-        float webMask = smoothstep(-0.08, 0.26, vWaveH + (fineSpray - 0.5) * 0.24);
-        float primaryWeb = pow(ridgeA, 19.0) * webMask;
-        float secondaryLace = pow(ridgeB, 23.0) * smoothstep(0.03, 0.30, vWaveH) * step(0.40, fineSpray);
-        float webSignal = max(primaryWeb, secondaryLace * 0.94);
-        float veinFoam = step(0.64, webSignal);
-        float veinInk = step(0.46, webSignal) - veinFoam;
+        float webMask = smoothstep(-0.04, 0.28, vWaveH + (fineSpray - 0.5) * 0.22);
+        float primaryWeb = pow(ridgeA, 22.0) * webMask;
+        float secondaryLace = pow(ridgeB, 26.0) * smoothstep(0.06, 0.32, vWaveH) * step(0.45, fineSpray);
+        float webSignal = max(primaryWeb, secondaryLace * 0.90);
+        float veinFoam = step(0.66, webSignal);
+        float veinInk = step(0.48, webSignal) - veinFoam;
 
-        // Breaking storm whitecaps on steepest curling crests
-        float crestSignal = vWaveH + (swirlA - 0.5) * 0.30 + (fineSpray - 0.5) * 0.14;
-        float crestFoam = step(0.44, crestSignal);
-        float crestInk = step(0.36, crestSignal) - crestFoam;
+        // Breaking storm whitecaps on only the steepest curling crests
+        float crestSignal = vWaveH + (swirlA - 0.5) * 0.28 + (fineSpray - 0.5) * 0.14;
+        float crestFoam = step(0.47, crestSignal);
+        float crestInk = step(0.39, crestSignal) - crestFoam;
 
         // Dynamic pulsing roaring white surf bands slamming around the 6 granite sea stacks
         float rockFoam = 0.0;
@@ -1261,52 +1261,54 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         for (int i = 0; i < 6; i++) {
           vec3 st = uSeaStacks[i];
           float d = length(vWorldPos.xz - st.xy) - st.z;
-          if (d < 4.9) {
+          if (d < 4.5) {
             float surge = 0.5 + 0.5 * sin(uTime * 1.8 + float(i) * 1.9);
-            float ringWave1 = sin(d * 4.4 - uTime * 3.4 + swirlA * 6.2);
-            float ringWave2 = sin(d * 7.8 - uTime * 4.6 + swirlB * 5.4);
-            float collar = (1.0 - smoothstep(0.05, 1.65 + surge * 0.45, d))
-              + step(0.55, ringWave1) * (1.0 - smoothstep(0.3, 4.5, d)) * 0.88
-              + step(0.70, ringWave2) * (1.0 - smoothstep(0.2, 3.2, d)) * 0.58;
-            rockFoam = max(rockFoam, step(0.53, collar));
-            rockInk = max(rockInk, step(0.39, collar) - step(0.53, collar));
+            float ringWave1 = sin(d * 4.6 - uTime * 3.4 + swirlA * 6.2);
+            float ringWave2 = sin(d * 8.0 - uTime * 4.6 + swirlB * 5.4);
+            float collar = (1.0 - smoothstep(0.05, 1.35 + surge * 0.38, d))
+              + step(0.60, ringWave1) * (1.0 - smoothstep(0.3, 4.1, d)) * 0.84
+              + step(0.74, ringWave2) * (1.0 - smoothstep(0.2, 2.9, d)) * 0.55;
+            rockFoam = max(rockFoam, step(0.58, collar));
+            rockInk = max(rockInk, step(0.44, collar) - step(0.58, collar));
           }
         }
 
-        // Dynamic roaring surf slamming around cove shorelines & cliffs (strictly ascending smoothstep!)
-        float beachProx = smoothstep(16.2, 22.0, vWorldPos.z)
+        // Crisp narrow breaking surf along cove shorelines & cliff bases
+        float beachProx = smoothstep(17.5, 22.8, vWorldPos.z)
           * smoothstep(-20.0, -14.0, vWorldPos.x)
-          * (1.0 - smoothstep(3.5, 9.0, vWorldPos.x));
-        float chapelShoreProx = 1.0 - smoothstep(6.2, 12.2, length(vWorldPos.xz - vec2(23.0, -19.5)));
-        float menhirShoreProx = 1.0 - smoothstep(8.2, 13.8, length(vWorldPos.xz - vec2(-24.0, 6.8)));
-        float cliffProx = (1.0 - smoothstep(-34.0, -24.5, vWorldPos.x)) + smoothstep(26.0, 36.0, vWorldPos.x);
-        float shoreProx = clamp(beachProx + chapelShoreProx + menhirShoreProx + cliffProx * 0.78, 0.0, 1.0);
+          * (1.0 - smoothstep(3.5, 8.5, vWorldPos.x));
+        float chapelShoreProx = 1.0 - smoothstep(5.8, 11.2, length(vWorldPos.xz - vec2(23.0, -19.5)));
+        float menhirShoreProx = 1.0 - smoothstep(7.8, 13.0, length(vWorldPos.xz - vec2(-24.0, 6.8)));
+        float cliffProx = (1.0 - smoothstep(-34.0, -25.5, vWorldPos.x)) + smoothstep(27.0, 36.0, vWorldPos.x);
+        float shoreProx = clamp(beachProx + chapelShoreProx + menhirShoreProx + cliffProx * 0.72, 0.0, 1.0);
 
-        float shoreBand = sin(shoreProx * 17.0 - uTime * 3.1 + swirlA * 6.4);
-        float shoreSignal = shoreProx * 0.85 + shoreBand * 0.38 * shoreProx + (fineSpray - 0.5) * 0.16 * shoreProx;
-        float shoreFoam = step(0.53, shoreSignal);
-        float shoreInk = step(0.42, shoreSignal) - shoreFoam;
+        float shoreBand = sin(shoreProx * 18.0 - uTime * 3.1 + swirlA * 6.4);
+        float shoreSignal = shoreProx * 0.82 + shoreBand * 0.36 * shoreProx + (fineSpray - 0.5) * 0.16 * shoreProx;
+        float shoreFoam = step(0.60, shoreSignal);
+        float shoreInk = step(0.49, shoreSignal) - shoreFoam;
 
         float totalFoam = clamp(max(max(max(crestFoam, veinFoam), rockFoam), shoreFoam), 0.0, 1.0);
         float totalInk = clamp(max(max(max(crestInk, veinInk * 0.9), rockInk), shoreInk * 0.85), 0.0, 1.0) * (1.0 - totalFoam);
 
         vec3 col = mix(waterCol, uInkColor, totalInk * 0.66);
 
-        // Cold silver-gold storm-break specular glints shimmering across choppy facets
+        // Crisp broken high-frequency storm-sky facet sparkles ONLY on choppy crests (NEVER a flat silver sheet!)
         vec3 R = reflect(-V, N);
-        float skyAlign = pow(max(dot(R, breakD), 0.0), 10.0);
-        float chopGlint = step(0.46, skyAlign * 1.15 + (fineSpray - 0.5) * 0.34 + fresnel * 0.24) * (1.0 - totalFoam);
-        float grazingSilver = smoothstep(0.56, 0.94, fresnel) * (1.0 - totalFoam);
+        float skyAlign = pow(max(dot(R, breakD), 0.0), 32.0);
+        float sparkleMask = step(0.70, fineSpray) * smoothstep(0.06, 0.34, vWaveH);
+        float chopGlint = clamp(skyAlign * 1.4, 0.0, 1.0) * sparkleMask * (1.0 - totalFoam);
         vec3 glintCol = uSunReflectColor * (1.0 + uLightning * 0.95);
-        col = mix(col, glintCol, clamp(chopGlint * 0.44 + grazingSilver * 0.22, 0.0, 0.52));
+        col = mix(col, glintCol, chopGlint * 0.34);
+        // Subtle cool slate-teal grazing sheen (keeps deep Atlantic hue intact at low angles)
+        col = mix(col, uBacklitCrestColor * 1.15, fresnel * 0.14 * (1.0 - totalFoam));
 
         // Hand-inked storm whitewater foam
-        col = mix(col, uFoamColor * (0.96 + uLightning * 0.26), totalFoam * 0.92);
+        col = mix(col, uFoamColor * (0.95 + uLightning * 0.25), totalFoam * 0.90);
 
-        // Coastal storm fog blend (#4a575c)
+        // Distant coastal storm fog blend (#4a575c starting further out so open cove stays deep slate-teal)
         float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
         vec3 fogTint = mix(uFogColor, vec3(0.48, 0.54, 0.58), uLightning * 0.35);
-        col = mix(col, fogTint, fogFactor);
+        col = mix(col, fogTint, fogFactor * 0.88);
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>

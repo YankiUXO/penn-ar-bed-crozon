@@ -181,67 +181,67 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
 
   switch (kind) {
     case 'weatheredSkin': {
-      // Warm-bleak windswept Breton skin with brow/cheek contour lines, subtle stubble & scars
+      // Gritty desaturated medieval weathered tan-ochre skin (#9f7458 -> #5e3f2d) so close-ups never clip pale-white!
       const grad = ctx.createLinearGradient(0, 0, 0, size);
-      grad.addColorStop(0.0, '#d8baa0');
-      grad.addColorStop(0.45, '#cfa88c');
-      grad.addColorStop(0.78, '#bc9278');
-      grad.addColorStop(1.0, '#a77e66');
+      grad.addColorStop(0.0, '#a67b5e');
+      grad.addColorStop(0.38, '#9f7458');
+      grad.addColorStop(0.75, '#825b43');
+      grad.addColorStop(1.0, '#5e3f2d');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, size, size);
 
-      // Subtle cold Atlantic windflush on cheeks & nose ridge
-      for (let i = 0; i < 65; i++) {
+      // Subtle windswept ruddy-umber cheek & brow tonal mottling
+      for (let i = 0; i < 72; i++) {
         const x = rand() * size;
         const y = rand() * size;
         const rx = 18 + rand() * 44;
         const ry = 12 + rand() * 32;
         ctx.fillStyle =
-          rand() > 0.55 ? 'rgba(156, 86, 74, 0.08)' : 'rgba(246, 224, 200, 0.08)';
+          rand() > 0.52 ? 'rgba(116, 62, 46, 0.14)' : 'rgba(68, 42, 28, 0.12)';
         ctx.beginPath();
         ctx.ellipse(x, y, rx, ry, (rand() - 0.5) * 0.6, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Delicate Franco-Belgian inked facial creases (brow furrows, cheekbones, weathered folds)
+      // Gritty Franco-Belgian warm-umber inked facial creases (brow furrows, cheekbones, weathered folds)
       ctx.lineCap = 'round';
-      for (let i = 0; i < 28; i++) {
+      for (let i = 0; i < 34; i++) {
         const x = rand() * size;
-        const y = 30 + rand() * (size * 0.58);
+        const y = 28 + rand() * (size * 0.62);
         const len = 26 + rand() * 54;
         const curve = (rand() - 0.5) * 14;
-        ctx.strokeStyle = 'rgba(54, 34, 24, 0.24)';
-        ctx.lineWidth = 1.2 + rand() * 0.9;
+        ctx.strokeStyle = 'rgba(64, 38, 25, 0.38)';
+        ctx.lineWidth = 1.3 + rand() * 0.9;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.quadraticCurveTo(x + len * 0.5, y + curve, x + len, y + (rand() - 0.5) * 6);
         ctx.stroke();
 
-        bctx.strokeStyle = 'rgba(56, 56, 56, 0.36)';
-        bctx.lineWidth = 1.6;
+        bctx.strokeStyle = 'rgba(48, 48, 48, 0.42)';
+        bctx.lineWidth = 1.7;
         bctx.beginPath();
         bctx.moveTo(x, y);
         bctx.quadraticCurveTo(x + len * 0.5, y + curve, x + len, y);
         bctx.stroke();
       }
 
-      // Lower-face rugged stubble & pore grain
-      for (let i = 0; i < 2600; i++) {
+      // Lower-face rugged dark-umber stubble & weathered skin grain
+      for (let i = 0; i < 2800; i++) {
         const x = rand() * size;
         const y = rand() * size;
-        const lowerBias = y > size * 0.56;
+        const lowerBias = y > size * 0.54;
         ctx.fillStyle = lowerBias
-          ? 'rgba(42, 32, 26, 0.16)'
-          : rand() > 0.5
-          ? 'rgba(72, 48, 36, 0.08)'
-          : 'rgba(248, 232, 214, 0.08)';
+          ? 'rgba(46, 30, 22, 0.24)'
+          : rand() > 0.48
+          ? 'rgba(66, 42, 30, 0.14)'
+          : 'rgba(182, 142, 114, 0.10)';
         ctx.fillRect(x, y, lowerBias ? 1.8 : 1.4, lowerBias ? 2.4 : 1.4);
 
-        bctx.fillStyle = rand() > 0.5 ? 'rgba(104,104,104,0.18)' : 'rgba(154,154,154,0.18)';
+        bctx.fillStyle = rand() > 0.5 ? 'rgba(98,98,98,0.22)' : 'rgba(156,156,156,0.20)';
         bctx.fillRect(x, y, 1.5, 1.5);
       }
 
-      // Weathered pale-inked battle scars
+      // Weathered inked battle scars (muted warm-tan ridge + dark-umber cleft)
       for (let s = 0; s < 5; s++) {
         const sx = 60 + rand() * (size - 120);
         const sy = 80 + rand() * (size - 180);
@@ -249,21 +249,21 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
         const sa = -0.5 + rand() * 1.1;
         const ex = sx + Math.cos(sa) * sl;
         const ey = sy + Math.sin(sa) * sl;
-        ctx.strokeStyle = 'rgba(232, 206, 186, 0.42)';
-        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(176, 134, 108, 0.42)';
+        ctx.lineWidth = 2.8;
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.lineTo(ex, ey);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(64, 34, 28, 0.38)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(56, 30, 22, 0.52)';
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.moveTo(sx + 1, sy + 1);
         ctx.lineTo(ex + 1, ey + 1);
         ctx.stroke();
 
-        bctx.strokeStyle = 'rgba(42, 42, 42, 0.65)';
+        bctx.strokeStyle = 'rgba(38, 38, 38, 0.68)';
         bctx.lineWidth = 2.0;
         bctx.beginPath();
         bctx.moveTo(sx, sy);
@@ -274,15 +274,15 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
     }
 
     case 'shavedHairBraids': {
-      // Dark blond / chestnut Norse-Breton braided strands + shaved side-fade stipple
-      ctx.fillStyle = '#8b6f47';
+      // Gritty weathered dark-chestnut / ash-blond Norse-Breton hair (#6f5334 -> #4a3520, zero greenish tint!)
+      ctx.fillStyle = '#5c4329';
       ctx.fillRect(0, 0, size, size);
 
-      // Subtle shaved-fade temple stippling bands along lower/side zones
+      // Subtle shaved-fade temple stippling
       for (let i = 0; i < 1600; i++) {
         const x = rand() * size;
         const y = rand() * size;
-        ctx.fillStyle = rand() > 0.5 ? 'rgba(54, 40, 24, 0.18)' : 'rgba(182, 152, 108, 0.14)';
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(38, 26, 16, 0.24)' : 'rgba(128, 98, 66, 0.16)';
         ctx.fillRect(x, y, 2, 3);
       }
 
@@ -292,18 +292,18 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
       for (let c = 0; c < cols; c++) {
         const cx = c * colW;
         // Braid column shadow edges
-        ctx.fillStyle = 'rgba(28, 20, 12, 0.28)';
+        ctx.fillStyle = 'rgba(22, 14, 9, 0.42)';
         ctx.fillRect(cx, 0, 4, size);
         ctx.fillRect(cx + colW - 4, 0, 4, size);
 
         bctx.fillStyle = '#484848';
         bctx.fillRect(cx, 0, 5, size);
 
-        // Interlocking braided chevron pleats
+        // Interlocking braided chevron pleats (rich warm chestnut & dark umber!)
         for (let y = 0; y < size; y += 26) {
           const midX = cx + colW * 0.5;
           // Left plait segment
-          ctx.fillStyle = '#a48758';
+          ctx.fillStyle = '#6f5334';
           ctx.beginPath();
           ctx.moveTo(cx + 4, y);
           ctx.lineTo(midX + 2, y + 14);
@@ -312,8 +312,8 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
           ctx.closePath();
           ctx.fill();
 
-          // Right plait segment (slightly darker for 3D overlap)
-          ctx.fillStyle = '#7c613c';
+          // Right plait segment (deeper chestnut-umber for 3D overlap)
+          ctx.fillStyle = '#4a3520';
           ctx.beginPath();
           ctx.moveTo(cx + colW - 4, y + 12);
           ctx.lineTo(midX - 2, y + 24);
@@ -323,8 +323,8 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
           ctx.fill();
 
           // Crisp BD ink separation lines
-          ctx.strokeStyle = 'rgba(22, 16, 10, 0.62)';
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = 'rgba(18, 12, 8, 0.72)';
+          ctx.lineWidth = 1.7;
           ctx.beginPath();
           ctx.moveTo(cx + 4, y);
           ctx.lineTo(midX, y + 14);
@@ -350,14 +350,14 @@ function buildCharTexturePair(kind: CharTextureKind): CharTexturePair {
         }
       }
 
-      // Fine golden-chestnut loose hair fibers & inked highlights
-      for (let i = 0; i < 620; i++) {
+      // Fine weathered chestnut & muted ash-brown hair fibers & dark ink streaks
+      for (let i = 0; i < 650; i++) {
         const x = rand() * size;
         const y = rand() * size;
         const len = 24 + rand() * 58;
         const sway = (rand() - 0.5) * 10;
-        const highlight = rand() > 0.58;
-        ctx.strokeStyle = highlight ? 'rgba(218, 190, 134, 0.42)' : 'rgba(32, 22, 14, 0.36)';
+        const highlight = rand() > 0.62;
+        ctx.strokeStyle = highlight ? 'rgba(146, 114, 78, 0.42)' : 'rgba(26, 17, 11, 0.48)';
         ctx.lineWidth = 1.0 + rand() * 1.4;
         ctx.beginPath();
         ctx.moveTo(x, y);
