@@ -41,10 +41,11 @@ export function useBoatController(): void {
     const cls = CHARACTER_CLASSES[store.classId];
     const boat = runtimeState.boat;
 
-    // Sweet spot centered at 0.5 on swellPhase (0..1)
+    // Sweet spot centered at 0.5 on swellPhase (0..1) — widened +25% by Compas des Amers relic
+    const compasBonus = store.relics.includes('compas_amers') ? 1.25 : 1.0;
     const dist = Math.abs(boat.swellPhase - 0.5);
-    const perfectHalf = 0.085 * cls.stats.rowingTolerance;
-    const goodHalf = 0.185 * cls.stats.rowingTolerance;
+    const perfectHalf = 0.085 * cls.stats.rowingTolerance * compasBonus;
+    const goodHalf = 0.185 * cls.stats.rowingTolerance * compasBonus;
 
     const fwdX = Math.sin(boat.yaw);
     const fwdZ = Math.cos(boat.yaw);

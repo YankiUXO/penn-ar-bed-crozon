@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
-import { getWalkableHeight, WORLD_LANDMARKS } from '../config/crozonWorld';
+import {
+  getWalkableHeight,
+  LORE_STELES,
+  LoreSteleDef,
+  WORLD_LANDMARKS,
+} from '../config/crozonWorld';
+import { RELICS_CATALOG, RelicId } from '../config/relics';
 import { eventBus } from './eventBus';
 
 export type GameMode =
@@ -11,6 +17,12 @@ export type GameMode =
   | 'DIALOGUE'
   | 'BATTLE'
   | 'VICTORY';
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
+export type StoryWeatherStage = 'drizzle' | 'squall' | 'storm_break';
+
+export type BattleAttackKind = 'parryable' | 'crimson_unblockable';
 
 export type CombatAction =
   | 'idle'
@@ -65,6 +77,7 @@ export interface BattleEnemyState {
   hitFlash: number;
   slotIndex: number;
   alive: boolean;
+  isBoss?: boolean;
 }
 
 export type BattleCinematicKind =
@@ -131,6 +144,8 @@ export function createIdleBattleCinematic(): BattleCinematicRuntime {
 export interface BattleState {
   active: boolean;
   isStoryEncounter: boolean;
+  isBossEncounter: boolean;
+  bossPhase: 1 | 2;
   phase: BattlePhase;
   turnNumber: number;
   ap: number;
@@ -159,6 +174,7 @@ export interface BattleState {
     active: boolean;
     enemyIndex: number;
     attackName: string;
+    attackKind: BattleAttackKind;
     beatIndex: number;
     totalBeats: number;
     progress: number;
@@ -207,7 +223,18 @@ export interface WraithRuntime {
 }
 
 export interface InteractPrompt {
-  id: 'menhir' | 'breach' | 'boat' | 'dock_chapel' | 'dock_beach' | 'yann';
+  id:
+    | 'menhir'
+    | 'breach'
+    | 'boat'
+    | 'dock_chapel'
+    | 'dock_beach'
+    | 'yann'
+    | 'chapel_altar'
+    | 'stele_shipwreck'
+    | 'stele_calvaire'
+    | 'stele_menhir'
+    | 'boss_replay';
   label: string;
   sublabel?: string;
 }
@@ -247,6 +274,8 @@ export function createInitialBattleState(): BattleState {
   return {
     active: false,
     isStoryEncounter: false,
+    isBossEncounter: false,
+    bossPhase: 1,
     phase: 'INTRO',
     turnNumber: 1,
     ap: 3,
@@ -352,11 +381,16 @@ export interface GameStore {
   menhirActivated: boolean;
   wraithsSpawned: boolean;
   banishedWraiths: boolean;
+  bossDefeated: boolean;
   activeWraithCount: number;
   arrivedByBoat: boolean;
   waterloggedBoat: boolean;
   openSeaUnlocked: boolean;
   inventory: string[];
+  relics: RelicId[];
+  readSteles: string[];
+  storyWeatherStage: StoryWeatherStage;
+  beaconCutsceneActive: boolean;
 
   // Boat HUD values (throttled updates)
   boatSpeedKnots: number;
@@ -372,6 +406,7 @@ export interface GameStore {
   toasts: ToastItem[];
   pointerLocked: boolean;
   audioMuted: boolean;
+  graphicsQuality: GraphicsQuality;
 
   // Audio mixer settings
   musicVolume: number;
@@ -404,6 +439,11 @@ export interface GameStore {
   setMusicVolume: (volume: number) => void;
   setSfxVolume: (volume: number) => void;
   toggleMusicMuted: () => void;
+  setGraphicsQuality: (q: GraphicsQuality) => void;
+  setStoryWeatherStage: (stage: StoryWeatherStage) => void;
+  setBeaconCutsceneActive: (v: boolean) => void;
+  grantRelic: (id: RelicId) => void;
+  markSteleRead: (id: LoreSteleDef['id']) => void;
   setPointerLocked: (locked: boolean) => void;
   setGeminiApiKey: (key: string) => void;
   setInteractPrompt: (prompt: InteractPrompt | null) => void;
@@ -424,7 +464,7 @@ export interface GameStore {
   markWraithBanished: (remaining: number) => void;
 
   // Battle actions
-  startBattle: (isStoryEncounter: boolean) => void;
+  startBattle: (arg: boolean | 'breach' | 'boss') => void;
   endBattle: (victory: boolean) => void;
   setBattleState: (
     patch: Partial<BattleState> | ((prev: BattleState) => BattleState)
@@ -448,6 +488,8 @@ export interface GameStore {
   updateYannState: (updater: (prev: YannState) => YannState) => void;
   resetSlice: () => void;
 }
+
+let beaconCutsceneTimeoutId: number | null = null;
 
 function createInitialYann(classId: ClassId): YannState {
   const cls = CHARACTER_CLASSES[classId];
@@ -490,11 +532,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
   menhirActivated: false,
   wraithsSpawned: false,
   banishedWraiths: false,
+  bossDefeated: false,
   activeWraithCount: 0,
   arrivedByBoat: false,
   waterloggedBoat: false,
   openSeaUnlocked: false,
   inventory: ['Lanterne de ceinture en laiton', 'Carte marine déchirée'],
+  relics: [],
+  readSteles: [],
+  storyWeatherStage: 'drizzle',
+  beaconCutsceneActive: false,
 
   boatSpeedKnots: 0,
   boatWaterPct: 0,
@@ -508,6 +555,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   toasts: [],
   pointerLocked: false,
   audioMuted: false,
+  graphicsQuality: 'high',
 
   musicVolume: 0.55,
   sfxVolume: 0.75,
@@ -524,6 +572,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   selectClass: (classId) => {
     const cls = CHARACTER_CLASSES[classId];
+    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(beaconCutsceneTimeoutId);
+      beaconCutsceneTimeoutId = null;
+    }
+
     // Reset runtime transforms cleanly
     runtimeState.player = {
       x: WORLD_LANDMARKS.playerSpawn.x,
@@ -590,10 +643,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
       menhirActivated: false,
       wraithsSpawned: false,
       banishedWraiths: false,
+      bossDefeated: false,
       activeWraithCount: 0,
       arrivedByBoat: false,
       waterloggedBoat: false,
       openSeaUnlocked: false,
+      relics: [],
+      readSteles: [],
+      storyWeatherStage: 'drizzle',
+      beaconCutsceneActive: false,
       battle: createInitialBattleState(),
       inventory: ['Lanterne de ceinture en laiton', cls.weaponLabel],
       yann: createInitialYann(classId),
@@ -622,7 +680,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
         document.exitPointerLock?.();
       }
     }
-    set({ mode });
+    const weather = get().storyWeatherStage;
+    if (mode === 'RITUAL_QTE' && weather === 'drizzle') {
+      set({ mode, storyWeatherStage: 'squall' });
+    } else {
+      set({ mode });
+    }
   },
 
   toggleLantern: () => {
@@ -654,6 +717,64 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({ sfxVolume: Math.max(0, Math.min(1, volume)) }),
 
   toggleMusicMuted: () => set((s) => ({ musicMuted: !s.musicMuted })),
+
+  setGraphicsQuality: (q) => set({ graphicsQuality: q }),
+
+  setStoryWeatherStage: (stage) => set({ storyWeatherStage: stage }),
+
+  setBeaconCutsceneActive: (v) => {
+    if (!v && beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(beaconCutsceneTimeoutId);
+      beaconCutsceneTimeoutId = null;
+    }
+    set({ beaconCutsceneActive: v });
+  },
+
+  grantRelic: (id) => {
+    const state = get();
+    if (state.relics.includes(id)) return;
+    const relic = RELICS_CATALOG[id];
+    if (!relic) return;
+
+    set((s) => ({
+      relics: [...s.relics, id],
+      inventory: s.inventory.includes(relic.name)
+        ? s.inventory
+        : [...s.inventory, relic.name],
+    }));
+
+    get().addLogbookEntry({
+      id: `relic_${id}`,
+      title: `Relique : ${relic.name}`,
+      summary: `${relic.lore} Effet : ${relic.shortEffect}`,
+      category: 'ritual',
+      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+    });
+
+    eventBus.emit('RELIC_GRANTED', { relicId: id, name: relic.name });
+    get().pushToast(
+      `Relique d'Ys obtenue : ${relic.name} — ${relic.shortEffect}`,
+      'amber'
+    );
+  },
+
+  markSteleRead: (id) => {
+    const state = get();
+    if (state.readSteles.includes(id)) return;
+    const stele = LORE_STELES.find((s) => s.id === id);
+    if (!stele) return;
+
+    set((s) => ({ readSteles: [...s.readSteles, id] }));
+    get().addLogbookEntry({
+      id: stele.id,
+      title: stele.title,
+      summary: stele.summary,
+      category: 'exploration',
+      artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+    });
+    eventBus.emit('LORE_STELE_READ', { steleId: stele.id, title: stele.title });
+    get().pushToast(`Stèle déchiffrée : ${stele.title}`, 'cyan');
+  },
 
   setPointerLocked: (locked) => {
     runtimeState.camera.pointerLocked = locked;
@@ -738,17 +859,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
     get().startBattle(true);
   },
 
-  startBattle: (isStoryEncounter) => {
+  startBattle: (arg) => {
     const state = get();
+    const isBoss = arg === true || arg === 'boss';
+    const isStoryEncounter = isBoss;
+
     if (typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
 
-    // Open, flat, unobstructed battle stages with the Menhir / Spectral Breach Dolmen
-    // framing the backdrop behind the Wraiths (zero stone/hill occlusion between Hero and Wraiths)
-    const stageCenterX = isStoryEncounter ? -23.5 : -10.8;
-    const stageCenterZ = isStoryEncounter ? 10.5 : 19.2;
-    const stageYaw = isStoryEncounter ? -0.89 : 1.18;
+    // Tabletop-flat, raycast-verified unobstructed battle stages:
+    // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22, 0.10m total spread, zero hill occlusion, Menhir left & cove behind)
+    // - Breach: Open coastal meadow (-10.8, 19.2, yaw 1.18, Spectral Breach Dolmen behind Wraiths)
+    const stageCenterX = isBoss ? -24.5 : -10.8;
+    const stageCenterZ = isBoss ? 9.5 : 19.2;
+    const stageYaw = isBoss ? -1.22 : 1.18;
     const stageY = getWalkableHeight(stageCenterX, stageCenterZ).height;
 
     const fwdX = -Math.sin(stageYaw);
@@ -793,40 +918,79 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cinematic: createIdleBattleCinematic(),
     };
 
-    const enemies: BattleEnemyState[] = [
-      {
-        id: 'wraith-1',
-        name: 'Spectre du Voile',
-        hp: 115,
-        maxHp: 115,
-        breakGauge: 0,
-        maxBreak: 100,
-        broken: false,
-        intentName: 'Griffe du Voile',
-        intentBeats: 1,
-        damagePerBeat: 18,
-        markedByVeil: false,
-        hitFlash: 0,
-        slotIndex: 0,
-        alive: true,
-      },
-      {
-        id: 'wraith-2',
-        name: "Ombre d'Ys",
-        hp: 100,
-        maxHp: 100,
-        breakGauge: 0,
-        maxBreak: 90,
-        broken: false,
-        intentName: "Faux d'Ys",
-        intentBeats: 2,
-        damagePerBeat: 14,
-        markedByVeil: false,
-        hitFlash: 0,
-        slotIndex: 1,
-        alive: true,
-      },
-    ];
+    const enemies: BattleEnemyState[] = isBoss
+      ? [
+          {
+            id: 'boss-sonneur',
+            name: "Le Sonneur Englouti d'Ys",
+            hp: 240,
+            maxHp: 240,
+            breakGauge: 0,
+            maxBreak: 130,
+            broken: false,
+            intentName: "Glas d'Airain",
+            intentBeats: 2,
+            damagePerBeat: 17,
+            markedByVeil: false,
+            hitFlash: 0,
+            slotIndex: 0,
+            alive: true,
+            isBoss: true,
+          },
+          {
+            id: 'wraith-2',
+            name: "Ombre d'Ys",
+            hp: 95,
+            maxHp: 95,
+            breakGauge: 0,
+            maxBreak: 85,
+            broken: false,
+            intentName: "Faux d'Ys",
+            intentBeats: 2,
+            damagePerBeat: 13,
+            markedByVeil: false,
+            hitFlash: 0,
+            slotIndex: 1,
+            alive: true,
+            isBoss: false,
+          },
+        ]
+      : [
+          {
+            id: 'wraith-1',
+            name: 'Spectre du Voile',
+            hp: 115,
+            maxHp: 115,
+            breakGauge: 0,
+            maxBreak: 100,
+            broken: false,
+            intentName: 'Griffe du Voile',
+            intentBeats: 1,
+            damagePerBeat: 18,
+            markedByVeil: false,
+            hitFlash: 0,
+            slotIndex: 0,
+            alive: true,
+            isBoss: false,
+          },
+          {
+            id: 'wraith-2',
+            name: "Ombre d'Ys",
+            hp: 100,
+            maxHp: 100,
+            breakGauge: 0,
+            maxBreak: 90,
+            broken: false,
+            intentName: "Faux d'Ys",
+            intentBeats: 2,
+            damagePerBeat: 14,
+            markedByVeil: false,
+            hitFlash: 0,
+            slotIndex: 1,
+            alive: true,
+            isBoss: false,
+          },
+        ];
 
     runtimeState.wraiths = [
       {
@@ -859,9 +1023,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       },
     ];
 
-    const battleHp = isStoryEncounter
-      ? Math.max(state.hp, Math.round(state.maxHp * 0.8))
+    const battleHp = isBoss
+      ? Math.max(state.hp, Math.round(state.maxHp * 0.85))
       : state.maxHp;
+
+    const nextWeather: StoryWeatherStage =
+      state.storyWeatherStage === 'storm_break'
+        ? 'storm_break'
+        : isBoss
+          ? 'squall'
+          : state.storyWeatherStage;
 
     set({
       mode: 'BATTLE',
@@ -871,9 +1042,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       settingsOpen: false,
       wraithsSpawned: true,
       activeWraithCount: 2,
+      storyWeatherStage: nextWeather,
       battle: {
         active: true,
         isStoryEncounter,
+        isBossEncounter: isBoss,
+        bossPhase: 1,
         phase: 'INTRO',
         turnNumber: 1,
         ap: 3,
@@ -886,15 +1060,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
         attackQte: null,
         enemyTelegraph: null,
         callout: {
-          text: isStoryEncounter
-            ? 'LES SPECTRES DU MENHIR SURGISSENT !'
+          text: isBoss
+            ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
             : "FAILLE DE L'ANNWN OUVERTE !",
-          tone: 'cyan',
+          tone: isBoss ? 'gold' : 'cyan',
           seq: 1,
         },
         cameraCue: 'wide_dramatic',
         slowMoFactor: 1,
-        cinematicTitle: null,
+        cinematicTitle: isBoss ? "LE SONNEUR ENGLOUTI D'YS" : null,
         letterboxActive: false,
         floatingPopups: [],
       },
@@ -907,6 +1081,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   endBattle: (victory) => {
     const state = get();
     const isStory = state.battle.isStoryEncounter;
+    const isBoss = state.battle.isBossEncounter;
 
     runtimeState.battle.heroAnim = 'idle';
     runtimeState.battle.heroAnimTimer = 0;
@@ -919,41 +1094,44 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.camera.pitch = 0.22;
 
     if (victory) {
-      const recoveredHp = isStory
-        ? Math.min(state.maxHp, Math.max(state.hp, Math.round(state.maxHp * 0.8)))
+      const recoveredHp = isBoss
+        ? Math.min(state.maxHp, Math.max(state.hp, Math.round(state.maxHp * 0.85)))
         : state.maxHp;
 
       set({
         mode: 'FOOT',
         hp: recoveredHp,
         activeWraithCount: 0,
-        banishedWraiths: isStory ? true : state.banishedWraiths,
+        banishedWraiths: isBoss ? true : state.banishedWraiths,
+        bossDefeated: isBoss ? true : state.bossDefeated,
         battle: createInitialBattleState(),
         interactPrompt: null,
       });
 
-      if (isStory) {
+      if (isBoss) {
         state.addLogbookEntry({
           id: 'wraiths_banished',
-          title: 'Spectres de l’Annwn repoussés',
+          title: "Le Sonneur Englouti d'Ys vaincu",
           summary:
-            'Les entités surgies du menhir ont été dissipées au terme d’un duel runique. L’écho d’Ys vibre désormais vers la chapelle de l’îlot.',
+            "Le titan sonneur du glas englouti et son ombre ont été renvoyés dans l'Annwn au pied du menhir. L'écho d'Ys résonne désormais vers la chapelle de l'îlot.",
           category: 'combat',
           artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
         });
+        get().grantRelic('eclat_menhir');
         eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
         state.pushToast(
-          'Les Spectres sont bannis ! Rejoignez la barque au ponton pour gagner la chapelle.',
+          "Le Sonneur Englouti est banni ! Rejoignez la barque au ponton pour gagner la chapelle.",
           'cyan'
         );
       } else {
+        get().grantRelic('goutte_annwn');
         state.pushToast(
           'Faille spectrale refermée ! Votre vitalité est restaurée.',
           'cyan'
         );
       }
     } else {
-      const restoredHp = isStory ? Math.round(state.maxHp * 0.85) : state.maxHp;
+      const restoredHp = isBoss ? Math.round(state.maxHp * 0.85) : state.maxHp;
       set({
         mode: 'FOOT',
         hp: restoredHp,
@@ -962,8 +1140,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         interactPrompt: null,
       });
       state.pushToast(
-        isStory
-          ? "Votre lanterne vous arrache au Voile — défiez la Faille Spectrale pour retenter l'épreuve."
+        isBoss
+          ? "Votre lanterne vous arrache au Glas — touchez le Menhir ou la Faille Spectrale pour retenter l'épreuve."
           : 'Votre lanterne dissipe la faille — vitalité restaurée.',
         'amber'
       );
@@ -1088,24 +1266,49 @@ export const useGameStore = create<GameStore>((set, get) => ({
       s.inventory.includes(itemName) ? s : { inventory: [...s.inventory, itemName] }
     );
     get().pushToast(`Objet reçu : ${itemName}`, 'amber');
+    if (itemName.toLowerCase().includes('médaillon') || itemName.toLowerCase().includes('sainte-marine')) {
+      get().grantRelic('medaillon_sainte_marine');
+    }
   },
 
   unlockOpenSea: (reason) => {
     const state = get();
     if (state.openSeaUnlocked) return;
-    set({ openSeaUnlocked: true });
+
+    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(beaconCutsceneTimeoutId);
+      beaconCutsceneTimeoutId = null;
+    }
+
+    set({
+      openSeaUnlocked: true,
+      storyWeatherStage: 'storm_break',
+      beaconCutsceneActive: true,
+    });
+
+    get().grantRelic('compas_amers');
+
     state.addLogbookEntry({
       id: 'open_sea_route',
       title: 'La Passe du Large est ouverte',
-      summary: `Yann le Veilleur vous a confié les amers entre les récifs : ${reason}. Les balises s'allument au nord de la crique.`,
+      summary: `Yann le Veilleur vous a confié les amers entre les récifs : ${reason}. Les balises s'embraseront au nord de la crique, dévoilant au loin les flèches englouties d'Ys.`,
       category: 'yann',
       artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
     });
+
+    eventBus.emit('BEACON_CUTSCENE_STARTED', undefined);
     eventBus.emit('OPEN_SEA_UNLOCKED', { reason });
     state.pushToast(
       'Route vers le large débloquée ! Reprenez la barque vers les balises au Nord.',
       'cyan'
     );
+
+    if (typeof window !== 'undefined') {
+      beaconCutsceneTimeoutId = window.setTimeout(() => {
+        beaconCutsceneTimeoutId = null;
+        useGameStore.getState().setBeaconCutsceneActive(false);
+      }, 4200);
+    }
   },
 
   pushToast: (text, tone = 'info') => {
@@ -1127,7 +1330,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    const cls = CHARACTER_CLASSES[state.classId];
+
+    // Ensure hero stands on the front-west porch in front of Yann so Yann turns his
+    // sculpted face, eye-patch & lantern toward the cinematic dialogue camera (never his back!)
+    const yann = WORLD_LANDMARKS.yannPos;
+    const relX = runtimeState.player.x - yann.x;
+    const relZ = runtimeState.player.z - yann.z;
+    const frontDot = relX * -0.72 + relZ * 0.69;
+    if (frontDot < 0.85) {
+      const talkX = yann.x - 1.55;
+      const talkZ = yann.z + 1.45;
+      runtimeState.player.x = talkX;
+      runtimeState.player.z = talkZ;
+      runtimeState.player.y = getWalkableHeight(talkX, talkZ).height;
+      runtimeState.player.vx = 0;
+      runtimeState.player.vz = 0;
+      runtimeState.player.speed = 0;
+      runtimeState.player.yaw = Math.atan2(-(yann.x - talkX), -(yann.z - talkZ));
+    }
+
     const hasHistory = state.dialogueHistory.length > 0;
 
     if (!hasHistory) {
@@ -1192,6 +1413,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   resetSlice: () => {
+    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(beaconCutsceneTimeoutId);
+      beaconCutsceneTimeoutId = null;
+    }
     runtimeState.battle = {
       stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
       stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
@@ -1209,6 +1434,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({
       mode: 'CLASS_SELECT',
       battle: createInitialBattleState(),
+      relics: [],
+      readSteles: [],
+      storyWeatherStage: 'drizzle',
+      beaconCutsceneActive: false,
+      bossDefeated: false,
       dialogueHistory: [],
       logbookOpen: false,
       settingsOpen: false,

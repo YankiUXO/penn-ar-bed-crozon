@@ -8,4 +8,15 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-three': ['three'],
+          'vendor-r3f': ['@react-three/fiber', '@react-three/drei'],
+          'vendor-react': ['react', 'react-dom', 'zustand', 'lucide-react'],
+        },
+      },
+    },
+  },
 });

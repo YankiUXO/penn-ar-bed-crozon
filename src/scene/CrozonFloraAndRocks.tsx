@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import {
+  LORE_STELES,
   PIERS,
   SEA_STACKS,
   WORLD_LANDMARKS,
@@ -10,6 +11,7 @@ import {
   smoothNoise,
   type SeaStackDef,
 } from '../config/crozonWorld';
+import { useGameStore } from '../state/gameStore';
 import {
   createBdToonMaterial,
   createCrosshatchTexture,
@@ -182,7 +184,8 @@ type FloraTexKind =
   | 'moorGrassCard'
   | 'fernFrondCard'
   | 'heatherGorseCard'
-  | 'dolmenRune';
+  | 'dolmenRune'
+  | 'loreSteleGlyph';
 
 const floraTextureCache = new Map<FloraTexKind, THREE.Texture>();
 
@@ -1277,6 +1280,159 @@ function getDolmenRuneTexture(): THREE.Texture {
   return tex;
 }
 
+/**
+ * 256x512 hand-inked medieval Breton lore stele inscription texture:
+ * deeply chiseled dark shadow grooves with warm pale-gold & spectral-cyan luminous
+ * Celtic compass-spiral crest, archaic Breton rune lines, and sunken Ys bell-wave sigil.
+ */
+function getLoreSteleGlyphTexture(): THREE.Texture {
+  const cached = floraTextureCache.get('loreSteleGlyph');
+  if (cached) return cached;
+
+  if (typeof document === 'undefined') {
+    const fb = makeFallbackTex(224, 198, 128, 255);
+    floraTextureCache.set('loreSteleGlyph', fb);
+    return fb;
+  }
+
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    const drawCarved = (fn: () => void, accentCyan = false) => {
+      // Deep dark granite chiseled groove offset
+      ctx.save();
+      ctx.translate(-3, -3);
+      ctx.strokeStyle = 'rgba(8, 12, 14, 0.92)';
+      ctx.lineWidth = 8.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      fn();
+      ctx.restore();
+
+      // Soft warm pale-gold / spectral-cyan carved halo
+      ctx.save();
+      ctx.strokeStyle = accentCyan
+        ? 'rgba(114, 214, 204, 0.42)'
+        : 'rgba(224, 186, 102, 0.38)';
+      ctx.lineWidth = 10.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      fn();
+      ctx.restore();
+
+      // Luminous inner inscribed stroke
+      ctx.save();
+      ctx.strokeStyle = accentCyan ? '#98ece2' : '#efd38a';
+      ctx.lineWidth = 3.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      fn();
+      ctx.restore();
+    };
+
+    const cx = w * 0.5;
+
+    // Ornate carved frame border with clipped Celtic corners
+    drawCarved(() => {
+      ctx.beginPath();
+      ctx.moveTo(46, 36);
+      ctx.lineTo(w - 46, 36);
+      ctx.lineTo(w - 28, 56);
+      ctx.lineTo(w - 28, h - 56);
+      ctx.lineTo(w - 46, h - 36);
+      ctx.lineTo(46, h - 36);
+      ctx.lineTo(28, h - 56);
+      ctx.lineTo(28, 56);
+      ctx.closePath();
+      ctx.stroke();
+    }, false);
+
+    // Top Breton compass-rose & spiral-wave crest
+    const cy = 122;
+    drawCarved(() => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Cardinal star diamond
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 58);
+      ctx.lineTo(cx + 18, cy - 18);
+      ctx.lineTo(cx + 58, cy);
+      ctx.lineTo(cx + 18, cy + 18);
+      ctx.lineTo(cx, cy + 58);
+      ctx.lineTo(cx - 18, cy + 18);
+      ctx.lineTo(cx - 58, cy);
+      ctx.lineTo(cx - 18, cy - 18);
+      ctx.closePath();
+      ctx.stroke();
+    }, true);
+
+    // 4 horizontal archaic Breton / Ogham inscription rows
+    drawCarved(() => {
+      const rowY = [224, 272, 320, 368];
+      rowY.forEach((ry, idx) => {
+        // Base horizontal ledger notch
+        ctx.beginPath();
+        ctx.moveTo(54, ry);
+        ctx.lineTo(w - 54, ry);
+        ctx.stroke();
+
+        // Carved angular rune glyphs spaced along each ledger
+        const glyphs = idx % 2 === 0 ? 5 : 4;
+        for (let g = 0; g < glyphs; g++) {
+          const gx = 68 + (g / Math.max(1, glyphs - 1)) * (w - 136);
+          ctx.beginPath();
+          ctx.moveTo(gx, ry - 14);
+          ctx.lineTo(gx, ry + 14);
+          if ((g + idx) % 3 === 0) {
+            ctx.moveTo(gx - 9, ry - 8);
+            ctx.lineTo(gx, ry - 14);
+            ctx.lineTo(gx + 9, ry - 8);
+          } else if ((g + idx) % 3 === 1) {
+            ctx.moveTo(gx, ry - 10);
+            ctx.lineTo(gx + 11, ry);
+            ctx.lineTo(gx, ry + 10);
+          } else {
+            ctx.moveTo(gx - 8, ry - 10);
+            ctx.lineTo(gx + 8, ry + 10);
+          }
+          ctx.stroke();
+        }
+      });
+    }, false);
+
+    // Bottom drowned Ys bell & twin Atlantic wave sigil
+    drawCarved(() => {
+      // Sunken bell silhouette
+      ctx.beginPath();
+      ctx.moveTo(cx - 24, 446);
+      ctx.quadraticCurveTo(cx - 20, 410, cx, 404);
+      ctx.quadraticCurveTo(cx + 20, 410, cx + 24, 446);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Wave ripples underneath
+      ctx.beginPath();
+      ctx.moveTo(58, 460);
+      ctx.quadraticCurveTo(92, 448, 128, 460);
+      ctx.quadraticCurveTo(164, 472, 198, 460);
+      ctx.stroke();
+    }, true);
+  }
+
+  const tex = finalizeCanvasTex(canvas, false);
+  floraTextureCache.set('loreSteleGlyph', tex);
+  return tex;
+}
+
 // ============================================================================
 // 2. ORGANIC TAPERED BRANCH TUBE & PLANAR-CLEAVED GRANITE SCULPTORS
 // ============================================================================
@@ -1514,9 +1670,9 @@ function buildCleavedGraniteGeometry(options: {
     pos.setXYZ(i, v.x, v.y, v.z);
   }
 
-  // Convert to non-indexed for crisp faceted granite lighting & compute normals
-  const faceted = base.toNonIndexed();
-  base.dispose();
+  // Convert to non-indexed only when indexed (IcosahedronGeometry is already non-indexed in Three r170)
+  const faceted = base.index ? base.toNonIndexed() : base;
+  if (faceted !== base) base.dispose();
   faceted.computeVertexNormals();
 
   const fPos = faceted.attributes.position;
@@ -2981,9 +3137,23 @@ function buildDryStoneMuretsGeometry(): {
  * Detailed Weathered 14th-Century Granite Breton Calvaire Wheel-Cross on stepped mossy plinth.
  */
 const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outlineMat }) => {
+  const isCalvaireRead = useGameStore((s) => s.readSteles.includes('stele_calvaire'));
   const cy = useMemo(() => getTerrainHeight(CALVAIRE_POS.x, CALVAIRE_POS.z), []);
+  const plaqueGlowMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const moteMeshRef = useRef<THREE.Mesh | null>(null);
+  const haloMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
-  const { plinthGeom, crossGeom, mossGeom, stoneMat, mossMat } = useMemo(() => {
+  const {
+    plinthGeom,
+    crossGeom,
+    mossGeom,
+    plaqueGeom,
+    stoneMat,
+    darkTabletMat,
+    mossMat,
+    glyphTex,
+    moteMat,
+  } = useMemo(() => {
     const plinthParts: THREE.BufferGeometry[] = [];
     const mossParts: THREE.BufferGeometry[] = [];
 
@@ -3101,10 +3271,31 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
     crossParts.forEach((p) => p.dispose());
     mossParts.forEach((p) => p.dispose());
 
+    // Beveled dark-granite inscribed memorial tablet inlaid cleanly on front of Calvaire plinth
+    const pGeom = buildCleavedGraniteGeometry({
+      rx: 0.30,
+      ry: 0.28,
+      rz: 0.065,
+      detail: 2,
+      seed: 541,
+      planes: [
+        { nx: 0, ny: 0, nz: 1, d: 0.048 },
+        { nx: 0, ny: 0, nz: -1, d: 0.052 },
+        { nx: 1, ny: 0.14, nz: 0, d: 0.27 },
+        { nx: -1, ny: 0.14, nz: 0, d: 0.27 },
+        { nx: 0, ny: 1, nz: 0.1, d: 0.25 },
+        { nx: 0, ny: -1, nz: 0, d: 0.25 },
+      ],
+      mossThresholdY: 0.15,
+      mossStrength: 0.45,
+      uvScale: 1.2,
+    });
+
     return {
       plinthGeom: mergedPlinth,
       crossGeom: mergedCross,
       mossGeom: mergedMoss,
+      plaqueGeom: pGeom,
       stoneMat: createBdToonMaterial('#ffffff', {
         vertexColors: true,
         textureKind: 'granite',
@@ -3112,12 +3303,26 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
         rimColor: '#819092',
         rimStrength: 0.16,
       }),
+      darkTabletMat: createBdToonMaterial('#3d4548', {
+        textureKind: 'granite',
+        textureRepeat: 1,
+        rimColor: '#9ab0a8',
+        rimStrength: 0.18,
+      }),
       mossMat: new THREE.MeshToonMaterial({
         color: new THREE.Color('#ffffff'),
         map: createCrosshatchTexture(2),
         gradientMap: createToonGradientTexture(),
         vertexColors: true,
         fog: true,
+      }),
+      glyphTex: getLoreSteleGlyphTexture(),
+      moteMat: new THREE.MeshBasicMaterial({
+        color: '#f2d98c',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
       }),
     };
   }, []);
@@ -3127,10 +3332,42 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
       plinthGeom.dispose();
       crossGeom.dispose();
       mossGeom.dispose();
+      plaqueGeom.dispose();
       stoneMat.dispose();
+      darkTabletMat.dispose();
       mossMat.dispose();
+      moteMat.dispose();
     };
-  }, [plinthGeom, crossGeom, mossGeom, stoneMat, mossMat]);
+  }, [plinthGeom, crossGeom, mossGeom, plaqueGeom, stoneMat, darkTabletMat, mossMat, moteMat]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + 1.1);
+
+    if (plaqueGlowMatRef.current) {
+      plaqueGlowMatRef.current.emissiveIntensity = isCalvaireRead
+        ? 0.24 + pulse * 0.08
+        : 1.05 + pulse * 0.48;
+      plaqueGlowMatRef.current.opacity = isCalvaireRead ? 0.62 : 0.96;
+    }
+
+    if (moteMeshRef.current) {
+      const mScale = isCalvaireRead ? 0.022 : 0.052 + pulse * 0.016;
+      moteMeshRef.current.position.set(
+        Math.sin(t * 1.1) * 0.06,
+        0.92 + Math.sin(t * 2.1 + 0.5) * 0.08,
+        0.66 + Math.cos(t * 1.3) * 0.04
+      );
+      moteMeshRef.current.rotation.y = t * 1.6;
+      moteMeshRef.current.rotation.z = t * 0.9;
+      moteMeshRef.current.scale.setScalar(mScale);
+      moteMat.opacity = isCalvaireRead ? 0.2 : 0.72 + pulse * 0.22;
+    }
+
+    if (haloMatRef.current) {
+      haloMatRef.current.opacity = isCalvaireRead ? 0.08 : 0.26 + pulse * 0.14;
+    }
+  });
 
   return (
     <group position={[CALVAIRE_POS.x, cy - 0.14, CALVAIRE_POS.z]} rotation={[0.04, 0.74, -0.05]}>
@@ -3138,6 +3375,44 @@ const SculptedBretonCalvaire: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
       <mesh geometry={mossGeom} material={mossMat} receiveShadow />
       <mesh geometry={crossGeom} material={stoneMat} castShadow receiveShadow />
       <mesh geometry={crossGeom} material={outlineMat} scale={[1.032, 1.008, 1.032]} />
+
+      {/* V6 Lore Stele (stele_calvaire): inlaid inscribed Breton rune tablet seated at plinth base */}
+      <group position={[0, 0.34, 0.72]} rotation={[-0.24, 0, 0]}>
+        <mesh geometry={plaqueGeom} material={darkTabletMat} castShadow receiveShadow />
+        <mesh position={[0, 0.01, 0.056]}>
+          <planeGeometry args={[0.38, 0.46]} />
+          <meshStandardMaterial
+            ref={plaqueGlowMatRef}
+            map={glyphTex}
+            emissiveMap={glyphTex}
+            color="#e9cf8a"
+            emissive="#c9a85a"
+            emissiveIntensity={1.25}
+            transparent
+            opacity={0.96}
+            alphaTest={0.08}
+            depthWrite={false}
+            roughness={0.48}
+          />
+        </mesh>
+      </group>
+
+      {/* Gentle floating discovery mote & soft rune halo (dims softly once read) */}
+      <mesh ref={moteMeshRef} position={[0, 0.92, 0.66]} material={moteMat}>
+        <octahedronGeometry args={[1, 0]} />
+      </mesh>
+      <mesh position={[0, 0.18, 0.78]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.26, 0.42, 20]} />
+        <meshBasicMaterial
+          ref={haloMatRef}
+          color="#a8dfd4"
+          transparent
+          opacity={0.32}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
     </group>
   );
 };
@@ -3247,6 +3522,306 @@ const CoveBeachShipwreck: React.FC = () => {
   );
 };
 
+/**
+ * V6 Discoverable Weathered Breton Lore Steles (`stele_shipwreck` & `stele_menhir`,
+ * complementing `stele_calvaire` inlaid at the base of the Calvaire plinth).
+ * Sculpted planar-cleaved mossy offering stones & maritime cairn memorials with glowing
+ * pale-gold/cyan carved Breton glyphs & gentle floating discovery motes that dim once read.
+ */
+const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outlineMat }) => {
+  const readSteles = useGameStore((s) => s.readSteles);
+
+  const glyphMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+  const moteRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const haloMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+
+  const standaloneSteles = useMemo(
+    () => LORE_STELES.filter((st) => st.id !== 'stele_calvaire'),
+    []
+  );
+
+  const {
+    steleItems,
+    stoneMat,
+    mossMat,
+    woodMat,
+    ironMat,
+    glyphTex,
+    moteMats,
+  } = useMemo(() => {
+    const items = standaloneSteles.map((st, idx) => {
+      const groundY = getTerrainHeight(st.x, st.z);
+      const isShipwreck = st.id === 'stele_shipwreck';
+
+      // Cleaved angular standing memorial slab / offering stone
+      const slabGeom = isShipwreck
+        ? buildCleavedGraniteGeometry({
+            rx: 0.42,
+            ry: 0.68,
+            rz: 0.22,
+            detail: 2,
+            seed: 811,
+            flatBottom: -0.64,
+            planes: [
+              { nx: 0, ny: 0.06, nz: 1, d: 0.15 }, // Flat cleaved front inscribed face
+              { nx: 0, ny: 0.12, nz: -1, d: 0.18 },
+              { nx: 0.96, ny: 0.24, nz: 0.08, d: 0.36 },
+              { nx: -0.95, ny: 0.26, nz: -0.06, d: 0.35 },
+              { nx: 0.24, ny: 0.96, nz: 0.06, d: 0.58 }, // Weathered angled crown
+              { nx: -0.36, ny: 0.90, nz: 0.12, d: 0.56 },
+            ],
+            mossThresholdY: 0.22,
+            mossStrength: 0.78,
+            uvScale: 0.95,
+          })
+        : buildCleavedGraniteGeometry({
+            // Low compact ancient Celtic offering-stone stele beside the Menhir
+            rx: 0.48,
+            ry: 0.56,
+            rz: 0.34,
+            detail: 2,
+            seed: 829,
+            flatBottom: -0.52,
+            planes: [
+              { nx: 0, ny: 0.24, nz: 0.97, d: 0.24 }, // Slightly tilted readable carved front face
+              { nx: 0, ny: 0.14, nz: -0.99, d: 0.28 },
+              { nx: 0.94, ny: 0.28, nz: 0.12, d: 0.42 },
+              { nx: -0.94, ny: 0.28, nz: -0.10, d: 0.42 },
+              { nx: 0.05, ny: 1.0, nz: 0.06, d: 0.46 }, // Flat carved offering altar top
+            ],
+            mossThresholdY: 0.18,
+            mossStrength: 0.84,
+            uvScale: 0.9,
+          });
+
+      // Clustered mossy cairn / offering base stones grounding the stele firmly on any slope
+      const baseParts: THREE.BufferGeometry[] = [];
+      const cairnCoords: Array<[number, number, number, number, number, number]> = isShipwreck
+        ? [
+            [-0.36, 0.04, 0.18, 0.28, 0.18, 0.24],
+            [0.38, 0.06, 0.14, 0.30, 0.20, 0.26],
+            [0.04, 0.02, -0.26, 0.34, 0.19, 0.25],
+          ]
+        : [
+            [0.0, 0.06, 0.0, 0.62, 0.16, 0.48],
+            [-0.46, 0.04, 0.22, 0.22, 0.14, 0.20],
+            [0.44, 0.05, 0.18, 0.24, 0.15, 0.22],
+          ];
+      cairnCoords.forEach(([bx, by, bz, rx, ry, rz], ci) => {
+        const bg = buildCleavedGraniteGeometry({
+          rx,
+          ry,
+          rz,
+          detail: 2,
+          seed: 850 + idx * 31 + ci * 13,
+          flatBottom: -ry * 0.8,
+          autoPlaneCount: 7,
+          mossThresholdY: ry * 0.15,
+          mossStrength: 0.7,
+          uvScale: 1.0,
+        });
+        bg.rotateY(ci * 1.15);
+        bg.translate(bx, by, bz);
+        baseParts.push(bg);
+      });
+      const baseGeom = mergeGeometries(baseParts, false);
+      baseParts.forEach((p) => p.dispose());
+
+      const mossCapGeom = buildMossBlanketGeometry(
+        isShipwreck ? 0.68 : 0.78,
+        isShipwreck ? 0.36 : 0.56,
+        0.09,
+        0.16,
+        880 + idx * 17
+      );
+
+      // Face naturally toward player approach / coastal trail
+      const facingYaw = isShipwreck ? -2.25 : 0.62;
+
+      return {
+        def: st,
+        isShipwreck,
+        y: groundY - 0.1,
+        yaw: facingYaw,
+        slabGeom,
+        baseGeom,
+        mossCapGeom,
+        phase: idx * 2.1 + 0.6,
+      };
+    });
+
+    const sMat = createBdToonMaterial('#ffffff', {
+      vertexColors: true,
+      textureKind: 'granite',
+      textureRepeat: 2,
+      rimColor: '#90ada6',
+      rimStrength: 0.2,
+    });
+    const mMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: createCrosshatchTexture(2),
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+    const wMat = createBdToonMaterial('#47392c', { textureKind: 'wood', textureRepeat: 1 });
+    const iMat = createBdToonMaterial('#22282c', { rimColor: '#76888e', rimStrength: 0.16 });
+    const mMats = items.map(
+      () =>
+        new THREE.MeshBasicMaterial({
+          color: '#f2d98c',
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+    );
+
+    return {
+      steleItems: items,
+      stoneMat: sMat,
+      mossMat: mMat,
+      woodMat: wMat,
+      ironMat: iMat,
+      glyphTex: getLoreSteleGlyphTexture(),
+      moteMats: mMats,
+    };
+  }, [standaloneSteles]);
+
+  useEffect(() => {
+    return () => {
+      steleItems.forEach((it) => {
+        it.slabGeom.dispose();
+        it.baseGeom.dispose();
+        it.mossCapGeom.dispose();
+      });
+      stoneMat.dispose();
+      mossMat.dispose();
+      woodMat.dispose();
+      ironMat.dispose();
+      moteMats.forEach((m) => m.dispose());
+    };
+  }, [steleItems, stoneMat, mossMat, woodMat, ironMat, moteMats]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    for (let i = 0; i < steleItems.length; i++) {
+      const it = steleItems[i];
+      const isRead = readSteles.includes(it.def.id);
+      const pulse = 0.5 + 0.5 * Math.sin(t * 2.35 + it.phase);
+
+      const gMat = glyphMatRefs.current[i];
+      if (gMat) {
+        gMat.emissiveIntensity = isRead ? 0.24 + pulse * 0.08 : 1.08 + pulse * 0.52;
+        gMat.opacity = isRead ? 0.6 : 0.96;
+      }
+
+      const mote = moteRefs.current[i];
+      if (mote) {
+        const baseH = it.isShipwreck ? 1.54 : 1.38;
+        const mScale = isRead ? 0.022 : 0.056 + pulse * 0.018;
+        mote.position.set(
+          Math.sin(t * 1.25 + it.phase) * 0.12,
+          baseH + Math.sin(t * 2.0 + it.phase) * 0.1,
+          0.16 + Math.cos(t * 1.15 + it.phase) * 0.08
+        );
+        mote.rotation.y = t * 1.5 + it.phase;
+        mote.rotation.x = t * 0.8;
+        mote.scale.setScalar(mScale);
+        moteMats[i].opacity = isRead ? 0.2 : 0.74 + pulse * 0.22;
+      }
+
+      const hMat = haloMatRefs.current[i];
+      if (hMat) {
+        hMat.opacity = isRead ? 0.07 : 0.26 + pulse * 0.14;
+      }
+    }
+  });
+
+  return (
+    <group>
+      {steleItems.map((it, idx) => (
+        <group key={it.def.id} position={[it.def.x, it.y, it.def.z]} rotation={[0, it.yaw, 0]}>
+          {/* Mossy cairn / offering base */}
+          <mesh geometry={it.baseGeom} material={stoneMat} castShadow receiveShadow />
+
+          {/* Main planar-cleaved granite memorial stele / offering stone */}
+          <group position={[0, it.isShipwreck ? 0.64 : 0.56, 0]}>
+            <mesh geometry={it.slabGeom} material={stoneMat} castShadow receiveShadow />
+            <mesh geometry={it.slabGeom} material={outlineMat} scale={[1.028, 1.016, 1.028]} />
+            <mesh
+              position={[0, it.isShipwreck ? 0.56 : 0.46, -0.02]}
+              geometry={it.mossCapGeom}
+              material={mossMat}
+              receiveShadow
+            />
+
+            {/* Luminous carved Breton inscription tablet face */}
+            <mesh
+              position={[0, 0.02, it.isShipwreck ? 0.168 : 0.258]}
+              rotation={[it.isShipwreck ? -0.05 : -0.22, 0, 0]}
+            >
+              <planeGeometry args={it.isShipwreck ? [0.44, 0.84] : [0.50, 0.68]} />
+              <meshStandardMaterial
+                ref={(el) => {
+                  glyphMatRefs.current[idx] = el;
+                }}
+                map={glyphTex}
+                emissiveMap={glyphTex}
+                color="#ecd38d"
+                emissive="#c9a85c"
+                emissiveIntensity={1.3}
+                transparent
+                opacity={0.96}
+                alphaTest={0.08}
+                depthWrite={false}
+                roughness={0.46}
+              />
+            </mesh>
+          </group>
+
+          {/* Maritime driftwood post & iron mooring ring flanking the shipwreck stele */}
+          {it.isShipwreck && (
+            <group position={[-0.48, 0.52, -0.16]} rotation={[0.14, 0.3, -0.22]}>
+              <mesh material={woodMat} castShadow receiveShadow>
+                <cylinderGeometry args={[0.065, 0.09, 1.28, 7]} />
+              </mesh>
+              <mesh position={[0.07, 0.24, 0.05]} rotation={[0, Math.PI / 2, 0]} material={ironMat}>
+                <torusGeometry args={[0.095, 0.018, 6, 12]} />
+              </mesh>
+            </group>
+          )}
+
+          {/* Gentle floating discovery mote & soft ground rune halo (dims softly once read) */}
+          <mesh
+            ref={(el) => {
+              moteRefs.current[idx] = el;
+            }}
+            position={[0, it.isShipwreck ? 1.54 : 1.38, 0.16]}
+            material={moteMats[idx]}
+          >
+            <octahedronGeometry args={[1, 0]} />
+          </mesh>
+          <mesh position={[0, 0.16, 0.12]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.52, 0.72, 24]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                haloMatRefs.current[idx] = el;
+              }}
+              color="#9be0d4"
+              transparent
+              opacity={0.3}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+            />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+};
+
 // ============================================================================
 // 9. MAIN EXPORTED COMPONENT: CrozonFloraAndRocks
 // ============================================================================
@@ -3265,6 +3840,7 @@ interface FloraTransform {
 }
 
 export const CrozonFloraAndRocks: React.FC = () => {
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const windTimeUniformRef = useRef<{ value: number }>({ value: 0 });
 
   const grassInstRef = useRef<THREE.InstancedMesh>(null);
@@ -3405,6 +3981,10 @@ export const CrozonFloraAndRocks: React.FC = () => {
         return true;
       if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 2.6) return true;
       if (Math.hypot(x - CALVAIRE_POS.x, z - CALVAIRE_POS.z) < 1.35) return true;
+      for (let i = 0; i < LORE_STELES.length; i++) {
+        const st = LORE_STELES[i];
+        if (Math.hypot(x - st.x, z - st.z) < 1.35) return true;
+      }
       // Keep both battle corridors clean & unobstructed for hero/wraiths/camera
       const bPad = allowBattleRim ? 3.5 : 4.2;
       if (Math.hypot(x - BATTLE_STAGE_MENHIR.x, z - BATTLE_STAGE_MENHIR.z) < bPad) return true;
@@ -3571,6 +4151,20 @@ export const CrozonFloraAndRocks: React.FC = () => {
         grassArr.push(makeFloraItem(x, y, z, 0.72 + rng() * 0.62, 0.94, tint));
       }
     }
+
+    // Deterministic Fisher-Yates shuffle so scaling InstancedMesh.count via graphicsQuality
+    // preserves even spatial coverage across trail margins, Dolmen, Menhir & Chapel Islet!
+    const shuffleInPlace = (arr: FloraTransform[]) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+    };
+    shuffleInPlace(grassArr);
+    shuffleInPlace(fernArr);
+    shuffleInPlace(heatherArr);
 
     // 4. Cleaved Coastal Granite Outcrops / Boulders + Irregular Mossy Trail Flagstones
     const bGeom = buildCleavedGraniteGeometry({
@@ -3777,6 +4371,20 @@ export const CrozonFloraAndRocks: React.FC = () => {
     populate(flagstoneInstRef.current, flagstoneList);
   }, [grassList, fernList, heatherList, boulderList, flagstoneList]);
 
+  // V6 Graphics Quality Preset Scaling: adjust visible botanical carpet counts without rebuilding geometry
+  useEffect(() => {
+    const ratio = graphicsQuality === 'low' ? 0.35 : graphicsQuality === 'medium' ? 0.68 : 1.0;
+    if (grassInstRef.current) {
+      grassInstRef.current.count = Math.max(1, Math.round(grassList.length * ratio));
+    }
+    if (fernInstRef.current) {
+      fernInstRef.current.count = Math.max(1, Math.round(fernList.length * ratio));
+    }
+    if (heatherInstRef.current) {
+      heatherInstRef.current.count = Math.max(1, Math.round(heatherList.length * ratio));
+    }
+  }, [graphicsQuality, grassList.length, fernList.length, heatherList.length]);
+
   // Clean GPU resource disposal on unmount (excluding globally cached bdMaterials textures/outline)
   useEffect(() => {
     return () => {
@@ -3967,11 +4575,14 @@ export const CrozonFloraAndRocks: React.FC = () => {
       <mesh geometry={muretStoneGeom} material={boulderMat} castShadow receiveShadow />
       <mesh geometry={muretMossGeom} material={muretMossMat} receiveShadow />
 
-      {/* 7. Detailed Weathered Granite Breton Calvaire Wheel-Cross on Stepped Mossy Plinth */}
+      {/* 7. Detailed Weathered Granite Breton Calvaire Wheel-Cross on Stepped Mossy Plinth (+ inlaid stele_calvaire) */}
       <SculptedBretonCalvaire outlineMat={outlineMat} />
 
       {/* 8. Half-Buried Curved Oak Shipwreck Ribs, Broken Keel & Iron-Hooped Barrel on Pebble Cove Beach */}
       <CoveBeachShipwreck />
+
+      {/* 9. V6 Discoverable Weathered Breton Lore Steles (stele_shipwreck & stele_menhir) */}
+      <BretonLoreSteles outlineMat={outlineMat} />
     </group>
   );
 };

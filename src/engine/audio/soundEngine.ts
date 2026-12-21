@@ -60,6 +60,9 @@ class SoundEngine {
     eventBus.on('BATTLE_QTE_HIT', ({ perfect }) => {
       if (perfect) this.playUiClick();
     });
+    eventBus.on('FOOTSTEP', ({ surface, sprint }) => this.playFootstep(surface, sprint));
+    eventBus.on('RELIC_GRANTED', () => this.playArcaneDiscovery(true));
+    eventBus.on('LORE_STELE_READ', () => this.playArcaneDiscovery(false));
   }
 
   private bindStoreAndGestures(): void {
@@ -1287,6 +1290,260 @@ class SoundEngine {
       mist.start(now);
       mist.stop(now + dur + 0.18);
     }
+  }
+
+  /**
+   * Chilling low dissonant abyssal brass-horn + spectral shriek cue for Crimson Unblockable
+   * Dodge-Only boss attacks — unmistakable by ear vs. the high crystalline gold parry ping!
+   */
+  public playCrimsonTelegraph(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const dur = 0.68;
+
+    // 1. Dissonant abyssal brass war-horn cluster (Eb2 + E2 minor-2nd + A2 tritone)
+    const hornBus = ctx.createGain();
+    hornBus.gain.setValueAtTime(0.0005, now);
+    hornBus.gain.linearRampToValueAtTime(0.42, now + 0.055);
+    hornBus.gain.exponentialRampToValueAtTime(0.24, now + 0.34);
+    hornBus.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+
+    const brassLp = ctx.createBiquadFilter();
+    brassLp.type = 'lowpass';
+    brassLp.Q.value = 2.6;
+    brassLp.frequency.setValueAtTime(220, now);
+    brassLp.frequency.exponentialRampToValueAtTime(980, now + 0.14);
+    brassLp.frequency.exponentialRampToValueAtTime(340, now + dur);
+
+    brassLp.connect(hornBus);
+    hornBus.connect(this.sfxGain);
+    if (this.sfxReverbSend) hornBus.connect(this.sfxReverbSend);
+
+    const hornFreqs: ReadonlyArray<readonly [number, number]> = [
+      [77.78, 0.44], // Eb2 abyssal pedal
+      [82.41, 0.3], // E2 chilling minor-2nd friction
+      [110.0, 0.34], // A2 sinister tritone
+      [155.56, 0.22], // Eb3 horn overtone
+    ];
+
+    hornFreqs.forEach(([freq, amp]) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq * 1.03, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.96, now + dur);
+
+      const g = ctx.createGain();
+      g.gain.value = amp;
+
+      osc.connect(g);
+      g.connect(brassLp);
+      osc.start(now);
+      osc.stop(now + dur + 0.04);
+    });
+
+    // 2. Eerie falling spectral shriek overtone (unmistakable crimson danger!)
+    const shriekSrc = ctx.createBufferSource();
+    shriekSrc.buffer = this.pinkNoiseBuffer;
+
+    const shriekBp = ctx.createBiquadFilter();
+    shriekBp.type = 'bandpass';
+    shriekBp.Q.value = 5.4;
+    shriekBp.frequency.setValueAtTime(840, now);
+    shriekBp.frequency.exponentialRampToValueAtTime(480, now + 0.46);
+
+    const shriekGain = ctx.createGain();
+    shriekGain.gain.setValueAtTime(0.0005, now);
+    shriekGain.gain.linearRampToValueAtTime(0.32, now + 0.045);
+    shriekGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.48);
+
+    shriekSrc.connect(shriekBp);
+    shriekBp.connect(shriekGain);
+    shriekGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) shriekGain.connect(this.sfxReverbSend);
+    shriekSrc.start(now);
+    shriekSrc.stop(now + 0.52);
+  }
+
+  /**
+   * Subtle, organic surface-aware footsteps with ±12% pitch & gentle velocity randomization.
+   */
+  public playFootstep(surface: 'mud' | 'stone' | 'wood', sprint: boolean): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.pinkNoiseBuffer || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const pitchJitter = 0.88 + Math.random() * 0.24; // ±12%
+    const velJitter = 0.86 + Math.random() * 0.28;
+    const sprintBoost = sprint ? 1.32 : 1.0;
+    const level = sprintBoost * velJitter;
+
+    if (surface === 'mud') {
+      // Soft damp wet earth thud + delicate squelch
+      const mudSrc = ctx.createBufferSource();
+      mudSrc.buffer = this.pinkNoiseBuffer;
+
+      const mudBp = ctx.createBiquadFilter();
+      mudBp.type = 'bandpass';
+      mudBp.frequency.setValueAtTime(420 * pitchJitter, now);
+      mudBp.frequency.exponentialRampToValueAtTime(190 * pitchJitter, now + 0.095);
+      mudBp.Q.value = 1.25;
+
+      const mudGain = ctx.createGain();
+      mudGain.gain.setValueAtTime(0.0005, now);
+      mudGain.gain.linearRampToValueAtTime(0.085 * level, now + 0.012);
+      mudGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.11);
+
+      mudSrc.connect(mudBp);
+      mudBp.connect(mudGain);
+      mudGain.connect(this.sfxGain);
+      mudSrc.start(now, Math.random() * 3.5);
+      mudSrc.stop(now + 0.12);
+
+      // Tiny wet squelch shimmer
+      const wetSrc = ctx.createBufferSource();
+      wetSrc.buffer = this.noiseBuffer;
+      const wetBp = ctx.createBiquadFilter();
+      wetBp.type = 'bandpass';
+      wetBp.frequency.value = 1280 * pitchJitter;
+      wetBp.Q.value = 2.4;
+      const wetGain = ctx.createGain();
+      wetGain.gain.setValueAtTime(0.0005, now + 0.015);
+      wetGain.gain.linearRampToValueAtTime(0.032 * level, now + 0.028);
+      wetGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.085);
+      wetSrc.connect(wetBp);
+      wetBp.connect(wetGain);
+      wetGain.connect(this.sfxGain);
+      wetSrc.start(now + 0.015, Math.random() * 2.0);
+      wetSrc.stop(now + 0.095);
+    } else if (surface === 'stone') {
+      // Crisp resonant wet flagstone heel tap
+      const tapSrc = ctx.createBufferSource();
+      tapSrc.buffer = this.noiseBuffer;
+
+      const tapBp = ctx.createBiquadFilter();
+      tapBp.type = 'bandpass';
+      tapBp.frequency.setValueAtTime(1750 * pitchJitter, now);
+      tapBp.frequency.exponentialRampToValueAtTime(720 * pitchJitter, now + 0.055);
+      tapBp.Q.value = 2.6;
+
+      const tapGain = ctx.createGain();
+      tapGain.gain.setValueAtTime(0.0005, now);
+      tapGain.gain.linearRampToValueAtTime(0.078 * level, now + 0.004);
+      tapGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.068);
+
+      tapSrc.connect(tapBp);
+      tapBp.connect(tapGain);
+      tapGain.connect(this.sfxGain);
+      tapSrc.start(now, Math.random() * 2.0);
+      tapSrc.stop(now + 0.075);
+
+      // Subtle wet granite low-mid knock
+      const body = ctx.createOscillator();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(240 * pitchJitter, now);
+      body.frequency.exponentialRampToValueAtTime(105 * pitchJitter, now + 0.045);
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.055 * level, now);
+      bGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.052);
+      body.connect(bGain);
+      bGain.connect(this.sfxGain);
+      body.start(now);
+      body.stop(now + 0.06);
+    } else {
+      // Hollow wet wooden pier plank step + occasional subtle timber creak
+      const plank = ctx.createOscillator();
+      plank.type = 'triangle';
+      plank.frequency.setValueAtTime(175 * pitchJitter, now);
+      plank.frequency.exponentialRampToValueAtTime(86 * pitchJitter, now + 0.085);
+
+      const pLp = ctx.createBiquadFilter();
+      pLp.type = 'lowpass';
+      pLp.frequency.value = 520;
+
+      const pGain = ctx.createGain();
+      pGain.gain.setValueAtTime(0.0005, now);
+      pGain.gain.linearRampToValueAtTime(0.11 * level, now + 0.006);
+      pGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.095);
+
+      plank.connect(pLp);
+      pLp.connect(pGain);
+      pGain.connect(this.sfxGain);
+      plank.start(now);
+      plank.stop(now + 0.11);
+
+      // Crisp plank heel knock
+      const knockSrc = ctx.createBufferSource();
+      knockSrc.buffer = this.pinkNoiseBuffer;
+      const kBp = ctx.createBiquadFilter();
+      kBp.type = 'bandpass';
+      kBp.frequency.value = 760 * pitchJitter;
+      kBp.Q.value = 2.0;
+      const kGain = ctx.createGain();
+      kGain.gain.setValueAtTime(0.0005, now);
+      kGain.gain.linearRampToValueAtTime(0.07 * level, now + 0.005);
+      kGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.06);
+      knockSrc.connect(kBp);
+      kBp.connect(kGain);
+      kGain.connect(this.sfxGain);
+      knockSrc.start(now, Math.random() * 3.5);
+      knockSrc.stop(now + 0.07);
+
+      // Subtle pier timber creak (~35% of steps)
+      if (Math.random() < 0.35) {
+        const creak = ctx.createOscillator();
+        creak.type = 'sawtooth';
+        creak.frequency.setValueAtTime(310 * pitchJitter, now + 0.02);
+        creak.frequency.exponentialRampToValueAtTime(245 * pitchJitter, now + 0.14);
+        const cBp = ctx.createBiquadFilter();
+        cBp.type = 'bandpass';
+        cBp.frequency.value = 540 * pitchJitter;
+        cBp.Q.value = 6.0;
+        const cGain = ctx.createGain();
+        cGain.gain.setValueAtTime(0.0005, now + 0.02);
+        cGain.gain.linearRampToValueAtTime(0.024 * level, now + 0.055);
+        cGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.145);
+        creak.connect(cBp);
+        cBp.connect(cGain);
+        cGain.connect(this.sfxGain);
+        creak.start(now + 0.02);
+        creak.stop(now + 0.16);
+      }
+    }
+  }
+
+  /**
+   * Warm arcane discovery chime for Lore Steles (mysterious stone-harp) and Relics d'Ys (golden harmonic).
+   */
+  public playArcaneDiscovery(isRelic = false): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    const notes = isRelic
+      ? [293.66, 369.99, 440.0, 587.33, 659.25] // Warm golden D-major/add9 relic arpeggio
+      : [293.66, 440.0, 659.25]; // Hushed D-fifth/ninth ancient Breton stele chime
+
+    notes.forEach((freq, idx) => {
+      const t = now + idx * (isRelic ? 0.068 : 0.095);
+      const decay = isRelic ? 1.45 : 1.15;
+
+      const osc = ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(isRelic ? 0.17 : 0.13, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + decay);
+
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+      osc.start(t);
+      osc.stop(t + decay + 0.05);
+    });
   }
 }
 

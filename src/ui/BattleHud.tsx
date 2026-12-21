@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronLeft,
   Crosshair,
   Flame,
+  Gem,
   Music,
   Settings,
   Shield,
+  ShieldOff,
+  Skull,
   Sparkles,
   Swords,
   Volume2,
@@ -14,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
+import { RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { battleController } from '../engine/battle/battleController';
 import { useGameStore } from '../state/gameStore';
@@ -24,6 +29,7 @@ export const BattleHud: React.FC = () => {
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
   const battle = useGameStore((s) => s.battle);
+  const relics = useGameStore((s) => s.relics);
   const musicMuted = useGameStore((s) => s.musicMuted);
   const audioMuted = useGameStore((s) => s.audioMuted);
 
@@ -149,7 +155,6 @@ export const BattleHud: React.FC = () => {
           return;
         }
         if ((e.code === 'KeyA' || e.code === 'KeyQ') && !skillsOpen) {
-          // AZERTY Q is KeyA, QWERTY Q is KeyQ — switch target left
           e.preventDefault();
           cycleTarget(-1);
           return;
@@ -296,13 +301,16 @@ export const BattleHud: React.FC = () => {
     qteInSweetSpot = Math.abs(qte.progress - targetPos) <= qte.tolerance;
   }
 
-  // Telegraph helpers
+  // Telegraph helpers (supports Gold Parryable vs. Crimson Unblockable Voile attacks)
   const tele = battle.enemyTelegraph;
   const teleEnemy =
     tele && tele.active ? battle.enemies[tele.enemyIndex] ?? null : null;
+  const isCrimsonUnblockable =
+    !!tele && tele.active && tele.attackKind === 'crimson_unblockable';
   const teleInParry =
     !!tele &&
     tele.active &&
+    !isCrimsonUnblockable &&
     tele.progress >= tele.parryWindowStart &&
     tele.progress <= tele.parryWindowEnd;
   const teleInDodge =
@@ -311,7 +319,6 @@ export const BattleHud: React.FC = () => {
     tele.progress >= tele.dodgeWindowStart &&
     tele.progress <= tele.dodgeWindowEnd;
 
-  // Group floating popups by target so simultaneous damage + break stack cleanly
   const targetPopupCounters: Record<'hero' | 'enemy0' | 'enemy1', number> = {
     hero: 0,
     enemy0: 0,
@@ -359,18 +366,14 @@ export const BattleHud: React.FC = () => {
             }}
           >
             <div className="px-10 md:px-14 py-2 bg-gradient-to-r from-transparent via-[#07090b]/92 to-transparent">
-              {/* Top etched gold rule with diamond ornament */}
               <div className="flex items-center justify-center gap-2 mb-1">
                 <div className="h-[1px] w-14 md:w-24 bg-gradient-to-r from-transparent to-[#c89b4b]/85" />
                 <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black shadow-[0_0_8px_rgba(200,155,75,0.75)]" />
                 <div className="h-[1px] w-14 md:w-24 bg-gradient-to-l from-transparent to-[#c89b4b]/85" />
               </div>
-
               <div className="font-serif text-lg md:text-2xl font-extrabold uppercase tracking-[0.24em] text-[#e6c47c] whitespace-nowrap text-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.98)]">
                 « {cinematicTitle} »
               </div>
-
-              {/* Bottom etched gold rule */}
               <div className="mt-1 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/70 to-transparent" />
             </div>
           </div>
@@ -432,7 +435,7 @@ export const BattleHud: React.FC = () => {
       <div className="pointer-events-none fixed inset-x-0 top-0 h-24 bg-gradient-to-b from-[#07090b]/85 to-transparent" />
       <div className="pointer-events-none fixed inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#07090b]/90 to-transparent" />
 
-      {/* TOP BAR: Turn Counter | Enemy Cards | Quick Audio/Settings */}
+      {/* TOP BAR: Turn Counter | Enemy & Boss Status Cards | Quick Audio/Settings */}
       <div
         className={`relative z-10 flex items-start justify-between gap-3 transition-all duration-300 ${
           letterboxActive ? 'opacity-20 -translate-y-2 pointer-events-none' : 'opacity-100'
@@ -453,19 +456,30 @@ export const BattleHud: React.FC = () => {
               </div>
             </div>
           </div>
-          {battle.isStoryEncounter && (
-            <div className="px-2 py-0.5 text-[10px] font-sans uppercase tracking-widest text-[#5ccbc2]/85 bg-[#0b0e10]/85 border border-[#5ccbc2]/30 w-fit">
-              Gardien du Menhir
+          {battle.isBossEncounter && (
+            <div
+              className={`px-2 py-0.5 text-[10px] font-sans font-bold uppercase tracking-widest border w-fit flex items-center gap-1 ${
+                battle.bossPhase === 2
+                  ? 'bg-[#360c0e]/95 border-[#dc2626] text-red-200 animate-pulse shadow-[0_0_12px_rgba(220,38,38,0.5)]'
+                  : 'bg-[#17120a]/90 border-[#c89b4b]/60 text-[#e6c47c]'
+              }`}
+            >
+              <Skull className="w-3 h-3" />
+              <span>
+                {battle.bossPhase === 2 ? 'BOSS · PHASE II' : 'BOSS · PHASE I'}
+              </span>
             </div>
           )}
         </div>
 
-        {/* Enemy Status Cards */}
-        <div className="pointer-events-auto flex flex-col items-center gap-1.5 flex-1 max-w-2xl">
+        {/* Enemy & Boss Status Cards */}
+        <div className="pointer-events-auto flex flex-col items-center gap-1.5 flex-1 max-w-3xl">
           <div className="flex flex-wrap items-stretch justify-center gap-2.5 w-full">
             {battle.enemies.map((enemy, idx) => {
               const isSelected =
                 idx === battle.selectedTargetIndex && enemy.alive;
+              const isBossCard = Boolean(enemy.isBoss);
+              const isBossP2 = isBossCard && battle.bossPhase === 2;
               const enemyHpPct = Math.max(
                 0,
                 Math.min(100, (enemy.hp / Math.max(1, enemy.maxHp)) * 100)
@@ -488,21 +502,53 @@ export const BattleHud: React.FC = () => {
                     soundEngine.playUiClick();
                     selectBattleTarget(idx);
                   }}
-                  className={`relative text-left min-w-[215px] max-w-[270px] flex-1 px-3 py-2 border transition-all duration-150 ${
+                  className={`relative text-left ${
+                    isBossCard
+                      ? 'min-w-[270px] max-w-[355px] flex-[1.45]'
+                      : 'min-w-[205px] max-w-[260px] flex-1'
+                  } px-3 py-2 border transition-all duration-150 ${
                     !enemy.alive
                       ? 'bg-[#090c0e]/65 border-[#1e2326] opacity-35 grayscale cursor-default'
+                      : isBossP2
+                      ? `bg-gradient-to-b from-[#230b0d]/95 to-[#0d0a0c]/95 ${
+                          isSelected ? 'border-[#ef4444]' : 'border-[#b91c1c]'
+                        } shadow-[0_0_24px_rgba(220,38,38,0.45),4px_4px_12px_rgba(4,6,8,0.95)] -translate-y-0.5`
                       : isSelected
-                      ? 'bg-[#0e1215]/94 border-[#c89b4b] shadow-[0_0_18px_rgba(200,155,75,0.22),4px_4px_12px_rgba(4,6,8,0.92)] -translate-y-0.5'
+                      ? 'bg-[#0e1215]/94 border-[#c89b4b] shadow-[0_0_18px_rgba(200,155,75,0.25),4px_4px_12px_rgba(4,6,8,0.92)] -translate-y-0.5'
                       : 'bg-[#0b0e10]/90 border-[#2e3538] hover:border-[#767e80] shadow-[3px_3px_10px_rgba(4,6,8,0.85)]'
                   }`}
                 >
+                  {/* Boss Phase Ribbon */}
+                  {isBossCard && enemy.alive && (
+                    <div className="flex items-center justify-between gap-2 mb-1 pb-1 border-b border-[#c89b4b]/25">
+                      <span
+                        className={`text-[9.5px] font-sans font-extrabold uppercase tracking-[0.2em] flex items-center gap-1 ${
+                          isBossP2 ? 'text-[#f87171]' : 'text-[#e6c47c]'
+                        }`}
+                      >
+                        <Skull className="w-3 h-3" />
+                        {isBossP2
+                          ? "BOSS · PHASE II — LE GLAS D'YS"
+                          : 'GARDIEN DES ABYSSES · PHASE I'}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Header row */}
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {isSelected && (
-                        <Crosshair className="w-3.5 h-3.5 text-[#c89b4b] shrink-0 animate-pulse" />
+                        <Crosshair
+                          className={`w-3.5 h-3.5 shrink-0 animate-pulse ${
+                            isBossP2 ? 'text-[#f87171]' : 'text-[#c89b4b]'
+                          }`}
+                        />
                       )}
-                      <span className="font-serif text-sm font-bold text-[#e2d9c6] truncate">
+                      <span
+                        className={`font-serif font-bold truncate ${
+                          isBossCard ? 'text-[15px] text-[#f0e5d0]' : 'text-sm text-[#e2d9c6]'
+                        }`}
+                      >
                         {enemy.name}
                       </span>
                     </div>
@@ -534,9 +580,17 @@ export const BattleHud: React.FC = () => {
                         {Math.max(0, Math.round(enemy.hp))} / {enemy.maxHp}
                       </span>
                     </div>
-                    <div className="h-2.5 w-full bg-[#07090b] border border-[#2d3336] overflow-hidden">
+                    <div
+                      className={`${
+                        isBossCard ? 'h-3' : 'h-2.5'
+                      } w-full bg-[#07090b] border border-[#2d3336] overflow-hidden`}
+                    >
                       <div
-                        className="h-full bg-gradient-to-r from-[#4f1111] via-[#7f2020] to-[#a62c28] transition-all duration-200"
+                        className={`h-full transition-all duration-200 ${
+                          isBossP2
+                            ? 'bg-gradient-to-r from-[#691014] via-[#b91c1c] to-[#ef4444]'
+                            : 'bg-gradient-to-r from-[#4f1111] via-[#7f2020] to-[#a62c28]'
+                        }`}
                         style={{ width: `${enemyHpPct}%` }}
                       />
                     </div>
@@ -651,7 +705,7 @@ export const BattleHud: React.FC = () => {
         battle.phase !== 'DEFEAT' && (
           <div
             key={battle.callout.seq}
-            className={`pointer-events-none fixed left-1/2 top-[176px] md:top-[184px] -translate-x-1/2 z-40 transition-all duration-300 ${
+            className={`pointer-events-none fixed left-1/2 top-[186px] md:top-[194px] -translate-x-1/2 z-40 transition-all duration-300 ${
               calloutVisible
                 ? 'opacity-100 translate-y-0 scale-100'
                 : 'opacity-0 -translate-y-2 scale-95'
@@ -664,7 +718,7 @@ export const BattleHud: React.FC = () => {
                   : battle.callout.tone === 'cyan'
                   ? 'bg-gradient-to-r from-[#0b1f21]/95 via-[#133538]/95 to-[#0b1f21]/95 border-[#5ccbc2] text-[#86ded6] shadow-[0_0_22px_rgba(92,203,194,0.32),4px_5px_14px_#06080a]'
                   : battle.callout.tone === 'crimson'
-                  ? 'bg-gradient-to-r from-[#2b0c0c]/95 via-[#491414]/95 to-[#2b0c0c]/95 border-[#a63434] text-red-200 shadow-[0_0_18px_rgba(166,52,52,0.38),4px_5px_14px_#06080a]'
+                  ? 'bg-gradient-to-r from-[#3b090c]/95 via-[#681115]/95 to-[#3b090c]/95 border-[#ef4444] text-red-100 shadow-[0_0_24px_rgba(220,38,38,0.6),4px_5px_14px_#06080a]'
                   : 'bg-[#0d1114]/95 border-[#5a6366] text-[#dfd6c3]'
               }`}
             >
@@ -682,7 +736,6 @@ export const BattleHud: React.FC = () => {
           className="pointer-events-auto fixed inset-0 z-30 flex flex-col items-center justify-center cursor-pointer"
         >
           <div className="relative flex items-center justify-center w-52 h-52">
-            {/* Subtle dark halo behind reticle */}
             <div className="absolute w-32 h-32 rounded-full bg-[#07090b]/65 blur-md" />
 
             {/* Outer collapsing diamond */}
@@ -708,7 +761,6 @@ export const BattleHud: React.FC = () => {
               <div className="absolute inset-1 border border-black/80" />
             </div>
 
-            {/* Inner diamond key icon */}
             <div className="relative z-10 flex flex-col items-center">
               <Zap
                 className={`w-6 h-6 ${
@@ -723,7 +775,6 @@ export const BattleHud: React.FC = () => {
             </div>
           </div>
 
-          {/* Prompt & multi-beat indicator */}
           <div className="mt-2 -skew-x-6 px-4 py-1.5 bg-[#0b0e10]/92 border border-[#c89b4b]/65 shadow-[3px_4px_12px_rgba(0,0,0,0.85)]">
             <div className="skew-x-6 flex items-center gap-3 text-xs font-sans">
               <span className="text-[#c89b4b] font-bold uppercase tracking-wider">
@@ -745,14 +796,32 @@ export const BattleHud: React.FC = () => {
         </div>
       )}
 
-      {/* REAL-TIME DEFENSE TELEGRAPH BAR (Enemy Turn) */}
+      {/* REAL-TIME DEFENSE TELEGRAPH BAR (Gold Parryable vs. Blazing Crimson Unblockable!) */}
       {battle.phase === 'ENEMY_TELEGRAPH' && tele && tele.active && (
         <div className="pointer-events-auto fixed left-1/2 bottom-28 md:bottom-32 -translate-x-1/2 z-30 w-[92vw] max-w-lg">
-          <div className="bg-[#0b0e10]/94 px-4 py-3.5 border border-[#c89b4b]/65 shadow-[0_8px_28px_rgba(4,6,8,0.94)] space-y-2.5">
+          <div
+            className={`px-4 py-3.5 border space-y-2.5 transition-colors ${
+              isCrimsonUnblockable
+                ? 'bg-[#1a080a]/96 border-[#dc2626] shadow-[0_0_32px_rgba(220,38,38,0.55),0_8px_28px_rgba(4,6,8,0.96)]'
+                : 'bg-[#0b0e10]/94 border-[#c89b4b]/65 shadow-[0_8px_28px_rgba(4,6,8,0.94)]'
+            }`}
+          >
+            {/* Unmistakable Crimson Unblockable Warning Header */}
+            {isCrimsonUnblockable && (
+              <div className="flex items-center justify-center gap-2 px-3 py-1 bg-[#dc2626] text-white font-serif text-xs font-extrabold uppercase tracking-[0.16em] border border-black animate-pulse">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>ATTAQUE DU VOILE — ESQUIVEZ [ESPACE] ! (IMPARABLE)</span>
+              </div>
+            )}
+
             {/* Attack Header & Beat Pips */}
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-[10px] font-sans uppercase tracking-[0.2em] text-[#cf6969] font-semibold">
+                <div
+                  className={`text-[10px] font-sans uppercase tracking-[0.2em] font-semibold ${
+                    isCrimsonUnblockable ? 'text-[#f87171]' : 'text-[#cf6969]'
+                  }`}
+                >
                   Assaut de {teleEnemy?.name ?? 'Spectre'}
                 </div>
                 <div className="font-serif text-base font-bold text-[#e6dcc8] leading-tight">
@@ -769,9 +838,13 @@ export const BattleHud: React.FC = () => {
                       key={i}
                       className={`w-3.5 h-3.5 rotate-45 border border-black transition-all ${
                         isDone
-                          ? 'bg-[#c89b4b]'
+                          ? isCrimsonUnblockable
+                            ? 'bg-[#ef4444]'
+                            : 'bg-[#c89b4b]'
                           : isCurrent
-                          ? 'bg-[#5ccbc2] scale-110 shadow-[0_0_10px_#5ccbc2]'
+                          ? isCrimsonUnblockable
+                            ? 'bg-[#ef4444] scale-115 shadow-[0_0_12px_#ef4444]'
+                            : 'bg-[#5ccbc2] scale-110 shadow-[0_0_10px_#5ccbc2]'
                           : 'bg-[#07090b] border-[#4b5255]'
                       }`}
                     />
@@ -784,20 +857,30 @@ export const BattleHud: React.FC = () => {
             </div>
 
             {/* Sweeping Tension Track */}
-            <div className="relative h-6 w-full bg-[#07090b] border border-[#32393c] overflow-hidden">
-              {/* Subtle tension fill up to cursor */}
+            <div
+              className={`relative h-6 w-full bg-[#07090b] border overflow-hidden ${
+                isCrimsonUnblockable ? 'border-[#dc2626]' : 'border-[#32393c]'
+              }`}
+            >
+              {/* Tension fill up to cursor */}
               <div
-                className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#1a2024]/50 to-[#5e1818]/55"
+                className={`absolute inset-y-0 left-0 ${
+                  isCrimsonUnblockable
+                    ? 'bg-gradient-to-r from-[#3f0a0d]/70 to-[#dc2626]/70'
+                    : 'bg-gradient-to-r from-[#1a2024]/50 to-[#5e1818]/55'
+                }`}
                 style={{
                   width: `${Math.min(100, Math.max(0, tele.progress * 100))}%`,
                 }}
               />
 
-              {/* Dodge Zone (Muted Cold Sea-Cyan) */}
+              {/* Dodge Zone (Luminous Cyan — ONLY safe zone on Crimson Unblockable!) */}
               <div
-                className={`absolute inset-y-0 border-x transition-colors ${
+                className={`absolute inset-y-0 border-x-2 transition-colors ${
                   teleInDodge
-                    ? 'bg-[#5ccbc2]/38 border-[#5ccbc2]'
+                    ? 'bg-[#5ccbc2]/55 border-[#e6fcf9] shadow-[0_0_14px_rgba(92,203,194,0.85)]'
+                    : isCrimsonUnblockable
+                    ? 'bg-[#5ccbc2]/32 border-[#5ccbc2]'
                     : 'bg-[#5ccbc2]/18 border-[#5ccbc2]/55'
                 }`}
                 style={{
@@ -809,21 +892,23 @@ export const BattleHud: React.FC = () => {
                 }}
               />
 
-              {/* Perfect Parry Sweet Spot (Antique Gold) */}
-              <div
-                className={`absolute inset-y-0 border-x-2 transition-colors ${
-                  teleInParry
-                    ? 'bg-[#c89b4b]/75 border-[#ece3d0] shadow-[0_0_14px_rgba(200,155,75,0.85)]'
-                    : 'bg-[#c89b4b]/42 border-[#c89b4b]'
-                }`}
-                style={{
-                  left: `${tele.parryWindowStart * 100}%`,
-                  width: `${Math.max(
-                    2,
-                    (tele.parryWindowEnd - tele.parryWindowStart) * 100
-                  )}%`,
-                }}
-              />
+              {/* Perfect Parry Sweet Spot (Shown ONLY on Gold Parryable attacks) */}
+              {!isCrimsonUnblockable && (
+                <div
+                  className={`absolute inset-y-0 border-x-2 transition-colors ${
+                    teleInParry
+                      ? 'bg-[#c89b4b]/75 border-[#ece3d0] shadow-[0_0_14px_rgba(200,155,75,0.85)]'
+                      : 'bg-[#c89b4b]/42 border-[#c89b4b]'
+                  }`}
+                  style={{
+                    left: `${tele.parryWindowStart * 100}%`,
+                    width: `${Math.max(
+                      2,
+                      (tele.parryWindowEnd - tele.parryWindowStart) * 100
+                    )}%`,
+                  }}
+                />
+              )}
 
               {/* Sweeping Cursor Needle */}
               <div
@@ -831,7 +916,9 @@ export const BattleHud: React.FC = () => {
                   teleInParry
                     ? 'bg-[#f0e6d2] shadow-[0_0_10px_#c89b4b]'
                     : teleInDodge
-                    ? 'bg-[#5ccbc2] shadow-[0_0_8px_#5ccbc2]'
+                    ? 'bg-[#5ccbc2] shadow-[0_0_10px_#5ccbc2]'
+                    : isCrimsonUnblockable
+                    ? 'bg-[#fca5a5] shadow-[0_0_10px_#dc2626]'
                     : 'bg-[#d8cfbe]/90'
                 }`}
                 style={{
@@ -840,7 +927,7 @@ export const BattleHud: React.FC = () => {
               />
             </div>
 
-            {/* Outcome or Action Buttons (mouse-friendly + keyboard hint) */}
+            {/* Action Buttons: Dodge (always active) vs. Parry (crossed out on Crimson Unblockable!) */}
             <div className="grid grid-cols-2 gap-2.5 pt-0.5">
               <button
                 type="button"
@@ -848,7 +935,9 @@ export const BattleHud: React.FC = () => {
                 onClick={() => battleController.triggerDefenseInput('dodge')}
                 className={`bd-button px-3 py-2 flex items-center justify-center gap-2 font-sans text-xs font-bold uppercase tracking-wider transition-all ${
                   teleInDodge && !tele.beatResolved
-                    ? 'bg-[#5ccbc2] text-[#090c0e] shadow-[0_0_12px_rgba(92,203,194,0.65)]'
+                    ? 'bg-[#5ccbc2] text-[#090c0e] shadow-[0_0_14px_rgba(92,203,194,0.8)]'
+                    : isCrimsonUnblockable
+                    ? 'bg-[#0e2629] hover:bg-[#14373b] text-[#7de0d8] border-[#5ccbc2] disabled:opacity-50'
                     : 'bg-[#111619] hover:bg-[#1a2226] text-[#5ccbc2] disabled:opacity-50'
                 }`}
               >
@@ -858,16 +947,27 @@ export const BattleHud: React.FC = () => {
 
               <button
                 type="button"
-                disabled={tele.beatResolved}
+                disabled={tele.beatResolved || isCrimsonUnblockable}
                 onClick={() => battleController.triggerDefenseInput('parry')}
                 className={`bd-button px-3 py-2 flex items-center justify-center gap-2 font-sans text-xs font-bold uppercase tracking-wider transition-all ${
-                  teleInParry && !tele.beatResolved
+                  isCrimsonUnblockable
+                    ? 'bg-[#1b0b0c]/70 text-[#b96868]/65 border-[#5c1d1f] line-through opacity-55 cursor-not-allowed'
+                    : teleInParry && !tele.beatResolved
                     ? 'bg-[#c89b4b] text-[#090c0e] shadow-[0_0_14px_rgba(200,155,75,0.8)]'
                     : 'bg-[#111619] hover:bg-[#1a2226] text-[#c89b4b] disabled:opacity-50'
                 }`}
               >
-                <Shield className="w-4 h-4 shrink-0" />
-                <span>[E / Clic D] Parade</span>
+                {isCrimsonUnblockable ? (
+                  <>
+                    <ShieldOff className="w-4 h-4 shrink-0" />
+                    <span>Parade Imparable</span>
+                  </>
+                ) : (
+                  <>
+                    <Shield className="w-4 h-4 shrink-0" />
+                    <span>[E / Clic D] Parade</span>
+                  </>
+                )}
               </button>
             </div>
 
@@ -879,7 +979,7 @@ export const BattleHud: React.FC = () => {
                       ? 'text-[#c89b4b]'
                       : tele.beatOutcome === 'dodge'
                       ? 'text-[#5ccbc2]'
-                      : 'text-[#cf6969]'
+                      : 'text-[#f87171]'
                   }`}
                 >
                   {tele.beatOutcome === 'parry'
@@ -887,6 +987,11 @@ export const BattleHud: React.FC = () => {
                     : tele.beatOutcome === 'dodge'
                     ? 'Esquive réussie !'
                     : 'Impact subi !'}
+                </span>
+              ) : isCrimsonUnblockable ? (
+                <span className="text-[#fca5a5]">
+                  L&apos;aura <strong className="text-[#ef4444]">écarlate</strong> brise toute garde —{' '}
+                  <strong className="text-[#5ccbc2]">Esquivez [ESPACE]</strong> dans la zone cyan !
                 </span>
               ) : (
                 <span>
@@ -907,7 +1012,9 @@ export const BattleHud: React.FC = () => {
           <div className="bd-panel-parchment w-full max-w-md px-6 py-6 text-center space-y-4 border-[#c89b4b]/75">
             <div className="text-[11px] font-sans uppercase tracking-[0.28em] text-[#c89b4b]">
               {battle.phase === 'VICTORY'
-                ? 'Le Voile Recule'
+                ? battle.isBossEncounter
+                  ? "Le Glas d'Ys s'apaise"
+                  : 'Le Voile Recule'
                 : 'Rappel de la Lanterne'}
             </div>
             <h2
@@ -918,12 +1025,16 @@ export const BattleHud: React.FC = () => {
               }`}
             >
               {battle.phase === 'VICTORY'
-                ? 'Victoire sur le Voile'
+                ? battle.isBossEncounter
+                  ? 'Sonneur Englouti Vaincu'
+                  : 'Victoire sur le Voile'
                 : 'Souffle Rompu'}
             </h2>
             <p className="text-sm font-body text-[#ddd4c1]/85 leading-relaxed">
               {battle.phase === 'VICTORY'
-                ? "Les Spectres de l'Annwn se dissolvent dans la bruine de Crozon. Votre maîtrise du rythme runique a brisé l'emprise d'Ys."
+                ? battle.isBossEncounter
+                  ? "La cloche d'airain s'effondre dans la brume de Crozon. L'Éclat du Menhir pulse désormais dans votre besace."
+                  : "Les Spectres de l'Annwn se dissolvent dans la bruine de Crozon. Votre maîtrise du rythme runique a brisé l'emprise d'Ys."
                 : "La lueur de votre lanterne repousse l'obscurité au dernier instant. Vous reprenez pied sur la lande bretonne."}
             </p>
             <div className="pt-1">
@@ -942,14 +1053,33 @@ export const BattleHud: React.FC = () => {
         </div>
       )}
 
-      {/* BOTTOM BAR: Left Player Vitals & Élan (AP) | Right Expedition 33 Angled Command Menu */}
+      {/* BOTTOM BAR: Left Player Vitals, Élan & Relics | Right Expedition 33 Angled Command Menu */}
       <div
         className={`relative z-10 flex items-end justify-between gap-4 transition-all duration-300 ${
           letterboxActive ? 'opacity-20 translate-y-2 pointer-events-none' : 'opacity-100'
         }`}
       >
-        {/* BOTTOM-LEFT: Player Vitals, Shield & 6 Élan Diamond Pips */}
-        <div className="pointer-events-auto w-full max-w-[300px]">
+        {/* BOTTOM-LEFT: Player Vitals, Shield, 6 Élan Pips & Earned Relics d'Ys Strip */}
+        <div className="pointer-events-auto w-full max-w-[315px] space-y-1.5">
+          {/* Miniature Relics d'Ys Strip */}
+          {relics.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pl-1">
+              {relics.map((rid) => {
+                const def = RELICS_CATALOG[rid];
+                return (
+                  <span
+                    key={rid}
+                    title={`${def.name} — ${def.shortEffect}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#12100b]/92 border border-[#c89b4b]/55 text-[10px] font-sans font-semibold text-[#e6c47c] shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                  >
+                    <Gem className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
+                    <span className="truncate max-w-[130px]">{def.name}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
           <div className="-skew-x-3 px-4 py-3 space-y-2.5 bg-[#0b0e10]/92 border border-[#3e4548] shadow-[4px_5px_14px_rgba(4,6,8,0.9)]">
             <div className="skew-x-3 space-y-2.5">
               {/* Hero Header */}
@@ -1033,7 +1163,7 @@ export const BattleHud: React.FC = () => {
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: Angled Expedition 33 Command Menu (Darker Gothic Iron Trim) */}
+        {/* BOTTOM-RIGHT: Angled Expedition 33 Command Menu */}
         <div className="pointer-events-auto flex flex-col items-end gap-2 min-w-[270px] sm:min-w-[320px]">
           {battle.phase === 'PLAYER_MENU' && !skillsOpen && (
             <div className="flex flex-col items-end gap-2 w-full">
@@ -1251,7 +1381,9 @@ export const BattleHud: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5 text-[#5ccbc2] animate-pulse" />
                   <span>
                     {battle.phase === 'ENEMY_TELEGRAPH'
-                      ? 'Préparez votre Esquive [ESPACE] ou Parade [E / Clic D] !'
+                      ? isCrimsonUnblockable
+                        ? 'ATTAQUE ÉCARLATE — ESQUIVEZ [ESPACE] !'
+                        : 'Préparez votre Esquive [ESPACE] ou Parade [E / Clic D] !'
                       : battle.phase === 'PLAYER_QTE'
                       ? 'Pressez [ESPACE] au cœur du losange !'
                       : battle.phase === 'COUNTER_ANIM'

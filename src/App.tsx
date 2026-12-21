@@ -13,15 +13,21 @@ import { SettingsModal } from './ui/SettingsModal';
 import { VictoryOverlay } from './ui/VictoryOverlay';
 
 function resolveMusicTheme(
-  mode: ReturnType<typeof useGameStore.getState>['mode']
-): 'menu' | 'exploration' | 'battle' {
+  mode: ReturnType<typeof useGameStore.getState>['mode'],
+  bossPhase: 1 | 2
+): 'menu' | 'exploration' | 'battle' | 'boss_phase2' {
   if (mode === 'CLASS_SELECT') return 'menu';
-  if (mode === 'BATTLE') return 'battle';
+  if (mode === 'BATTLE') {
+    return bossPhase === 2 ? 'boss_phase2' : 'battle';
+  }
   return 'exploration';
 }
 
 export const App: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
+  const bossPhase = useGameStore((s) => s.battle.bossPhase);
+  const beaconCutsceneActive = useGameStore((s) => s.beaconCutsceneActive);
+  const setBeaconCutsceneActive = useGameStore((s) => s.setBeaconCutsceneActive);
   const audioMuted = useGameStore((s) => s.audioMuted);
   const musicMuted = useGameStore((s) => s.musicMuted);
   const musicVolume = useGameStore((s) => s.musicVolume);
@@ -38,7 +44,7 @@ export const App: React.FC = () => {
       musicEngine.init();
       musicEngine.setMuted(state.musicMuted);
       musicEngine.setVolume(state.musicVolume);
-      musicEngine.setTheme(resolveMusicTheme(state.mode));
+      musicEngine.setTheme(resolveMusicTheme(state.mode, state.battle.bossPhase));
     };
 
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
@@ -55,18 +61,18 @@ export const App: React.FC = () => {
     soundEngine.setVolume(sfxVolume);
   }, [audioMuted, sfxVolume]);
 
-  // Keep chamber music engine mute & volume synced with store
+  // Keep studio orchestral music engine mute & volume synced with store
   useEffect(() => {
     musicEngine.setMuted(musicMuted);
     musicEngine.setVolume(musicVolume);
   }, [musicMuted, musicVolume]);
 
-  // Crossfade chamber music theme cleanly when game mode changes
+  // Crossfade studio music theme cleanly across mode & Boss Phase 2 transitions
   useEffect(() => {
-    musicEngine.setTheme(resolveMusicTheme(mode));
-  }, [mode]);
+    musicEngine.setTheme(resolveMusicTheme(mode, bossPhase));
+  }, [mode, bossPhase]);
 
-  // Global Tab (Logbook) & Escape (Close drawers/dialogue) shortcuts
+  // Global Tab (Logbook), Escape (Close drawers/dialogue), and Space (skip Beacon Cutscene)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -78,8 +84,15 @@ export const App: React.FC = () => {
 
       const state = useGameStore.getState();
 
+      if (state.beaconCutsceneActive && !e.repeat && (e.code === 'Space' || e.code === 'Escape')) {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        state.setBeaconCutsceneActive(false);
+        return;
+      }
+
       if (e.code === 'Tab' && !isTyping) {
-        if (state.mode === 'FOOT' || state.mode === 'BOAT') {
+        if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !state.beaconCutsceneActive) {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleLogbook();
@@ -118,11 +131,42 @@ export const App: React.FC = () => {
 
       {/* Mode-Driven UI Overlays */}
       {mode === 'CLASS_SELECT' && <ClassSelectScreen />}
-      {(mode === 'FOOT' || mode === 'BOAT') && <DiegeticHud />}
+      {(mode === 'FOOT' || mode === 'BOAT') && !beaconCutsceneActive && <DiegeticHud />}
       {mode === 'BATTLE' && <BattleHud />}
       {mode === 'RITUAL_QTE' && <MenhirQteOverlay />}
-      {mode === 'DIALOGUE' && <DialoguePanel />}
+      {mode === 'DIALOGUE' && !beaconCutsceneActive && <DialoguePanel />}
       {mode === 'VICTORY' && <VictoryOverlay />}
+
+      {/* Open Sea Beacon Ignition Cinematic Overlay */}
+      {beaconCutsceneActive && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between">
+          <div className="h-11 md:h-14 w-full bg-[#040608] border-b border-[#c89b4b]/45" />
+          <div className="flex flex-col items-center gap-3 pb-6 px-4">
+            <div className="px-10 py-2.5 bg-gradient-to-r from-transparent via-[#07090b]/92 to-transparent text-center">
+              <div className="flex items-center justify-center gap-2 mb-1">
+                <div className="h-[1px] w-16 bg-gradient-to-r from-transparent to-[#c89b4b]/85" />
+                <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black" />
+                <div className="h-[1px] w-16 bg-gradient-to-l from-transparent to-[#c89b4b]/85" />
+              </div>
+              <div className="font-serif text-base md:text-2xl font-extrabold uppercase tracking-[0.22em] text-[#e6c47c] drop-shadow-[0_2px_8px_rgba(0,0,0,0.98)]">
+                « LA PASSE DU LARGE S&apos;OUVRE — LES FLÈCHES D&apos;YS »
+              </div>
+              <div className="mt-1 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/70 to-transparent" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setBeaconCutsceneActive(false);
+              }}
+              className="pointer-events-auto bd-button px-3 py-1 bg-[#0b0e10]/90 hover:bg-[#171e22] text-[11px] font-sans uppercase tracking-wider text-[#d6ccb8]/85 border-[#485256]"
+            >
+              [Espace] Passer
+            </button>
+          </div>
+          <div className="h-11 md:h-14 w-full bg-[#040608] border-t border-[#c89b4b]/45" />
+        </div>
+      )}
 
       {/* Persistent Drawers & Modals */}
       <LogbookDrawer />

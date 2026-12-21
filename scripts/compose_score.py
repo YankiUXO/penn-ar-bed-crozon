@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-PENN-AR-BED : LE VOILE D'YS — V4 Studio Orchestral Composer & Mastering Pipeline
-================================================================================
-Generates 5 studio-sampled orchestral MP3 assets using pure-Python Type-1 MIDI
+PENN-AR-BED : LE VOILE D'YS — V4/V6 Studio Orchestral Composer & Mastering Pipeline
+===================================================================================
+Generates 6 studio-sampled orchestral MP3 assets using pure-Python Type-1 MIDI
 composition + FluidSynth (FluidR3_GM 148 MB acoustic SoundFont) + FFmpeg Gothic
 cathedral mastering and sample-exact seamless loop wrapping:
 
   1. public/audio/theme_exploration.mp3   (64.00s seamless loop, 60 BPM, 4/4, 16 bars)
   2. public/audio/theme_battle.mp3        (57.60s seamless loop, 125 BPM, 3/4, 40 bars)
-  3. public/audio/stinger_parry_counter.mp3 (~2.8s explosive brass/choir/timpani/bell hit)
-  4. public/audio/stinger_menhir.mp3        (~4.2s ancient organ/bell/choir awakening)
-  5. public/audio/stinger_victory.mp3       (~4.5s tragic Dm -> Picardie D major resolution)
+  3. public/audio/theme_boss_phase2.mp3   (52.17s seamless loop, 138 BPM, 3/4, 40 bars — "Le Glas d'Ys (Phase II)")
+  4. public/audio/stinger_parry_counter.mp3 (~2.8s explosive brass/choir/timpani/bell hit)
+  5. public/audio/stinger_menhir.mp3        (~4.2s ancient organ/bell/choir awakening)
+  6. public/audio/stinger_victory.mp3       (~4.5s tragic Dm -> Picardie D major resolution)
 
 Zero third-party Python packages required (standard library + fluidsynth + ffmpeg).
 Temporary .mid/.wav files are built inside a temporary directory and cleaned up
@@ -19,6 +20,7 @@ automatically so the repository only contains this script and the final MP3s.
 
 from __future__ import annotations
 
+import argparse
 import array
 import json
 import math
@@ -1447,6 +1449,490 @@ def compose_stinger_victory(midi_path: Path) -> float:
 
 
 # ==============================================================================
+# PIECE 6: THEME BOSS PHASE 2 — "Le Glas d'Ys (Phase II)"
+# 138 BPM, 3/4 Relentless Tragic Storm Waltz, 40 bars = 52.174s exact seamless loop
+# Dark Souls 3 (Soul of Cinder / Abyss Watchers Phase II) x Drowned Cathedral of Ys
+#   Act I   (Bars 0..7):   Cataclysmic Phase-2 Eruption in D Harmonic Minor
+#   Act II  (Bars 8..23):  Modulating 16-bar Epic (Dm -> Fm -> Gm -> return to Dm!)
+#   Act III (Bars 24..39): Full-Orchestra Apothéose & Storm Cadence back to Bar 0!
+# ==============================================================================
+def compose_boss_phase2(midi_path: Path) -> float:
+    bpm = 138.0
+    bars_per_cycle = 40
+    beats_per_bar = 3
+    bar_ticks = beats_per_bar * TPQN              # 1440 ticks = 1.304348s at 138 BPM
+    cycle_ticks = bars_per_cycle * bar_ticks      # 57600 ticks
+    loop_duration = bars_per_cycle * beats_per_bar * (60.0 / bpm)  # 52.173913s exact!
+
+    midi = MidiFile(bpm=bpm, numer=3, denom=4, title="Le Glas d'Ys (Phase II)")
+    # Phase-coherent wide concert-hall mix engineered for blistering 138 BPM 3/4 clarity + cathedral power
+    mix = {
+        "cello":       (112, 68,  76,  8),
+        "contrabass":  (110, 65,  44,  4),
+        "strings":     (96,  52,  80, 14),
+        "slow_str":    (82,  76,  86, 16),
+        "organ":       (98,  64,  96, 12),
+        "choir_aah":   (110, 72,  98, 16),
+        "voice_ooh":   (96,  54, 100, 16),
+        "piano":       (92,  48,  66,  0),
+        "harpsichord": (68,  84,  56,  0),
+        "harp":        (82,  38,  78,  0),
+        "perc":        (108, 64,  70,  0),
+        "timpani":     (116, 56,  64,  0),
+        "horns":       (112, 44,  84,  6),
+        "bells":       (102, 86, 114,  0),
+        "tremolo":     (82,  62,  84, 10),
+    }
+    t = setup_orchestra_tracks(midi, mix)
+
+    # Full modulating chord table spanning D Minor, F Minor, and G Minor!
+    CHORD_DB: Dict[str, dict] = {
+        "Dm": {
+            "root": 38, "sub": 26, "timp": 38, "bell": 62,
+            "organ": [26, 38, 45, 50, 53, 57],
+            "str": [50, 53, 57, 62],
+            "choir_lo": [38, 45, 50],
+            "choir_hi": [53, 57, 62],
+            "horns": [50, 57, 62],
+            "arp": [50, 53, 57, 62, 57, 53],
+            "hpsi": [62, 65, 69, 74, 69, 65, 62, 65, 69, 74, 72, 69],
+        },
+        "Bb": {
+            "root": 34, "sub": 34, "timp": 34, "bell": 58,
+            "organ": [34, 46, 50, 53, 58, 62],
+            "str": [46, 50, 53, 58],
+            "choir_lo": [34, 46, 50],
+            "choir_hi": [53, 58, 62],
+            "horns": [46, 53, 58],
+            "arp": [46, 50, 53, 58, 53, 50],
+            "hpsi": [62, 65, 70, 74, 70, 65, 62, 65, 70, 74, 70, 69],
+        },
+        "Gm": {
+            "root": 31, "sub": 31, "timp": 31, "bell": 67,
+            "organ": [31, 43, 50, 55, 58, 62],
+            "str": [43, 50, 55, 58],
+            "choir_lo": [43, 50, 55],
+            "choir_hi": [55, 58, 62],
+            "horns": [50, 55, 58],
+            "arp": [43, 46, 50, 55, 58, 55],
+            "hpsi": [67, 70, 74, 79, 74, 70, 67, 70, 74, 77, 74, 70],
+        },
+        "A7": {
+            "root": 33, "sub": 33, "timp": 33, "bell": 69,
+            "organ": [33, 45, 52, 55, 61, 64],
+            "str": [45, 49, 52, 55],
+            "choir_lo": [45, 49, 52],
+            "choir_hi": [52, 55, 61],
+            "horns": [45, 52, 57],
+            "arp": [45, 49, 52, 55, 61, 55],
+            "hpsi": [64, 67, 69, 73, 76, 73, 69, 73, 76, 79, 76, 73],
+        },
+        "A7sus4": {
+            "root": 33, "sub": 33, "timp": 33, "bell": 62,
+            "organ": [33, 45, 50, 52, 55, 57],
+            "str": [45, 50, 52, 55],
+            "choir_lo": [45, 50, 52],
+            "choir_hi": [50, 55, 62],
+            "horns": [45, 50, 57],
+            "arp": [45, 50, 52, 55, 57, 55],
+            "hpsi": [64, 67, 69, 74, 76, 74, 69, 74, 76, 79, 76, 74],
+        },
+        "Eb/D": {
+            "root": 38, "sub": 26, "timp": 38, "bell": 63,
+            "organ": [26, 38, 46, 51, 55, 58],
+            "str": [51, 55, 58, 63],
+            "choir_lo": [38, 46, 51],
+            "choir_hi": [55, 58, 63],
+            "horns": [51, 55, 58],
+            "arp": [38, 46, 51, 55, 58, 55],
+            "hpsi": [63, 67, 70, 75, 70, 67, 63, 67, 70, 75, 70, 67],
+        },
+        "Eø7": {
+            "root": 40, "sub": 28, "timp": 40, "bell": 64,
+            "organ": [28, 40, 46, 52, 55, 58],
+            "str": [46, 52, 55, 58],
+            "choir_lo": [40, 46, 52],
+            "choir_hi": [52, 58, 62],
+            "horns": [52, 55, 58],
+            "arp": [40, 46, 52, 55, 58, 55],
+            "hpsi": [64, 67, 70, 74, 76, 74, 70, 67, 64, 70, 74, 70],
+        },
+        # --- F MINOR MODULATION BLOCK (Fm -> Db -> Bbm -> C7) ---
+        "Fm": {
+            "root": 41, "sub": 29, "timp": 41, "bell": 65,
+            "organ": [29, 41, 48, 53, 56, 60],
+            "str": [48, 53, 56, 60],
+            "choir_lo": [41, 48, 53],
+            "choir_hi": [56, 60, 65],
+            "horns": [53, 56, 60],
+            "arp": [41, 48, 53, 56, 60, 56],
+            "hpsi": [65, 68, 72, 77, 72, 68, 65, 68, 72, 77, 75, 72],
+        },
+        "Db": {
+            "root": 37, "sub": 37, "timp": 37, "bell": 61,
+            "organ": [37, 44, 49, 53, 56, 61],
+            "str": [49, 53, 56, 61],
+            "choir_lo": [37, 44, 49],
+            "choir_hi": [56, 61, 65],
+            "horns": [49, 56, 61],
+            "arp": [37, 44, 49, 53, 56, 53],
+            "hpsi": [65, 68, 73, 77, 73, 68, 65, 68, 73, 77, 73, 72],
+        },
+        "Bbm": {
+            "root": 34, "sub": 34, "timp": 34, "bell": 58,
+            "organ": [34, 46, 53, 58, 61],
+            "str": [46, 49, 53, 58],
+            "choir_lo": [34, 46, 49],
+            "choir_hi": [53, 58, 61],
+            "horns": [49, 53, 58],
+            "arp": [46, 49, 53, 58, 61, 58],
+            "hpsi": [65, 70, 73, 77, 73, 70, 65, 70, 73, 77, 73, 70],
+        },
+        "C7": {
+            "root": 36, "sub": 36, "timp": 36, "bell": 60,
+            "organ": [36, 48, 52, 55, 58, 64],
+            "str": [48, 52, 55, 58],
+            "choir_lo": [36, 48, 52],
+            "choir_hi": [55, 58, 64],
+            "horns": [48, 55, 60],
+            "arp": [48, 52, 55, 58, 64, 58],
+            "hpsi": [67, 70, 72, 76, 79, 76, 72, 76, 79, 82, 79, 76],
+        },
+        # --- G MINOR MODULATION BLOCK (Gm -> Eb -> Cm -> D7) ---
+        "Eb": {
+            "root": 39, "sub": 27, "timp": 39, "bell": 63,
+            "organ": [27, 39, 46, 51, 55, 58],
+            "str": [46, 51, 55, 58],
+            "choir_lo": [39, 46, 55],
+            "choir_hi": [55, 58, 63],
+            "horns": [51, 55, 63],
+            "arp": [39, 46, 51, 55, 58, 55],
+            "hpsi": [63, 67, 70, 75, 79, 75, 70, 67, 63, 70, 75, 70],
+        },
+        "Cm": {
+            "root": 36, "sub": 36, "timp": 36, "bell": 60,
+            "organ": [36, 48, 51, 55, 60, 63],
+            "str": [48, 51, 55, 60],
+            "choir_lo": [36, 48, 51],
+            "choir_hi": [55, 60, 63],
+            "horns": [51, 55, 60],
+            "arp": [48, 51, 55, 60, 63, 60],
+            "hpsi": [67, 72, 75, 79, 75, 72, 67, 72, 75, 79, 75, 72],
+        },
+        "D7": {
+            "root": 38, "sub": 26, "timp": 38, "bell": 62,
+            "organ": [26, 38, 45, 50, 54, 57, 60],
+            "str": [45, 50, 54, 60],
+            "choir_lo": [38, 45, 54],
+            "choir_hi": [54, 57, 60],
+            "horns": [50, 54, 57],
+            "arp": [45, 50, 54, 57, 60, 57],
+            "hpsi": [66, 69, 72, 74, 78, 74, 72, 69, 66, 72, 74, 78],
+        },
+    }
+
+    # 40-bar progression:
+    #   Bars  0..7:  Cataclysmic Phase-2 Eruption (Dm)
+    #   Bars  8..23: Modulating Core (Dm -> Fm -> Gm -> return to Dm!)
+    #   Bars 24..39: Full-Orchestra Apothéose (Dm -> Fm -> Gm -> return to Dm!)
+    progression = [
+        # Act I (0-7): Eruption in D Minor
+        "Dm", "Bb", "Gm", "A7",
+        "Dm", "Eb/D", "Eø7", "A7",
+        # Act II (8-23): Exact Modulating 16-Bar Journey (Dm -> Fm -> Gm -> Dm!)
+        "Dm", "Bb", "Gm", "A7",
+        "Fm", "Db", "Bbm", "C7",
+        "Gm", "Eb", "Cm", "D7",
+        "Bb", "Gm", "A7sus4", "A7",
+        # Act III (24-39): Colossal Apothéose & Turnaround back to Bar 0
+        "Dm", "Bb", "Gm", "A7",
+        "Fm", "Db", "Bbm", "C7",
+        "Gm", "Eb", "Cm", "D7",
+        "Bb", "Gm", "A7sus4", "A7",
+    ]
+    assert len(progression) == bars_per_cycle
+
+    # Soaring Tragic Soprano Choir + Octave-Lower Solo Cello + Horn Heroic Lead:
+    # (bar_idx, beat_in_bar, dur_beats, soprano_pitch, vel, double_cello, double_horn)
+    lead_melody: List[Tuple[int, float, float, int, int, bool, bool]] = [
+        # Act I (0-7): Immediate desperate Boss Phase-2 cry!
+        (0,  0.0, 2.5, 69, 102, True,  True),   # A4
+        (1,  0.0, 2.0, 70, 104, True,  True),   # Bb4
+        (1,  2.0, 1.0, 69, 96,  True,  False),  # A4
+        (2,  0.0, 2.0, 67, 102, True,  True),   # G4
+        (2,  2.0, 1.0, 65, 96,  True,  False),  # F4
+        (3,  0.0, 2.7, 64, 104, True,  True),   # E4
+        (4,  0.0, 2.5, 74, 108, True,  True),   # D5!
+        (5,  0.0, 2.5, 75, 110, True,  True),   # Eb5 Phrygian tear!
+        (6,  0.0, 1.8, 70, 106, True,  True),   # Bb4 over Eø7
+        (6,  2.0, 1.0, 67, 98,  True,  False),  # G4
+        (7,  0.0, 2.0, 69, 108, True,  True),   # A4
+        (7,  2.0, 0.9, 73, 110, True,  True),   # C#5 -> launches Act II!
+
+        # Act II — Dm (8-11)
+        (8,  0.0, 2.6, 74, 108, True,  True),   # D5
+        (9,  0.0, 2.0, 70, 106, True,  True),   # Bb4
+        (9,  2.0, 1.0, 74, 102, True,  False),  # D5
+        (10, 0.0, 2.0, 74, 108, True,  True),   # D5
+        (10, 2.0, 1.0, 70, 100, True,  False),  # Bb4
+        (11, 0.0, 2.7, 69, 108, True,  True),   # A4 -> pivots up a m3 to Fm!
+
+        # Act II — F MINOR MODULATION (12-15: Fm -> Db -> Bbm -> C7!)
+        (12, 0.0, 2.6, 72, 112, True,  True),   # C5 (lifted tragic Fm!)
+        (13, 0.0, 2.0, 73, 114, True,  True),   # Db5
+        (13, 2.0, 1.0, 72, 106, True,  False),  # C5
+        (14, 0.0, 2.0, 70, 112, True,  True),   # Bb4
+        (14, 2.0, 1.0, 73, 110, True,  False),  # Db5
+        (15, 0.0, 2.7, 72, 114, True,  True),   # C5 -> surges up to Gm!
+
+        # Act II — G MINOR MODULATION (16-19: Gm -> Eb -> Cm -> D7!)
+        (16, 0.0, 2.6, 74, 116, True,  True),   # D5
+        (17, 0.0, 2.0, 75, 118, True,  True),   # Eb5!
+        (17, 2.0, 1.0, 74, 110, True,  False),  # D5
+        (18, 0.0, 2.0, 72, 116, True,  True),   # C5
+        (18, 2.0, 1.0, 75, 114, True,  False),  # Eb5
+        (19, 0.0, 2.0, 74, 116, True,  True),   # D5
+        (19, 2.0, 0.9, 78, 114, True,  False),  # F#5 piercing leading tone!
+
+        # Act II — RETURN TO D MINOR (20-23: Bb -> Gm -> A7sus4 -> A7!)
+        (20, 0.0, 2.6, 74, 114, True,  True),   # D5 (deceptive Bb grief!)
+        (21, 0.0, 2.6, 70, 110, True,  True),   # Bb4
+        (22, 0.0, 2.8, 74, 112, True,  True),   # D5 suspended over A7sus4!
+        (23, 0.0, 2.0, 73, 114, True,  True),   # C#5 resolving over A7!
+        (23, 2.0, 0.9, 76, 116, True,  True),   # E5 -> erupts into Act III Apothéose!
+
+        # Act III — APOTHÉOSE Dm (24-27)
+        (24, 0.0, 2.0, 77, 120, True,  True),   # F5!!
+        (24, 2.0, 1.0, 74, 112, True,  False),  # D5
+        (25, 0.0, 2.0, 77, 120, True,  True),   # F5
+        (25, 2.0, 1.0, 74, 112, True,  False),  # D5
+        (26, 0.0, 2.0, 79, 122, True,  True),   # G5!! (Apex!)
+        (26, 2.0, 1.0, 77, 114, True,  False),  # F5
+        (27, 0.0, 2.7, 76, 118, True,  True),   # E5
+
+        # Act III — APOTHÉOSE F MINOR (28-31: Fm -> Db -> Bbm -> C7!)
+        (28, 0.0, 2.6, 77, 122, True,  True),   # F5!
+        (29, 0.0, 2.0, 77, 120, True,  True),   # F5 over Db
+        (29, 2.0, 1.0, 75, 114, True,  False),  # Eb5 passing
+        (30, 0.0, 2.0, 73, 118, True,  True),   # Db5 over Bbm
+        (30, 2.0, 1.0, 77, 118, True,  True),   # F5
+        (31, 0.0, 2.7, 76, 120, True,  True),   # E5 (searing C7 leading tone!)
+
+        # Act III — APOTHÉOSE G MINOR (32-35: Gm -> Eb -> Cm -> D7!)
+        (32, 0.0, 2.6, 79, 124, True,  True),   # G5!! (Transcendent Soulsborne peak!)
+        (33, 0.0, 2.0, 79, 122, True,  True),   # G5 over Eb
+        (33, 2.0, 1.0, 75, 114, True,  False),  # Eb5
+        (34, 0.0, 2.0, 75, 120, True,  True),   # Eb5 over Cm
+        (34, 2.0, 1.0, 79, 122, True,  True),   # G5
+        (35, 0.0, 2.7, 78, 122, True,  True),   # F#5!! (Cataclysmic D7!)
+
+        # Act III — TRAGIC RETURN & STORM CADENCE BACK TO BAR 0 (36-39: Bb -> Gm -> A7sus4 -> A7!)
+        (36, 0.0, 2.6, 77, 120, True,  True),   # F5 over Bb
+        (37, 0.0, 2.6, 74, 116, True,  True),   # D5 over Gm
+        (38, 0.0, 2.8, 74, 118, True,  True),   # D5 suspended agony over A7sus4!
+        (39, 0.0, 2.0, 73, 120, True,  True),   # C#5 resolving over A7!
+        (39, 2.0, 0.9, 69, 114, True,  True),   # A4 -> launches seamlessly into Bar 0!
+    ]
+
+    # Render 2 full cycles + 2 extra lead-in bars of cycle 3 for sample-exact seamless wrap
+    total_bars = bars_per_cycle * 2 + 2
+
+    for abs_bar in range(total_bars):
+        b = abs_bar % bars_per_cycle
+        rng = random.Random(6000 + b * 53)
+        bar_start = abs_bar * bar_ticks
+        bar_end = bar_start + bar_ticks
+        cname = progression[b]
+        ch = CHORD_DB[cname]
+
+        is_act1 = b < 8
+        is_act2 = 8 <= b < 24
+        is_act3 = b >= 24
+
+        # Rising intensity across Acts I -> II -> III, with surging key-change lifts!
+        intensity = 0.94 if is_act1 else (1.02 if is_act2 else 1.12)
+        if b in (12, 16, 24, 28, 32, 38, 39):
+            intensity = min(1.16, intensity + 0.06)
+
+        # 1. RELENTLESS TIMPANI + ORCHESTRA KIT GRAN CASSA & CRASH CYMBALS (3/4 Storm Waltz!)
+        t_vel = clamp_midi(104 * min(1.12, intensity))
+        t["timpani"].note(bar_start, TPQN, ch["timp"], t_vel)
+        t["perc"].note(bar_start, TPQN, 36, clamp_midi(102 * min(1.12, intensity)))  # Gran Cassa
+
+        # Fierce 3/4 beat 2 + 2.5 + 3 storm accents
+        t["timpani"].note(bar_start + TPQN * 2, TPQN // 2, ch["timp"], clamp_midi(82 * intensity))
+        t["perc"].note(bar_start + TPQN * 2, TPQN // 2, 36, clamp_midi(76 * intensity))
+        if is_act3 or b % 2 == 1:
+            fifth = ch["timp"] + (7 if ch["timp"] <= 36 else -5)
+            t["timpani"].note(bar_start + int(TPQN * 2.5), TPQN // 2, fifth, clamp_midi(88 * intensity))
+
+        # Thunderous Timpani + Orchestral Snare rolls driving every 4-bar modulation & cadence!
+        if b in (3, 7, 11, 15, 19, 23, 27, 31, 35, 39):
+            roll_steps = 12
+            for rs in range(roll_steps):
+                rt = bar_start + int(rs * (bar_ticks / roll_steps))
+                rv = clamp_midi(56 + rs * 6, 52, 124)
+                t["timpani"].note(rt, int(bar_ticks / roll_steps) - 10, ch["timp"], rv)
+            if b in (7, 15, 19, 23, 31, 35, 39):
+                for rs in range(6, 12):
+                    rt = bar_start + int(rs * (bar_ticks / 12))
+                    t["perc"].note(rt, 85, 38, clamp_midi(48 + (rs - 6) * 10, 44, 102))
+
+        # Symphonic Crash Cymbal (Orchcrash note 59) on every phrase & modulation eruption!
+        if b in (0, 4, 8, 12, 16, 20, 24, 28, 32, 36):
+            cym_vel = 110 if is_act3 else (98 if is_act2 else 94)
+            t["perc"].note(bar_start, bar_ticks, 59, cym_vel)
+
+        # 2. CONTRABASS — Massive bowed storm foundation (D1..F2)
+        cb_vel = clamp_midi(98 * min(1.10, intensity))
+        t["contrabass"].note(bar_start, int(TPQN * 1.45), ch["root"], cb_vel)
+        t["contrabass"].note(bar_start + 8, int(TPQN * 1.40), ch["sub"], clamp_midi(cb_vel * 0.88))
+        t["contrabass"].note(bar_start + int(TPQN * 1.5), int(TPQN * 0.90), ch["root"], clamp_midi(cb_vel * 0.82))
+        t["contrabass"].note(bar_start + int(TPQN * 2.5), int(TPQN * 0.45), ch["root"], clamp_midi(cb_vel * 0.90))
+        t["contrabass"].expression_arc(bar_start, bar_end - 40, 76, clamp_midi(116 * min(1.06, intensity)), 82, 0.35, 10)
+
+        # 3. FULL CATHEDRAL PIPE ORGAN — Fortissimo pedal & dark gothic chords!
+        org_vel = clamp_midi(80 * min(1.10, intensity))
+        for idx, p in enumerate(ch["organ"]):
+            t["organ"].note(bar_start + idx * 4, bar_ticks - 42, p, clamp_midi(org_vel - idx * 2))
+        t["organ"].expression_arc(
+            bar_start, bar_end - 38,
+            start_val=clamp_midi(66 * intensity),
+            peak_val=clamp_midi(114 * min(1.08, intensity)),
+            end_val=clamp_midi(72 * intensity),
+            peak_pos=0.38, steps=12,
+        )
+
+        # 4. GRAND PIANO — Pounding Gothic bass octaves & dark resonant chords
+        t["piano"].pedal_cycle(bar_start, bar_end, lift_before=24, press_after=12)
+        p_vel = clamp_midi(78 * min(1.10, intensity))
+        t["piano"].note(bar_start + rng.randint(0, 5), int(TPQN * 1.3), ch["root"], p_vel)
+        t["piano"].note(bar_start + rng.randint(2, 7), int(TPQN * 1.3), ch["root"] + 12, clamp_midi(p_vel - 6))
+        rolled_chord(t["piano"], bar_start + TPQN, int(TPQN * 0.85), ch["str"][:3], clamp_midi(62 * intensity), rng, roll_step=6)
+        rolled_chord(t["piano"], bar_start + TPQN * 2, int(TPQN * 0.85), ch["str"][1:], clamp_midi(68 * intensity), rng, roll_step=6)
+
+        # 5. MARCATO STRINGS + SLOW STRINGS + HIGH TREMOLO STRINGS
+        arp = ch["arp"]
+        for i, _ap in enumerate(arp):
+            st = bar_start + i * (TPQN // 2) + rng.randint(-4, 4)
+            # Relentless bowed 3/4 storm accents (beats 1, 2, 2.5, 3)
+            if i in (0, 2, 3, 4):
+                bow_dur = int(TPQN * (0.85 if i == 0 else 0.42))
+                bow_v = clamp_midi((82 if i == 0 else 68) * intensity, 52, 114)
+                for s_idx, sp in enumerate(ch["str"]):
+                    t["strings"].note(max(0, st + s_idx * 4), bow_dur, sp, clamp_midi(bow_v - s_idx * 2))
+        for s_idx, sp in enumerate(ch["str"]):
+            t["slow_str"].note(bar_start + s_idx * 8, bar_ticks - 48, sp + 12, clamp_midi(78 * intensity))
+        t["strings"].expression_arc(
+            bar_start, bar_end - 42,
+            start_val=clamp_midi(72 * intensity),
+            peak_val=clamp_midi(116 * min(1.08, intensity)),
+            end_val=clamp_midi(78 * intensity),
+            peak_pos=0.42, steps=12,
+        )
+        t["slow_str"].expression_arc(
+            bar_start, bar_end - 42,
+            start_val=56, peak_val=clamp_midi(106 * min(1.08, intensity)), end_val=62, peak_pos=0.48, steps=12,
+        )
+
+        # Urgent high Tremolo Strings storm tension throughout Phase II!
+        tr_pitch = ch["str"][-1] + 12
+        if tr_pitch <= 84:
+            t["tremolo"].note(bar_start, bar_ticks - 38, tr_pitch, clamp_midi(74 * intensity))
+            t["tremolo"].expression_arc(
+                bar_start, bar_end - 38,
+                start_val=44, peak_val=clamp_midi(102 * min(1.08, intensity)), end_val=52, peak_pos=0.62, steps=10,
+            )
+
+        # 6. BLISTERING 16TH-NOTE BAROQUE HARPSICHORD ARPEGGIOS (12 sixteenths per 3/4 bar!)
+        hpsi = ch["hpsi"]
+        for i, hp in enumerate(hpsi):
+            ht = bar_start + i * (TPQN // 4) + rng.randint(-3, 4)
+            accent = 1.15 if i in (0, 4, 8) else 0.90
+            hv = clamp_midi(60 * intensity * accent + rng.randint(-3, 3), 42, 88)
+            t["harpsichord"].note(max(0, ht), int(TPQN * 0.22), hp, hv)
+
+        # 7. DOUBLE-LAYERED GOTHIC CHOIR (SATB Choir Aahs + Ghostly Voice Oohs!)
+        ooh_v = clamp_midi(82 * min(1.10, intensity))
+        for idx, p in enumerate(ch["choir_lo"]):
+            t["voice_ooh"].note(bar_start + idx * 8, bar_ticks - 55, p, ooh_v)
+        # In Act III Apothéose, Voice Oohs also doubles the upper angelic veil!
+        if is_act3:
+            for idx, p in enumerate(ch["choir_hi"]):
+                t["voice_ooh"].note(bar_start + 12 + idx * 10, bar_ticks - 65, p, clamp_midi(ooh_v * 0.85))
+        t["voice_ooh"].expression_arc(
+            bar_start, bar_end - 50,
+            start_val=54, peak_val=clamp_midi(108 * min(1.08, intensity)), end_val=60, peak_pos=0.45, steps=14,
+        )
+
+        ch_v = clamp_midi((80 if is_act1 else (90 if is_act2 else 100)))
+        for idx, p in enumerate(ch["choir_hi"]):
+            t["choir_aah"].note(bar_start + 10 + idx * 10, bar_ticks - 70, p, ch_v)
+        t["choir_aah"].expression_arc(
+            bar_start, bar_end - 65,
+            start_val=54, peak_val=clamp_midi(116 if is_act3 else 104), end_val=62, peak_pos=0.44, steps=14,
+        )
+
+        # 8. HEROIC TRAGIC FRENCH HORNS — Full brass wall on every phrase!
+        hv = clamp_midi(92 * min(1.10, intensity))
+        for idx, p in enumerate(ch["horns"]):
+            t["horns"].note(bar_start + idx * 6, bar_ticks - 60, p, clamp_midi(hv - idx * 3))
+        t["horns"].expression_arc(
+            bar_start, bar_end - 55,
+            start_val=58, peak_val=clamp_midi(118 if is_act3 else 108), end_val=64, peak_pos=0.42, steps=12,
+        )
+
+        # 9. ORCHESTRAL HARP — Dramatic storm glissandos on key modulations & Apothéose downbeats!
+        if b in (0, 8, 12, 16, 20, 24, 28, 32, 36):
+            gliss = [ch["root"] + 12] + ch["str"] + [ch["str"][0] + 12, ch["str"][1] + 12]
+            for gi, gp in enumerate(gliss):
+                t["harp"].note(bar_start + gi * 32, TPQN * 2, gp, clamp_midi(76 + gi * 4, 64, 106))
+
+        # 10. TOLLING BRONZE BELL OF YS — Striking solemnly on every key phrase & modulation!
+        if b in (0, 4, 8, 12, 16, 20, 24, 28, 32, 36):
+            bell_p = ch["bell"]
+            bv = 104 if is_act3 else (96 if is_act2 else 92)
+            t["bells"].note(bar_start, bar_ticks * 2 - 60, bell_p, bv)
+            t["bells"].note(bar_start + 10, bar_ticks * 2 - 60, bell_p - 12, bv - 14)
+
+    # Write Soaring Tragic Lead (Soprano Choir + Octave-Lower Solo Cello + Heroic French Horn Doubling)
+    max_tick = total_bars * bar_ticks
+    for cycle_idx in range(3):
+        base = cycle_idx * cycle_ticks
+        for bar_i, beat_in, dur_b, pitch, vel, dbl_cello, dbl_horn in lead_melody:
+            st = base + bar_i * bar_ticks + int(round(beat_in * TPQN))
+            if st >= max_tick:
+                continue
+            dur = max(60, int(round(dur_b * TPQN)) - 24)
+            # Soaring Soprano Choir lead
+            t["choir_aah"].note(st, dur, pitch, min(126, vel + 2))
+            # Passionate Solo Cello singing one octave lower with expressive CC11 & delayed vibrato
+            if dbl_cello:
+                c_pitch = pitch - 12
+                t["cello"].note(st, dur, c_pitch, clamp_midi(vel - 2))
+                t["cello"].expression_arc(
+                    st, st + dur,
+                    start_val=max(58, vel - 22),
+                    peak_val=min(126, vel + 12),
+                    end_val=max(52, vel - 26),
+                    peak_pos=0.40, steps=10,
+                )
+                if dur_b >= 1.5:
+                    t["cello"].vibrato_arc(st, st + dur, delay_frac=0.16, peak_val=70, end_val=18, steps=8)
+                else:
+                    t["cello"].cc(st, 1, 24)
+            # Heroic French Horn soaring counter-doubling (skip duplicate chord tone)
+            if dbl_horn:
+                h_pitch = pitch - 12
+                chord_horns = CHORD_DB[progression[bar_i]]["horns"]
+                if h_pitch not in chord_horns:
+                    t["horns"].note(st + 6, dur, h_pitch, clamp_midi(vel - 10))
+
+    midi.write(midi_path, min_end_tick=max_tick + TPQN * 4)
+    return loop_duration
+
+
+# ==============================================================================
 # FLUIDSYNTH RENDERING + FFMPEG CATHEDRAL MASTERING + SAMPLE-EXACT LOOP WRAP
 # ==============================================================================
 def run_cmd(cmd: List[str], desc: str) -> subprocess.CompletedProcess:
@@ -1512,6 +1998,13 @@ def cathedral_filter_chain(style: str) -> str:
         tame_harsh = "equalizer=f=3500:t=q:w=1.2:g=-2.3"
         top_roll = "lowpass=f=11500:p=1"
         width = "extrastereo=m=1.10"
+    elif style == "boss_phase2":
+        echo = "aecho=0.87:0.86:40|92|160:0.17|0.12|0.07"
+        warmth = "equalizer=f=88:t=q:w=1.1:g=2.7"
+        cut_mud = "equalizer=f=255:t=q:w=1.4:g=-1.6"
+        tame_harsh = "equalizer=f=3500:t=q:w=1.2:g=-2.4"
+        top_roll = "lowpass=f=11600:p=1"
+        width = "extrastereo=m=1.08"
     else:  # stingers
         echo = "aecho=0.85:0.86:46|108|185:0.22|0.15|0.09"
         warmth = "equalizer=f=95:t=q:w=1.1:g=2.5"
@@ -1758,6 +2251,16 @@ def verify_mp3(path: Path) -> Dict[str, str]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="PENN-AR-BED Studio Orchestral Score Composer & Mastering Pipeline")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        choices=["exploration", "battle", "boss_phase2", "parry", "menhir", "victory"],
+        help="Optional subset of tracks to render (leaves other existing MP3s untouched).",
+    )
+    args = parser.parse_args()
+    selected = set(args.only) if args.only else {"exploration", "battle", "boss_phase2", "parry", "menhir", "victory"}
+
     if not SOUNDFONT_PATH.exists():
         print(f"[ERROR] SoundFont not found at {SOUNDFONT_PATH}", file=sys.stderr)
         sys.exit(1)
@@ -1767,99 +2270,117 @@ def main() -> None:
             sys.exit(1)
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    print("=== PENN-AR-BED V4 Studio Orchestral Pipeline ===")
+    print("=== PENN-AR-BED V4/V6 Studio Orchestral Pipeline ===")
     print(f"SoundFont : {SOUNDFONT_PATH} ({SOUNDFONT_PATH.stat().st_size / (1024*1024):.1f} MB)")
-    print(f"Output Dir: {OUTPUT_DIR}\n")
+    print(f"Output Dir: {OUTPUT_DIR}")
+    print(f"Targets   : {', '.join(sorted(selected))}\n")
+
+    rendered_files: List[str] = []
 
     with tempfile.TemporaryDirectory(prefix="penn_ar_bed_audio_") as tmp_str:
         tmp = Path(tmp_str)
 
-        # 1. Exploration Theme
-        print("[1/5] Composing & mastering theme_exploration.mp3...")
-        exp_mid = tmp / "theme_exploration.mid"
-        exp_dur = compose_exploration(exp_mid)
-        master_loop_track(
-            name="theme_exploration",
-            midi_path=exp_mid,
-            output_mp3=OUTPUT_DIR / "theme_exploration.mp3",
-            loop_duration_sec=exp_dur,
-            style="exploration",
-            target_lufs=-16.0,
-            synth_gain=0.60,
-            bitrate="160k",
-            tmp_dir=tmp,
-        )
+        if "exploration" in selected:
+            print("[1/6] Composing & mastering theme_exploration.mp3...")
+            exp_mid = tmp / "theme_exploration.mid"
+            exp_dur = compose_exploration(exp_mid)
+            master_loop_track(
+                name="theme_exploration",
+                midi_path=exp_mid,
+                output_mp3=OUTPUT_DIR / "theme_exploration.mp3",
+                loop_duration_sec=exp_dur,
+                style="exploration",
+                target_lufs=-16.0,
+                synth_gain=0.60,
+                bitrate="160k",
+                tmp_dir=tmp,
+            )
+            rendered_files.append("theme_exploration.mp3")
 
-        # 2. Battle Theme
-        print("[2/5] Composing & mastering theme_battle.mp3...")
-        bat_mid = tmp / "theme_battle.mid"
-        bat_dur = compose_battle(bat_mid)
-        master_loop_track(
-            name="theme_battle",
-            midi_path=bat_mid,
-            output_mp3=OUTPUT_DIR / "theme_battle.mp3",
-            loop_duration_sec=bat_dur,
-            style="battle",
-            target_lufs=-13.8,
-            synth_gain=0.45,
-            bitrate="160k",
-            tmp_dir=tmp,
-        )
+        if "battle" in selected:
+            print("[2/6] Composing & mastering theme_battle.mp3...")
+            bat_mid = tmp / "theme_battle.mid"
+            bat_dur = compose_battle(bat_mid)
+            master_loop_track(
+                name="theme_battle",
+                midi_path=bat_mid,
+                output_mp3=OUTPUT_DIR / "theme_battle.mp3",
+                loop_duration_sec=bat_dur,
+                style="battle",
+                target_lufs=-13.8,
+                synth_gain=0.45,
+                bitrate="160k",
+                tmp_dir=tmp,
+            )
+            rendered_files.append("theme_battle.mp3")
 
-        # 3. Parry Counter Stinger
-        print("[3/5] Composing & mastering stinger_parry_counter.mp3...")
-        parry_mid = tmp / "stinger_parry_counter.mid"
-        parry_dur = compose_stinger_parry(parry_mid)
-        master_stinger_track(
-            name="stinger_parry_counter",
-            midi_path=parry_mid,
-            output_mp3=OUTPUT_DIR / "stinger_parry_counter.mp3",
-            duration_sec=parry_dur,
-            synth_gain=0.34,
-            limiter_drive_db=2.2,
-            bitrate="128k",
-            tmp_dir=tmp,
-        )
+        if "boss_phase2" in selected:
+            print("[3/6] Composing & mastering theme_boss_phase2.mp3...")
+            bp2_mid = tmp / "theme_boss_phase2.mid"
+            bp2_dur = compose_boss_phase2(bp2_mid)
+            master_loop_track(
+                name="theme_boss_phase2",
+                midi_path=bp2_mid,
+                output_mp3=OUTPUT_DIR / "theme_boss_phase2.mp3",
+                loop_duration_sec=bp2_dur,
+                style="boss_phase2",
+                target_lufs=-13.5,
+                synth_gain=0.42,
+                bitrate="160k",
+                tmp_dir=tmp,
+            )
+            rendered_files.append("theme_boss_phase2.mp3")
 
-        # 4. Menhir Awakening Stinger
-        print("[4/5] Composing & mastering stinger_menhir.mp3...")
-        menhir_mid = tmp / "stinger_menhir.mid"
-        menhir_dur = compose_stinger_menhir(menhir_mid)
-        master_stinger_track(
-            name="stinger_menhir",
-            midi_path=menhir_mid,
-            output_mp3=OUTPUT_DIR / "stinger_menhir.mp3",
-            duration_sec=menhir_dur,
-            synth_gain=0.45,
-            limiter_drive_db=1.2,
-            bitrate="128k",
-            tmp_dir=tmp,
-        )
+        if "parry" in selected:
+            print("[4/6] Composing & mastering stinger_parry_counter.mp3...")
+            parry_mid = tmp / "stinger_parry_counter.mid"
+            parry_dur = compose_stinger_parry(parry_mid)
+            master_stinger_track(
+                name="stinger_parry_counter",
+                midi_path=parry_mid,
+                output_mp3=OUTPUT_DIR / "stinger_parry_counter.mp3",
+                duration_sec=parry_dur,
+                synth_gain=0.34,
+                limiter_drive_db=2.2,
+                bitrate="128k",
+                tmp_dir=tmp,
+            )
+            rendered_files.append("stinger_parry_counter.mp3")
 
-        # 5. Victory Resolution Stinger
-        print("[5/5] Composing & mastering stinger_victory.mp3...")
-        vic_mid = tmp / "stinger_victory.mid"
-        vic_dur = compose_stinger_victory(vic_mid)
-        master_stinger_track(
-            name="stinger_victory",
-            midi_path=vic_mid,
-            output_mp3=OUTPUT_DIR / "stinger_victory.mp3",
-            duration_sec=vic_dur,
-            synth_gain=0.55,
-            limiter_drive_db=1.0,
-            bitrate="128k",
-            tmp_dir=tmp,
-        )
+        if "menhir" in selected:
+            print("[5/6] Composing & mastering stinger_menhir.mp3...")
+            menhir_mid = tmp / "stinger_menhir.mid"
+            menhir_dur = compose_stinger_menhir(menhir_mid)
+            master_stinger_track(
+                name="stinger_menhir",
+                midi_path=menhir_mid,
+                output_mp3=OUTPUT_DIR / "stinger_menhir.mp3",
+                duration_sec=menhir_dur,
+                synth_gain=0.45,
+                limiter_drive_db=1.2,
+                bitrate="128k",
+                tmp_dir=tmp,
+            )
+            rendered_files.append("stinger_menhir.mp3")
+
+        if "victory" in selected:
+            print("[6/6] Composing & mastering stinger_victory.mp3...")
+            vic_mid = tmp / "stinger_victory.mid"
+            vic_dur = compose_stinger_victory(vic_mid)
+            master_stinger_track(
+                name="stinger_victory",
+                midi_path=vic_mid,
+                output_mp3=OUTPUT_DIR / "stinger_victory.mp3",
+                duration_sec=vic_dur,
+                synth_gain=0.55,
+                limiter_drive_db=1.0,
+                bitrate="128k",
+                tmp_dir=tmp,
+            )
+            rendered_files.append("stinger_victory.mp3")
 
     print("\n=== VERIFICATION REPORT (ffprobe + volumedetect) ===")
-    expected = [
-        "theme_exploration.mp3",
-        "theme_battle.mp3",
-        "stinger_parry_counter.mp3",
-        "stinger_menhir.mp3",
-        "stinger_victory.mp3",
-    ]
-    for fname in expected:
+    for fname in rendered_files:
         p = OUTPUT_DIR / fname
         if not p.exists():
             print(f"[ERROR] Missing expected output: {p}", file=sys.stderr)
@@ -1870,7 +2391,7 @@ def main() -> None:
             f"{stats['sr']} {stats['ch']} {stats['bitrate']:>8s} | "
             f"mean={stats['mean_db']} | peak={stats['max_db']}"
         )
-    print("\nAll 5 orchestral studio MP3 tracks generated and verified cleanly!")
+    print(f"\nGenerated and verified {len(rendered_files)} orchestral studio MP3 track(s) cleanly!")
 
 
 if __name__ == "__main__":

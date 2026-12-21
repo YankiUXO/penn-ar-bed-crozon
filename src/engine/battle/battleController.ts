@@ -1,6 +1,7 @@
 import { BattleSkillDef, CHARACTER_CLASSES } from '../../config/classes';
 import { eventBus } from '../../state/eventBus';
 import {
+  BattleAttackKind,
   BattleCinematicKind,
   BattleCinematicSubPhase,
   BattleEnemyState,
@@ -16,6 +17,7 @@ import { soundEngine } from '../audio/soundEngine';
 type ExtendedSoundEngine = typeof soundEngine & {
   playSlowMoImpact?: (heavy?: boolean) => void;
   playSpellCharge?: (classId: string) => void;
+  playCrimsonTelegraph?: () => void;
 };
 
 const sfx = soundEngine as ExtendedSoundEngine;
@@ -24,18 +26,75 @@ interface EnemyIntentDef {
   name: string;
   beats: number;
   damage: number;
+  beatKinds: BattleAttackKind[];
 }
+
+const BOSS_PHASE1_INTENTS: EnemyIntentDef[] = [
+  {
+    name: "Glas d'Airain",
+    beats: 2,
+    damage: 17,
+    beatKinds: ['parryable', 'parryable'],
+  },
+  {
+    name: 'Chaînes du Fond',
+    beats: 2,
+    damage: 18,
+    beatKinds: ['parryable', 'crimson_unblockable'],
+  },
+];
+
+const BOSS_PHASE2_INTENTS: EnemyIntentDef[] = [
+  {
+    name: 'Onde du Glas Écarlate',
+    beats: 2,
+    damage: 20,
+    beatKinds: ['crimson_unblockable', 'parryable'],
+  },
+  {
+    name: "Carillon de l'Abîme",
+    beats: 3,
+    damage: 16,
+    beatKinds: ['parryable', 'parryable', 'crimson_unblockable'],
+  },
+  {
+    name: 'Déchirure du Voile',
+    beats: 3,
+    damage: 18,
+    beatKinds: ['parryable', 'crimson_unblockable', 'parryable'],
+  },
+];
 
 const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
   [
-    { name: 'Griffe du Voile', beats: 1, damage: 18 },
-    { name: "Souffle de l'Annwn", beats: 2, damage: 13 },
-    { name: "Faux d'Ys", beats: 2, damage: 15 },
+    { name: 'Griffe du Voile', beats: 1, damage: 18, beatKinds: ['parryable'] },
+    {
+      name: "Souffle de l'Annwn",
+      beats: 2,
+      damage: 14,
+      beatKinds: ['parryable', 'parryable'],
+    },
+    {
+      name: "Faux d'Ys",
+      beats: 2,
+      damage: 15,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
   ],
   [
-    { name: "Faux d'Ys", beats: 2, damage: 14 },
-    { name: 'Griffe du Voile', beats: 1, damage: 17 },
-    { name: "Souffle de l'Annwn", beats: 2, damage: 13 },
+    {
+      name: "Faux d'Ys",
+      beats: 2,
+      damage: 14,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+    { name: 'Griffe du Voile', beats: 1, damage: 17, beatKinds: ['parryable'] },
+    {
+      name: "Souffle de l'Annwn",
+      beats: 2,
+      damage: 13,
+      beatKinds: ['crimson_unblockable', 'parryable'],
+    },
   ],
 ];
 
@@ -93,6 +152,23 @@ function enemyPopupTarget(index: number): 'enemy0' | 'enemy1' {
   return index === 0 ? 'enemy0' : 'enemy1';
 }
 
+function resolveEnemyIntentDef(
+  enemy: BattleEnemyState,
+  turnNumber: number,
+  bossPhase: 1 | 2
+): EnemyIntentDef {
+  if (enemy.isBoss) {
+    const pool = bossPhase === 2 ? BOSS_PHASE2_INTENTS : BOSS_PHASE1_INTENTS;
+    const byName = pool.find((p) => p.name === enemy.intentName);
+    if (byName) return byName;
+    return pool[(Math.max(0, turnNumber - 1)) % pool.length];
+  }
+  const pool = ENEMY_INTENT_POOLS[enemy.slotIndex % ENEMY_INTENT_POOLS.length];
+  const byName = pool.find((p) => p.name === enemy.intentName);
+  if (byName) return byName;
+  return pool[(Math.max(0, turnNumber - 1) + enemy.slotIndex) % pool.length];
+}
+
 class BattleController {
   private calloutSeq = 10;
   private popupSeq = 1;
@@ -109,6 +185,8 @@ class BattleController {
   private telegraphPingPlayed = false;
   private telegraphImpactApplied = false;
   private telegraphAttemptUsed = false;
+  private currentEnemyHitLanded = false;
+  private currentEnemyParryableBeats = 0;
 
   private counterBonusActive = false;
   private skipBrokenEnemy = false;
@@ -150,6 +228,8 @@ class BattleController {
     this.telegraphPingPlayed = false;
     this.telegraphImpactApplied = false;
     this.telegraphAttemptUsed = false;
+    this.currentEnemyHitLanded = false;
+    this.currentEnemyParryableBeats = 0;
     this.counterBonusActive = false;
     this.skipBrokenEnemy = false;
     this.activeEnemyIndex = 0;
@@ -182,6 +262,89 @@ class BattleController {
     }
   }
 
+  /**
+   * Relic `eclat_menhir`: whenever an enemy is broken, unleashes an AoE granite
+   * shockwave dealing 28 damage to all living enemies.
+   */
+  private applyMenhirBreakShockwave(
+    enemies: BattleEnemyState[],
+    popups: BattleFloatingPopup[]
+  ): boolean {
+    const store = useGameStore.getState();
+    if (!store.relics.includes('eclat_menhir')) return false;
+
+    let hitAny = false;
+    for (let i = 0; i < enemies.length; i++) {
+      const target = enemies[i];
+      if (!target.alive) continue;
+      hitAny = true;
+      target.hp = Math.max(0, target.hp - 28);
+      target.hitFlash = Math.max(target.hitFlash, 0.35);
+      popups.push(
+        this.createPopup('ÉCLAT DU MENHIR -28', 'break', enemyPopupTarget(i))
+      );
+      if (target.hp <= 0) {
+        target.alive = false;
+        target.broken = false;
+        runtimeState.battle.enemyAnims[i] = 'dead';
+        runtimeState.battle.enemyAnimTimers[i] = 1.25;
+        const remaining = enemies.filter((e) => e.alive).length;
+        eventBus.emit('WRAITH_BANISHED', { wraithId: target.id, remaining });
+      }
+    }
+
+    if (hitAny) {
+      soundEngine.playSpell('garde-menhir');
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.45);
+    }
+    return hitAny;
+  }
+
+  /**
+   * 2-Phase Climax Boss transition when Le Sonneur Englouti d'Ys drops <= 55% HP.
+   */
+  private checkAndTriggerBossPhaseTwo(
+    enemies: BattleEnemyState[],
+    popups: BattleFloatingPopup[]
+  ): boolean {
+    const store = useGameStore.getState();
+    const { battle } = store;
+    if (!battle.isBossEncounter || battle.bossPhase !== 1) return false;
+
+    const bossIdx = enemies.findIndex(
+      (e) => e.isBoss && e.alive && e.hp <= Math.ceil(e.maxHp * 0.55)
+    );
+    if (bossIdx === -1) return false;
+
+    const boss = enemies[bossIdx];
+    const p2Intent = BOSS_PHASE2_INTENTS[0];
+    boss.intentName = p2Intent.name;
+    boss.intentBeats = p2Intent.beats;
+    boss.damagePerBeat = p2Intent.damage;
+
+    const wBoss = runtimeState.wraiths[bossIdx];
+    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.65);
+    runtimeState.spellVfx = {
+      active: true,
+      timer: 1.2,
+      x: wBoss ? wBoss.x : runtimeState.battle.stageCenterX,
+      y: (wBoss ? wBoss.y : runtimeState.battle.stageY) + 1.2,
+      z: wBoss ? wBoss.z : runtimeState.battle.stageCenterZ,
+      color: '#dc2626',
+    };
+
+    popups.push(
+      this.createPopup("PHASE II · LE GLAS D'YS", 'crit', enemyPopupTarget(bossIdx))
+    );
+
+    store.setBattleState({
+      bossPhase: 2,
+      callout: this.nextCallout("PHASE II — LE GLAS D'YS !", 'crimson'),
+    });
+    eventBus.emit('BOSS_PHASE_TWO', undefined);
+    return true;
+  }
+
   private computeDefenseWindows(guardActive: boolean): {
     dodgeStart: number;
     dodgeEnd: number;
@@ -189,12 +352,10 @@ class BattleController {
     parryEnd: number;
   } {
     const cls = CHARACTER_CLASSES[useGameStore.getState().classId];
-    // Ombrier du Yeun (dodgeDistance 6.0) enjoys a generously wide dodge zone
     const dodgeBonus = Math.max(0, (cls.stats.dodgeDistance - 4.4) * 0.032);
     const dodgeStart = Math.max(0.48, 0.6 - dodgeBonus * 0.6);
     const dodgeEnd = Math.min(0.94, 0.88 + dodgeBonus * 0.4);
 
-    // Garde-Menhir (parryWindowSec 0.42) enjoys a generously wide Perfect Parry zone
     const parryBonus = Math.max(0, (cls.stats.parryWindowSec - 0.25) * 0.44);
     const guardBonus = guardActive ? 0.045 : 0;
     const parryStart = Math.max(
@@ -457,13 +618,37 @@ class BattleController {
 
     this.telegraphAttemptUsed = true;
 
+    // Crimson Unblockable Voile strikes CANNOT be parried — Dodge ONLY!
+    if (kind === 'parry' && tel.attackKind === 'crimson_unblockable') {
+      this.currentEnemyHitLanded = true;
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.25);
+      const popup = this.createPopup('IMPARABLE !', 'damage', 'hero');
+
+      store.setBattleState({
+        enemyTelegraph: {
+          ...tel,
+          beatResolved: true,
+          beatOutcome: 'hit',
+        },
+        callout: this.nextCallout(
+          'ATTAQUE DU VOILE — ESQUIVE REQUISE !',
+          'crimson'
+        ),
+        floatingPopups: [...battle.floatingPopups, popup].slice(-6),
+      });
+      return;
+    }
+
     if (kind === 'parry') {
       if (
         tel.progress >= tel.parryWindowStart &&
         tel.progress <= tel.parryWindowEnd
       ) {
         const nextParries = tel.parriesLanded + 1;
-        const willCounter = nextParries >= tel.totalBeats;
+        const willCounter =
+          !this.currentEnemyHitLanded &&
+          nextParries >= Math.max(1, this.currentEnemyParryableBeats) &&
+          tel.beatIndex + 1 >= tel.totalBeats;
         const nextAp = Math.min(battle.maxAp, battle.ap + 1);
 
         runtimeState.battle.heroAnim = 'parry';
@@ -495,6 +680,7 @@ class BattleController {
           floatingPopups: [...battle.floatingPopups, popup].slice(-6),
         });
       } else {
+        this.currentEnemyHitLanded = true;
         store.setBattleState({
           enemyTelegraph: {
             ...tel,
@@ -510,7 +696,7 @@ class BattleController {
       return;
     }
 
-    // Dodge
+    // Dodge (works on BOTH Parryable & Crimson Unblockable Voile strikes!)
     if (
       tel.progress >= tel.dodgeWindowStart &&
       tel.progress <= tel.dodgeWindowEnd
@@ -518,18 +704,38 @@ class BattleController {
       runtimeState.battle.heroAnim = 'dodge';
       runtimeState.battle.heroAnimTimer = 0.48;
       eventBus.emit('BATTLE_DODGE', undefined);
-      const popup = this.createPopup('ESQUIVE !', 'break', 'hero');
+
+      const hasGoutteAnnwn = store.relics.includes('goutte_annwn');
+      const nextAp = hasGoutteAnnwn
+        ? Math.min(battle.maxAp, battle.ap + 1)
+        : battle.ap;
+
+      const isCrimson = tel.attackKind === 'crimson_unblockable';
+      const popup = this.createPopup(
+        hasGoutteAnnwn ? 'ESQUIVE +1 ÉLAN' : isCrimson ? 'ESQUIVE PARFAITE !' : 'ESQUIVE !',
+        hasGoutteAnnwn ? 'parry' : 'break',
+        'hero'
+      );
 
       store.setBattleState({
+        ap: nextAp,
         enemyTelegraph: {
           ...tel,
           beatResolved: true,
           beatOutcome: 'dodge',
         },
-        callout: this.nextCallout('ESQUIVE !', 'cyan'),
+        callout: this.nextCallout(
+          hasGoutteAnnwn
+            ? "ESQUIVE PARFAITE ! (+1 ÉLAN · GOUTTE)"
+            : isCrimson
+              ? 'ESQUIVE PARFAITE !'
+              : 'ESQUIVE !',
+          hasGoutteAnnwn ? 'gold' : 'cyan'
+        ),
         floatingPopups: [...battle.floatingPopups, popup].slice(-6),
       });
     } else {
+      this.currentEnemyHitLanded = true;
       store.setBattleState({
         enemyTelegraph: {
           ...tel,
@@ -544,10 +750,6 @@ class BattleController {
     }
   }
 
-  /**
-   * Begins the multi-phase FF7-inspired slow-motion choreography after QTE finishes.
-   * Actual damage / heal / break triggers at the exact `impact_slowmo` apex!
-   */
   private beginPlayerCinematic(): void {
     const store = useGameStore.getState();
     const { battle } = store;
@@ -612,7 +814,6 @@ class BattleController {
       return;
     }
 
-    // Basic Attack choreography
     const isCrit = perfects > 0;
     this.pendingResolution = {
       kind: 'basic_attack',
@@ -651,10 +852,6 @@ class BattleController {
     });
   }
 
-  /**
-   * Fires EXACTLY when `PLAYER_ANIM` enters `impact_slowmo` so damage, popups,
-   * hit-stop, and slow-motion VFX hit simultaneously with the weapon / spell!
-   */
   private triggerPlayerCinematicImpact(): void {
     const res = this.pendingResolution;
     if (!res || res.kind === 'guard') return;
@@ -847,7 +1044,6 @@ class BattleController {
           : `${skill.name.toUpperCase()} ! (${totalDealt} DÉGÂTS)`;
         calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
       } else {
-        // Single-target signature skill
         const extraCrit =
           skill.effect === 'harpoon_pierce' && perfects > 0 ? 1.2 : 1.0;
         const dealt = applyDamageToEnemy(
@@ -901,7 +1097,10 @@ class BattleController {
 
     if (anyBroke) {
       soundEngine.playRuneChime(5, true);
+      this.applyMenhirBreakShockwave(enemies, newPopups);
     }
+
+    const phaseTwoTriggered = this.checkAndTriggerBossPhaseTwo(enemies, newPopups);
 
     this.syncRuntimeWraiths(enemies);
     const livingRemaining = enemies.filter((e) => e.alive).length;
@@ -913,14 +1112,13 @@ class BattleController {
       shieldHp: nextShieldHp,
       enemies,
       selectedTargetIndex: nextTarget,
-      callout: this.nextCallout(calloutText, calloutTone),
+      callout: phaseTwoTriggered
+        ? this.nextCallout("PHASE II — LE GLAS D'YS !", 'crimson')
+        : this.nextCallout(calloutText, calloutTone),
       floatingPopups: [...battle.floatingPopups, ...newPopups].slice(-6),
     });
   }
 
-  /**
-   * Steps the multi-phase FF7 choreography for PLAYER_ANIM (basic_attack, skill, lantern_heal)
-   */
   private tickPlayerCinematic(dt: number): boolean {
     const res = this.pendingResolution;
     if (!res || res.kind === 'guard') {
@@ -930,7 +1128,6 @@ class BattleController {
 
     const cin = runtimeState.battle.cinematic;
 
-    // Hit-stop freeze-frame right on impact for crisp FF7 weight!
     if (cin.hitStopTimer > 0) {
       cin.hitStopTimer = Math.max(0, cin.hitStopTimer - dt);
       cin.timeScale = 0.04;
@@ -1006,7 +1203,10 @@ class BattleController {
         cin.subPhase = 'windup';
         cin.phaseProgress = clamp01(prog / wEnd);
         cin.timeScale = 0.92;
-        cin.heroOffsetFwd = isLeap || isDash ? -0.4 * easeOutCubic(cin.phaseProgress) : 0.25 * easeOutCubic(cin.phaseProgress);
+        cin.heroOffsetFwd =
+          isLeap || isDash
+            ? -0.4 * easeOutCubic(cin.phaseProgress)
+            : 0.25 * easeOutCubic(cin.phaseProgress);
         cin.heroOffsetSide = 0;
         cin.heroJumpY = 0;
       } else if (prog < aEnd) {
@@ -1019,17 +1219,14 @@ class BattleController {
         }
         const e = easeInOutQuad(cin.phaseProgress);
         if (isLeap) {
-          // Brise-Menhir monumental aerial leap up to 2.45m against the storm clouds!
           cin.heroOffsetFwd = lerp(-0.4, 4.65, e);
           cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
           cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 2.45;
         } else if (isDash) {
-          // Estoc d'Écume low blazing flash-step
           cin.heroOffsetFwd = lerp(-0.4, 4.75, e);
           cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
           cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.35;
         } else {
-          // Ranged / channeling / AoE / self-buff bold step forward into incarnated casting pose
           cin.heroOffsetFwd = lerp(0.25, 1.25, e);
           cin.heroOffsetSide = 0;
           cin.heroJumpY = 0;
@@ -1044,7 +1241,8 @@ class BattleController {
         }
         cin.timeScale = 0.22;
         if (isLeap || isDash) {
-          cin.heroOffsetFwd = (isLeap ? 4.65 : 4.75) + 0.3 * easeOutCubic(cin.phaseProgress);
+          cin.heroOffsetFwd =
+            (isLeap ? 4.65 : 4.75) + 0.3 * easeOutCubic(cin.phaseProgress);
           cin.heroOffsetSide = targetSide * 0.85;
           cin.heroJumpY = 0;
         } else {
@@ -1133,12 +1331,18 @@ class BattleController {
     }
 
     if (nextIdx === -1) {
-      // Begin next Player Turn with fresh enemy intents and +1 turn Élan regen
       const nextTurn = battle.turnNumber + 1;
-      const updatedEnemies = battle.enemies.map((e, idx) => {
+      const updatedEnemies = battle.enemies.map((e) => {
         if (!e.alive) return e;
-        const pool = ENEMY_INTENT_POOLS[idx % ENEMY_INTENT_POOLS.length];
-        const intent = pool[(nextTurn - 1 + idx) % pool.length];
+        let intent: EnemyIntentDef;
+        if (e.isBoss) {
+          const pool =
+            battle.bossPhase === 2 ? BOSS_PHASE2_INTENTS : BOSS_PHASE1_INTENTS;
+          intent = pool[(nextTurn - 1) % pool.length];
+        } else {
+          const pool = ENEMY_INTENT_POOLS[e.slotIndex % ENEMY_INTENT_POOLS.length];
+          intent = pool[(nextTurn - 1 + e.slotIndex) % pool.length];
+        }
         return {
           ...e,
           intentName: intent.name,
@@ -1181,6 +1385,7 @@ class BattleController {
     }
 
     this.activeEnemyIndex = nextIdx;
+    this.currentEnemyHitLanded = false;
     runtimeState.battle.activeEnemyIndex = nextIdx;
     const enemy = battle.enemies[nextIdx];
 
@@ -1200,6 +1405,11 @@ class BattleController {
       });
       return;
     }
+
+    const intentDef = resolveEnemyIntentDef(enemy, battle.turnNumber, battle.bossPhase);
+    this.currentEnemyParryableBeats = intentDef.beatKinds.filter(
+      (k) => k === 'parryable'
+    ).length;
 
     this.skipBrokenEnemy = false;
     this.phaseTimer = ENEMY_INTRO_DURATION;
@@ -1232,6 +1442,10 @@ class BattleController {
       return;
     }
 
+    const intentDef = resolveEnemyIntentDef(enemy, battle.turnNumber, battle.bossPhase);
+    const attackKind: BattleAttackKind =
+      intentDef.beatKinds[beatIndex] ?? 'parryable';
+
     const { dodgeStart, dodgeEnd, parryStart, parryEnd } =
       this.computeDefenseWindows(battle.guardActive);
 
@@ -1240,7 +1454,6 @@ class BattleController {
     this.telegraphAttemptUsed = false;
     this.telegraphPauseTimer = 0;
 
-    // Initialize enemy_lunge cinematic state so WraithEntities physically swoops into the hero's face
     const cin = runtimeState.battle.cinematic;
     cin.kind = 'enemy_lunge';
     cin.skillId = '';
@@ -1264,6 +1477,7 @@ class BattleController {
         active: true,
         enemyIndex,
         attackName: enemy.intentName,
+        attackKind,
         beatIndex,
         totalBeats: enemy.intentBeats,
         progress: 0,
@@ -1355,6 +1569,15 @@ class BattleController {
       this.createPopup(`-${finalDmg} CONTRE !`, 'crit', pTarget),
     ];
 
+    // Relic `medaillon_sainte_marine`: Perfect Parry Counter restores +15% max HP!
+    if (store.relics.includes('medaillon_sainte_marine')) {
+      const healAmt = Math.round(store.maxHp * 0.15);
+      store.healPlayer(healAmt);
+      newPopups.push(
+        this.createPopup(`+${healAmt} PV · MÉDAILLON`, 'heal', 'hero')
+      );
+    }
+
     let brokeTarget = false;
     if (target.hp <= 0) {
       target.alive = false;
@@ -1379,7 +1602,10 @@ class BattleController {
     sfx.playSlowMoImpact?.(true);
     if (brokeTarget) {
       soundEngine.playRuneChime(5, true);
+      this.applyMenhirBreakShockwave(enemies, newPopups);
     }
+
+    const phaseTwoTriggered = this.checkAndTriggerBossPhaseTwo(enemies, newPopups);
 
     runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.54);
     const wTarget = runtimeState.wraiths[idx];
@@ -1402,18 +1628,21 @@ class BattleController {
         enemies,
         battle.selectedTargetIndex
       ),
-      callout: this.nextCallout(
-        brokeTarget
-          ? `CONTRE DÉVASTATEUR — BRISÉ ! (-${finalDmg} PV)`
-          : `CONTRE-ATTAQUE ! (-${finalDmg} PV)`,
-        'gold'
-      ),
+      callout: phaseTwoTriggered
+        ? this.nextCallout("PHASE II — LE GLAS D'YS !", 'crimson')
+        : this.nextCallout(
+            brokeTarget
+              ? `CONTRE DÉVASTATEUR — BRISÉ ! (-${finalDmg} PV)`
+              : `CONTRE-ATTAQUE ! (-${finalDmg} PV)`,
+            'gold'
+          ),
       floatingPopups: [...battle.floatingPopups, ...newPopups].slice(-6),
     });
   }
 
   private enterVictory(): void {
     const store = useGameStore.getState();
+    const isBoss = store.battle.isBossEncounter;
     this.resetCinematic();
     runtimeState.battle.heroAnim = 'idle';
     soundEngine.playRuneChime(5, true);
@@ -1422,7 +1651,12 @@ class BattleController {
       phase: 'VICTORY',
       attackQte: null,
       enemyTelegraph: null,
-      callout: this.nextCallout('VICTOIRE — SPECTRES BANNIS !', 'gold'),
+      callout: this.nextCallout(
+        isBoss
+          ? "VICTOIRE — LE SONNEUR ENGLOUTI EST BANNI !"
+          : 'VICTOIRE — SPECTRES BANNIS !',
+        'gold'
+      ),
       cameraCue: 'wide_dramatic',
       slowMoFactor: 1,
       cinematicTitle: null,
@@ -1466,7 +1700,6 @@ class BattleController {
 
     const dt = Math.min(rawDt, 0.05);
 
-    // Expire floating damage/status popups smoothly after POPUP_TTL_SEC
     if (this.popupTimers.size > 0) {
       let anyExpired = false;
       for (const [id, remaining] of this.popupTimers.entries()) {
@@ -1487,7 +1720,6 @@ class BattleController {
       }
     }
 
-    // Tick runtime timers & VFX smoothly every frame
     if (runtimeState.spellVfx.active) {
       runtimeState.spellVfx.timer = Math.max(0, runtimeState.spellVfx.timer - dt);
       if (runtimeState.spellVfx.timer <= 0) {
@@ -1522,7 +1754,6 @@ class BattleController {
       }
     }
 
-    // Decay enemy hitFlash across ALL active battle phases
     const preBattle = useGameStore.getState().battle;
     if (preBattle.enemies.some((e) => e.hitFlash > 0)) {
       store.setBattleState({
@@ -1546,6 +1777,7 @@ class BattleController {
             ),
             callout: this.nextCallout('TOUR 1 — À VOUS', 'cyan'),
             cameraCue: 'hero_shoulder',
+            cinematicTitle: null,
           });
         }
         break;
@@ -1657,13 +1889,15 @@ class BattleController {
         const cin = runtimeState.battle.cinematic;
         const enemySlotSign = tel.enemyIndex === 0 ? -1.4 : 1.4;
 
+        const qualifiesForCounter =
+          !this.currentEnemyHitLanded &&
+          this.currentEnemyParryableBeats > 0 &&
+          tel.parriesLanded >= this.currentEnemyParryableBeats;
+
         if (this.telegraphPauseTimer > 0) {
           this.telegraphPauseTimer -= dt;
-          // Smoothly retreat wraith back toward its formation during beat pause (unless transitioning to counter!)
           const willCounterNext =
-            tel.beatIndex + 1 >= tel.totalBeats &&
-            tel.parriesLanded >= tel.totalBeats &&
-            tel.totalBeats > 0;
+            tel.beatIndex + 1 >= tel.totalBeats && qualifiesForCounter;
           if (!willCounterNext) {
             const retreatAlpha = clamp01(1 - this.telegraphPauseTimer / TELEGRAPH_BEAT_PAUSE);
             cin.subPhase = 'return';
@@ -1683,7 +1917,7 @@ class BattleController {
                 tel.beatIndex + 1,
                 tel.parriesLanded
               );
-            } else if (tel.parriesLanded >= tel.totalBeats && tel.totalBeats > 0) {
+            } else if (qualifiesForCounter) {
               this.enterCounterAttack(tel.enemyIndex);
             } else {
               cin.enemyLungeFwd = 0;
@@ -1695,12 +1929,23 @@ class BattleController {
           break;
         }
 
-        const nextProgress = Math.min(1, tel.progress + dt / TELEGRAPH_BEAT_DURATION);
+        // Pre-Parry / Pre-Dodge tactile micro-slowmo (0.68x right across the defense sweet spot!)
+        const inMicroSlowMo =
+          !tel.beatResolved &&
+          tel.progress >= tel.dodgeWindowStart - 0.05 &&
+          tel.progress <= tel.parryWindowEnd;
+        const beatRateScale = inMicroSlowMo ? 0.68 : 1.0;
+        cin.timeScale = beatRateScale;
+        runtimeState.battle.slowMoFactor = beatRateScale;
+
+        const nextProgress = Math.min(
+          1,
+          tel.progress + (dt * beatRateScale) / TELEGRAPH_BEAT_DURATION
+        );
         cin.kind = 'enemy_lunge';
         cin.targetIndex = tel.enemyIndex;
         cin.progress = nextProgress;
 
-        // Animate visceral physical swoop right into the hero's face!
         if (nextProgress < 0.36) {
           cin.subPhase = 'windup';
           cin.phaseProgress = clamp01(nextProgress / 0.36);
@@ -1727,12 +1972,21 @@ class BattleController {
           );
         }
 
+        // Distinct Audio Pre-Cue: Crimson abyssal brass shriek vs Gold crystalline bell ping!
         if (
           !this.telegraphPingPlayed &&
-          nextProgress >= Math.max(0.28, tel.dodgeWindowStart - 0.16)
+          nextProgress >= Math.max(0.26, tel.dodgeWindowStart - 0.16)
         ) {
           this.telegraphPingPlayed = true;
-          musicEngine.playTelegraphPing(tel.beatIndex);
+          if (tel.attackKind === 'crimson_unblockable') {
+            if (sfx.playCrimsonTelegraph) {
+              sfx.playCrimsonTelegraph();
+            } else {
+              musicEngine.playTelegraphPing(tel.beatIndex);
+            }
+          } else {
+            musicEngine.playTelegraphPing(tel.beatIndex);
+          }
         }
 
         if (
@@ -1748,10 +2002,14 @@ class BattleController {
           const resolvedOutcome = tel.beatResolved ? tel.beatOutcome : 'hit';
 
           if (resolvedOutcome === 'hit') {
+            this.currentEnemyHitLanded = true;
             const enemy = activeBattle.enemies[tel.enemyIndex];
             const rawDmg = enemy ? enemy.damagePerBeat : 15;
+            // Crimson unblockable strikes pierce normal guard (only 20% mitigation vs 50%)
+            const guardFactor =
+              tel.attackKind === 'crimson_unblockable' ? 0.8 : 0.5;
             const guardedDmg = activeBattle.guardActive
-              ? Math.max(1, Math.round(rawDmg * 0.5))
+              ? Math.max(1, Math.round(rawDmg * guardFactor))
               : rawDmg;
 
             let remainingDmg = guardedDmg;
@@ -1778,9 +2036,11 @@ class BattleController {
             const hitCallout =
               remainingDmg <= 0
                 ? 'BLOQUÉ PAR ÉGIDE !'
-                : activeBattle.guardActive
-                  ? `GARDE (-${remainingDmg} PV)`
-                  : `TOUCHÉ ! (-${remainingDmg} PV)`;
+                : tel.attackKind === 'crimson_unblockable'
+                  ? `VOILE ÉCARLATE (-${remainingDmg} PV)`
+                  : activeBattle.guardActive
+                    ? `GARDE (-${remainingDmg} PV)`
+                    : `TOUCHÉ ! (-${remainingDmg} PV)`;
 
             store.setBattleState({
               shieldHp: nextShield,
@@ -1806,6 +2066,8 @@ class BattleController {
 
         if (nextProgress >= 1) {
           this.telegraphPauseTimer = TELEGRAPH_BEAT_PAUSE;
+          cin.timeScale = 1.0;
+          runtimeState.battle.slowMoFactor = 1.0;
           store.setBattleState({
             enemyTelegraph: {
               ...tel,
@@ -1844,7 +2106,6 @@ class BattleController {
         const fEnd = 0.9;
 
         if (prog < wEnd) {
-          // 0.15x slow-mo steel clash freeze right after Perfect Parry!
           cin.subPhase = 'windup';
           cin.phaseProgress = clamp01(prog / wEnd);
           cin.timeScale = 0.15;
@@ -1854,7 +2115,6 @@ class BattleController {
           cin.enemyLungeFwd = lerp(3.4, 2.2, easeOutCubic(cin.phaseProgress));
           cin.enemyLungeSide = lerp(cin.enemyLungeSide, 0, cin.phaseProgress * 0.4);
         } else if (prog < aEnd) {
-          // Hero leaps forward across the arena as the wraith reels back!
           cin.subPhase = 'approach';
           cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
           cin.timeScale = 0.85;
@@ -1865,7 +2125,6 @@ class BattleController {
           cin.enemyLungeFwd = lerp(2.2, 0, e);
           cin.enemyLungeSide = 0;
         } else if (prog < sEnd) {
-          // Devastating 0.18x slow-mo cleaving counter-attack!
           cin.subPhase = 'impact_slowmo';
           cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
           if (!cin.impactTriggered) {

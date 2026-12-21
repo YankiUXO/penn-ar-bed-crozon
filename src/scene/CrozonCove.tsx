@@ -30,9 +30,6 @@ function createRng(seed: number): () => number {
   };
 }
 
-/**
- * Shortest distance from 2D point (px, pz) to segment (ax, az)-(bx, bz).
- */
 function distToSegment2D(
   px: number,
   pz: number,
@@ -49,7 +46,6 @@ function distToSegment2D(
   return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
 }
 
-// Muddy cliffside dirt trail waypoints winding from boarding pier -> beach -> Spectral Dolmen -> Menhir bluff
 const TRAIL_POINTS: Array<[number, number]> = [
   [-5.8, 16.8],
   [-9.5, 19.8],
@@ -73,7 +69,7 @@ function getDistanceToCliffTrail(x: number, z: number): number {
 }
 
 /**
- * Pure-Three.js BufferGeometry merger (preserves position, normal, uv, vertex color).
+ * Pure-Three.js BufferGeometry merger (guards index before calling toNonIndexed to avoid warnings).
  */
 function mergeBufferGeometries(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const nonIndexed = geometries.map((g) => (g.index ? g.toNonIndexed() : g.clone()));
@@ -135,7 +131,7 @@ function mergeBufferGeometries(geometries: THREE.BufferGeometry[]): THREE.Buffer
 }
 
 /**
- * Multi-tiered jagged granite reef-gate sea-pillar builder (used for OpenSeaGate twin beacon pillars).
+ * Multi-tiered jagged granite reef-gate sea-pillar builder (for OpenSeaGate twin beacon pillars).
  */
 function buildReefGatePillarGeometry(radius: number, height: number, seed: number): THREE.BufferGeometry {
   const rng = createRng(seed * 137 + 19);
@@ -377,8 +373,7 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
 }
 
 /**
- * Animated Flock of 7 Distant Dark Breton Ravens / Storm Seabirds wheeling lazily high over the
- * Ruined Chapel, Menhir, and western cliffs (echoing ritual-menhir.jpeg — zero allocations in useFrame!).
+ * Animated Flock of 7 Distant Dark Breton Ravens wheeling over the Chapel, Menhir & cliffs.
  */
 const BretonRavens: React.FC = () => {
   const birdRefs = useRef<Array<THREE.Group | null>>([]);
@@ -402,11 +397,9 @@ const BretonRavens: React.FC = () => {
       fog: true,
     });
 
-    // Sleek dark raven fuselage + tail wedge
     const bGeom = new THREE.ConeGeometry(0.11, 0.78, 5);
     bGeom.rotateX(Math.PI / 2);
 
-    // Swept pointed raven wings anchored cleanly at shoulder x = 0
     const buildWing = (side: -1 | 1) => {
       const shape = new THREE.Shape();
       shape.moveTo(0, 0.12);
@@ -449,14 +442,12 @@ const BretonRavens: React.FC = () => {
       const z = b.cz + Math.sin(ang) * b.rz;
       const y = b.y + Math.sin(t * 0.65 + b.phase) * 1.15;
 
-      // Tangent velocity for smooth heading & graceful bank into the turn
       const vx = -Math.sin(ang) * b.rx * b.dir;
       const vz = Math.cos(ang) * b.rz * b.dir;
       grp.position.set(x, y, z);
       grp.rotation.y = Math.atan2(vx, vz);
       grp.rotation.z = -0.26 * b.dir + Math.sin(t * 1.1 + b.phase) * 0.08;
 
-      // Alternating gliding + rhythmic flapping beats
       const glideGate = Math.sin(t * 0.55 + b.phase * 1.7) > -0.25 ? 1.0 : 0.18;
       const flap = Math.sin(t * 6.4 + b.phase * 2.3) * 0.52 * glideGate;
       const wL = wingLRefs.current[i];
@@ -498,15 +489,19 @@ const BretonRavens: React.FC = () => {
 };
 
 /**
- * Atmospheric Cloudbreak Light Shafts (Subtle Slanted Volumetric God-Rays) piercing the storm clouds.
+ * Atmospheric Cloudbreak Light Shafts (Volumetric God-Rays) brightening dramatically during 'storm_break'.
  */
-const CloudbreakLightShafts: React.FC = () => {
+const CloudbreakLightShafts: React.FC<{
+  stormBreakRef: React.MutableRefObject<number>;
+  squallRef: React.MutableRefObject<number>;
+}> = ({ stormBreakRef, squallRef }) => {
   const matRef = useRef<THREE.ShaderMaterial>(null);
 
   const shaftMat = useMemo(() => {
     return new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
+        uIntensity: { value: 0.085 },
         uColor: { value: new THREE.Color('#c8ccb8') },
       },
       vertexShader: /* glsl */ `
@@ -518,6 +513,7 @@ const CloudbreakLightShafts: React.FC = () => {
       `,
       fragmentShader: /* glsl */ `
         uniform float uTime;
+        uniform float uIntensity;
         uniform vec3 uColor;
         varying vec2 vUv;
 
@@ -526,7 +522,7 @@ const CloudbreakLightShafts: React.FC = () => {
           horiz = pow(max(horiz, 0.0), 2.4);
           float vert = smoothstep(0.0, 0.35, vUv.y) * (1.0 - smoothstep(0.22, 1.0, vUv.y));
           float shimmer = 0.78 + 0.22 * sin(vUv.x * 11.0 + uTime * 0.45 + vUv.y * 3.0);
-          float alpha = horiz * vert * shimmer * 0.085;
+          float alpha = horiz * vert * shimmer * uIntensity;
           if (alpha < 0.004) discard;
           gl_FragColor = vec4(uColor, alpha);
           #include <tonemapping_fragment>
@@ -549,6 +545,14 @@ const CloudbreakLightShafts: React.FC = () => {
   useFrame(({ clock }) => {
     if (matRef.current) {
       matRef.current.uniforms.uTime.value = clock.elapsedTime;
+      const brk = stormBreakRef.current;
+      const sql = squallRef.current;
+      matRef.current.uniforms.uIntensity.value = 0.085 * (1.0 - sql * 0.72) + brk * 0.135;
+      matRef.current.uniforms.uColor.value.setRGB(
+        0.78 + brk * 0.17,
+        0.80 + brk * 0.12,
+        0.72 + brk * 0.03
+      );
     }
   });
 
@@ -560,7 +564,7 @@ const CloudbreakLightShafts: React.FC = () => {
     { pos: [19, 17, -19], rot: [0.08, -0.45, -0.34], size: [12, 34] },
     { pos: [4, 19, -28], rot: [0.05, -0.22, -0.30], size: [15, 38] },
     { pos: [34, 18, -28], rot: [0.06, -0.62, -0.32], size: [14, 36] },
-    { pos: [-16, 18, -14], rot: [0.04, 0.28, -0.35], size: [11, 32] },
+    { pos: [-2, 22, -70], rot: [0.04, 0.08, -0.26], size: [22, 48] },
   ];
 
   return (
@@ -570,6 +574,134 @@ const CloudbreakLightShafts: React.FC = () => {
           <planeGeometry args={s.size} />
           <primitive object={shaftMat} ref={idx === 0 ? matRef : undefined} attach="material" />
         </mesh>
+      ))}
+    </group>
+  );
+};
+
+/**
+ * Haunting Distant Drowned Spires of Ys Vista (z ~ -76 beyond the Open Sea Gate):
+ * Sunken broken Gothic cathedral spires, crooked flanking bell-towers, crumbling submerged
+ * seawall ramparts & stone arches rising from the misty northern Atlantic swells,
+ * dramatically backlit by pale silver-gold shafts during 'storm_break' & beacon cutscene!
+ */
+const DrownedSpiresOfYs: React.FC<{ stormBreakRef: React.MutableRefObject<number> }> = ({
+  stormBreakRef,
+}) => {
+  const backlightMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  const mats = useMemo(
+    () => ({
+      spireStone: createBdToonMaterial('#354148', { textureKind: 'masonry', textureRepeat: [2, 4] }),
+      darkStone: createBdToonMaterial('#253036', { textureKind: 'granite', textureRepeat: 2 }),
+      cyanWindow: createBdToonMaterial('#6be3d8', {
+        emissive: '#4fc2b8',
+        emissiveIntensity: 1.9,
+      }),
+      backlightMat: new THREE.MeshBasicMaterial({
+        color: '#dfd8bc',
+        transparent: true,
+        opacity: 0.12,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      }),
+    }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(mats).forEach((m) => m.dispose());
+    };
+  }, [mats]);
+
+  useFrame(({ clock }) => {
+    if (backlightMatRef.current) {
+      const brk = stormBreakRef.current;
+      const pulse = 0.92 + Math.sin(clock.elapsedTime * 0.9) * 0.08;
+      backlightMatRef.current.opacity = (0.04 + brk * 0.24) * pulse;
+    }
+  });
+
+  return (
+    <group position={[-2.0, -0.8, -76.0]}>
+      {/* Dramatic pale silver-gold backlighting halo behind the sunken cathedral spires during storm_break */}
+      <mesh position={[0, 18.0, -6.5]} renderOrder={-2}>
+        <planeGeometry args={[52, 34]} />
+        <primitive object={mats.backlightMat} ref={backlightMatRef} attach="material" />
+      </mesh>
+
+      {/* Central Colossal Broken Gothic Cathedral Spire of Ys (~27m tall) */}
+      <group position={[0, 0, 0]}>
+        {/* Submerged nave & flying buttresses */}
+        <mesh position={[0, 5.5, 0]} material={mats.darkStone}>
+          <boxGeometry args={[9.5, 13.0, 6.2]} />
+        </mesh>
+        {[-5.8, 5.8].map((bx, i) => (
+          <mesh key={i} position={[bx, 4.5, 0.4]} rotation={[0, 0, i === 0 ? -0.32 : 0.32]} material={mats.spireStone}>
+            <boxGeometry args={[1.6, 10.5, 3.8]} />
+          </mesh>
+        ))}
+        {/* Main Gothic belfry tower */}
+        <mesh position={[0, 14.2, 0]} material={mats.spireStone}>
+          <boxGeometry args={[5.8, 12.5, 5.4]} />
+        </mesh>
+        {/* Jagged shattered spire crown */}
+        <mesh position={[0, 23.8, 0]} rotation={[0.04, Math.PI / 4, -0.05]} material={mats.spireStone}>
+          <coneGeometry args={[3.9, 10.2, 4]} />
+        </mesh>
+        {/* Faint ghostly drowned rose-window glow */}
+        <mesh position={[0, 14.5, 2.75]} material={mats.cyanWindow}>
+          <circleGeometry args={[1.25, 12]} />
+        </mesh>
+        <mesh position={[0, 9.2, 3.15]} material={mats.cyanWindow}>
+          <planeGeometry args={[0.95, 2.8]} />
+        </mesh>
+      </group>
+
+      {/* Crooked Left Flanking Gothic Bell-Tower leaning into the Atlantic swells */}
+      <group position={[-13.5, 0, 4.2]} rotation={[0.05, 0.25, 0.11]}>
+        <mesh position={[0, 6.5, 0]} material={mats.darkStone}>
+          <boxGeometry args={[4.4, 14.0, 4.4]} />
+        </mesh>
+        <mesh position={[0, 15.8, 0]} rotation={[0, Math.PI / 4, 0]} material={mats.spireStone}>
+          <coneGeometry args={[3.1, 6.8, 4]} />
+        </mesh>
+        <mesh position={[0, 10.2, 2.25]} material={mats.cyanWindow}>
+          <planeGeometry args={[0.65, 2.2]} />
+        </mesh>
+      </group>
+
+      {/* Crooked Right Flanking Bell-Tower */}
+      <group position={[12.8, 0, 2.8]} rotation={[-0.04, -0.22, -0.09]}>
+        <mesh position={[0, 5.8, 0]} material={mats.darkStone}>
+          <boxGeometry args={[4.0, 12.5, 4.0]} />
+        </mesh>
+        <mesh position={[0, 13.8, 0]} rotation={[0, Math.PI / 4, 0]} material={mats.spireStone}>
+          <coneGeometry args={[2.8, 5.6, 4]} />
+        </mesh>
+      </group>
+
+      {/* Sunken Crumbled Seawall Ramparts & Broken Stone Arches piercing the waves */}
+      {[
+        [-8.2, 2.6, 4.8, 5.4, 5.2, 1.8, 0.14],
+        [7.4, 2.2, 4.2, 5.0, 4.6, 1.8, -0.18],
+        [-19.2, 1.8, 7.5, 4.2, 4.0, 1.6, 0.35],
+        [18.6, 2.0, 6.4, 4.4, 4.2, 1.6, -0.30],
+      ].map(([ax, ay, az, aw, ah, ad, ry], idx) => (
+        <group key={idx} position={[ax, ay, az]} rotation={[0, ry, 0]}>
+          <mesh position={[-aw * 0.35, 0, 0]} material={mats.darkStone}>
+            <boxGeometry args={[aw * 0.28, ah, ad]} />
+          </mesh>
+          <mesh position={[aw * 0.35, -0.4, 0]} material={mats.darkStone}>
+            <boxGeometry args={[aw * 0.28, ah * 0.85, ad]} />
+          </mesh>
+          <mesh position={[0, ah * 0.42, 0]} rotation={[0, 0, idx % 2 === 0 ? 0.08 : -0.1]} material={mats.spireStone}>
+            <boxGeometry args={[aw * 0.96, 1.15, ad * 0.95]} />
+          </mesh>
+        </group>
       ))}
     </group>
   );
@@ -937,7 +1069,7 @@ const RunicMenhir: React.FC<{
         colors[i * 3 + 2] = tmp.b;
       }
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      const facetedMenhir = g.toNonIndexed();
+      const facetedMenhir = g.index ? g.toNonIndexed() : g.clone();
       g.dispose();
       facetedMenhir.computeVertexNormals();
 
@@ -1181,13 +1313,23 @@ const RunicMenhir: React.FC<{
 };
 
 /**
- * Grim Ruined 14th-Century Breton Chapel at WORLD_LANDMARKS.chapelCenter.
+ * Enterable Candlelit Ruined 14th-Century Breton Chapel Nave at WORLD_LANDMARKS.chapelCenter (V6):
+ * Hollow 4-wall coursed-masonry stone nave with open arched porch doorway, mossy flagstone floor,
+ * exposed collapsed oak roof trusses, slanted storm-skylight shaft pouring onto a sculpted mossy
+ * Breton granite Altar flanked by 6 flickering beeswax candles, dynamic doorway light spill,
+ * and the floating antique-gold `Médaillon de Sainte-Marine` relic!
  */
 const RuinedChapel: React.FC<{
   outlineMat: THREE.MeshBasicMaterial;
 }> = ({ outlineMat }) => {
+  const relics = useGameStore((s) => s.relics);
+  const hasMedaillon = relics.includes('medaillon_sainte_marine');
+
   const porchLightRef = useRef<THREE.PointLight>(null);
+  const altarLightRef = useRef<THREE.PointLight>(null);
   const windowMatRef = useRef<THREE.MeshToonMaterial>(null);
+  const relicGroupRef = useRef<THREE.Group>(null);
+  const relicRingRef = useRef<THREE.Mesh>(null);
 
   const chapelY = useMemo(
     () => getTerrainHeight(WORLD_LANDMARKS.chapelCenter.x, WORLD_LANDMARKS.chapelCenter.z),
@@ -1234,13 +1376,37 @@ const RuinedChapel: React.FC<{
         rimStrength: 0.14,
       }),
       bronze: createBdToonMaterial('#635739'),
-      doorGlow: createBdToonMaterial('#f7ba5c', {
-        emissive: '#e89635',
-        emissiveIntensity: 2.4,
+      altarCloth: createBdToonMaterial('#582a2a', {
+        textureKind: 'hatch',
+        textureRepeat: 2,
+      }),
+      candleWax: createBdToonMaterial('#d9cfb4'),
+      candleFlame: createBdToonMaterial('#ffd172', {
+        emissive: '#f59e2d',
+        emissiveIntensity: 3.0,
+      }),
+      relicGold: createBdToonMaterial('#f5c85c', {
+        emissive: '#e8a235',
+        emissiveIntensity: 2.2,
       }),
       windowGlow: createBdToonMaterial('#eaa74b', {
         emissive: '#e89635',
         emissiveIntensity: 1.65,
+      }),
+      doorSpill: new THREE.MeshBasicMaterial({
+        color: '#f2a944',
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+      roofShaft: new THREE.MeshBasicMaterial({
+        color: '#b8c4c2',
+        transparent: true,
+        opacity: 0.11,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
       }),
     }),
     []
@@ -1296,12 +1462,32 @@ const RuinedChapel: React.FC<{
     const t = clock.elapsedTime;
     const flicker = Math.sin(t * 4.9) * 1.4 + Math.cos(t * 9.7) * 0.55;
     if (porchLightRef.current) {
-      porchLightRef.current.intensity = 14.5 + flicker;
+      porchLightRef.current.intensity = 12.8 + flicker;
+    }
+    if (altarLightRef.current) {
+      altarLightRef.current.intensity = 11.5 + Math.sin(t * 6.2 + 0.8) * 1.3 + Math.cos(t * 11.4) * 0.5;
     }
     if (windowMatRef.current) {
       windowMatRef.current.emissiveIntensity = 1.6 + Math.sin(t * 5.6 + 1.1) * 0.22;
     }
+    if (relicGroupRef.current && !hasMedaillon) {
+      relicGroupRef.current.position.y = 1.42 + Math.sin(t * 2.4) * 0.08;
+      relicGroupRef.current.rotation.y = t * 1.35;
+    }
+    if (relicRingRef.current && !hasMedaillon) {
+      relicRingRef.current.rotation.z = -t * 0.9;
+    }
   });
+
+  // 6 flickering beeswax candles arrayed along the mossy Breton granite altar
+  const altarCandles: Array<[number, number, number]> = [
+    [-0.78, 0.28, 0.22],
+    [-0.58, 0.20, -0.18],
+    [-0.42, 0.34, 0.14],
+    [0.44, 0.32, 0.16],
+    [0.62, 0.22, -0.16],
+    [0.78, 0.26, 0.20],
+  ];
 
   return (
     <group>
@@ -1309,6 +1495,7 @@ const RuinedChapel: React.FC<{
         position={[WORLD_LANDMARKS.chapelCenter.x, chapelY - 0.14, WORLD_LANDMARKS.chapelCenter.z]}
         rotation={[0, facingYaw, 0]}
       >
+        {/* Continuous mossy flagstone sanctuary floor & front porch terrace */}
         <mesh position={[0, 0.04, 1.4]} material={mats.mossFlagstone} receiveShadow>
           <boxGeometry args={[7.4, 0.24, 11.4]} />
         </mesh>
@@ -1323,17 +1510,134 @@ const RuinedChapel: React.FC<{
           </mesh>
         ))}
 
+        {/* Warm candlelight light-bar spilling dynamically out the open doorway onto the wet porch flagstones */}
+        <mesh position={[0, 0.17, 4.4]} rotation={[-Math.PI / 2, 0, 0]} material={mats.doorSpill}>
+          <planeGeometry args={[1.95, 3.2]} />
+        </mesh>
+
+        {/* Stone plinth foundation */}
         <mesh position={[0, -0.35, 0]} material={mats.darkStone} receiveShadow>
           <boxGeometry args={[5.2, 1.1, 7.3]} />
         </mesh>
 
-        <mesh position={[0, 1.7, 0]} material={mats.stone} castShadow receiveShadow>
-          <boxGeometry args={[4.5, 3.4, 6.6]} />
+        {/* HOLLOW ENTERABLE NAVE WALLS (Left, Right, Back Apse, and Split Open-Doorway Front Wall!) */}
+        {/* Left & Right stone nave walls */}
+        <mesh position={[-2.04, 1.7, 0]} material={mats.stone} castShadow receiveShadow>
+          <boxGeometry args={[0.42, 3.4, 6.6]} />
         </mesh>
-        <mesh position={[0, 1.7, 0]} material={outlineMat} scale={[1.012, 1.01, 1.008]}>
-          <boxGeometry args={[4.5, 3.4, 6.6]} />
+        <mesh position={[2.04, 1.7, 0]} material={mats.stone} castShadow receiveShadow>
+          <boxGeometry args={[0.42, 3.4, 6.6]} />
+        </mesh>
+        {/* Back sanctuary apse wall */}
+        <mesh position={[0, 1.7, -3.09]} material={mats.stone} castShadow receiveShadow>
+          <boxGeometry args={[4.5, 3.4, 0.42]} />
+        </mesh>
+        {/* Split front wall framing the open 1.7m x 2.3m arched sanctuary doorway */}
+        <mesh position={[-1.55, 1.7, 3.09]} material={mats.stone} castShadow receiveShadow>
+          <boxGeometry args={[1.4, 3.4, 0.42]} />
+        </mesh>
+        <mesh position={[1.55, 1.7, 3.09]} material={mats.stone} castShadow receiveShadow>
+          <boxGeometry args={[1.4, 3.4, 0.42]} />
+        </mesh>
+        <mesh position={[0, 2.86, 3.09]} material={mats.stone} castShadow receiveShadow>
+          <boxGeometry args={[1.7, 1.08, 0.42]} />
         </mesh>
 
+        {/* Recessed interior wall candle alcoves on left & right stone nave walls */}
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * 1.76, 1.45, 0.6]}>
+            <mesh material={mats.darkStone}>
+              <boxGeometry args={[0.24, 0.1, 0.56]} />
+            </mesh>
+            <mesh position={[0, 0.14, 0]} material={mats.candleWax}>
+              <cylinderGeometry args={[0.04, 0.045, 0.2, 7]} />
+            </mesh>
+            <mesh position={[0, 0.28, 0]} material={mats.candleFlame}>
+              <coneGeometry args={[0.032, 0.09, 5]} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* INTERIOR MOSSY BRETON GRANITE ALTAR (aligned cleanly with WORLD_LANDMARKS.chapelAltar!) */}
+        <group position={[0, 0.16, -1.25]}>
+          {/* Stepped mossy granite dais */}
+          <mesh position={[0, 0.08, 0]} material={mats.mossFlagstone} receiveShadow castShadow>
+            <boxGeometry args={[2.55, 0.16, 1.55]} />
+          </mesh>
+          {/* Carved granite altar base & beveled mensa slab */}
+          <mesh position={[0, 0.54, 0]} material={mats.darkStone} castShadow receiveShadow>
+            <boxGeometry args={[1.76, 0.78, 0.86]} />
+          </mesh>
+          <mesh position={[0, 0.96, 0]} material={mats.stone} castShadow receiveShadow>
+            <boxGeometry args={[2.02, 0.14, 1.04]} />
+          </mesh>
+          {/* Draped weathered crimson-slate Breton altar cloth */}
+          <mesh position={[0, 0.78, 0.44]} material={mats.altarCloth}>
+            <boxGeometry args={[0.88, 0.48, 0.06]} />
+          </mesh>
+          <mesh position={[0, 1.035, 0]} material={mats.altarCloth}>
+            <boxGeometry args={[0.92, 0.025, 0.98]} />
+          </mesh>
+
+          {/* 6 Flickering Beeswax Sanctuary Candles flanking the Relic */}
+          {altarCandles.map(([cx, ch, cz], idx) => (
+            <group key={idx} position={[cx, 1.03 + ch * 0.5, cz]}>
+              <mesh material={mats.candleWax}>
+                <cylinderGeometry args={[0.034, 0.042, ch, 7]} />
+              </mesh>
+              <mesh position={[0, ch * 0.5 + 0.045, 0]} material={mats.candleFlame}>
+                <coneGeometry args={[0.028, 0.085, 5]} />
+              </mesh>
+            </group>
+          ))}
+
+          {/* Floating Glowing Antique-Gold Relic: Médaillon de Sainte-Marine (hidden once collected!) */}
+          {!hasMedaillon && (
+            <group ref={relicGroupRef} position={[0, 1.42, 0]}>
+              <mesh material={mats.relicGold} castShadow>
+                <torusGeometry args={[0.16, 0.032, 8, 20]} />
+              </mesh>
+              <mesh material={mats.relicGold}>
+                <octahedronGeometry args={[0.09, 0]} />
+              </mesh>
+              <mesh ref={relicRingRef} rotation={[Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.24, 0.28, 20]} />
+                <meshBasicMaterial
+                  color="#ffd26a"
+                  transparent
+                  opacity={0.78}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                  blending={THREE.AdditiveBlending}
+                />
+              </mesh>
+            </group>
+          )}
+
+          {/* Warm flickering candlelit interior sanctuary light */}
+          <pointLight
+            ref={altarLightRef}
+            position={[0, 1.65, 0.45]}
+            color="#f5a23a"
+            intensity={11.5}
+            distance={18}
+            decay={1.65}
+          />
+        </group>
+
+        {/* Slanted pale storm skylight shaft falling through the broken rear roof right onto the altar! */}
+        <mesh position={[-0.35, 2.5, -1.35]} rotation={[0.14, 0.35, 0.38]} material={mats.roofShaft} renderOrder={5}>
+          <coneGeometry args={[1.45, 4.6, 10, 1, true]} />
+        </mesh>
+
+        {/* Interior exposed oak roof tie-beams */}
+        {[-1.8, 0.2, 2.0].map((tz, i) => (
+          <mesh key={i} position={[0, 3.22, tz]} material={mats.timber} castShadow>
+            <boxGeometry args={[4.1, 0.18, 0.18]} />
+          </mesh>
+        ))}
+
+        {/* Exterior stone cornices, gables, buttresses, lancet windows, slate roof & bell-gable */}
         {[-1, 1].map((side) => (
           <mesh key={side} position={[side * 2.34, 3.36, 0]} material={mats.darkStone} castShadow>
             <boxGeometry args={[0.28, 0.22, 6.8]} />
@@ -1442,6 +1746,7 @@ const RuinedChapel: React.FC<{
           </group>
         ))}
 
+        {/* Breton Bell-Gable (Clocher-Mur) */}
         <group position={[0, 5.7, 3.12]}>
           <mesh position={[0, 0.06, 0]} material={mats.darkStone} castShadow>
             <boxGeometry args={[1.95, 0.24, 0.68]} />
@@ -1487,34 +1792,35 @@ const RuinedChapel: React.FC<{
           </mesh>
         </group>
 
+        {/* Open Arched Front Entrance Porch (completely walkable into the candlelit nave!) */}
         <group position={[0, 0, 3.76]}>
-          <mesh position={[-0.95, 1.25, 0]} material={mats.stone} castShadow>
-            <boxGeometry args={[0.5, 2.5, 1.18]} />
+          <mesh position={[-1.08, 1.25, 0]} material={mats.stone} castShadow>
+            <boxGeometry args={[0.48, 2.5, 1.18]} />
           </mesh>
-          <mesh position={[0.95, 1.25, 0]} material={mats.stone} castShadow>
-            <boxGeometry args={[0.5, 2.5, 1.18]} />
+          <mesh position={[1.08, 1.25, 0]} material={mats.stone} castShadow>
+            <boxGeometry args={[0.48, 2.5, 1.18]} />
           </mesh>
-          <mesh position={[-0.6, 2.78, 0.04]} rotation={[0, 0, Math.PI / 4.2]} material={mats.slateRoof} castShadow>
-            <boxGeometry args={[1.68, 0.19, 1.48]} />
+          <mesh position={[-0.64, 2.80, 0.04]} rotation={[0, 0, Math.PI / 4.2]} material={mats.slateRoof} castShadow>
+            <boxGeometry args={[1.76, 0.19, 1.48]} />
           </mesh>
-          <mesh position={[0.6, 2.78, 0.04]} rotation={[0, 0, -Math.PI / 4.2]} material={mats.slateRoof} castShadow>
-            <boxGeometry args={[1.68, 0.19, 1.48]} />
+          <mesh position={[0.64, 2.80, 0.04]} rotation={[0, 0, -Math.PI / 4.2]} material={mats.slateRoof} castShadow>
+            <boxGeometry args={[1.76, 0.19, 1.48]} />
           </mesh>
-          <mesh position={[0, 1.14, -0.22]} material={mats.doorGlow}>
-            <boxGeometry args={[1.45, 2.26, 0.14]} />
+          <mesh position={[0, 2.36, 0.36]} material={mats.darkStone} castShadow>
+            <boxGeometry args={[1.95, 0.28, 0.48]} />
           </mesh>
-          <mesh position={[0, 2.28, 0.36]} material={mats.darkStone} castShadow>
-            <boxGeometry args={[1.72, 0.3, 0.48]} />
-          </mesh>
-          <mesh position={[0, 2.48, 0.46]} material={mats.stone}>
+          <mesh position={[0, 2.54, 0.46]} material={mats.stone}>
             <boxGeometry args={[0.38, 0.38, 0.36]} />
+          </mesh>
+          <mesh position={[0, 2.36, 0.36]} material={outlineMat} scale={[1.02, 1.06, 1.05]}>
+            <boxGeometry args={[1.95, 0.28, 0.48]} />
           </mesh>
           <pointLight
             ref={porchLightRef}
-            position={[0, 1.85, 1.1]}
+            position={[0, 2.0, 0.85]}
             color="#e89635"
-            intensity={14.5}
-            distance={26}
+            intensity={12.8}
+            distance={24}
             decay={1.55}
           />
         </group>
@@ -1542,9 +1848,7 @@ const RuinedChapel: React.FC<{
 };
 
 /**
- * Authentic Medieval Open Sea Gate (Passe du Large) at WORLD_LANDMARKS.openSeaGate:
- * Twin jagged granite reef-gate sea-pillars crowned with wrought-iron medieval beacon braziers
- * (drifting cold storm mist when locked; roaring warm amber fires + bobbing buoys when unlocked).
+ * Authentic Medieval Open Sea Gate (Passe du Large) at WORLD_LANDMARKS.openSeaGate.
  */
 const OpenSeaGate: React.FC<{
   outlineMat: THREE.MeshBasicMaterial;
@@ -1595,11 +1899,11 @@ const OpenSeaGate: React.FC<{
       ironMat: createBdToonMaterial('#1e2428', { rimColor: '#6b7b82', rimStrength: 0.14 }),
       flameMat: createBdToonMaterial('#ffbe52', {
         emissive: '#f28c24',
-        emissiveIntensity: 3.2,
+        emissiveIntensity: 3.4,
       }),
       goldLanternMat: createBdToonMaterial('#f5b456', {
         emissive: '#e89635',
-        emissiveIntensity: 2.4,
+        emissiveIntensity: 2.5,
       }),
     };
   }, []);
@@ -1637,13 +1941,13 @@ const OpenSeaGate: React.FC<{
       for (let i = 0; i < 2; i++) {
         const fl = flameRefs.current[i];
         if (fl) {
-          const s = 0.88 + Math.sin(t * 9.5 + i * 2.1) * 0.18 + Math.cos(t * 15.2 + i) * 0.08;
-          fl.scale.set(0.95, s * 1.35, 0.95);
+          const s = 0.96 + Math.sin(t * 9.5 + i * 2.1) * 0.22 + Math.cos(t * 15.2 + i) * 0.09;
+          fl.scale.set(1.12, s * 1.65, 1.12);
           fl.rotation.y = t * 2.2 + i;
         }
         const lt = brazierLightsRef.current[i];
         if (lt) {
-          lt.intensity = 18.0 + Math.sin(t * 8.4 + i * 1.9) * 2.4;
+          lt.intensity = 22.0 + Math.sin(t * 8.4 + i * 1.9) * 3.0;
         }
       }
       for (let i = 0; i < buoyPositions.length; i++) {
@@ -1693,23 +1997,23 @@ const OpenSeaGate: React.FC<{
             </mesh>
 
             {openSeaUnlocked && (
-              <group position={[0, 1.75, 0]}>
+              <group position={[0, 1.85, 0]}>
                 <mesh
                   ref={(el) => {
                     flameRefs.current[idx] = el;
                   }}
                   material={flameMat}
                 >
-                  <coneGeometry args={[0.58, 1.45, 7]} />
+                  <coneGeometry args={[0.62, 1.65, 7]} />
                 </mesh>
                 <pointLight
                   ref={(el) => {
                     brazierLightsRef.current[idx] = el;
                   }}
-                  position={[0, 0.65, 0]}
+                  position={[0, 0.75, 0]}
                   color="#ff9f38"
-                  intensity={18}
-                  distance={38}
+                  intensity={22}
+                  distance={44}
                   decay={1.4}
                 />
               </group>
@@ -1770,27 +2074,195 @@ const OpenSeaGate: React.FC<{
 };
 
 /**
- * Heavy slanted wind-driven Finistère rain squall (720 streaks) + subtle slate-mist water ripples.
+ * Diegetic Micro-Life: Drifting Warm Amber Embers (Chapel doorway, piers & hero lantern)
+ * + Boat Gunwale Whitewater Spray Bursts when rowing across the cove (zero allocations in useFrame).
  */
-const BretonStormRain: React.FC = () => {
+const DiegeticMicroLife: React.FC = () => {
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const mode = useGameStore((s) => s.mode);
+  const emberRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const sprayRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  const EMBER_COUNT = 32;
+  const SPRAY_COUNT = 16;
+
+  const { embers, emberGeom, emberMat, sprays, sprayGeom, sprayMat } = useMemo(() => {
+    const rng = createRng(7412);
+    const eList = Array.from({ length: EMBER_COUNT }, (_, i) => {
+      // 0..11 Chapel porch, 12..19 Boarding pier lantern, 20..25 Chapel pier lantern, 26..31 Hero lantern
+      const anchorKind = i < 12 ? 0 : i < 20 ? 1 : i < 26 ? 2 : 3;
+      return {
+        anchorKind,
+        phase: rng(),
+        speed: 0.24 + rng() * 0.26,
+        spreadX: (rng() - 0.5) * 1.4,
+        spreadZ: (rng() - 0.5) * 1.4,
+        driftX: 1.2 + rng() * 1.5,
+        riseY: 1.4 + rng() * 2.2,
+      };
+    });
+
+    const sList = Array.from({ length: SPRAY_COUNT }, (_, i) => ({
+      side: i % 2 === 0 ? -1 : 1,
+      phase: (i / SPRAY_COUNT) + rng() * 0.15,
+      speed: 1.45 + rng() * 0.75,
+      arcOut: 0.75 + rng() * 0.75,
+      arcUp: 0.45 + rng() * 0.55,
+    }));
+
+    return {
+      embers: eList,
+      emberGeom: new THREE.OctahedronGeometry(0.032, 0),
+      emberMat: new THREE.MeshBasicMaterial({
+        color: '#ffb44a',
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+      sprays: sList,
+      sprayGeom: new THREE.IcosahedronGeometry(0.11, 0),
+      sprayMat: new THREE.MeshBasicMaterial({
+        color: '#d4dfdd',
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      }),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      emberGeom.dispose();
+      emberMat.dispose();
+      sprayGeom.dispose();
+      sprayMat.dispose();
+    };
+  }, [emberGeom, emberMat, sprayGeom, sprayMat]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const activeEmbers = graphicsQuality === 'low' ? 0 : graphicsQuality === 'medium' ? 16 : EMBER_COUNT;
+
+    for (let i = 0; i < EMBER_COUNT; i++) {
+      const m = emberRefs.current[i];
+      if (!m) continue;
+      if (i >= activeEmbers) {
+        m.visible = false;
+        continue;
+      }
+      const e = embers[i];
+      const life = (t * e.speed + e.phase) % 1.0;
+
+      let ax = 21.8;
+      let ay = 5.0;
+      let az = -18.8;
+      if (e.anchorKind === 1) {
+        ax = WORLD_LANDMARKS.boardingPierTip.x;
+        ay = WORLD_LANDMARKS.boardingPierTip.y + 1.8;
+        az = WORLD_LANDMARKS.boardingPierTip.z;
+      } else if (e.anchorKind === 2) {
+        ax = WORLD_LANDMARKS.chapelPierTip.x;
+        ay = WORLD_LANDMARKS.chapelPierTip.y + 1.8;
+        az = WORLD_LANDMARKS.chapelPierTip.z;
+      } else if (e.anchorKind === 3) {
+        ax = runtimeState.player.x;
+        ay = runtimeState.player.y + 0.95;
+        az = runtimeState.player.z;
+      }
+
+      const wx = ax + e.spreadX + life * e.driftX + Math.sin(t * 3.1 + i) * 0.18;
+      const wy = ay + life * e.riseY;
+      const wz = az + e.spreadZ + life * 0.45 + Math.cos(t * 2.7 + i) * 0.16;
+      m.position.set(wx, wy, wz);
+      const s = Math.sin(life * Math.PI) * 1.15;
+      m.scale.setScalar(Math.max(0.01, s));
+      m.visible = s > 0.08;
+    }
+
+    // Gunwale whitewater spray bursts when sailing in BOAT mode
+    const boatSpd = Math.hypot(runtimeState.boat.vx, runtimeState.boat.vz);
+    const showSpray = mode === 'BOAT' && boatSpd > 0.35 && graphicsQuality !== 'low';
+    const bYaw = runtimeState.boat.yaw;
+    const sinY = Math.sin(bYaw);
+    const cosY = Math.cos(bYaw);
+    const speedFactor = Math.min(1.8, boatSpd / 4.2);
+
+    for (let i = 0; i < SPRAY_COUNT; i++) {
+      const m = sprayRefs.current[i];
+      if (!m) continue;
+      if (!showSpray) {
+        m.visible = false;
+        continue;
+      }
+      const sp = sprays[i];
+      const life = (t * sp.speed + sp.phase) % 1.0;
+      // Local boat coords: bow at -Z, sides at ±X
+      const localX = sp.side * (0.72 + life * sp.arcOut * speedFactor);
+      const localZ = -1.25 + life * 1.55;
+      const localY = 0.12 + Math.sin(life * Math.PI) * sp.arcUp * speedFactor;
+
+      const wx = runtimeState.boat.x + localX * cosY + localZ * sinY;
+      const wz = runtimeState.boat.z - localX * sinY + localZ * cosY;
+      const wy = runtimeState.boat.y + localY;
+      m.position.set(wx, wy, wz);
+      const s = Math.sin(life * Math.PI) * (0.65 + speedFactor * 0.55);
+      m.scale.setScalar(Math.max(0.01, s));
+      m.visible = s > 0.08;
+    }
+  });
+
+  return (
+    <group>
+      {embers.map((_, idx) => (
+        <mesh
+          key={`e-${idx}`}
+          ref={(el) => {
+            emberRefs.current[idx] = el;
+          }}
+          geometry={emberGeom}
+          material={emberMat}
+          frustumCulled={false}
+        />
+      ))}
+      {sprays.map((_, idx) => (
+        <mesh
+          key={`s-${idx}`}
+          ref={(el) => {
+            sprayRefs.current[idx] = el;
+          }}
+          geometry={sprayGeom}
+          material={sprayMat}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
+  );
+};
+
+/**
+ * Heavy slanted wind-driven Finistère rain squall scaled dynamically by `graphicsQuality` & `storyWeatherStage`.
+ */
+const BretonStormRain: React.FC<{
+  squallRef: React.MutableRefObject<number>;
+  stormBreakRef: React.MutableRefObject<number>;
+}> = ({ squallRef, stormBreakRef }) => {
+  const mode = useGameStore((s) => s.mode);
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const linesRef = useRef<THREE.LineSegments>(null);
   const splashRefs = useRef<Array<THREE.Mesh | null>>([]);
 
-  const DROP_COUNT = 720;
+  const MAX_DROPS = 720;
   const SPLASH_COUNT = 22;
   const BOX_XZ = 36;
   const BOX_Y = 19;
-  const WIND_X = 5.8;
-  const WIND_Z = 1.6;
-  const FALL_SPEED = 20.5;
 
   const { geometry, material, baseOffsets, splashData, splashGeom, splashMat } = useMemo(() => {
     const rng = createRng(991);
-    const positions = new Float32Array(DROP_COUNT * 2 * 3);
-    const offsets = new Float32Array(DROP_COUNT * 3);
+    const positions = new Float32Array(MAX_DROPS * 2 * 3);
+    const offsets = new Float32Array(MAX_DROPS * 3);
 
-    for (let i = 0; i < DROP_COUNT; i++) {
+    for (let i = 0; i < MAX_DROPS; i++) {
       const rx = (rng() - 0.5) * BOX_XZ;
       const ry = rng() * BOX_Y;
       const rz = (rng() - 0.5) * BOX_XZ;
@@ -1844,6 +2316,12 @@ const BretonStormRain: React.FC = () => {
     };
   }, []);
 
+  // Adjust rendered rain streak count cleanly without reallocating buffers
+  useEffect(() => {
+    const activeDrops = graphicsQuality === 'low' ? 260 : graphicsQuality === 'medium' ? 480 : MAX_DROPS;
+    geometry.setDrawRange(0, activeDrops * 2);
+  }, [graphicsQuality, geometry]);
+
   useEffect(() => {
     return () => {
       geometry.dispose();
@@ -1857,6 +2335,17 @@ const BretonStormRain: React.FC = () => {
     if (!linesRef.current) return;
     const delta = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
+    const sql = squallRef.current;
+    const brk = stormBreakRef.current;
+
+    const activeDrops = graphicsQuality === 'low' ? 260 : graphicsQuality === 'medium' ? 480 : MAX_DROPS;
+    const windX = 5.8 * (1.0 + sql * 0.55 - brk * 0.35);
+    const windZ = 1.6 * (1.0 + sql * 0.45);
+    const fallSpeed = 20.5 * (1.0 + sql * 0.28 - brk * 0.18);
+    const slantX = 0.30 * (1.0 + sql * 0.42 - brk * 0.28);
+    const streakLen = 1.12 * (1.0 + sql * 0.22);
+
+    material.opacity = Math.max(0.08, 0.32 * (1.0 + sql * 0.42) * (1.0 - brk * 0.58));
 
     const focusX = mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
     const focusY = mode === 'BOAT' ? runtimeState.boat.y + 1.5 : runtimeState.player.y + 1.5;
@@ -1866,11 +2355,11 @@ const BretonStormRain: React.FC = () => {
     const arr = attr.array as Float32Array;
     const halfXZ = BOX_XZ * 0.5;
 
-    for (let i = 0; i < DROP_COUNT; i++) {
+    for (let i = 0; i < activeDrops; i++) {
       const oi = i * 3;
-      let ox = baseOffsets[oi + 0] + WIND_X * delta;
-      let oy = baseOffsets[oi + 1] - FALL_SPEED * delta;
-      let oz = baseOffsets[oi + 2] + WIND_Z * delta;
+      let ox = baseOffsets[oi + 0] + windX * delta;
+      let oy = baseOffsets[oi + 1] - fallSpeed * delta;
+      let oz = baseOffsets[oi + 2] + windZ * delta;
 
       if (oy < 0) oy += BOX_Y;
       if (ox > halfXZ) ox -= BOX_XZ;
@@ -1890,16 +2379,21 @@ const BretonStormRain: React.FC = () => {
       arr[idx + 0] = wx;
       arr[idx + 1] = wy;
       arr[idx + 2] = wz;
-      arr[idx + 3] = wx + 0.30;
-      arr[idx + 4] = wy - 1.12;
+      arr[idx + 3] = wx + slantX;
+      arr[idx + 4] = wy - streakLen;
       arr[idx + 5] = wz + 0.08;
     }
 
     attr.needsUpdate = true;
 
+    const enableSplashes = graphicsQuality !== 'low';
     for (let i = 0; i < splashData.length; i++) {
       const m = splashRefs.current[i];
       if (!m) continue;
+      if (!enableSplashes) {
+        m.visible = false;
+        continue;
+      }
       const sp = splashData[i];
       const life = (t * sp.speed + sp.phase) % 1.0;
       const sx = focusX + sp.ox;
@@ -1936,18 +2430,48 @@ const BretonStormRain: React.FC = () => {
 };
 
 /**
- * Full "Crique de Crozon" V5 14th-Century Medieval Finistère Environment:
- * Animated volumetric-lit GLSL storm sky dome, turbulent backlit Atlantic ocean,
- * world-space painterly Breton terrain, wheeling distant ravens, curl-noise sea-mist,
- * Ruined Chapel, Runic Menhir, Wooden Piers, Twin Iron-Brazier Open Sea Pillars,
- * Distant Coastal Keep, Storm Rain, and mounted `<CrozonFloraAndRocks />`!
+ * Full "Crique de Crozon" V6 Living World Environment:
+ * - 3-Stage Dynamic Story Weather ('drizzle' -> 'squall' -> 'storm_break')
+ * - Enterable Candlelit Ruined Breton Chapel Nave w/ Altar, 6 Candles & Médaillon de Sainte-Marine Relic
+ * - Distant Haunting Drowned Spires of Ys Vista beyond the Open Sea Gate
+ * - Diegetic Micro-Life (Drifting Amber Embers + Boat Gunwale Spray)
+ * - Graphics Quality Presets ('low' / 'medium' / 'high') & Zero toNonIndexed() warnings!
  */
 export const CrozonCove: React.FC = () => {
+  const storyWeatherStage = useGameStore((s) => s.storyWeatherStage);
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
+
+  const bgColorRef = useRef<THREE.Color>(null);
+  const fogRef = useRef<THREE.Fog>(null);
   const skyMatRef = useRef<THREE.ShaderMaterial>(null);
   const seaMatRef = useRef<THREE.ShaderMaterial>(null);
   const stormLightRef = useRef<THREE.DirectionalLight>(null);
   const horizonFlashLightRef = useRef<THREE.DirectionalLight>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight>(null);
+  const ambientLightRef = useRef<THREE.AmbientLight>(null);
   const mistRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  // Smoothly damped continuous weather scalars (zero allocations in useFrame)
+  const squallWeightRef = useRef<number>(0);
+  const stormBreakWeightRef = useRef<number>(0);
+  const scratchFogColRef = useRef<THREE.Color>(new THREE.Color('#4b585d'));
+  const scratchDirColRef = useRef<THREE.Color>(new THREE.Color('#c8d3d6'));
+  const scratchHoriColRef = useRef<THREE.Color>(new THREE.Color('#b0bcb6'));
+
+  const weatherColors = useMemo(
+    () => ({
+      fogDrizzle: new THREE.Color('#4b585d'),
+      fogSquall: new THREE.Color('#323e44'),
+      fogBreak: new THREE.Color('#5b6a70'),
+      dirDrizzle: new THREE.Color('#c8d3d6'),
+      dirSquall: new THREE.Color('#9cb0ba'),
+      dirBreak: new THREE.Color('#e6dfd0'),
+      horiDrizzle: new THREE.Color('#b0bcb6'),
+      horiSquall: new THREE.Color('#899ba3'),
+      horiBreak: new THREE.Color('#ebe0c2'),
+    }),
+    []
+  );
 
   const {
     skyMat,
@@ -1965,7 +2489,6 @@ export const CrozonCove: React.FC = () => {
   } = useMemo(() => {
     const outline = createInkOutlineMaterial('#0b0f11');
 
-    // 1. High-Res Crozon Terrain Mesh + per-vertex `aTrail` attribute
     const tGeom = new THREE.PlaneGeometry(110, 110, 128, 128);
     tGeom.rotateX(-Math.PI / 2);
     const tPos = tGeom.attributes.position;
@@ -1986,7 +2509,6 @@ export const CrozonCove: React.FC = () => {
     tGeom.setAttribute('aTrail', new THREE.BufferAttribute(trailMask, 1));
     tGeom.computeVertexNormals();
 
-    // 2. 12 Drifting Multi-Layered Curl-Noise Coastal Sea-Mist Banks
     const mConfigs = [
       { pos: [-8, 1.2, 8] as [number, number, number], scale: [19, 6.2, 1] as [number, number, number], rotY: 0.25, speed: 0.38, seed: 1.1, op: 0.26 },
       { pos: [6, 1.4, -4] as [number, number, number], scale: [24, 7.4, 1] as [number, number, number], rotY: -0.35, speed: 0.32, seed: 2.4, op: 0.24 },
@@ -2048,36 +2570,89 @@ export const CrozonCove: React.FC = () => {
     mistMaterials,
   ]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
 
-    // Periodic faint distant sheet-lightning double-pulse illuminating storm clouds & ocean swells
-    const cycle = t % 17.4;
+    // Smoothly interpolate 3-Stage Dynamic Story Weather ('drizzle' | 'squall' | 'storm_break')
+    const targetSquall = storyWeatherStage === 'squall' ? 1.0 : 0.0;
+    const targetBreak = storyWeatherStage === 'storm_break' ? 1.0 : 0.0;
+    const blendRate = 1.0 - Math.exp(-delta * 1.15);
+    squallWeightRef.current += (targetSquall - squallWeightRef.current) * blendRate;
+    stormBreakWeightRef.current += (targetBreak - stormBreakWeightRef.current) * blendRate;
+
+    const sql = squallWeightRef.current;
+    const brk = stormBreakWeightRef.current;
+
+    // Dynamic sheet-lightning cadence (frequent intense rifts during 'squall', rare during 'storm_break')
+    const period = sql > 0.5 ? 6.8 : brk > 0.5 ? 32.0 : 17.4;
+    const cycle = t % period;
+    const triggerAt = period * 0.62;
     let flash = 0;
-    if (cycle > 11.2 && cycle < 11.34) {
-      flash = Math.sin(((cycle - 11.2) / 0.14) * Math.PI) * 0.72;
-    } else if (cycle > 11.44 && cycle < 11.68) {
-      flash = Math.sin(((cycle - 11.44) / 0.24) * Math.PI) * 1.0;
+    if (cycle > triggerAt && cycle < triggerAt + 0.14) {
+      flash = Math.sin(((cycle - triggerAt) / 0.14) * Math.PI) * (0.72 + sql * 0.42);
+    } else if (cycle > triggerAt + 0.24 && cycle < triggerAt + 0.48) {
+      flash = Math.sin(((cycle - (triggerAt + 0.24)) / 0.24) * Math.PI) * (1.0 + sql * 0.35);
+    }
+    flash *= 1.0 - brk * 0.7;
+
+    // Blend fog, background, directional skylight & horizon glow smoothly across weather stages
+    const fogCol = scratchFogColRef.current
+      .copy(weatherColors.fogDrizzle)
+      .lerp(weatherColors.fogSquall, sql)
+      .lerp(weatherColors.fogBreak, brk);
+    const dirCol = scratchDirColRef.current
+      .copy(weatherColors.dirDrizzle)
+      .lerp(weatherColors.dirSquall, sql)
+      .lerp(weatherColors.dirBreak, brk);
+    const horiCol = scratchHoriColRef.current
+      .copy(weatherColors.horiDrizzle)
+      .lerp(weatherColors.horiSquall, sql)
+      .lerp(weatherColors.horiBreak, brk);
+
+    if (bgColorRef.current) {
+      bgColorRef.current.copy(fogCol);
+    }
+    if (fogRef.current) {
+      fogRef.current.color.copy(fogCol);
+      fogRef.current.near = 24 - sql * 7 + brk * 5;
+      fogRef.current.far = 108 - sql * 22 + brk * 22;
     }
 
     if (stormLightRef.current) {
-      stormLightRef.current.intensity = 1.78 + flash * 0.55;
+      stormLightRef.current.color.copy(dirCol);
+      stormLightRef.current.intensity = 1.78 - sql * 0.38 + brk * 0.48 + flash * 0.62;
     }
     if (horizonFlashLightRef.current) {
-      horizonFlashLightRef.current.intensity = 0.50 + flash * 1.25;
+      horizonFlashLightRef.current.color.copy(horiCol);
+      horizonFlashLightRef.current.intensity = 0.50 - sql * 0.16 + brk * 0.65 + flash * 1.35;
     }
+    if (hemiLightRef.current) {
+      hemiLightRef.current.intensity = 1.18 - sql * 0.24 + brk * 0.22;
+    }
+    if (ambientLightRef.current) {
+      ambientLightRef.current.intensity = 0.32 - sql * 0.08 + brk * 0.08;
+    }
+
     if (skyMatRef.current) {
       skyMatRef.current.uniforms.uTime.value = t;
       skyMatRef.current.uniforms.uLightning.value = flash;
+      skyMatRef.current.uniforms.uSquall.value = sql;
+      skyMatRef.current.uniforms.uStormBreak.value = brk;
+      skyMatRef.current.uniforms.uFogColor.value.copy(fogCol);
     }
     if (seaMatRef.current) {
       seaMatRef.current.uniforms.uTime.value = t;
       seaMatRef.current.uniforms.uLightning.value = flash;
+      seaMatRef.current.uniforms.uSquall.value = sql;
+      seaMatRef.current.uniforms.uStormBreak.value = brk;
+      seaMatRef.current.uniforms.uFogColor.value.copy(fogCol);
     }
 
     for (let i = 0; i < mistConfigs.length; i++) {
       const cfg = mistConfigs[i];
       mistMaterials[i].uniforms.uTime.value = t;
+      mistMaterials[i].uniforms.uOpacity.value = cfg.op * (1.0 + sql * 0.25) * (1.0 - brk * 0.32);
       const mesh = mistRefs.current[i];
       if (mesh) {
         mesh.position.x = cfg.pos[0] + Math.sin(t * cfg.speed * 0.45 + cfg.seed) * 4.0;
@@ -2086,32 +2661,37 @@ export const CrozonCove: React.FC = () => {
     }
   });
 
+  const shadowMapSize = graphicsQuality === 'low' ? 1024 : 2048;
+
   return (
     <group>
-      {/* Monumental Animated Volumetric-Lit GLSL Storm Sky Dome & Coastal Fog */}
-      <color attach="background" args={['#4a575c']} />
-      <fog attach="fog" args={['#4a575c', 24, 108]} />
+      {/* Dynamic 3-Stage Story Weather Sky & Fog */}
+      <color ref={bgColorRef} attach="background" args={['#4b585d']} />
+      <fog ref={fogRef} attach="fog" args={['#4b585d', 24, 108]} />
 
       <mesh renderOrder={-10}>
         <sphereGeometry args={[152, 36, 24]} />
         <primitive object={skyMat} ref={skyMatRef} attach="material" />
       </mesh>
 
-      {/* Subtle Volumetric Cloudbreak Light Shafts (God-Rays) */}
-      <CloudbreakLightShafts />
+      {/* Dynamic Volumetric Cloudbreak Light Shafts (God-Rays) */}
+      <CloudbreakLightShafts
+        stormBreakRef={stormBreakWeightRef}
+        squallRef={squallWeightRef}
+      />
 
       {/* Wheeling Flock of 7 Distant Breton Ravens */}
       <BretonRavens />
 
-      {/* Cold Storm Skylight + Distant Sheet-Lightning Rim + Grim Iron-Slate Hemisphere */}
+      {/* Dynamic Storm Skylight + Sheet-Lightning Horizon Rim + Hemisphere */}
       <directionalLight
         ref={stormLightRef}
         position={[-24, 40, 20]}
         color="#c8d3d6"
         intensity={1.78}
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        shadow-mapSize-width={shadowMapSize}
+        shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={4}
         shadow-camera-far={115}
         shadow-camera-left={-46}
@@ -2127,19 +2707,19 @@ export const CrozonCove: React.FC = () => {
         color="#b0bcb6"
         intensity={0.50}
       />
-      <hemisphereLight args={['#84949a', '#343e41', 1.18]} />
-      <ambientLight color="#526065" intensity={0.32} />
+      <hemisphereLight ref={hemiLightRef} args={['#84949a', '#343e41', 1.18]} />
+      <ambientLight ref={ambientLightRef} color="#526065" intensity={0.32} />
 
       {/* World-Space Multi-Layer Painterly Breton Terrain */}
       <mesh geometry={terrainGeom} material={terrainMat} receiveShadow />
 
-      {/* Next-Level Turbulent Backlit Atlantic Storm Ocean */}
+      {/* Deep Stormy Atlantic Ocean */}
       <mesh position={[0, WATER_LEVEL, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[190, 190, 144, 144]} />
         <primitive object={seaMat} ref={seaMatRef} attach="material" />
       </mesh>
 
-      {/* V5 Hand-Illustrated Gnarled Trees, 1,400 GPU Wind-Rippling Flora, Chiseled Dolmen, Craggy Sea Stacks, Murets, Calvaire & Shipwreck */}
+      {/* Hand-Illustrated Gnarled Trees, 1,400 GPU Wind-Rippling Flora, Chiseled Dolmen, Sea Stacks, Lore Steles & Shipwreck */}
       <CrozonFloraAndRocks />
 
       {/* Two Weathered Dark Oak Piers with Amber Storm Lanterns */}
@@ -2164,17 +2744,26 @@ export const CrozonCove: React.FC = () => {
       {/* Ancient Carved Runic Menhir on the Western Moorland Bluff */}
       <RunicMenhir outlineMat={outlineMat} />
 
-      {/* Grim Ruined 14th-Century Breton Chapel on the North-East Islet */}
+      {/* Enterable Candlelit Ruined 14th-Century Breton Chapel Nave on the North-East Islet */}
       <RuinedChapel outlineMat={outlineMat} />
 
       {/* Distant 14th-Century Breton Coastal Keep & Village Silhouette */}
       <DistantCoastalKeep />
 
+      {/* Haunting Distant Drowned Spires of Ys rising from the Northern Atlantic */}
+      <DrownedSpiresOfYs stormBreakRef={stormBreakWeightRef} />
+
       {/* Twin Jagged Reef-Gate Pillars & Wrought-Iron Medieval Beacon Braziers */}
       <OpenSeaGate outlineMat={outlineMat} />
 
-      {/* Heavy Slanted Finistère Storm Rain Squall + Subtle Shore/Water Ripples */}
-      <BretonStormRain />
+      {/* Diegetic Micro-Life: Drifting Amber Embers & Boat Gunwale Spray */}
+      <DiegeticMicroLife />
+
+      {/* Graphics-Scaled Dynamic Finistère Storm Rain Squall */}
+      <BretonStormRain
+        squallRef={squallWeightRef}
+        stormBreakRef={stormBreakWeightRef}
+      />
 
       {/* 12 Multi-Layered Curl-Noise Coastal Sea-Mist Banks */}
       {mistConfigs.map((cfg, idx) => (

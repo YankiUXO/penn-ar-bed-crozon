@@ -169,9 +169,10 @@ function shortestAngleDelta(from: number, to: number): number {
 }
 
 /**
- * V5 Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos:
- * Powered by `buildYannCharacterGroup()` sculpted Franco-Belgian character model
- * with breathing, chart-barrel gesturing, eye-tracking head turn, and warm lantern glow.
+ * V6 Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos:
+ * Powered by `buildYannCharacterGroup()` with mood-reactive cinematic body language
+ * (`wary`/`guarded`, `intrigued`/`trusting`, `hostile`), smooth damped posture shifts,
+ * eye-tracking toward player/dialogue camera, and warm flickering chart lantern.
  */
 export const YannNpc: React.FC = () => {
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
@@ -192,9 +193,23 @@ export const YannNpc: React.FC = () => {
     []
   );
   const currentYawRef = useRef<number>(defaultYaw);
-  const headYawRef = useRef<number>(0);
 
-  // Build sculpted V5 Yann rig from characterMeshes
+  // Zero-allocation damped posture state for smooth mood transitions
+  const poseRef = useRef({
+    torsoPitch: 0.05,
+    torsoRoll: 0,
+    torsoYaw: 0,
+    headPitch: 0.06,
+    headYaw: 0,
+    headRoll: 0,
+    lArmX: -0.44,
+    lArmY: 0,
+    lArmZ: 0.13,
+    rArmX: -0.36,
+    rArmY: 0,
+    rArmZ: -0.12,
+  });
+
   const yannRig = useMemo(() => buildYannCharacterGroup(), []);
   const baseTorsoY = useMemo(() => yannRig.torso.position.y, [yannRig]);
 
@@ -266,52 +281,125 @@ export const YannNpc: React.FC = () => {
     };
   }, [yannRig, barrelGeom, chartTex, mats]);
 
-  useFrame(({ clock }, rawDelta) => {
+  useFrame(({ clock, camera }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
-    const isDialogue = useGameStore.getState().mode === 'DIALOGUE';
+    const store = useGameStore.getState();
+    const isDialogue = store.mode === 'DIALOGUE';
+    const mood = store.yann.mood;
+    const busy = store.dialogueBusy;
 
-    const dx = runtimeState.player.x - WORLD_LANDMARKS.yannPos.x;
-    const dz = runtimeState.player.z - WORLD_LANDMARKS.yannPos.z;
+    // Track player in exploration, or smoothly meet the cinematic RPG dialogue camera & hero!
+    const targetX = isDialogue
+      ? runtimeState.player.x * 0.55 + camera.position.x * 0.45
+      : runtimeState.player.x;
+    const targetZ = isDialogue
+      ? runtimeState.player.z * 0.55 + camera.position.z * 0.45
+      : runtimeState.player.z;
+
+    const dx = targetX - WORLD_LANDMARKS.yannPos.x;
+    const dz = targetZ - WORLD_LANDMARKS.yannPos.z;
     const distSq = dx * dx + dz * dz;
     const isNear = isDialogue || distSq < 12.0 * 12.0;
 
-    const playerAngle = Math.atan2(dx, dz);
-    const targetBodyYaw = isNear ? playerAngle : defaultYaw;
+    const lookAngle = Math.atan2(dx, dz);
+    const targetBodyYaw = isNear ? lookAngle : defaultYaw;
     const bodyDiff = shortestAngleDelta(currentYawRef.current, targetBodyYaw);
-    currentYawRef.current += bodyDiff * Math.min(1, delta * 3.2);
+    currentYawRef.current += bodyDiff * Math.min(1, delta * (isDialogue ? 4.5 : 3.2));
 
     if (figureRef.current) {
       figureRef.current.rotation.y = currentYawRef.current;
     }
 
     const desiredHeadYaw = isNear
-      ? Math.max(-0.54, Math.min(0.54, shortestAngleDelta(currentYawRef.current, playerAngle)))
+      ? Math.max(-0.54, Math.min(0.54, shortestAngleDelta(currentYawRef.current, lookAngle)))
       : Math.sin(t * 0.68) * 0.16;
-    headYawRef.current += (desiredHeadYaw - headYawRef.current) * Math.min(1, delta * 5.0);
 
-    // Organic chest breathing & subtle weathered seafarer posture sway
     const breath = Math.sin(t * 1.9);
+    const speakPulse = isDialogue ? (busy ? 1.55 : 1.15) : 0.7;
+
+    // Mood-Reactive Cinematic Body Language targets!
+    let tgtTorsoPitch = 0.05;
+    let tgtTorsoRoll = Math.sin(t * 0.8) * 0.015;
+    let tgtTorsoYaw = 0;
+    let tgtHeadPitch = isNear ? 0.0 : 0.12;
+    let tgtHeadRoll = Math.sin(t * 0.85) * 0.025;
+    let tgtLArmX = -0.42;
+    let tgtLArmY = 0;
+    let tgtLArmZ = 0.14;
+    let tgtRArmX = -0.34;
+    let tgtRArmY = 0;
+    let tgtRArmZ = -0.14;
+
+    if (mood === 'hostile') {
+      // Rigid upright confrontational stance + sharp warning hand gesture!
+      tgtTorsoPitch = -0.04 + breath * 0.014;
+      tgtTorsoYaw = 0.1;
+      tgtHeadPitch = -0.06 + Math.sin(t * 2.4) * 0.03;
+      tgtHeadRoll = -0.05;
+      // Right arm raised in a sharp accusatory/warning gesture
+      tgtRArmX = -0.92 + Math.sin(t * 3.4) * 0.14 * speakPulse;
+      tgtRArmY = -0.18;
+      tgtRArmZ = -0.24;
+      // Left arm clenched stiffly at hip/belt
+      tgtLArmX = -0.22;
+      tgtLArmZ = 0.28;
+    } else if (mood === 'wary' || mood === 'guarded') {
+      // Cautious leaned-back stance, arms drawn closer across chest/barrel edge, skeptical slow head tilts
+      tgtTorsoPitch = -0.055 + breath * 0.012;
+      tgtTorsoYaw = -0.08;
+      tgtHeadPitch = (isDialogue ? -0.02 : 0.08) + Math.sin(t * 1.1) * 0.024;
+      tgtHeadRoll = 0.09 + Math.sin(t * 0.65) * 0.055; // Skeptical slow head tilt!
+      tgtLArmX = -0.64 + Math.sin(t * 1.4) * 0.045 * speakPulse;
+      tgtLArmY = -0.34;
+      tgtLArmZ = -0.06;
+      tgtRArmX = -0.58 + Math.cos(t * 1.3) * 0.045 * speakPulse;
+      tgtRArmY = 0.32;
+      tgtRArmZ = 0.06;
+    } else {
+      // 'intrigued' | 'trusting': Leaning warmly forward over the illuminated nautical chart,
+      // expressive sweeping/pointing right-hand gestures explaining the northern bearings!
+      const isTrust = mood === 'trusting';
+      tgtTorsoPitch = (isTrust ? 0.14 : 0.09) + breath * 0.018;
+      tgtTorsoYaw = Math.sin(t * 0.9) * 0.05;
+      tgtHeadPitch = (isDialogue ? 0.04 : 0.14) + Math.sin(t * 1.6) * 0.035;
+      tgtHeadRoll = -0.04 + Math.sin(t * 1.1) * 0.04;
+      // Left hand resting/tapping warmly near the illuminated nautical chart barrel
+      tgtLArmX = -0.56 + Math.sin(t * 1.8) * 0.08 * speakPulse;
+      tgtLArmY = 0.14;
+      tgtLArmZ = 0.18;
+      // Right hand sweeping outward & pointing toward the northern sea bearings!
+      tgtRArmX = (isTrust ? -0.82 : -0.66) + Math.sin(t * 2.1 + 0.6) * 0.18 * speakPulse;
+      tgtRArmY = -0.25 + Math.cos(t * 1.5) * 0.22 * speakPulse;
+      tgtRArmZ = -0.24 - Math.sin(t * 1.7) * 0.08;
+    }
+
+    // Critically-damped smooth transitions so mood changes animate fluidly
+    const damp = 1 - Math.exp(-5.5 * delta);
+    const pr = poseRef.current;
+    pr.torsoPitch += (tgtTorsoPitch - pr.torsoPitch) * damp;
+    pr.torsoRoll += (tgtTorsoRoll - pr.torsoRoll) * damp;
+    pr.torsoYaw += (tgtTorsoYaw - pr.torsoYaw) * damp;
+    pr.headPitch += (tgtHeadPitch - pr.headPitch) * damp;
+    pr.headYaw += (desiredHeadYaw - pr.headYaw) * damp;
+    pr.headRoll += (tgtHeadRoll - pr.headRoll) * damp;
+    pr.lArmX += (tgtLArmX - pr.lArmX) * damp;
+    pr.lArmY += (tgtLArmY - pr.lArmY) * damp;
+    pr.lArmZ += (tgtLArmZ - pr.lArmZ) * damp;
+    pr.rArmX += (tgtRArmX - pr.rArmX) * damp;
+    pr.rArmY += (tgtRArmY - pr.rArmY) * damp;
+    pr.rArmZ += (tgtRArmZ - pr.rArmZ) * damp;
+
     yannRig.torso.position.y = baseTorsoY + breath * 0.011;
-    yannRig.torso.rotation.x = (isDialogue ? 0.03 : 0.06) + breath * 0.015;
-    yannRig.torso.rotation.z = Math.sin(t * 0.8) * 0.014;
-
-    // Subtle eye-tracking head turn toward player (glancing down at nautical chart when idle)
-    yannRig.head.rotation.y = headYawRef.current;
-    yannRig.head.rotation.x = (isNear ? 0.01 : 0.12) + Math.sin(t * 1.25) * 0.026;
-    yannRig.head.rotation.z = Math.sin(t * 0.85) * 0.022;
-
-    // Weathered hand gesturing over the illuminated nautical chart barrel (more expressive in dialogue)
-    const talkAmp = isDialogue ? 1.85 : 1.0;
-    yannRig.leftArm.rotation.x = -0.44 + Math.sin(t * 1.65) * 0.075 * talkAmp;
-    yannRig.leftArm.rotation.z = 0.13 + Math.cos(t * 1.2) * 0.035 * talkAmp;
-    yannRig.rightArm.rotation.x = -0.36 + Math.sin(t * 1.4 + 1.1) * 0.06 * talkAmp;
-    yannRig.rightArm.rotation.z = -0.12 - Math.sin(t * 1.1) * 0.03 * talkAmp;
+    yannRig.torso.rotation.set(pr.torsoPitch, pr.torsoYaw, pr.torsoRoll);
+    yannRig.head.rotation.set(pr.headPitch, pr.headYaw, pr.headRoll);
+    yannRig.leftArm.rotation.set(pr.lArmX, pr.lArmY, pr.lArmZ);
+    yannRig.rightArm.rotation.set(pr.rArmX, pr.rArmY, pr.rArmZ);
 
     // Flickering warm brass lantern glow over the nautical chart
     if (lanternLightRef.current) {
       lanternLightRef.current.intensity =
-        9.4 + Math.sin(t * 7.2) * 0.85 + Math.cos(t * 13.5) * 0.35;
+        9.6 + Math.sin(t * 7.2) * 0.85 + Math.cos(t * 13.5) * 0.35;
     }
 
     if (beaconGroupRef.current) {
@@ -333,7 +421,7 @@ export const YannNpc: React.FC = () => {
 
   return (
     <group position={[WORLD_LANDMARKS.yannPos.x, baseY, WORLD_LANDMARKS.yannPos.z]}>
-      {/* V5 Sculpted Franco-Belgian Yann le Veilleur */}
+      {/* V6 Sculpted Franco-Belgian Yann le Veilleur with Mood-Reactive Acting */}
       <group ref={figureRef} rotation={[0, defaultYaw, 0]}>
         <primitive object={yannRig.root} />
       </group>
@@ -394,7 +482,7 @@ export const YannNpc: React.FC = () => {
             ref={lanternLightRef}
             position={[0, 0.28, 0]}
             color="#e89635"
-            intensity={9.4}
+            intensity={9.6}
             distance={16}
             decay={1.65}
           />

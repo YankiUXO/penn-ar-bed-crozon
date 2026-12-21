@@ -12,6 +12,11 @@ const WAKE_COUNT = 20;
 const SPLASH_COUNT = 16;
 const OAR_SIDES = [1, -1] as const;
 
+// Exact bone lengths from characterMeshes.ts (shoulder -> elbow = 0.28, elbow -> hand = 0.25)
+const IK_UPPER_ARM_LEN = 0.28;
+const IK_FOREARM_LEN = 0.25;
+const IK_MAX_REACH = IK_UPPER_ARM_LEN + IK_FOREARM_LEN - 0.005;
+
 interface WakeParticle {
   x: number;
   y: number;
@@ -31,6 +36,113 @@ interface SplashDroplet {
   vz: number;
   age: number;
   life: number;
+}
+
+interface ArmIkScratch {
+  gripWorld: THREE.Vector3;
+  targetLocal: THREE.Vector3;
+  diff: THREE.Vector3;
+  dir: THREE.Vector3;
+  pole: THREE.Vector3;
+  polePerp: THREE.Vector3;
+  elbowPos: THREE.Vector3;
+  uAxis: THREE.Vector3;
+  fAxis: THREE.Vector3;
+  bendDir: THREE.Vector3;
+  xAxis: THREE.Vector3;
+  yAxis: THREE.Vector3;
+  zAxis: THREE.Vector3;
+  basisMat: THREE.Matrix4;
+}
+
+function createArmIkScratch(): ArmIkScratch {
+  return {
+    gripWorld: new THREE.Vector3(),
+    targetLocal: new THREE.Vector3(),
+    diff: new THREE.Vector3(),
+    dir: new THREE.Vector3(),
+    pole: new THREE.Vector3(),
+    polePerp: new THREE.Vector3(),
+    elbowPos: new THREE.Vector3(),
+    uAxis: new THREE.Vector3(),
+    fAxis: new THREE.Vector3(),
+    bendDir: new THREE.Vector3(),
+    xAxis: new THREE.Vector3(),
+    yAxis: new THREE.Vector3(),
+    zAxis: new THREE.Vector3(),
+    basisMat: new THREE.Matrix4(),
+  };
+}
+
+/**
+ * Closed-form zero-allocation 2-bone analytical arm IK solver in `chest` local space.
+ * Locks `shoulder` quaternion and `elbow.rotation.x` so `hand` grips `gripWorld` to
+ * sub-millimeter precision throughout every rowing pull & recovery stroke.
+ */
+function solveTwoBoneArmIk(
+  chest: THREE.Object3D,
+  shoulder: THREE.Object3D,
+  elbow: THREE.Object3D,
+  gripWorld: THREE.Vector3,
+  poleX: number,
+  s: ArmIkScratch
+): void {
+  // Convert oar handle world position into chest local space (shoulder's parent space)
+  s.targetLocal.copy(gripWorld);
+  chest.worldToLocal(s.targetLocal);
+
+  s.diff.subVectors(s.targetLocal, shoulder.position);
+  const rawDist = s.diff.length();
+  if (rawDist < 0.001) return;
+
+  s.dir.copy(s.diff).divideScalar(rawDist);
+  const d = THREE.MathUtils.clamp(rawDist, 0.08, IK_MAX_REACH);
+
+  const l1 = IK_UPPER_ARM_LEN;
+  const l2 = IK_FOREARM_LEN;
+
+  // Law of cosines for shoulder offset angle & elbow flexion angle
+  const cosAlpha = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+  const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+  const cosBeta = THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1);
+  const elbowFlex = Math.PI - Math.acos(cosBeta);
+
+  // Pole vector biases elbows naturally outward and downward while rowing
+  s.pole.set(poleX, -0.82, 0.42).normalize();
+  const poleDot = s.pole.dot(s.dir);
+  s.polePerp.copy(s.pole).addScaledVector(s.dir, -poleDot);
+  if (s.polePerp.lengthSq() < 1e-5) {
+    s.polePerp.set(poleX, -1, 0);
+  }
+  s.polePerp.normalize();
+
+  // Exact elbow location in chest space
+  s.elbowPos
+    .copy(shoulder.position)
+    .addScaledVector(s.dir, l1 * cosAlpha)
+    .addScaledVector(s.polePerp, l1 * sinAlpha);
+
+  // Build right-handed orthonormal basis where local -Y = upperArm (S->E)
+  // and local -Z = bend plane toward T (so elbow.rotation.x = +elbowFlex hits T exactly!)
+  s.uAxis.subVectors(s.elbowPos, shoulder.position).normalize();
+  s.yAxis.copy(s.uAxis).negate();
+
+  s.fAxis.subVectors(s.targetLocal, s.elbowPos).normalize();
+  const fuDot = s.fAxis.dot(s.uAxis);
+  s.bendDir.copy(s.fAxis).addScaledVector(s.uAxis, -fuDot);
+  if (s.bendDir.lengthSq() < 1e-5) {
+    s.bendDir.copy(s.polePerp).negate();
+  } else {
+    s.bendDir.normalize();
+  }
+
+  s.zAxis.copy(s.bendDir).negate();
+  s.xAxis.crossVectors(s.yAxis, s.zAxis).normalize();
+  s.zAxis.crossVectors(s.xAxis, s.yAxis).normalize();
+
+  s.basisMat.makeBasis(s.xAxis, s.yAxis, s.zAxis);
+  shoulder.quaternion.setFromRotationMatrix(s.basisMat);
+  elbow.rotation.set(elbowFlex, 0, 0);
 }
 
 function clamp01(v: number): number {
@@ -211,24 +323,24 @@ export function BoatEntity() {
   const boatGroupRef = useRef<THREE.Group>(null);
   const portOarRef = useRef<THREE.Group>(null);
   const stbdOarRef = useRef<THREE.Group>(null);
+  const portGripRef = useRef<THREE.Object3D>(null);
+  const stbdGripRef = useRef<THREE.Object3D>(null);
   const rudderRef = useRef<THREE.Group>(null);
   const sailTailRef = useRef<THREE.Mesh>(null);
   const bilgeWaterRef = useRef<THREE.Mesh>(null);
   const bowLightRef = useRef<THREE.PointLight>(null);
   const sternLightRef = useRef<THREE.PointLight>(null);
 
-  // Sculpted V5 class hero rig seated aboard the boat (only built & kept cleanly per class)
+  const ikScratchRef = useRef<ArmIkScratch>(createArmIkScratch());
+
   const rowerRig = useMemo(() => {
     const rig = buildHeroRig(classId);
-    // Stow hand weapon while gripping the oars; keep back gear visible
     rig.weaponInHand.visible = false;
     if (rig.weaponOnBack) {
       rig.weaponOnBack.visible = true;
     }
-    // Boat bow & stern lanterns already illuminate the vessel
     rig.lanternLight.intensity = 0;
 
-    // Seated braced rowing leg posture on the midship thwart
     rig.pelvis.position.set(0, 0.5, 0);
     rig.leftHip.rotation.set(1.24, 0, -0.15);
     rig.rightHip.rotation.set(1.24, 0, 0.15);
@@ -430,9 +542,9 @@ export function BoatEntity() {
       boatGroupRef.current.rotation.set(boat.pitch, boat.yaw, boat.roll, 'YXZ');
     }
 
-    const strokePower = 0.24 + boat.oarStrokeBoost * 0.6;
+    const strokePower = 0.22 + boat.oarStrokeBoost * 0.48;
     const sweep = Math.sin(boat.oarPhase) * strokePower;
-    const dip = Math.cos(boat.oarPhase) * (0.15 + boat.oarStrokeBoost * 0.28);
+    const dip = Math.cos(boat.oarPhase) * (0.13 + boat.oarStrokeBoost * 0.22);
 
     if (portOarRef.current) {
       portOarRef.current.rotation.y = -0.22 + sweep;
@@ -457,17 +569,16 @@ export function BoatEntity() {
       sailTailRef.current.rotation.z = Math.sin(t * 3.7) * 0.08;
     }
 
-    // Fluid full-torso + arm rowing pull animation on our sculpted V5 hero aboard!
+    // V6 Full-Torso Rowing + True 2-Bone Analytical Arm IK locked onto Oar Looms!
     const boatSpeed = Math.hypot(boat.vx, boat.vz);
     if (isAboard) {
       const pullCurve = Math.sin(boat.oarPhase);
-      const liftCurve = Math.cos(boat.oarPhase);
       const boost = boat.oarStrokeBoost;
 
-      // Full spine + chest rowing lean (negative X = lean forward toward bow, positive X = pull back!)
-      const spineLean = -0.14 + pullCurve * (0.18 + boost * 0.3);
-      const chestLean = -0.06 + pullCurve * (0.1 + boost * 0.14);
-      const steerBank = THREE.MathUtils.clamp(-boat.angularVel * 0.15, -0.18, 0.18);
+      // Full spine + chest lean synced to the rowing stroke
+      const spineLean = -0.16 + pullCurve * (0.16 + boost * 0.26);
+      const chestLean = -0.07 + pullCurve * (0.09 + boost * 0.13);
+      const steerBank = THREE.MathUtils.clamp(-boat.angularVel * 0.14, -0.16, 0.16);
 
       rowerRig.spine.rotation.set(spineLean, 0, steerBank * 0.5);
       rowerRig.chest.rotation.set(chestLean, 0, steerBank * 0.5);
@@ -478,19 +589,37 @@ export function BoatEntity() {
         0
       );
 
-      // Articulated shoulders & elbows pulling port & starboard oars cleanly
-      const shReach = 0.78 - pullCurve * (0.34 + boost * 0.36);
-      const elbFlex = 0.46 + pullCurve * (0.34 + boost * 0.3);
-      const shRoll = 0.38 + liftCurve * (0.1 + boost * 0.14);
+      // Update world matrices once so oar grip anchors & rower chest transforms are exact!
+      if (boatGroupRef.current && portGripRef.current && stbdGripRef.current) {
+        boatGroupRef.current.updateMatrixWorld(true);
+        const ik = ikScratchRef.current;
 
-      rowerRig.leftShoulder.rotation.set(shReach, -0.18, shRoll);
-      rowerRig.leftElbow.rotation.x = elbFlex;
-      rowerRig.rightShoulder.rotation.set(shReach, 0.18, -shRoll);
-      rowerRig.rightElbow.rotation.x = elbFlex;
+        // Port oar (+X boat) is on rower's LEFT side (rower faces +Z bow -> local -X is port!)
+        portGripRef.current.getWorldPosition(ik.gripWorld);
+        solveTwoBoneArmIk(
+          rowerRig.chest,
+          rowerRig.leftShoulder,
+          rowerRig.leftElbow,
+          ik.gripWorld,
+          -0.65,
+          ik
+        );
+
+        // Starboard oar (-X boat) is on rower's RIGHT side (local +X is starboard!)
+        stbdGripRef.current.getWorldPosition(ik.gripWorld);
+        solveTwoBoneArmIk(
+          rowerRig.chest,
+          rowerRig.rightShoulder,
+          rowerRig.rightElbow,
+          ik.gripWorld,
+          0.65,
+          ik
+        );
+      }
 
       rowerRig.lanternFlameMesh.visible = lanternOn;
 
-      // 16×20 vertex-animated tattered cloak streaming sternward (+Z local -> -Z boat!)
+      // 16×20 vertex-animated tattered cloak streaming sternward
       const posAttr = rowerRig.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       const basePos = rowerRig.cloakBasePositions;
@@ -517,7 +646,6 @@ export function BoatEntity() {
         rowerRig.cloakMesh.geometry.computeVertexNormals();
       }
 
-      // Secondary hair braids, scarf tails, coat-tails & ribbons fluttering in sea wind
       const swayParts = rowerRig.secondarySwayParts;
       for (let i = 0; i < swayParts.length; i++) {
         const part = swayParts[i];
@@ -854,31 +982,42 @@ export function BoatEntity() {
           <planeGeometry args={[1.45, 3.25]} />
         </mesh>
 
-        {/* Port & Starboard Oars */}
+        {/* Port Oar (+X) with exact loom grip anchor for 2-bone analytical arm IK */}
         <group ref={portOarRef} position={[1.05, 0.54, 0.05]}>
-          <mesh position={[0.92, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
-            <cylinderGeometry args={[0.03, 0.04, 2.7, 7]} />
+          <mesh position={[0.78, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
+            <cylinderGeometry args={[0.028, 0.04, 2.98, 7]} />
           </mesh>
           <mesh position={[0, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
             <cylinderGeometry args={[0.045, 0.045, 0.22, 6]} />
           </mesh>
+          {/* Wrapped wooden oar grip handle */}
+          <mesh position={[-0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
+            <cylinderGeometry args={[0.032, 0.028, 0.22, 6]} />
+          </mesh>
+          <object3D ref={portGripRef} position={[-0.64, 0, 0]} />
           <mesh position={[2.26, 0, 0]} material={mats.oarWood} castShadow>
             <boxGeometry args={[0.72, 0.038, 0.22]} />
           </mesh>
         </group>
+
+        {/* Starboard Oar (-X) with exact loom grip anchor for 2-bone analytical arm IK */}
         <group ref={stbdOarRef} position={[-1.05, 0.54, 0.05]}>
-          <mesh position={[-0.92, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
-            <cylinderGeometry args={[0.03, 0.04, 2.7, 7]} />
+          <mesh position={[-0.78, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
+            <cylinderGeometry args={[0.028, 0.04, 2.98, 7]} />
           </mesh>
           <mesh position={[0, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
             <cylinderGeometry args={[0.045, 0.045, 0.22, 6]} />
           </mesh>
+          <mesh position={[0.62, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.leather}>
+            <cylinderGeometry args={[0.032, 0.028, 0.22, 6]} />
+          </mesh>
+          <object3D ref={stbdGripRef} position={[0.64, 0, 0]} />
           <mesh position={[-2.26, 0, 0]} material={mats.oarWood} castShadow>
             <boxGeometry args={[0.72, 0.038, 0.22]} />
           </mesh>
         </group>
 
-        {/* HIGH-DETAIL V5 SCULPTED CLASS HERO SEATED & ROWING ABOARD! */}
+        {/* HIGH-DETAIL SCULPTED CLASS HERO SEATED & IK-LOCKED TO OAR LOOMS! */}
         <group position={[0, -0.12, -0.14]} rotation={[0, Math.PI, 0]} visible={isAboard}>
           <primitive object={rowerRig.root} />
         </group>

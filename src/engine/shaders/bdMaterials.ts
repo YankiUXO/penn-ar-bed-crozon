@@ -628,6 +628,8 @@ export function createBretonSkyShaderMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uLightning: { value: 0 },
+      uSquall: { value: 0 },
+      uStormBreak: { value: 0 },
       uZenithColor: { value: new THREE.Color('#1b2329') },
       uMidCloudColor: { value: new THREE.Color('#36434a') },
       uCloudRimColor: { value: new THREE.Color('#9ea9ab') },
@@ -645,6 +647,8 @@ export function createBretonSkyShaderMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uLightning;
+      uniform float uSquall;
+      uniform float uStormBreak;
       uniform vec3 uZenithColor;
       uniform vec3 uMidCloudColor;
       uniform vec3 uCloudRimColor;
@@ -688,64 +692,69 @@ export function createBretonSkyShaderMaterial(): THREE.ShaderMaterial {
         float elev = clamp(d.y, 0.0, 1.0);
         vec3 breakD = normalize(uBreakDir);
 
-        // Base brooding atmospheric dome gradient
-        vec3 skyCol = mix(uFogColor * 1.18, uMidCloudColor, smoothstep(0.02, 0.28, elev));
-        skyCol = mix(skyCol, uZenithColor, smoothstep(0.24, 0.82, elev));
+        // Dynamic weather sky base: darker iron-black during squall, luminous silver-slate during storm_break
+        vec3 zenithDyn = mix(uZenithColor, uZenithColor * 0.62, uSquall);
+        zenithDyn = mix(zenithDyn, vec3(0.24, 0.31, 0.36), uStormBreak * 0.65);
+        vec3 midDyn = mix(uMidCloudColor, uMidCloudColor * 0.72, uSquall);
+        midDyn = mix(midDyn, vec3(0.36, 0.43, 0.47), uStormBreak * 0.55);
 
-        // Luminous silver-ochre storm-break rift low over the northern Atlantic headland
+        vec3 skyCol = mix(uFogColor * 1.18, midDyn, smoothstep(0.02, 0.28, elev));
+        skyCol = mix(skyCol, zenithDyn, smoothstep(0.24, 0.82, elev));
+
+        // Luminous silver-ochre / pale-gold storm-break rift low over the northern Atlantic headland
         float sunDot = max(dot(d, breakD), 0.0);
-        float riftWide = pow(sunDot, 4.0) * smoothstep(-0.02, 0.14, d.y) * (1.0 - smoothstep(0.24, 0.62, elev));
-        float riftCore = pow(sunDot, 16.0) * smoothstep(0.0, 0.10, d.y) * (1.0 - smoothstep(0.18, 0.42, elev));
-        skyCol = mix(skyCol, uRiftGlowColor * 0.92, clamp(riftWide * 0.72, 0.0, 0.78));
-        skyCol = mix(skyCol, uRiftGlowColor * 1.18, clamp(riftCore * 0.85, 0.0, 0.88));
+        float riftWide = pow(sunDot, mix(4.0, 2.4, uStormBreak)) * smoothstep(-0.02, 0.14, d.y) * (1.0 - smoothstep(0.24, 0.68, elev));
+        float riftCore = pow(sunDot, mix(16.0, 9.0, uStormBreak)) * smoothstep(0.0, 0.10, d.y) * (1.0 - smoothstep(0.18, 0.48, elev));
+        vec3 breakTint = mix(uRiftGlowColor, vec3(0.95, 0.90, 0.74), uStormBreak);
+        float breakGain = (1.0 - uSquall * 0.55) * (1.0 + uStormBreak * 0.75);
+        skyCol = mix(skyCol, breakTint * 0.94, clamp(riftWide * 0.72 * breakGain, 0.0, 0.88));
+        skyCol = mix(skyCol, breakTint * 1.24, clamp(riftCore * 0.86 * breakGain, 0.0, 0.94));
 
         // Project sky dome onto curved cloud plane for natural horizon perspective
         vec2 domeUv = d.xz / (elev + 0.19);
-        vec2 windFlow = vec2(uTime * 0.016, -uTime * 0.007);
+        float windMult = 1.0 + uSquall * 0.85;
+        vec2 windFlow = vec2(uTime * 0.016 * windMult, -uTime * 0.007 * windMult);
 
-        // Domain-warped multi-layer storm cloud density
         vec2 warp = vec2(
           fbm(domeUv * 0.65 + windFlow),
           fbm(domeUv * 0.65 - windFlow * 0.8 + vec2(5.2, 1.7))
         );
         float cloudBase = fbm(domeUv * 1.15 + (warp - 0.5) * 1.1 + windFlow * 1.35);
-        // Directional offset sample toward the horizon break for volumetric silver-lit cloud rims!
         vec2 lightStep = normalize(breakD.xz) * 0.14;
         float cloudLitSample = fbm((domeUv + lightStep) * 1.15 + (warp - 0.5) * 1.1 + windFlow * 1.35);
 
-        // Layered brooding cloud bellies (bruised indigo-charcoal) vs bright backlit silver edges
         float horizonCloudMask = smoothstep(0.02, 0.18, elev);
-        float density = smoothstep(0.36, 0.74, cloudBase) * horizonCloudMask;
-        float darkBelly = smoothstep(0.54, 0.84, cloudBase) * horizonCloudMask;
+        float coverLow = mix(0.36, 0.24, uSquall) + uStormBreak * 0.14;
+        float density = smoothstep(coverLow, coverLow + 0.36, cloudBase) * horizonCloudMask;
+        float darkBelly = smoothstep(0.54 - uSquall * 0.10, 0.84 - uSquall * 0.08, cloudBase) * horizonCloudMask;
         float silverRim = clamp((cloudBase - cloudLitSample) * 2.8, 0.0, 1.0) * smoothstep(0.34, 0.66, cloudBase) * horizonCloudMask;
 
-        // Paint layered Franco-Belgian gouache storm banks
-        vec3 cloudShaded = mix(uMidCloudColor, uZenithColor * 0.82, darkBelly * 0.85);
-        vec3 rimTint = mix(uCloudRimColor, uRiftGlowColor * 1.08, pow(sunDot, 2.0) * 0.75);
-        cloudShaded = mix(cloudShaded, rimTint, silverRim * (0.58 + pow(sunDot, 3.0) * 0.42));
+        vec3 cloudShaded = mix(midDyn, zenithDyn * 0.82, darkBelly * 0.88);
+        vec3 rimTint = mix(uCloudRimColor, breakTint * 1.15, pow(sunDot, 2.0) * (0.72 + uStormBreak * 0.28));
+        cloudShaded = mix(cloudShaded, rimTint, silverRim * (0.58 + pow(sunDot, 3.0) * 0.42 + uStormBreak * 0.28));
 
-        // Let bright storm-break light shine through thin rifts between heavy storm decks
-        float cloudOpacity = density * (1.0 - riftCore * 0.52);
+        // Part clouds dramatically over the northern horizon rift during storm_break
+        float cloudPart = riftCore * (0.52 + uStormBreak * 0.38) + riftWide * uStormBreak * 0.28;
+        float cloudOpacity = density * clamp(1.0 - cloudPart, 0.15, 1.0);
         vec3 col = mix(skyCol, cloudShaded, clamp(cloudOpacity * 0.92, 0.0, 0.94));
 
-        // Subtle Franco-Belgian gouache brushwork / cel contour accents in mid-clouds
         float fineWisp = smoothstep(0.58, 0.76, fbm(domeUv * 2.8 + windFlow * 2.1));
-        col = mix(col, rimTint * 0.95, fineWisp * (1.0 - darkBelly) * horizonCloudMask * 0.18);
+        col = mix(col, rimTint * 0.98, fineWisp * (1.0 - darkBelly) * horizonCloudMask * (0.18 + uStormBreak * 0.14));
 
         // Dynamic sheet-lightning illuminating internal cloud fractures in the storm deck
         float boltCell = smoothstep(0.56, 0.82, fbm(domeUv * 1.65 - vec2(2.4, 4.1)));
         float fracture = pow(1.0 - abs(cloudBase * 2.0 - 1.0), 4.0) * horizonCloudMask;
-        vec3 lightningGlow = vec3(0.76, 0.86, 0.92) * (boltCell * 0.45 + fracture * 0.95) * uLightning;
+        vec3 lightningGlow = vec3(0.76, 0.86, 0.92) * (boltCell * 0.48 + fracture * 1.05) * uLightning;
         col += lightningGlow * (0.55 + pow(sunDot, 2.0) * 0.5);
 
-        // Animated distant slanting rain-curtains hanging beneath low storm clouds over the horizon
+        // Animated distant slanting rain-curtains (thicker during squall, gentle during storm_break)
         float azimuth = atan(d.x, d.z);
-        float slantCoord = azimuth * 14.0 + elev * 24.0 - uTime * 0.45;
+        float slantCoord = azimuth * 14.0 + elev * 24.0 - uTime * (0.45 + uSquall * 0.35);
         float rainCurtain = smoothstep(0.45, 0.82, vnoise(vec2(slantCoord, elev * 3.0 + uTime * 0.08)));
         float rainBand = smoothstep(0.0, 0.07, elev) * (1.0 - smoothstep(0.10, 0.30, elev));
-        col = mix(col, uFogColor * 0.78, rainCurtain * rainBand * 0.34);
+        float rainCurtainStrength = 0.34 * (1.0 + uSquall * 0.45) * (1.0 - uStormBreak * 0.65);
+        col = mix(col, uFogColor * 0.78, rainCurtain * rainBand * rainCurtainStrength);
 
-        // Seamless horizon coastal fog blend (#4a575c)
         float horizonFog = 1.0 - smoothstep(-0.02, 0.13, d.y);
         col = mix(col, uFogColor, horizonFog);
 
@@ -1093,6 +1102,8 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uLightning: { value: 0 },
+      uSquall: { value: 0 },
+      uStormBreak: { value: 0 },
       uDeepColor: { value: new THREE.Color('#0e1f26') },
       uMidColor: { value: new THREE.Color('#1a3841') },
       uBacklitCrestColor: { value: new THREE.Color('#2f5a62') },
@@ -1151,6 +1162,8 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uLightning;
+      uniform float uSquall;
+      uniform float uStormBreak;
       uniform vec3 uDeepColor;
       uniform vec3 uMidColor;
       uniform vec3 uBacklitCrestColor;
@@ -1198,7 +1211,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
       }
 
       void main() {
-        // High-frequency turbulent Atlantic chop normals
         vec2 chopUv = vWorldPos.xz * 0.78 + vec2(uTime * 0.62, uTime * 0.36);
         float c0 = vnoise(chopUv);
         float cx = vnoise(chopUv + vec2(0.24, 0.0));
@@ -1207,7 +1219,8 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float c2x = vnoise(chopUv2 + vec2(0.18, 0.0)) - vnoise(chopUv2);
         float c2z = vnoise(chopUv2 + vec2(0.0, 0.18)) - vnoise(chopUv2);
 
-        vec3 N = normalize(vNormalW + vec3((cx - c0) * 0.56 + c2x * 0.34, 0.0, (cz - c0) * 0.56 + c2z * 0.34));
+        float chopScale = 1.0 + uSquall * 0.32 - uStormBreak * 0.16;
+        vec3 N = normalize(vNormalW + vec3((cx - c0) * 0.56 + c2x * 0.34, 0.0, (cz - c0) * 0.56 + c2z * 0.34) * chopScale);
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uLightDir);
         vec3 breakD = normalize(uCloudBreakDir);
@@ -1215,7 +1228,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float ndl = clamp(dot(N, L), 0.0, 1.0);
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
 
-        // Domain-warped gale-streaked coordinates for swirling lacy whitewater foam webs
         vec2 windUv = vec2(vWorldPos.x * 0.24 + vWorldPos.z * 0.08, -vWorldPos.x * 0.08 + vWorldPos.z * 0.32);
         vec2 warp = vec2(
           fbm(windUv + vec2(uTime * 0.24, -uTime * 0.15)),
@@ -1225,37 +1237,33 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float swirlB = fbm(windUv * 3.5 - (warp - 0.5) * 1.7 + vec2(-uTime * 0.30, uTime * 0.19));
         float fineSpray = vnoise(vWorldPos.xz * 1.55 - vec2(uTime * 0.55, -uTime * 0.36));
 
-        // Rich multi-layer stormy Atlantic depth (#0e1f26 -> #1a3841 -> #2f5a62)
         float depthBand = vWaveH * 1.35 + ndl * 0.38 + (swirlA - 0.5) * 0.38;
-        vec3 waterCol = mix(uDeepColor, uMidColor, smoothstep(0.06, 0.42, depthBand));
+        vec3 deepDyn = mix(uDeepColor, uDeepColor * 0.72, uSquall);
+        vec3 midDyn = mix(uMidColor, uMidColor * 1.15, uStormBreak * 0.55);
+        vec3 waterCol = mix(deepDyn, midDyn, smoothstep(0.06, 0.42, depthBand));
 
-        // Subtle backlit stormy slate-teal glow on upper curling wave crests
         float crestTranslucency = smoothstep(0.14, 0.48, vWaveH + (swirlA - 0.5) * 0.22);
-        waterCol = mix(waterCol, uBacklitCrestColor, clamp(crestTranslucency * 0.78 + smoothstep(0.50, 0.74, depthBand) * 0.45, 0.0, 1.0));
+        waterCol = mix(waterCol, uBacklitCrestColor * (1.0 + uStormBreak * 0.22), clamp(crestTranslucency * 0.78 + smoothstep(0.50, 0.74, depthBand) * 0.45, 0.0, 1.0));
 
-        // Fine pen-and-ink cross-hatching in deep brooding wave troughs
         float troughMask = 1.0 - smoothstep(-0.24, 0.05, vWaveH);
         float hatchA = step(0.84, fract((vWorldPos.x * 1.55 + vWorldPos.z * 1.25) * 2.3 + sin(vWorldPos.z * 0.5 + uTime * 1.4) * 0.9));
         float hatchB = step(0.88, fract((vWorldPos.x * 1.1 - vWorldPos.z * 1.65) * 2.1 - cos(vWorldPos.x * 0.45 + uTime) * 0.7));
         float troughInk = clamp(hatchA * 0.75 + hatchB * 0.55 * (1.0 - smoothstep(-0.30, -0.08, vWaveH)), 0.0, 1.0);
         waterCol = mix(waterCol, uInkColor, troughMask * troughInk * 0.56);
 
-        // Narrow crisp hand-inked lacy whitewater foam veins across upper swells
         float ridgeA = 1.0 - abs(swirlA * 2.0 - 1.0);
         float ridgeB = 1.0 - abs(swirlB * 2.0 - 1.0);
         float webMask = smoothstep(-0.04, 0.28, vWaveH + (fineSpray - 0.5) * 0.22);
-        float primaryWeb = pow(ridgeA, 22.0) * webMask;
+        float primaryWeb = pow(ridgeA, mix(22.0, 18.0, uSquall)) * webMask;
         float secondaryLace = pow(ridgeB, 26.0) * smoothstep(0.06, 0.32, vWaveH) * step(0.45, fineSpray);
         float webSignal = max(primaryWeb, secondaryLace * 0.90);
-        float veinFoam = step(0.66, webSignal);
-        float veinInk = step(0.48, webSignal) - veinFoam;
+        float veinFoam = step(0.66 - uSquall * 0.06, webSignal);
+        float veinInk = step(0.48 - uSquall * 0.06, webSignal) - veinFoam;
 
-        // Breaking storm whitecaps on only the steepest curling crests
         float crestSignal = vWaveH + (swirlA - 0.5) * 0.28 + (fineSpray - 0.5) * 0.14;
-        float crestFoam = step(0.47, crestSignal);
-        float crestInk = step(0.39, crestSignal) - crestFoam;
+        float crestFoam = step(0.47 - uSquall * 0.05, crestSignal);
+        float crestInk = step(0.39 - uSquall * 0.05, crestSignal) - crestFoam;
 
-        // Dynamic pulsing roaring white surf bands slamming around the 6 granite sea stacks
         float rockFoam = 0.0;
         float rockInk = 0.0;
         for (int i = 0; i < 6; i++) {
@@ -1273,7 +1281,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
           }
         }
 
-        // Crisp narrow breaking surf along cove shorelines & cliff bases
         float beachProx = smoothstep(17.5, 22.8, vWorldPos.z)
           * smoothstep(-20.0, -14.0, vWorldPos.x)
           * (1.0 - smoothstep(3.5, 8.5, vWorldPos.x));
@@ -1292,20 +1299,17 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
 
         vec3 col = mix(waterCol, uInkColor, totalInk * 0.66);
 
-        // Crisp broken high-frequency storm-sky facet sparkles ONLY on choppy crests (NEVER a flat silver sheet!)
         vec3 R = reflect(-V, N);
-        float skyAlign = pow(max(dot(R, breakD), 0.0), 32.0);
-        float sparkleMask = step(0.70, fineSpray) * smoothstep(0.06, 0.34, vWaveH);
+        float skyAlign = pow(max(dot(R, breakD), 0.0), mix(32.0, 22.0, uStormBreak));
+        float sparkleMask = step(0.70 - uStormBreak * 0.08, fineSpray) * smoothstep(0.06, 0.34, vWaveH);
         float chopGlint = clamp(skyAlign * 1.4, 0.0, 1.0) * sparkleMask * (1.0 - totalFoam);
-        vec3 glintCol = uSunReflectColor * (1.0 + uLightning * 0.95);
-        col = mix(col, glintCol, chopGlint * 0.34);
-        // Subtle cool slate-teal grazing sheen (keeps deep Atlantic hue intact at low angles)
+        vec3 glintTint = mix(uSunReflectColor, vec3(0.92, 0.88, 0.72), uStormBreak * 0.75);
+        vec3 glintCol = glintTint * (1.0 + uLightning * 0.95);
+        col = mix(col, glintCol, chopGlint * (0.34 + uStormBreak * 0.24));
         col = mix(col, uBacklitCrestColor * 1.15, fresnel * 0.14 * (1.0 - totalFoam));
 
-        // Hand-inked storm whitewater foam
         col = mix(col, uFoamColor * (0.95 + uLightning * 0.25), totalFoam * 0.90);
 
-        // Distant coastal storm fog blend (#4a575c starting further out so open cove stays deep slate-teal)
         float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
         vec3 fogTint = mix(uFogColor, vec3(0.48, 0.54, 0.58), uLightning * 0.35);
         col = mix(col, fogTint, fogFactor * 0.88);

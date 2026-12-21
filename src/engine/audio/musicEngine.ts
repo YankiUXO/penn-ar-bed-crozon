@@ -1,18 +1,33 @@
+import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
 
-export type MusicTheme = 'menu' | 'exploration' | 'battle';
+export type MusicTheme = 'menu' | 'exploration' | 'battle' | 'boss_phase2';
 
-type TrackKey = 'exploration' | 'battle' | 'counter' | 'menhir' | 'victory';
+type TrackKey = 'exploration' | 'battle' | 'boss_phase2' | 'counter' | 'menhir' | 'victory';
+type LoopTrackKey = 'exploration' | 'battle' | 'boss_phase2';
 
 const TRACK_FILES: Record<TrackKey, string> = {
   exploration: 'theme_exploration.mp3',
   battle: 'theme_battle.mp3',
+  boss_phase2: 'theme_boss_phase2.mp3',
   counter: 'stinger_parry_counter.mp3',
   menhir: 'stinger_menhir.mp3',
   victory: 'stinger_victory.mp3',
 };
 
 const CROSSFADE_SEC = 1.6;
+const BOSS_PHASE2_CROSSFADE_SEC = 1.1;
+
+// Authentic inharmonic bronze abbey bell partials for Boss Phase II toll burst ("Le Glas d'Ys")
+const BRONZE_TOLL_PARTIALS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.5, 0.44, 5.2],
+  [1.0, 0.42, 4.4],
+  [1.183, 0.3, 3.6],
+  [1.506, 0.2, 2.8],
+  [2.0, 0.24, 2.3],
+  [2.514, 0.11, 1.7],
+  [3.011, 0.07, 1.3],
+];
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -43,6 +58,7 @@ class MusicEngine {
   private musicDuckGain: GainNode | null = null;
   private explorationGain: GainNode | null = null;
   private battleGain: GainNode | null = null;
+  private bossPhase2Gain: GainNode | null = null;
   private stingerGain: GainNode | null = null;
   private cueDryGain: GainNode | null = null;
   private cueWetGain: GainNode | null = null;
@@ -53,6 +69,7 @@ class MusicEngine {
   // Persistent sample-accurate looping studio sources (zero setInterval jitter!)
   private explorationSource: AudioBufferSourceNode | null = null;
   private battleSource: AudioBufferSourceNode | null = null;
+  private bossPhase2Source: AudioBufferSourceNode | null = null;
 
   // Tiny emergency fallback drone ONLY if studio MP3 fetch fails completely offline
   private fallbackOscs: OscillatorNode[] = [];
@@ -66,7 +83,12 @@ class MusicEngine {
   private listenersBound = false;
 
   constructor() {
+    this.bindEventBus();
     this.bindStoreAndGestures();
+  }
+
+  private bindEventBus(): void {
+    eventBus.on('BOSS_PHASE_TWO', () => this.onBossPhaseTwo());
   }
 
   private bindStoreAndGestures(): void {
@@ -154,20 +176,24 @@ class MusicEngine {
     this.battleGain.gain.value = 0;
     this.battleGain.connect(this.musicDuckGain);
 
+    this.bossPhase2Gain = ctx.createGain();
+    this.bossPhase2Gain.gain.value = 0;
+    this.bossPhase2Gain.connect(this.musicDuckGain);
+
     // Dedicated full-bandwidth studio stinger bus (bypasses themeFilter & musicDuckGain!)
     this.stingerGain = ctx.createGain();
     this.stingerGain.gain.value = 1.05;
     this.stingerGain.connect(this.masterGain);
 
-    // Crisp Web Audio combat cue bus (telegraph pings & QTE timing chimes) w/ dark chapel reverb
+    // Crisp Web Audio combat cue bus (telegraph pings, QTE chimes & Boss Phase II bell toll) w/ dark chapel reverb
     this.cueDryGain = ctx.createGain();
     this.cueDryGain.gain.value = 0.85;
     this.cueDryGain.connect(this.masterGain);
 
     this.cueWetGain = ctx.createGain();
-    this.cueWetGain.gain.value = 0.52;
+    this.cueWetGain.gain.value = 0.56;
     const cueConvolver = ctx.createConvolver();
-    cueConvolver.buffer = this.createChapelImpulseResponse(ctx, 2.4);
+    cueConvolver.buffer = this.createChapelImpulseResponse(ctx, 2.6);
     const cueLp = ctx.createBiquadFilter();
     cueLp.type = 'lowpass';
     cueLp.frequency.value = 2600;
@@ -201,7 +227,7 @@ class MusicEngine {
     if (this.loadingStarted || !this.ctx) return;
     this.loadingStarted = true;
 
-    const keys: TrackKey[] = ['exploration', 'battle', 'counter', 'menhir', 'victory'];
+    const keys: TrackKey[] = ['exploration', 'battle', 'boss_phase2', 'counter', 'menhir', 'victory'];
     let failedThemes = 0;
 
     keys.forEach((key) => {
@@ -218,12 +244,9 @@ class MusicEngine {
 
           this.buffers.set(key, buf);
 
-          if (key === 'exploration') {
+          if (key === 'exploration' || key === 'battle' || key === 'boss_phase2') {
             this.stopOfflineFallbackPad();
-            this.startPersistentLoop('exploration', buf);
-          } else if (key === 'battle') {
-            this.stopOfflineFallbackPad();
-            this.startPersistentLoop('battle', buf);
+            this.startPersistentLoop(key, buf);
           }
         })
         .catch(() => {
@@ -248,33 +271,38 @@ class MusicEngine {
     }
   }
 
-  private startPersistentLoop(kind: 'exploration' | 'battle', buffer: AudioBuffer): void {
-    if (!this.ctx || !this.explorationGain || !this.battleGain) return;
+  private startPersistentLoop(kind: LoopTrackKey, buffer: AudioBuffer): void {
+    if (!this.ctx || !this.explorationGain || !this.battleGain || !this.bossPhase2Gain) return;
 
-    const targetGainNode = kind === 'exploration' ? this.explorationGain : this.battleGain;
+    const targetGainNode =
+      kind === 'exploration'
+        ? this.explorationGain
+        : kind === 'battle'
+          ? this.battleGain
+          : this.bossPhase2Gain;
+
     const isWanted =
-      kind === 'battle'
-        ? this.currentTheme === 'battle'
-        : this.currentTheme === 'menu' || this.currentTheme === 'exploration';
+      kind === 'boss_phase2'
+        ? this.currentTheme === 'boss_phase2'
+        : kind === 'battle'
+          ? this.currentTheme === 'battle' ||
+            (this.currentTheme === 'boss_phase2' && !this.bossPhase2Source)
+          : this.currentTheme === 'menu' || this.currentTheme === 'exploration';
 
     // Stop any previous source if reloaded
-    if (kind === 'exploration' && this.explorationSource) {
+    const prevSource =
+      kind === 'exploration'
+        ? this.explorationSource
+        : kind === 'battle'
+          ? this.battleSource
+          : this.bossPhase2Source;
+    if (prevSource) {
       try {
-        this.explorationSource.stop();
-        this.explorationSource.disconnect();
+        prevSource.stop();
+        prevSource.disconnect();
       } catch {
         // ignore
       }
-      this.explorationSource = null;
-    }
-    if (kind === 'battle' && this.battleSource) {
-      try {
-        this.battleSource.stop();
-        this.battleSource.disconnect();
-      } catch {
-        // ignore
-      }
-      this.battleSource = null;
     }
 
     const src = this.ctx.createBufferSource();
@@ -287,14 +315,21 @@ class MusicEngine {
 
     if (kind === 'exploration') {
       this.explorationSource = src;
-    } else {
+    } else if (kind === 'battle') {
       this.battleSource = src;
+    } else {
+      this.bossPhase2Source = src;
     }
 
-    // Smoothly bring in if this theme is currently active
+    // Smoothly bring in if this theme is currently active (and fade out battle if boss_phase2 just arrived)
     const now = this.ctx.currentTime;
     const targetLevel = isWanted ? (this.currentTheme === 'menu' ? 0.88 : 1.0) : 0.0;
-    this.rampGainEqualPower(targetGainNode, targetLevel, isWanted ? 1.1 : 0.25, now);
+    this.rampGainEqualPower(targetGainNode, targetLevel, isWanted ? BOSS_PHASE2_CROSSFADE_SEC : 0.25, now);
+
+    if (kind === 'boss_phase2' && this.currentTheme === 'boss_phase2') {
+      this.rampGainEqualPower(this.battleGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+      this.rampGainEqualPower(this.explorationGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+    }
   }
 
   private startOfflineFallbackPad(): void {
@@ -379,7 +414,15 @@ class MusicEngine {
     const prev = this.currentTheme;
     this.currentTheme = theme;
 
-    if (!this.initialized || !this.ctx || !this.explorationGain || !this.battleGain) return;
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.explorationGain ||
+      !this.battleGain ||
+      !this.bossPhase2Gain
+    ) {
+      return;
+    }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -389,16 +432,109 @@ class MusicEngine {
     if (prev === theme) return;
 
     const now = this.ctx.currentTime;
-    if (theme === 'battle') {
+    if (theme === 'boss_phase2') {
+      // Dramatic 1.1s equal-power crossfade into Boss Phase II ("Le Glas d'Ys")
+      if (this.bossPhase2Source) {
+        this.rampGainEqualPower(this.bossPhase2Gain, 1.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+        this.rampGainEqualPower(this.battleGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+        this.rampGainEqualPower(this.explorationGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+      } else {
+        // Keep battle music active if boss_phase2 MP3 is still decoding
+        this.rampGainEqualPower(this.battleGain, 1.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+        this.rampGainEqualPower(this.explorationGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+      }
+    } else if (theme === 'battle') {
       // Smooth 1.6s equal-power crossfade into studio Battle theme
       this.rampGainEqualPower(this.battleGain, 1.0, CROSSFADE_SEC, now);
       this.rampGainEqualPower(this.explorationGain, 0.0, CROSSFADE_SEC, now);
+      this.rampGainEqualPower(this.bossPhase2Gain, 0.0, CROSSFADE_SEC, now);
     } else {
       // Smooth 1.6s equal-power crossfade into studio Exploration / Menu theme
       const expLevel = theme === 'menu' ? 0.88 : 1.0;
       this.rampGainEqualPower(this.explorationGain, expLevel, CROSSFADE_SEC, now);
       this.rampGainEqualPower(this.battleGain, 0.0, CROSSFADE_SEC, now);
+      this.rampGainEqualPower(this.bossPhase2Gain, 0.0, CROSSFADE_SEC, now);
     }
+  }
+
+  /**
+   * Dramatic Boss Phase II transition: immediately crossfades (1.1s) into `theme_boss_phase2.mp3`
+   * and tolls a colossal resonant Bronze Abbey Bell burst ("Le Glas d'Ys")!
+   */
+  public onBossPhaseTwo(): void {
+    if (!this.initialized) this.init();
+    this.setTheme('boss_phase2');
+    this.playBronzeBellBurst();
+  }
+
+  private playBronzeBellBurst(): void {
+    if (!this.ctx || !this.cueDryGain || !this.cueWetGain) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+
+    const now = this.ctx.currentTime;
+    this.duckMusicTemporarily(0.68, 1.1, 0.65);
+
+    // Colossal sub-octave bronze body impact (D2 -> D1 drop)
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(86, now);
+    sub.frequency.exponentialRampToValueAtTime(36.71, now + 0.55);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.linearRampToValueAtTime(0.46, now + 0.018);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
+
+    sub.connect(subGain);
+    subGain.connect(this.cueDryGain);
+    subGain.connect(this.cueWetGain);
+    sub.start(now);
+    sub.stop(now + 1.9);
+
+    // Deep tolling bronze cathedral bell (D3 = 146.83 Hz) with beating prime/tierce partials
+    const bellBase = 146.83;
+    const bellBus = this.ctx.createGain();
+    bellBus.gain.value = 0.58;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2800;
+
+    bellBus.connect(lp);
+    lp.connect(this.cueDryGain);
+    lp.connect(this.cueWetGain);
+
+    BRONZE_TOLL_PARTIALS.forEach(([ratio, relAmp, decay], idx) => {
+      const freq = bellBase * ratio;
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(relAmp, now + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+
+      osc.connect(g);
+      g.connect(bellBus);
+      osc.start(now);
+      osc.stop(now + decay + 0.06);
+
+      if (idx === 1 || idx === 2) {
+        const twin = this.ctx!.createOscillator();
+        twin.type = 'sine';
+        twin.frequency.setValueAtTime(freq + (idx === 1 ? 0.8 : 1.35), now);
+        const tg = this.ctx!.createGain();
+        tg.gain.setValueAtTime(0.0001, now);
+        tg.gain.linearRampToValueAtTime(relAmp * 0.65, now + 0.016);
+        tg.gain.exponentialRampToValueAtTime(0.0001, now + decay * 0.92);
+        twin.connect(tg);
+        tg.connect(bellBus);
+        twin.start(now);
+        twin.stop(now + decay + 0.06);
+      }
+    });
   }
 
   public setVolume(vol: number): void {

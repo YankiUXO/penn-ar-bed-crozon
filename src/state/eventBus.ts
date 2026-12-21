@@ -19,6 +19,11 @@ export type GameEventMap = {
   BATTLE_PARRY: { counterTriggered: boolean };
   BATTLE_DODGE: undefined;
   BATTLE_QTE_HIT: { perfect: boolean };
+  BOSS_PHASE_TWO: undefined;
+  RELIC_GRANTED: { relicId: string; name: string };
+  LORE_STELE_READ: { steleId: string; title: string };
+  BEACON_CUTSCENE_STARTED: undefined;
+  FOOTSTEP: { surface: 'mud' | 'stone' | 'wood'; sprint: boolean };
 };
 
 type Listener<T> = (payload: T) => void;

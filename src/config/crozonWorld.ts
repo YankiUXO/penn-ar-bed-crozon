@@ -23,6 +23,14 @@ export interface PierBox {
   deckY: number;
 }
 
+export interface LoreSteleDef {
+  id: 'stele_shipwreck' | 'stele_calvaire' | 'stele_menhir';
+  title: string;
+  summary: string;
+  x: number;
+  z: number;
+}
+
 export const WORLD_LANDMARKS = {
   playerSpawn: { x: -13.5, y: 1.8, z: 22.0 },
   menhir: { x: -24.0, y: 4.9, z: 6.5 },
@@ -32,9 +40,38 @@ export const WORLD_LANDMARKS = {
   chapelPierTip: { x: 13.8, y: 0.85, z: -13.2 },
   chapelDockBoatPos: { x: 11.2, y: 0.0, z: -12.0 },
   chapelCenter: { x: 24.5, y: 4.6, z: -21.5 },
+  chapelDoor: { x: 22.4, y: 4.55, z: -19.6 },
+  chapelAltar: { x: 25.4, y: 4.6, z: -22.3 },
   yannPos: { x: 20.6, y: 4.55, z: -17.6 },
   openSeaGate: { x: -2.0, y: 0.0, z: -42.0 },
 } as const;
+
+export const LORE_STELES: LoreSteleDef[] = [
+  {
+    id: 'stele_shipwreck',
+    title: "Épave du Caboteur d'Iroise",
+    summary:
+      "Sur la membrure noircie par le sel, une marque au couteau relate la nuit où le glas sous-marin d'Ys a éteint les fanaux de Crozon et drossé trois barques contre les écueils.",
+    x: -7.6,
+    z: 22.4,
+  },
+  {
+    id: 'stele_calvaire',
+    title: 'Inscription du Calvaire de Crozon',
+    summary:
+      "Gravée en breton ancien sur le socle moussu : « Quand le Voile blanchit la grève, garde la lanterne haute et ne réponds jamais à la cloche qui sonne sous la houle. »",
+    x: -16.8,
+    z: 20.6,
+  },
+  {
+    id: 'stele_menhir',
+    title: 'Serment des Gardiens du Voile',
+    summary:
+      "Pierre d'offrande posée au pied du grand menhir : les anciens druides et moines de Cornouaille y scellèrent le Sonneur Englouti afin qu'il ne franchisse plus la passe du large.",
+    x: -21.2,
+    z: 8.6,
+  },
+];
 
 export const PIERS: PierBox[] = [
   {

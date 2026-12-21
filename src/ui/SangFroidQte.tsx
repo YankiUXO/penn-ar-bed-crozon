@@ -30,14 +30,17 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
   onCancel,
 }) => {
   const classId = useGameStore((s) => s.classId);
+  const relics = useGameStore((s) => s.relics);
   const cls = CHARACTER_CLASSES[classId];
   const instability = cls.stats.sangFroidInstability;
+  const compasBonus = relics.includes('compas_amers') ? 1.25 : 1.0;
 
-  // Half-width of golden calm zone in [-1, 1] scale (wider for Barde-Tisseur / lower difficulty)
-  const calmHalfWidth = Math.max(
+  // Half-width of golden calm zone in [-1, 1] scale (wider for Barde-Tisseur / Compas des Amers relic)
+  const baseCalm = Math.max(
     0.16,
     Math.min(0.38, 0.34 - (difficulty - 1) * 0.06 - (instability - 0.85) * 0.12)
   );
+  const calmHalfWidth = Math.min(0.48, baseCalm * compasBonus);
 
   const [needle, setNeedle] = useState(0.55); // -1..+1
   const [timeLeft, setTimeLeft] = useState(TOTAL_DURATION_SEC);

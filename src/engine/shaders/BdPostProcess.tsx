@@ -1,19 +1,18 @@
 import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useGameStore } from '../../state/gameStore';
 
 /**
- * V5 Studio Franco-Belgian Dip-Pen & Painterly Bloom Post-Processing Pass (pure Three.js):
- * - Refined sub-pixel log-depth + normal/luminance Sobel ink contours that stay silky-clean
- *   on dense alpha-cutout pine/oak foliage and sculpted character faces (zero muddy leaf noise!)
- * - Organic broken-stroke dip-pen shadow cross-hatching in deep crevices (lum < 0.28)
- * - Selective 9-tap circular painterly bloom for warm amber lanterns, braziers, chapel firelight,
- *   and spectral cyan runes / FF7 spell spectacles
- * - Bleach-bypass dark-fantasy color grading w/ cool iron-slate shadow lift, cold-press watercolor
- *   paper grain, and subtle moody graphic-novel border vignette
+ * V6 Graphics-Preset-Aware Studio Franco-Belgian Dip-Pen & Painterly Bloom Post-Processing Pass:
+ * - Supports `graphicsQuality` ('low' skips 9-tap bloom + caps DPR 1.0; 'medium' 1.35 DPR + soft bloom;
+ *   'high' 1.75 DPR + full painterly bloom)
+ * - Fine 0.72px dip-pen ink silhouettes, broken-stroke shadow pen cross-hatching, bleach-bypass dark-fantasy
+ *   color grading, cold-press watercolor grain, and moody vignette.
  */
 export const BdPostProcess: React.FC = () => {
   const { gl, scene, camera, size, viewport } = useThree();
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
 
   const { renderTarget, postScene, postCamera, postMaterial, quadGeometry } = useMemo(() => {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
@@ -51,6 +50,7 @@ export const BdPostProcess: React.FC = () => {
         uCameraNear: { value: (camera as THREE.PerspectiveCamera).near ?? 0.2 },
         uCameraFar: { value: (camera as THREE.PerspectiveCamera).far ?? 220 },
         uExposure: { value: gl.toneMappingExposure || 1.0 },
+        uBloomStrength: { value: 0.44 },
         uInkColor: { value: new THREE.Color('#0b0f11') },
       },
       vertexShader: /* glsl */ `
@@ -67,6 +67,7 @@ export const BdPostProcess: React.FC = () => {
         uniform float uCameraNear;
         uniform float uCameraFar;
         uniform float uExposure;
+        uniform float uBloomStrength;
         uniform vec3 uInkColor;
 
         varying vec2 vUv;
@@ -99,7 +100,6 @@ export const BdPostProcess: React.FC = () => {
           return dot(tm, vec3(0.299, 0.587, 0.114));
         }
 
-        // Selective painterly bloom extraction for warm lanterns/braziers & spectral cyan/emerald runes/spells
         vec3 extractSelectiveBloom(vec2 uv) {
           vec3 hdr = texture2D(tDiffuse, uv).rgb * uExposure;
           float peak = max(hdr.r, max(hdr.g, hdr.b));
@@ -130,28 +130,28 @@ export const BdPostProcess: React.FC = () => {
 
         void main() {
           vec2 invRes = 1.0 / max(uResolution, vec2(1.0));
-          // Silky-fine 0.72px dip-pen step so dense pine/oak foliage & sculpted faces never look muddy
           vec2 texel = invRes * 0.72;
 
           vec3 hdrColor = texture2D(tDiffuse, vUv).rgb * uExposure;
           float centerDepth = readLinearDepth(vUv);
 
-          // Selective 9-tap circular painterly bloom
-          vec2 r1 = invRes * 3.8;
-          vec2 r2 = invRes * 8.4;
-          vec3 bloomAccum = extractSelectiveBloom(vUv) * 0.22;
-          bloomAccum += extractSelectiveBloom(vUv + vec2( r1.x,  0.0 )) * 0.11;
-          bloomAccum += extractSelectiveBloom(vUv + vec2(-r1.x,  0.0 )) * 0.11;
-          bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,   r1.y)) * 0.11;
-          bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,  -r1.y)) * 0.11;
-          bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71,  r2.y * 0.71)) * 0.085;
-          bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71,  r2.y * 0.71)) * 0.085;
-          bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71, -r2.y * 0.71)) * 0.085;
-          bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71, -r2.y * 0.71)) * 0.085;
+          // Selective 9-tap circular painterly bloom (bypassed cleanly on 'low' graphicsQuality)
+          if (uBloomStrength > 0.01) {
+            vec2 r1 = invRes * 3.8;
+            vec2 r2 = invRes * 8.4;
+            vec3 bloomAccum = extractSelectiveBloom(vUv) * 0.22;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r1.x,  0.0 )) * 0.11;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r1.x,  0.0 )) * 0.11;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,   r1.y)) * 0.11;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,  -r1.y)) * 0.11;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71,  r2.y * 0.71)) * 0.085;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71,  r2.y * 0.71)) * 0.085;
+            bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71, -r2.y * 0.71)) * 0.085;
+            bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71, -r2.y * 0.71)) * 0.085;
+            hdrColor += bloomAccum * uBloomStrength;
+          }
 
-          hdrColor += bloomAccum * 0.44;
-
-          // 3x3 Sobel on log-depth with refined threshold so overlapping leaf cards stay crisp, not black mud
+          // 3x3 Sobel on log-depth for silky dip-pen silhouettes
           float dTL = log(readLinearDepth(vUv + texel * vec2(-1.0,  1.0)) + 1.0);
           float dTC = log(readLinearDepth(vUv + texel * vec2( 0.0,  1.0)) + 1.0);
           float dTR = log(readLinearDepth(vUv + texel * vec2( 1.0,  1.0)) + 1.0);
@@ -169,7 +169,6 @@ export const BdPostProcess: React.FC = () => {
           float nearWeight = mix(0.64, 1.0, 1.0 - smoothstep(3.5, 24.0, centerDepth));
           float depthEdge = smoothstep(0.24, 0.62, depthGrad) * fogEdgeFade * nearWeight;
 
-          // Restrained luminance crease edge for architectural stone joints & sculpted armor folds
           float lTL = getLuma(vUv + texel * vec2(-1.0,  1.0));
           float lTC = getLuma(vUv + texel * vec2( 0.0,  1.0));
           float lTR = getLuma(vUv + texel * vec2( 1.0,  1.0));
@@ -188,11 +187,9 @@ export const BdPostProcess: React.FC = () => {
 
           float inkMask = clamp(max(depthEdge * 0.66, lumaEdge), 0.0, 0.68);
 
-          // ACES Filmic tone mapping + linear -> sRGB
           vec3 srgb = linearToSrgb(acesFilmic(hdrColor));
           float lum = dot(srgb, vec3(0.299, 0.587, 0.114));
 
-          // Bleach-bypass dark-fantasy color grading preserving amber firelight & spectral cyan/emerald magic
           float warmAmberMask = smoothstep(0.08, 0.26, srgb.r - srgb.b) * smoothstep(0.24, 0.68, srgb.r);
           float spectralCyanMask = smoothstep(0.06, 0.22, max(srgb.g, srgb.b) - srgb.r) * smoothstep(0.16, 0.55, max(srgb.g, srgb.b));
           float accentProtect = clamp(warmAmberMask + spectralCyanMask, 0.0, 1.0);
@@ -200,7 +197,6 @@ export const BdPostProcess: React.FC = () => {
           float satFactor = mix(0.80, 1.08, accentProtect);
           srgb = clamp(mix(vec3(lum), srgb, satFactor), 0.0, 1.0);
 
-          // Gentle cool iron-slate shadow lift (keeps darks atmospheric slate, never crushed black)
           float shadowMask = 1.0 - smoothstep(0.0, 0.46, lum);
           vec3 ironSlateLift = vec3(0.018, 0.024, 0.030) * shadowMask;
           srgb = clamp(srgb + ironSlateLift, 0.0, 1.0);
@@ -208,7 +204,7 @@ export const BdPostProcess: React.FC = () => {
           srgb += vec3(0.045, 0.018, -0.015) * warmAmberMask * smoothstep(0.32, 0.85, lum);
           srgb = clamp(srgb, 0.0, 1.0);
 
-          // Subtle organic broken-stroke Franco-Belgian dip-pen cross-hatching in deep shadow crevices
+          // Organic broken-stroke dip-pen shadow cross-hatching (spec-compliant ascending smoothstep)
           vec2 px = gl_FragCoord.xy;
           float organicJitter = (paperNoise(px * 0.05) - 0.5) * 1.5;
           float strokeBreak = smoothstep(0.28, 0.68, paperNoise(px * 0.025 + vec2(3.7, 9.2)));
@@ -228,13 +224,11 @@ export const BdPostProcess: React.FC = () => {
           float combinedInk = clamp(max(inkMask * (1.0 - accentProtect * 0.45), penHatch * 0.22), 0.0, 0.70);
           srgb = mix(srgb, inkSrgb, combinedInk);
 
-          // Delicate cold-press watercolor paper grain
           vec2 paperCoord = px * 0.30;
           float grain = (paperNoise(paperCoord) * 0.65 + paperNoise(paperCoord * 2.15 + vec2(17.3, 9.1)) * 0.35 - 0.5);
           float midMask = smoothstep(0.05, 0.30, lum) * (1.0 - smoothstep(0.75, 0.96, lum));
           srgb = clamp(srgb + grain * 0.022 * midMask, 0.0, 1.0);
 
-          // Moody dark-fantasy graphic novel vignette
           vec2 vigUv = vUv * 2.0 - 1.0;
           float vig = 1.0 - smoothstep(0.48, 1.36, length(vigUv * vec2(0.90, 1.02))) * 0.20;
           srgb *= vig;
@@ -261,13 +255,17 @@ export const BdPostProcess: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl]);
 
+  // Resize offscreen renderTarget & adjust bloom strength smoothly when graphicsQuality or viewport changes
   useEffect(() => {
-    const dpr = Math.min(viewport.dpr || 1, 1.75);
+    const maxDpr = graphicsQuality === 'low' ? 1.0 : graphicsQuality === 'medium' ? 1.35 : 1.75;
+    const dpr = Math.min(viewport.dpr || 1, maxDpr);
     const width = Math.max(2, Math.floor(size.width * dpr));
     const height = Math.max(2, Math.floor(size.height * dpr));
     renderTarget.setSize(width, height);
     postMaterial.uniforms.uResolution.value.set(width, height);
-  }, [size.width, size.height, viewport.dpr, renderTarget, postMaterial]);
+    postMaterial.uniforms.uBloomStrength.value =
+      graphicsQuality === 'low' ? 0.0 : graphicsQuality === 'medium' ? 0.34 : 0.44;
+  }, [size.width, size.height, viewport.dpr, graphicsQuality, renderTarget, postMaterial]);
 
   useEffect(() => {
     return () => {

@@ -5,6 +5,7 @@ import { CHARACTER_CLASSES } from '../../config/classes';
 import {
   getTerrainHeight,
   getWalkableHeight,
+  LORE_STELES,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
 import { eventBus } from '../../state/eventBus';
@@ -20,6 +21,39 @@ function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
   return current + diff * alpha;
+}
+
+// Precomputed orientation of the Ruined Breton Chapel (local +Z faces Yann & front doorway)
+const CHAPEL_FACING_YAW = Math.atan2(
+  WORLD_LANDMARKS.yannPos.x - WORLD_LANDMARKS.chapelCenter.x,
+  WORLD_LANDMARKS.yannPos.z - WORLD_LANDMARKS.chapelCenter.z
+);
+const CHAPEL_COS = Math.cos(CHAPEL_FACING_YAW);
+const CHAPEL_SIN = Math.sin(CHAPEL_FACING_YAW);
+
+function isBlockedByChapelWalls(nx: number, nz: number): boolean {
+  const dx = nx - WORLD_LANDMARKS.chapelCenter.x;
+  const dz = nz - WORLD_LANDMARKS.chapelCenter.z;
+  // Project into chapel-local frame (local +Z points toward Yann/porch doorway)
+  const lx = dx * CHAPEL_COS - dz * CHAPEL_SIN;
+  const lz = dx * CHAPEL_SIN + dz * CHAPEL_COS;
+
+  // Outside the chapel masonry envelope altogether
+  if (Math.abs(lx) >= 2.66 || lz <= -3.62 || lz >= 3.62) {
+    return false;
+  }
+
+  // Open interior nave around the candlelit altar
+  if (Math.abs(lx) <= 1.72 && lz >= -2.62 && lz <= 2.75) {
+    return false;
+  }
+
+  // Open front arched doorway threshold facing Yann
+  if (Math.abs(lx) <= 1.02 && lz > 2.75 && lz <= 3.62) {
+    return false;
+  }
+
+  return true;
 }
 
 function canWalkTo(
@@ -40,12 +74,17 @@ function canWalkTo(
     return { ok: false, height: curH, onPier: curOnPier };
   }
 
-  // Solid chapel walls (Yann stands 5.5m away in front of the porch)
-  const dChapel = Math.hypot(
-    nx - WORLD_LANDMARKS.chapelCenter.x,
-    nz - WORLD_LANDMARKS.chapelCenter.z
+  // Enterable chapel perimeter walls (arched front doorway facing Yann is open)
+  if (isBlockedByChapelWalls(nx, nz)) {
+    return { ok: false, height: curH, onPier: curOnPier };
+  }
+
+  // Solid altar stone inside the chapel nave (walkable right up to its front)
+  const dAltar = Math.hypot(
+    nx - WORLD_LANDMARKS.chapelAltar.x,
+    nz - WORLD_LANDMARKS.chapelAltar.z
   );
-  if (dChapel < 3.15) {
+  if (dAltar < 0.72) {
     return { ok: false, height: curH, onPier: curOnPier };
   }
 
@@ -115,7 +154,14 @@ export function useTpsController(): void {
 
   const performDodge = () => {
     const store = useGameStore.getState();
-    if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+    if (
+      store.mode !== 'FOOT' ||
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.beaconCutsceneActive
+    ) {
+      return;
+    }
 
     const p = runtimeState.player;
     if (p.action === 'dodge' || p.action === 'spell') return;
@@ -160,7 +206,14 @@ export function useTpsController(): void {
 
   const performExplorationSpell = () => {
     const store = useGameStore.getState();
-    if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+    if (
+      store.mode !== 'FOOT' ||
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.beaconCutsceneActive
+    ) {
+      return;
+    }
 
     const p = runtimeState.player;
     if (p.spellCooldownTimer > 0) return;
@@ -186,7 +239,6 @@ export function useTpsController(): void {
       z: p.z,
     });
 
-    // Aesthetic exploration flourish & class passive utility
     if (store.classId === 'garde-menhir') {
       p.invulnTimer = Math.max(p.invulnTimer, 1.5);
       store.pushToast('Onde de Granit — La pierre de Crozon résonne sous vos pas.', 'cyan');
@@ -216,7 +268,14 @@ export function useTpsController(): void {
 
   const handleInteract = () => {
     const store = useGameStore.getState();
-    if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+    if (
+      store.mode !== 'FOOT' ||
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.beaconCutsceneActive
+    ) {
+      return;
+    }
 
     const prompt = store.interactPrompt;
     if (!prompt) return;
@@ -224,8 +283,18 @@ export function useTpsController(): void {
     soundEngine.playUiClick();
     if (prompt.id === 'menhir') {
       store.setMode('RITUAL_QTE');
+    } else if (prompt.id === 'boss_replay') {
+      store.startBattle('boss');
+    } else if (prompt.id === 'chapel_altar') {
+      store.grantRelic('medaillon_sainte_marine');
     } else if (prompt.id === 'breach') {
-      store.startBattle(false);
+      store.startBattle('breach');
+    } else if (
+      prompt.id === 'stele_shipwreck' ||
+      prompt.id === 'stele_calvaire' ||
+      prompt.id === 'stele_menhir'
+    ) {
+      store.markSteleRead(prompt.id);
     } else if (prompt.id === 'boat') {
       store.boardBoat();
     } else if (prompt.id === 'yann') {
@@ -247,7 +316,7 @@ export function useTpsController(): void {
 
     const onMouseDown = (e: MouseEvent) => {
       const store = useGameStore.getState();
-      if (store.logbookOpen || store.settingsOpen) return;
+      if (store.logbookOpen || store.settingsOpen || store.beaconCutsceneActive) return;
       if (store.mode !== 'FOOT' && store.mode !== 'BOAT') return;
 
       soundEngine.init();
@@ -264,7 +333,6 @@ export function useTpsController(): void {
           lastY: e.clientY,
         };
       } else if (e.button === 2) {
-        // Right-click drag ALWAYS smoothly orbits camera with zero combat conflict
         rightBtnRef.current = {
           down: true,
           lastX: e.clientX,
@@ -275,7 +343,7 @@ export function useTpsController(): void {
 
     const onMouseMove = (e: MouseEvent) => {
       const store = useGameStore.getState();
-      if (store.logbookOpen || store.settingsOpen) return;
+      if (store.logbookOpen || store.settingsOpen || store.beaconCutsceneActive) return;
       if (store.mode !== 'FOOT' && store.mode !== 'BOAT') return;
 
       if (document.pointerLockElement === dom) {
@@ -337,6 +405,7 @@ export function useTpsController(): void {
           if (
             !store.logbookOpen &&
             !store.settingsOpen &&
+            !store.beaconCutsceneActive &&
             (store.mode === 'FOOT' || store.mode === 'BOAT')
           ) {
             dom.requestPointerLock?.();
@@ -361,7 +430,14 @@ export function useTpsController(): void {
       keysRef.current.add(e.code);
 
       const store = useGameStore.getState();
-      if (store.mode !== 'FOOT' || store.logbookOpen || store.settingsOpen) return;
+      if (
+        store.mode !== 'FOOT' ||
+        store.logbookOpen ||
+        store.settingsOpen ||
+        store.beaconCutsceneActive
+      ) {
+        return;
+      }
 
       if (
         e.code === 'ArrowLeft' ||
@@ -447,7 +523,8 @@ export function useTpsController(): void {
       runtimeState.menhirPulseTimer = Math.max(0, runtimeState.menhirPulseTimer - dt);
     }
 
-    if (store.mode !== 'FOOT') {
+    // Pause TPS movement & camera cleanly during non-FOOT modes or Beacon Ignition Cutscene
+    if (store.mode !== 'FOOT' || store.beaconCutsceneActive) {
       camInitRef.current = false;
       velRef.current.x = 0;
       velRef.current.z = 0;
@@ -554,7 +631,6 @@ export function useTpsController(): void {
             const desiredYaw = Math.atan2(-dirX, -dirZ);
             p.yaw = lerpAngle(p.yaw, desiredYaw, Math.min(1, dt * 16));
 
-            // Gentle auto-follow camera alignment when strafing/moving without manual orbit
             if (
               manualOrbitCooldownRef.current <= 0 &&
               Math.abs(strafeInput) > 0.1 &&
@@ -570,7 +646,6 @@ export function useTpsController(): void {
         }
       }
 
-      // Snappy acceleration (18/s) and crisp stopping (24/s) — zero sluggish sliding
       const rate = hasMoveInput ? 18 : 24;
       const alpha = 1 - Math.exp(-dt * rate);
       velRef.current.x += (targetVx - velRef.current.x) * alpha;
@@ -649,10 +724,14 @@ export function useTpsController(): void {
       staminaRef.current = Math.min(store.maxStamina, staminaRef.current + 30 * dt);
     }
 
-    // Context interaction proximity detection
+    // Context interaction proximity detection (Menhir/Boss, Chapel Altar, Breach, Lore Steles, Boat, Yann)
     const distMenhir = Math.hypot(
       p.x - WORLD_LANDMARKS.menhir.x,
       p.z - WORLD_LANDMARKS.menhir.z
+    );
+    const distAltar = Math.hypot(
+      p.x - WORLD_LANDMARKS.chapelAltar.x,
+      p.z - WORLD_LANDMARKS.chapelAltar.z
     );
     const distBreach = Math.hypot(
       p.x - WORLD_LANDMARKS.spectralBreach.x,
@@ -679,17 +758,48 @@ export function useTpsController(): void {
       ) < 7.0;
     const distYann = Math.hypot(p.x - WORLD_LANDMARKS.yannPos.x, p.z - WORLD_LANDMARKS.yannPos.z);
 
+    // Check closest unread Lore Stele within 3.2m
+    let nearStele: (typeof LORE_STELES)[number] | null = null;
+    let bestSteleDist = 3.2;
+    for (let i = 0; i < LORE_STELES.length; i++) {
+      const st = LORE_STELES[i];
+      if (store.readSteles.includes(st.id)) continue;
+      const d = Math.hypot(p.x - st.x, p.z - st.z);
+      if (d < bestSteleDist) {
+        bestSteleDist = d;
+        nearStele = st;
+      }
+    }
+
     if (distMenhir < 4.8 && !store.menhirActivated) {
       store.setInteractPrompt({
         id: 'menhir',
         label: '[E] Éveiller le Menhir Runique',
         sublabel: 'Rituel du Voile',
       });
+    } else if (distMenhir < 4.8 && store.menhirActivated) {
+      store.setInteractPrompt({
+        id: 'boss_replay',
+        label: '[E] Réveiller le Sonneur Englouti (Boss)',
+        sublabel: "Duel en 2 phases · Le Glas d'Ys",
+      });
+    } else if (distAltar < 2.6 && !store.relics.includes('medaillon_sainte_marine')) {
+      store.setInteractPrompt({
+        id: 'chapel_altar',
+        label: '[E] Saisir le Médaillon de Sainte-Marine',
+        sublabel: "Relique d'Ys · Autel de la Chapelle",
+      });
     } else if (distBreach < 4.5) {
       store.setInteractPrompt({
         id: 'breach',
         label: '[E] Défier la Faille Spectrale',
         sublabel: 'Combat tactique (style Expedition 33)',
+      });
+    } else if (nearStele) {
+      store.setInteractPrompt({
+        id: nearStele.id,
+        label: `[E] Déchiffrer : ${nearStele.title}`,
+        sublabel: 'Stèle ancienne · Carnet de bord',
       });
     } else if (
       distBoat < 5.5 ||
@@ -712,13 +822,20 @@ export function useTpsController(): void {
     }
 
     // Over-the-shoulder TPS camera (zero allocations)
+    // Pull camera slightly tighter inside the candlelit chapel nave so walls don't clip
+    const dxC = p.x - WORLD_LANDMARKS.chapelCenter.x;
+    const dzC = p.z - WORLD_LANDMARKS.chapelCenter.z;
+    const lxC = dxC * CHAPEL_COS - dzC * CHAPEL_SIN;
+    const lzC = dxC * CHAPEL_SIN + dzC * CHAPEL_COS;
+    const insideChapel = Math.abs(lxC) < 2.3 && lzC > -3.1 && lzC < 3.2;
+
     const camYaw = runtimeState.camera.yaw;
     const camPitch = runtimeState.camera.pitch;
-    const distance = 5.5;
-    const shoulderOffset = 0.62;
+    const distance = insideChapel ? 3.2 : 5.5;
+    const shoulderOffset = insideChapel ? 0.35 : 0.62;
 
     const horizDist = Math.cos(camPitch) * distance;
-    const vertOffset = Math.sin(camPitch) * distance + 2.3;
+    const vertOffset = Math.sin(camPitch) * distance + (insideChapel ? 1.85 : 2.3);
 
     const rightX = Math.cos(camYaw);
     const rightZ = -Math.sin(camYaw);
@@ -737,8 +854,7 @@ export function useTpsController(): void {
 
     const desiredCamX =
       p.x + Math.sin(camYaw) * horizDist + rightX * shoulderOffset + windSwayX + shakeX;
-    const desiredCamZ =
-      p.z + Math.cos(camYaw) * horizDist + rightZ * shoulderOffset;
+    const desiredCamZ = p.z + Math.cos(camYaw) * horizDist + rightZ * shoulderOffset;
     const groundAtCam = getTerrainHeight(desiredCamX, desiredCamZ);
     const desiredCamY = Math.max(
       p.y + vertOffset + sprintBobY + shakeY,

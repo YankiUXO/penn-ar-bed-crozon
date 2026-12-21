@@ -44,6 +44,33 @@ const REVENANT_STRIP_CONFIGS = [
   { x: 0.14, y: 1.28, z: -0.2, rotY: -2.85, width: 0.14, length: 0.88, phase: 0.9, isSleeve: false, side: 1 },
 ] as const;
 
+// 8 heavy wet monastic hem drapes & drowned kelp ribbons for Le Sonneur Englouti d'Ys (3.3m Boss)
+const BOSS_STRIP_CONFIGS = [
+  { x: -0.44, y: 1.48, z: 0.28, rotY: 0.58, width: 0.34, length: 1.46, phase: 0.1, isSleeve: false, side: -1 },
+  { x: 0.44, y: 1.48, z: 0.28, rotY: -0.58, width: 0.34, length: 1.46, phase: 1.7, isSleeve: false, side: 1 },
+  { x: -0.56, y: 1.54, z: -0.06, rotY: 1.56, width: 0.36, length: 1.54, phase: 2.9, isSleeve: false, side: -1 },
+  { x: 0.56, y: 1.54, z: -0.06, rotY: -1.56, width: 0.36, length: 1.54, phase: 4.2, isSleeve: false, side: 1 },
+  { x: -0.28, y: 1.6, z: -0.42, rotY: 2.74, width: 0.4, length: 1.64, phase: 5.4, isSleeve: false, side: -1 },
+  { x: 0.28, y: 1.6, z: -0.42, rotY: -2.74, width: 0.4, length: 1.64, phase: 0.8, isSleeve: false, side: 1 },
+  // 2 dripping wet kelp & tattered monastic sleeve drapes hanging from elbows/wrists
+  { x: 0.0, y: -0.04, z: -0.04, rotY: 0.22, width: 0.26, length: 0.96, phase: 2.2, isSleeve: true, side: -1 },
+  { x: 0.0, y: -0.04, z: -0.04, rotY: -0.22, width: 0.28, length: 1.05, phase: 3.8, isSleeve: true, side: 1 },
+] as const;
+
+// 10 bobbing broken driftwood planks, rusted chain links & rising abyssal/crimson embers around Boss base
+const BOSS_DEBRIS_CONFIGS = [
+  { angle: 0.0, radius: 0.92, speed: 0.62, ySpeed: 0.3, offset: 0.05, kind: 'driftwood' as const },
+  { angle: 0.63, radius: 1.12, speed: 0.78, ySpeed: 0.48, offset: 0.18, kind: 'ember' as const },
+  { angle: 1.26, radius: 0.86, speed: 0.55, ySpeed: 0.26, offset: 0.31, kind: 'chain' as const },
+  { angle: 1.88, radius: 1.24, speed: 0.84, ySpeed: 0.54, offset: 0.44, kind: 'ember' as const },
+  { angle: 2.51, radius: 0.98, speed: 0.6, ySpeed: 0.32, offset: 0.57, kind: 'driftwood' as const },
+  { angle: 3.14, radius: 1.16, speed: 0.82, ySpeed: 0.5, offset: 0.69, kind: 'ember' as const },
+  { angle: 3.77, radius: 0.88, speed: 0.58, ySpeed: 0.28, offset: 0.81, kind: 'chain' as const },
+  { angle: 4.4, radius: 1.22, speed: 0.88, ySpeed: 0.56, offset: 0.92, kind: 'ember' as const },
+  { angle: 5.03, radius: 0.96, speed: 0.64, ySpeed: 0.34, offset: 0.11, kind: 'driftwood' as const },
+  { angle: 5.65, radius: 1.08, speed: 0.74, ySpeed: 0.44, offset: 0.63, kind: 'chain' as const },
+] as const;
+
 // 8 orbiting bone splinters & drifting soul-fire shards around base
 const GRAVE_SHARD_CONFIGS = [
   { angle: 0.0, radius: 0.46, speed: 0.85, ySpeed: 0.42, offset: 0.05, isBone: true },
@@ -87,9 +114,14 @@ function createPrng(seedInit: number): () => number {
 
 // ============================================================================
 // CACHED 512px PROCEDURAL HORROR TEXTURES
-// (tatteredBurialLinen, decayedSpectralBone, ectoplasmNoise)
+// (tatteredBurialLinen, decayedSpectralBone, ectoplasmNoise, barnacleMonkRobe, patinaBronzeBell)
 // ============================================================================
-type WraithTexKind = 'tatteredBurialLinen' | 'decayedSpectralBone' | 'ectoplasmNoise';
+type WraithTexKind =
+  | 'tatteredBurialLinen'
+  | 'decayedSpectralBone'
+  | 'ectoplasmNoise'
+  | 'barnacleMonkRobe'
+  | 'patinaBronzeBell';
 const wraithTexCache = new Map<WraithTexKind, THREE.Texture>();
 
 function buildSeamlessEctoplasmNoiseCanvas(size: number): HTMLCanvasElement {
@@ -302,7 +334,7 @@ function getWraithHorrorTexture(kind: WraithTexKind): THREE.Texture {
         ctx.lineTo(x + 2.2 + (rand() - 0.5) * 12, y + h * 0.9);
         ctx.stroke();
       }
-    } else {
+    } else if (kind === 'decayedSpectralBone') {
       // decayedSpectralBone: weathered pale-ivory / corpse-teal bone with cracks, dark inked sockets & marrow grime
       const rand = createPrng(88219);
       ctx.fillStyle = '#dde6df';
@@ -374,6 +406,232 @@ function getWraithHorrorTexture(kind: WraithTexKind): THREE.Texture {
         const x = rand() * size;
         const y = rand() * size;
         ctx.fillStyle = rand() > 0.4 ? 'rgba(14, 22, 24, 0.32)' : 'rgba(248, 252, 248, 0.28)';
+        ctx.fillRect(x, y, 1.8, 1.8);
+      }
+    } else if (kind === 'barnacleMonkRobe') {
+      // Drenched medieval Breton monastic sackcloth crusted with calcified sea-barnacles & kelp streaks
+      const rand = createPrng(94317);
+      ctx.fillStyle = '#9aa8a6';
+      ctx.fillRect(0, 0, size, size);
+
+      // Deep drenched vertical cassock drapery pleats
+      for (let i = 0; i < 14; i++) {
+        const fx = (i / 14) * size;
+        const fw = size / 14;
+        const grad = ctx.createLinearGradient(fx, 0, fx + fw, 0);
+        grad.addColorStop(0.0, 'rgba(12, 20, 24, 0.44)');
+        grad.addColorStop(0.36, 'rgba(206, 222, 220, 0.22)');
+        grad.addColorStop(0.72, 'rgba(98, 118, 120, 0.10)');
+        grad.addColorStop(1.0, 'rgba(10, 16, 20, 0.48)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(fx, 0, fw, size);
+      }
+
+      // Coarse heavy abbey wool twill weave
+      for (let i = 0; i < size; i += 4) {
+        ctx.strokeStyle = i % 8 === 0 ? 'rgba(18, 26, 30, 0.28)' : 'rgba(218, 228, 226, 0.14)';
+        ctx.lineWidth = i % 12 === 0 ? 1.6 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + (rand() - 0.5) * 4, size);
+        ctx.stroke();
+
+        if (i % 6 === 0) {
+          ctx.strokeStyle = 'rgba(16, 24, 28, 0.22)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(0, i);
+          ctx.lineTo(size, i + (rand() - 0.5) * 5);
+          ctx.stroke();
+        }
+      }
+
+      // Wet dark olive-emerald kelp stains & dried pale salt-tide marks
+      for (let i = 0; i < 95; i++) {
+        const cx = rand() * size;
+        const cy = rand() * size;
+        const rx = 12 + rand() * 38;
+        const ry = 18 + rand() * 52;
+        const roll = rand();
+        const fill =
+          roll < 0.42
+            ? 'rgba(30, 62, 46, 0.26)'
+            : roll < 0.72
+              ? 'rgba(14, 24, 28, 0.24)'
+              : 'rgba(220, 232, 226, 0.19)';
+        for (const ox of [-size, 0, size]) {
+          ctx.fillStyle = fill;
+          ctx.beginPath();
+          ctx.ellipse(cx + ox, cy, rx, ry, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Heavy Franco-Belgian dip-pen cross-hatching in deep shadowed folds
+      ctx.strokeStyle = 'rgba(8, 13, 16, 0.46)';
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < 230; i++) {
+        const cx = rand() * size;
+        const cy = rand() * size;
+        const lines = 3 + Math.floor(rand() * 5);
+        const len = 12 + rand() * 22;
+        const diag = rand() > 0.4 ? 0.58 : -0.58;
+        for (let k = 0; k < lines; k++) {
+          ctx.beginPath();
+          ctx.moveTo(cx + k * 4.2, cy + k * 1.4);
+          ctx.lineTo(cx + k * 4.2 + len * diag, cy + k * 1.4 + len * 0.8);
+          ctx.stroke();
+        }
+      }
+
+      // Crusted calcified sea-barnacle clusters (pale chalky conical shells with dark crater cores!)
+      for (let c = 0; c < 34; c++) {
+        const clusterX = rand() * size;
+        const clusterY = size * 0.18 + rand() * size * 0.78;
+        const count = 4 + Math.floor(rand() * 7);
+        for (let b = 0; b < count; b++) {
+          const bx = clusterX + (rand() - 0.5) * 42;
+          const by = clusterY + (rand() - 0.5) * 34;
+          const br = 3.2 + rand() * 5.2;
+          for (const ox of [-size, 0, size]) {
+            ctx.fillStyle = 'rgba(14, 20, 22, 0.65)';
+            ctx.beginPath();
+            ctx.arc(bx + ox + 1.2, by + 1.2, br + 1.1, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = rand() > 0.3 ? '#d4dcd2' : '#bcc8be';
+            ctx.beginPath();
+            ctx.arc(bx + ox, by, br, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(16, 22, 24, 0.72)';
+            ctx.lineWidth = 0.9;
+            ctx.stroke();
+
+            ctx.fillStyle = '#182226';
+            ctx.beginPath();
+            ctx.arc(bx + ox, by, br * 0.42, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    } else {
+      // patinaBronzeBell: aged drowned abbey bronze + thick sea-verdigris patina + carved Celtic frieze + cracks
+      const rand = createPrng(51983);
+      ctx.fillStyle = '#b4a98c';
+      ctx.fillRect(0, 0, size, size);
+
+      // Hammered bronze horizontal lathe sheen bands
+      for (let y = 0; y < size; y += 3) {
+        const shade = Math.sin((y / size) * Math.PI * 18) * 0.08 + (rand() - 0.5) * 0.08;
+        ctx.fillStyle =
+          shade > 0
+            ? `rgba(232, 218, 178, ${Math.abs(shade).toFixed(3)})`
+            : `rgba(38, 32, 22, ${Math.abs(shade).toFixed(3)})`;
+        ctx.fillRect(0, y, size, 3);
+      }
+
+      // Thick mottled oxidized sea-verdigris patina pooling across drowned bronze
+      for (let i = 0; i < 140; i++) {
+        const cx = rand() * size;
+        const cy = rand() * size;
+        const rx = 14 + rand() * 44;
+        const ry = 10 + rand() * 34;
+        const roll = rand();
+        const fill =
+          roll < 0.44
+            ? 'rgba(72, 162, 146, 0.34)'
+            : roll < 0.76
+              ? 'rgba(48, 114, 108, 0.28)'
+              : 'rgba(132, 206, 188, 0.22)';
+        for (const ox of [-size, 0, size]) {
+          ctx.fillStyle = fill;
+          ctx.beginPath();
+          ctx.ellipse(cx + ox, cy, rx, ry, (rand() - 0.5) * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // TWO CARVED MEDIEVAL BRETON CELTIC FRIEZE BANDS (crown & lower sound-bow!)
+      const drawCelticFrieze = (bandY: number, bandH: number) => {
+        ctx.fillStyle = 'rgba(26, 36, 32, 0.42)';
+        ctx.fillRect(0, bandY, size, bandH);
+
+        // Raised bronze top & bottom fillet borders
+        ctx.strokeStyle = 'rgba(12, 16, 16, 0.85)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(0, bandY);
+        ctx.lineTo(size, bandY);
+        ctx.moveTo(0, bandY + bandH);
+        ctx.lineTo(size, bandY + bandH);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(232, 218, 178, 0.65)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(0, bandY + 3);
+        ctx.lineTo(size, bandY + 3);
+        ctx.moveTo(0, bandY + bandH - 3);
+        ctx.lineTo(size, bandY + bandH - 3);
+        ctx.stroke();
+
+        // Interlocking engraved Celtic diamond-spiral medallions along the frieze
+        const cellW = size / 8;
+        const midY = bandY + bandH * 0.5;
+        for (let k = 0; k < 8; k++) {
+          const cx = (k + 0.5) * cellW;
+          const r = bandH * 0.33;
+          ctx.strokeStyle = 'rgba(226, 214, 172, 0.75)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(cx, midY - r);
+          ctx.lineTo(cx + r * 1.15, midY);
+          ctx.lineTo(cx, midY + r);
+          ctx.lineTo(cx - r * 1.15, midY);
+          ctx.closePath();
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(14, 22, 22, 0.85)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(cx, midY, r * 0.46, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Connecting interlace S-weave between medallions
+          ctx.strokeStyle = 'rgba(130, 206, 188, 0.55)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(cx + r * 1.15, midY - 4);
+          ctx.lineTo(cx + cellW - r * 1.15, midY + 4);
+          ctx.stroke();
+        }
+      };
+      drawCelticFrieze(size * 0.21, size * 0.11);
+      drawCelticFrieze(size * 0.72, size * 0.12);
+
+      // Deep dark inked stress-fracture cracks branching up from the battered rim
+      for (let i = 0; i < 24; i++) {
+        let cx = rand() * size;
+        let cy = rand() * size;
+        ctx.strokeStyle = 'rgba(10, 14, 14, 0.84)';
+        ctx.lineWidth = 1.8 + rand() * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        const segs = 5 + Math.floor(rand() * 5);
+        for (let s = 0; s < segs; s++) {
+          cx += (rand() - 0.5) * 28;
+          cy -= 10 + rand() * 24;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+
+      // Fine bronze pitting & salt crust
+      for (let i = 0; i < 900; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(20, 26, 24, 0.26)' : 'rgba(176, 226, 212, 0.22)';
         ctx.fillRect(x, y, 1.8, 1.8);
       }
     }
@@ -1287,12 +1545,489 @@ function buildHorrorVfxGeometries() {
   boneSplinterGeo.scale(0.38, 1.65, 0.48);
   boneSplinterGeo.computeVertexNormals();
 
+  // 6. Blazing Crimson Unblockable Rupture Spikes Halo (12 razor radial shards for Dodge-Only Voile attacks!)
+  const spikeParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2;
+    const isLong = i % 2 === 0;
+    const spikeLen = isLong ? 0.54 : 0.34;
+    const spikeRad = isLong ? 0.056 : 0.038;
+    const cone = new THREE.ConeGeometry(spikeRad, spikeLen, 4);
+    // Point radially outward in XY plane from halo radius 0.62
+    cone.translate(0, 0.6 + spikeLen * 0.5, 0);
+    cone.rotateZ(ang);
+    spikeParts.push(cone);
+  }
+  const crimsonSpikesGeo = mergeNormalizedGeometries(spikeParts);
+  for (let i = 0; i < spikeParts.length; i++) spikeParts[i].dispose();
+
   return {
     eyeWispGeo,
     mistVortexGeo,
     lightningArcGeos,
     clawSlashArcGeo,
     boneSplinterGeo,
+    crimsonSpikesGeo,
+  };
+}
+
+// ============================================================================
+// CREATURE 3: LE SONNEUR ENGLOUTI D'YS — COLOSSAL 3.3m BOSS GEOMETRY SUITE
+// ============================================================================
+function buildBossGeometries() {
+  // Helper: interlocking 3D TorusGeometry forged iron anchor chain along any 3D curve
+  const addChainStrand = (
+    parts: THREE.BufferGeometry[],
+    curve: THREE.CatmullRomCurve3,
+    linkCount: number,
+    linkRadius: number,
+    tubeRadius: number
+  ) => {
+    const up = new THREE.Vector3(0, 1, 0);
+    const tangent = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const altQuat = new THREE.Quaternion();
+    const mat4 = new THREE.Matrix4();
+    const scaleVec = new THREE.Vector3(1.0, 1.38, 1.0);
+
+    for (let i = 0; i < linkCount; i++) {
+      const t = (i + 0.5) / linkCount;
+      const pt = curve.getPoint(t);
+      curve.getTangent(t, tangent).normalize();
+      quat.setFromUnitVectors(up, tangent);
+      if (i % 2 === 1) {
+        altQuat.setFromAxisAngle(tangent, Math.PI * 0.5);
+        quat.premultiply(altQuat);
+      }
+      const link = new THREE.TorusGeometry(linkRadius, tubeRadius, 5, 10);
+      mat4.compose(pt, quat, scaleVec);
+      link.applyMatrix4(mat4);
+      parts.push(link);
+    }
+  };
+
+  // 1. COLOSSAL 3.3m OPEN-FRONT HUNCHED BARNACLE-CRUSTED MONASTIC ROBE (y = 0.22..2.66m)
+  const bossRobeGeo = buildParametricGrid(
+    30,
+    20,
+    (u, v, out) => {
+      // Open V-chest gap exposing the massive chained 3D ribcage & glowing abyssal furnace core!
+      const gapHalf = 0.44 + Math.sin(v * Math.PI) * 0.14 + v * 0.18;
+      const theta = gapHalf + u * (Math.PI * 2 - gapHalf * 2);
+
+      let r: number;
+      if (v < 0.18) {
+        const k = v / 0.18;
+        r = THREE.MathUtils.lerp(0.32, 0.56, Math.sin(k * Math.PI * 0.5));
+      } else if (v < 0.48) {
+        const k = (v - 0.18) / 0.3;
+        r = THREE.MathUtils.lerp(0.56, 0.42, k);
+      } else {
+        const k = (v - 0.48) / 0.52;
+        r = THREE.MathUtils.lerp(0.42, 0.84, k * k * 0.65 + k * 0.35);
+      }
+
+      const fold =
+        Math.sin(theta * 7.0 + v * 1.9) * 0.062 * (0.35 + v * 0.65) +
+        Math.cos(theta * 12.0 - v * 2.6) * 0.03 * v;
+      const edgeDist = Math.min(u, 1 - u);
+      const lapelCurl = edgeDist < 0.09 ? (1 - edgeDist / 0.09) * 0.075 : 0;
+
+      const radX = (r + fold + lapelCurl) * 1.14;
+      const radZ = (r + fold + lapelCurl) * 0.92;
+      const tatterDrop =
+        v > 0.72
+          ? ((v - 0.72) / 0.28) *
+            (Math.sin(theta * 9.0 + 0.5) * 0.15 + Math.cos(theta * 15.0) * 0.09)
+          : 0;
+
+      const y = THREE.MathUtils.lerp(2.66, 0.24, v) - tatterDrop;
+      const hunchZ = Math.sin(v * Math.PI) * -0.1 + (1 - v) * 0.08;
+      out.set(Math.sin(theta) * radX, y, Math.cos(theta) * radZ + hunchZ);
+    },
+    3.0,
+    2.6
+  );
+
+  // 2. MASSIVE LAYERED MONASTIC SHOULDER MANTLE / SCAPULAR CAPE (y = 2.02..2.76m)
+  const bossMantleGeo = buildParametricGrid(
+    28,
+    11,
+    (u, v, out) => {
+      const gapHalf = 0.46 + v * 0.36;
+      const theta = gapHalf + u * (Math.PI * 2 - gapHalf * 2);
+      const r = THREE.MathUtils.lerp(0.32, 0.76, Math.pow(v, 0.78));
+      const pleat = Math.sin(theta * 8.0 + v * 1.6) * 0.044 * v;
+      const backFactor = (1 - Math.cos(theta)) * 0.5;
+      const jaggedPoints =
+        v > 0.55
+          ? ((v - 0.55) / 0.45) *
+            (Math.abs(Math.sin(theta * 5.5)) * 0.24 + Math.sin(theta * 11.0) * 0.07)
+          : 0;
+      const dropLen = 0.48 + backFactor * 0.48 + jaggedPoints;
+      const y = 2.78 - v * dropLen;
+      out.set(
+        Math.sin(theta) * (r + pleat) * 1.16,
+        y,
+        Math.cos(theta) * (r + pleat) * 0.9 - backFactor * 0.1 + 0.05
+      );
+    },
+    2.4,
+    1.3
+  );
+
+  // 3. BOLTED RUSTED IRON BELL-RINGER SHOULDER YOKE & SHACKLE COLLAR
+  const yokeParts: THREE.BufferGeometry[] = [];
+  const yokeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.56, 2.52, 0.12),
+    new THREE.Vector3(-0.36, 2.72, 0.18),
+    new THREE.Vector3(0.0, 2.74, -0.18),
+    new THREE.Vector3(0.36, 2.72, 0.18),
+    new THREE.Vector3(0.56, 2.52, 0.12),
+  ]);
+  yokeParts.push(new THREE.TubeGeometry(yokeCurve, 22, 0.055, 6, false));
+  // Heavy iron shoulder shackle rings & bolts
+  for (const side of [-1, 1]) {
+    const shackle = new THREE.TorusGeometry(0.09, 0.022, 6, 12);
+    shackle.rotateY(Math.PI * 0.35 * side);
+    shackle.translate(side * 0.56, 2.48, 0.14);
+    yokeParts.push(shackle);
+
+    for (let k = 0; k < 3; k++) {
+      const bolt = new THREE.OctahedronGeometry(0.036, 0);
+      bolt.translate(side * (0.24 + k * 0.14), 2.73 - k * 0.06, 0.19 - k * 0.02);
+      yokeParts.push(bolt);
+    }
+  }
+  const bossIronYokeGeo = mergeNormalizedGeometries(yokeParts);
+  for (let i = 0; i < yokeParts.length; i++) yokeParts[i].dispose();
+
+  // 4. HEAVY RUSTED HANGING IRON ANCHOR CHAINS (TorusGeometry interlocking chain loops!)
+  const chainParts: THREE.BufferGeometry[] = [];
+  // X-crossed anchor chains cinched diagonally across massive exposed ribcage
+  addChainStrand(
+    chainParts,
+    new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.46, 2.54, 0.18),
+      new THREE.Vector3(-0.18, 2.28, 0.34),
+      new THREE.Vector3(0.14, 1.96, 0.35),
+      new THREE.Vector3(0.4, 1.66, 0.18),
+    ]),
+    16,
+    0.044,
+    0.015
+  );
+  addChainStrand(
+    chainParts,
+    new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.46, 2.54, 0.18),
+      new THREE.Vector3(0.18, 2.28, 0.34),
+      new THREE.Vector3(-0.14, 1.96, 0.35),
+      new THREE.Vector3(-0.4, 1.66, 0.18),
+    ]),
+    16,
+    0.044,
+    0.015
+  );
+  // Heavy hanging waist anchor chain catenary loop + weighted shackle drop
+  addChainStrand(
+    chainParts,
+    new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.42, 1.64, 0.2),
+      new THREE.Vector3(-0.18, 1.38, 0.38),
+      new THREE.Vector3(0.16, 1.36, 0.38),
+      new THREE.Vector3(0.42, 1.64, 0.2),
+    ]),
+    14,
+    0.046,
+    0.016
+  );
+  addChainStrand(
+    chainParts,
+    new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.46, 2.48, 0.12),
+      new THREE.Vector3(0.58, 2.02, 0.08),
+      new THREE.Vector3(0.52, 1.54, 0.14),
+    ]),
+    12,
+    0.042,
+    0.014
+  );
+  const bossChainsGeo = mergeNormalizedGeometries(chainParts);
+  for (let i = 0; i < chainParts.length; i++) chainParts[i].dispose();
+
+  // 5. DEEP RAGGED IRON-RIMMED MONASTIC HOOD (outward normals! Peaks at +0.66m -> 3.32m total!)
+  const bossHoodGeo = buildParametricGrid(
+    28,
+    15,
+    (u, v, out) => {
+      // Sweeps +158° -> 0° -> -158° so outward normals point strictly OUTWARD!
+      const archAng = (0.5 - u) * Math.PI * 1.76;
+      const crownBias = Math.cos(archAng * 0.5);
+      const shrink = 1.0 - v * 0.72;
+      const peakLift = Math.pow(Math.max(0, Math.cos(archAng)), 3.2) * (0.18 * (1 - v * 0.5));
+      const brimFlare = v < 0.24 ? Math.sin((1 - v / 0.24) * Math.PI * 0.5) * 0.065 : 0;
+      const clothFold = Math.sin(v * 13.0 + archAng * 2.0) * 0.022 * (1 - v * 0.45);
+
+      const rx = (0.31 * shrink + brimFlare + clothFold) * (0.96 + (1 - crownBias) * 0.22);
+      const ry = 0.31 * shrink + brimFlare * 0.72 + peakLift + clothFold;
+
+      const frontZ = 0.33 * Math.pow(Math.max(0, Math.cos(archAng * 0.65)), 1.3) + 0.06;
+      const tailZ = -0.46;
+      const z = THREE.MathUtils.lerp(frontZ, tailZ, Math.pow(v, 0.9));
+      const tailDrop = v * v * 0.2;
+      const cheekTatter =
+        Math.abs(u - 0.5) > 0.36 ? Math.sin(v * 16.0 + u * 20.0) * 0.036 * (1 - v) : 0;
+
+      out.set(
+        Math.sin(archAng) * rx,
+        0.24 + Math.cos(archAng) * ry - tailDrop - cheekTatter,
+        z
+      );
+    },
+    2.2,
+    1.8
+  );
+
+  // Forged rusted iron arch rim riveted along the front gothic hood opening
+  const rimPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 18; i++) {
+    const u = i / 18;
+    const archAng = (0.5 - u) * Math.PI * 1.66;
+    const crownBias = Math.cos(archAng * 0.5);
+    const peakLift = Math.pow(Math.max(0, Math.cos(archAng)), 3.2) * 0.18;
+    const rx = (0.31 + 0.068) * (0.96 + (1 - crownBias) * 0.22);
+    const ry = 0.31 + 0.05 + peakLift;
+    const fz = 0.335 * Math.pow(Math.max(0, Math.cos(archAng * 0.65)), 1.3) + 0.065;
+    rimPts.push(new THREE.Vector3(Math.sin(archAng) * rx, 0.24 + Math.cos(archAng) * ry, fz));
+  }
+  const rimParts: THREE.BufferGeometry[] = [
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rimPts), 24, 0.028, 6, false),
+  ];
+  for (let i = 2; i < rimPts.length - 2; i += 2) {
+    const stud = new THREE.OctahedronGeometry(0.028, 0);
+    stud.translate(rimPts[i].x, rimPts[i].y, rimPts[i].z + 0.02);
+    rimParts.push(stud);
+  }
+  const bossHoodIronRimGeo = mergeNormalizedGeometries(rimParts);
+  for (let i = 0; i < rimParts.length; i++) rimParts[i].dispose();
+
+  // 6. CAVERNOUS WROUGHT-IRON LANTERN-SKULL CAGE & BARRED HINGED JAW
+  const cageParts: THREE.BufferGeometry[] = [];
+  // Iron brow crown ring & cheek ring wrapping the colossal skull cranium
+  const browRing = new THREE.TorusGeometry(0.175, 0.017, 5, 16);
+  browRing.rotateX(Math.PI * 0.5);
+  browRing.translate(0, 0.3, 0.05);
+  cageParts.push(browRing);
+
+  const midRing = new THREE.TorusGeometry(0.165, 0.014, 5, 16);
+  midRing.rotateX(Math.PI * 0.5);
+  midRing.translate(0, 0.14, 0.06);
+  cageParts.push(midRing);
+
+  // 5 vertical forged-iron lantern cage face-bars framing the blazing abyssal flame inside!
+  const barAngles = [-0.88, -0.44, 0.0, 0.44, 0.88];
+  for (let i = 0; i < barAngles.length; i++) {
+    const a = barAngles[i];
+    const barCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.sin(a) * 0.14, 0.38, 0.04 + Math.cos(a) * 0.14),
+      new THREE.Vector3(Math.sin(a) * 0.18, 0.24, 0.06 + Math.cos(a) * 0.18),
+      new THREE.Vector3(Math.sin(a) * 0.15, 0.1, 0.06 + Math.cos(a) * 0.16),
+    ]);
+    cageParts.push(new THREE.TubeGeometry(barCurve, 8, 0.013, 5, false));
+  }
+  const bossLanternCageGeo = mergeNormalizedGeometries(cageParts);
+  for (let i = 0; i < cageParts.length; i++) cageParts[i].dispose();
+
+  // Articulated iron-barred lower skeletal jaw pivoting from local (0, 0, 0)
+  const jawCageParts: THREE.BufferGeometry[] = [];
+  const baseJaw = buildSculptedJawGeometry();
+  baseJaw.scale(1.28, 1.32, 1.28);
+  jawCageParts.push(baseJaw);
+  for (let i = -2; i <= 2; i++) {
+    const bar = new THREE.CylinderGeometry(0.009, 0.009, 0.11, 5);
+    bar.translate(i * 0.036, -0.072, 0.162 - Math.abs(i) * 0.015);
+    jawCageParts.push(bar);
+  }
+  const bossCageJawGeo = mergeNormalizedGeometries(jawCageParts);
+  for (let i = 0; i < jawCageParts.length; i++) jawCageParts[i].dispose();
+
+  // 7. COLOSSAL 1.15m CRACKED VERDIGRIS-PATINA BRONZE ABBEY BELL (LatheGeometry + Celtic Frieze + Cannons!)
+  // Continuous thick-walled profile: inner crown -> inner lip (dy<0 => inward normals) -> outer lip -> outer crown (dy>0 => outward normals!)
+  const bellPts = [
+    new THREE.Vector2(0.02, -0.15),
+    new THREE.Vector2(0.14, -0.18),
+    new THREE.Vector2(0.18, -0.44),
+    new THREE.Vector2(0.24, -0.78),
+    new THREE.Vector2(0.35, -1.08),
+    new THREE.Vector2(0.38, -1.14),
+    new THREE.Vector2(0.425, -1.15),
+    new THREE.Vector2(0.445, -1.11),
+    // Outer wall going UP (dy > 0 => verified outward normals!)
+    new THREE.Vector2(0.405, -0.99),
+    new THREE.Vector2(0.385, -0.94), // Lower sculpted Celtic frieze relief lip
+    new THREE.Vector2(0.365, -0.89),
+    new THREE.Vector2(0.31, -0.72),
+    new THREE.Vector2(0.268, -0.48),
+    new THREE.Vector2(0.268, -0.34), // Upper sculpted Celtic frieze relief band
+    new THREE.Vector2(0.252, -0.26),
+    new THREE.Vector2(0.228, -0.15),
+    new THREE.Vector2(0.17, -0.06),
+    new THREE.Vector2(0.08, -0.015),
+    new THREE.Vector2(0.01, 0.0),
+  ];
+  const bellBody = new THREE.LatheGeometry(bellPts, 28);
+  bellBody.computeVertexNormals();
+
+  // 4 forged bronze crown cannon suspension ears on top of the bell
+  const bellParts: THREE.BufferGeometry[] = [bellBody];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+    const ear = new THREE.TorusGeometry(0.085, 0.024, 6, 12, Math.PI * 1.15);
+    ear.rotateY(a);
+    ear.translate(Math.cos(a) * 0.055, 0.035, Math.sin(a) * 0.055);
+    bellParts.push(ear);
+  }
+  const bossBellShellGeo = mergeNormalizedGeometries(bellParts);
+  for (let i = 0; i < bellParts.length; i++) bellParts[i].dispose();
+
+  // Exact bell outer radius sampler for hugging glowing fracture cracks onto the bell shell
+  const sampleBellOuterR = (y: number): number => {
+    const t = clamp01((-y - 0.14) / 1.0); // 0 near crown, 1 near flared sound-bow rim
+    return 0.22 + t * t * 0.225;
+  };
+  const buildBellCrackLattice = (seeds: number[], baseAngles: number[], tubeR: number) => {
+    const cParts: THREE.BufferGeometry[] = [];
+    for (let s = 0; s < seeds.length; s++) {
+      const rand = createPrng(seeds[s]);
+      let ang = baseAngles[s];
+      let y = -1.12;
+      const pts: THREE.Vector3[] = [];
+      for (let k = 0; k < 7; k++) {
+        const r = sampleBellOuterR(y) + 0.011;
+        pts.push(new THREE.Vector3(Math.sin(ang) * r, y, Math.cos(ang) * r));
+        ang += (rand() - 0.5) * 0.34;
+        y += 0.11 + rand() * 0.06;
+      }
+      cParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, tubeR, 4, false));
+      // Branching side fork mid-waist
+      const mid = pts[3];
+      const forkAng = Math.atan2(mid.x, mid.z) + (s % 2 === 0 ? 0.36 : -0.36);
+      const forkY = mid.y + 0.14;
+      const forkR = sampleBellOuterR(forkY) + 0.011;
+      const forkCurve = new THREE.CatmullRomCurve3([
+        mid.clone(),
+        new THREE.Vector3(
+          Math.sin((Math.atan2(mid.x, mid.z) + forkAng) * 0.5) * (sampleBellOuterR(mid.y + 0.07) + 0.011),
+          mid.y + 0.07,
+          Math.cos((Math.atan2(mid.x, mid.z) + forkAng) * 0.5) * (sampleBellOuterR(mid.y + 0.07) + 0.011)
+        ),
+        new THREE.Vector3(Math.sin(forkAng) * forkR, forkY, Math.cos(forkAng) * forkR),
+      ]);
+      cParts.push(new THREE.TubeGeometry(forkCurve, 6, tubeR * 0.72, 4, false));
+    }
+    const merged = mergeNormalizedGeometries(cParts);
+    for (let i = 0; i < cParts.length; i++) cParts[i].dispose();
+    return merged;
+  };
+  const bossBellCracksMainGeo = buildBellCrackLattice([3109, 5217, 7321], [0.25, 2.35, 4.45], 0.015);
+  const bossBellCracksCyanGeo = buildBellCrackLattice([4211, 6319, 8423], [1.25, 3.4, 5.45], 0.011);
+
+  // Heavy forged iron bell clapper hanging inside the hollow bell mouth
+  const clapperParts: THREE.BufferGeometry[] = [];
+  const rod = new THREE.CylinderGeometry(0.022, 0.028, 0.9, 6);
+  rod.translate(0, -0.45, 0);
+  clapperParts.push(rod);
+  const ball = new THREE.IcosahedronGeometry(0.115, 1);
+  ball.scale(1.0, 1.12, 1.0);
+  ball.translate(0, -0.92, 0);
+  clapperParts.push(ball);
+  const flight = new THREE.ConeGeometry(0.036, 0.14, 5);
+  flight.rotateX(Math.PI);
+  flight.translate(0, -1.07, 0);
+  clapperParts.push(flight);
+  const bossBellClapperGeo = mergeNormalizedGeometries(clapperParts);
+  for (let i = 0; i < clapperParts.length; i++) clapperParts[i].dispose();
+
+  // Thick iron anchor chains binding the bell crown solidly to the boss's right wrist/arm
+  const tetherParts: THREE.BufferGeometry[] = [];
+  addChainStrand(
+    tetherParts,
+    new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.26, 0),
+      new THREE.Vector3(0.02, 0.14, 0.01),
+      new THREE.Vector3(0, 0.02, 0),
+    ]),
+    5,
+    0.044,
+    0.016
+  );
+  // Heavy iron wrist cuff coil binding chain onto arm
+  const wristCuff = new THREE.TorusGeometry(0.088, 0.026, 6, 12);
+  wristCuff.rotateX(Math.PI * 0.5);
+  wristCuff.translate(0, 0.28, 0);
+  tetherParts.push(wristCuff);
+  const bossBellTetherGeo = mergeNormalizedGeometries(tetherParts);
+  for (let i = 0; i < tetherParts.length; i++) tetherParts[i].dispose();
+
+  // 8. GLOWING RIBCAGE FURNACE CORE CRACKS (smolders cyan in Phase 1 -> blazing molten crimson in Phase 2!)
+  const coreParts: THREE.BufferGeometry[] = [];
+  const coreSeeds = [1911, 2833, 3761, 4657];
+  for (let i = 0; i < coreSeeds.length; i++) {
+    const rand = createPrng(coreSeeds[i]);
+    const side = i % 2 === 0 ? -1 : 1;
+    const row = Math.floor(i / 2);
+    const pts = [
+      new THREE.Vector3(0, 2.32 - row * 0.22, 0.16),
+      new THREE.Vector3(side * (0.1 + rand() * 0.05), 2.24 - row * 0.24, 0.22),
+      new THREE.Vector3(side * (0.2 + rand() * 0.06), 2.08 - row * 0.24, 0.15),
+    ];
+    coreParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 8, 0.02, 4, false));
+  }
+  const coreHeart = new THREE.IcosahedronGeometry(0.14, 0);
+  coreHeart.scale(0.85, 1.45, 0.65);
+  coreHeart.translate(0, 2.18, 0.08);
+  coreParts.push(coreHeart);
+  const bossRibCoreGeo = mergeNormalizedGeometries(coreParts);
+  for (let i = 0; i < coreParts.length; i++) coreParts[i].dispose();
+
+  // 9. EXPANDING BELL-TOLL ACOUSTIC SHOCKWAVE RING
+  const bellShockwaveGeo = new THREE.TorusGeometry(0.65, 0.032, 6, 32);
+  bellShockwaveGeo.rotateX(Math.PI * 0.5);
+
+  // 10. BASE ORBITING BROKEN DRIFTWOOD PLANK & HEAVY CHAIN LINK DEBRIS
+  const driftwoodGeo = new THREE.BoxGeometry(0.11, 0.44, 0.038, 1, 3, 1);
+  const dPos = driftwoodGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < dPos.count; i++) {
+    const py = dPos.getY(i);
+    const pinch = 1.0 - Math.abs(py) * 1.45;
+    dPos.setX(i, dPos.getX(i) * Math.max(0.2, pinch) + Math.sin(py * 9) * 0.015);
+  }
+  dPos.needsUpdate = true;
+  driftwoodGeo.computeVertexNormals();
+
+  const chainLinkGeo = new THREE.TorusGeometry(0.085, 0.024, 5, 10);
+  chainLinkGeo.scale(0.76, 1.35, 1.0);
+  chainLinkGeo.computeVertexNormals();
+
+  return {
+    bossRobeGeo,
+    bossMantleGeo,
+    bossIronYokeGeo,
+    bossChainsGeo,
+    bossHoodGeo,
+    bossHoodIronRimGeo,
+    bossLanternCageGeo,
+    bossCageJawGeo,
+    bossBellShellGeo,
+    bossBellCracksMainGeo,
+    bossBellCracksCyanGeo,
+    bossBellClapperGeo,
+    bossBellTetherGeo,
+    bossRibCoreGeo,
+    bellShockwaveGeo,
+    driftwoodGeo,
+    chainLinkGeo,
   };
 }
 
@@ -1345,6 +2080,7 @@ function createEctoplasmicRevenantShader(ectoplasmTex: THREE.Texture): THREE.Sha
       uFlash: { value: 0 },
       uBreakMix: { value: 0 },
       uRage: { value: 0 },
+      uCrimson: { value: 0 },
       uDissolve: { value: 0 },
     },
     vertexShader: /* glsl */ `
@@ -1383,6 +2119,7 @@ function createEctoplasmicRevenantShader(ectoplasmTex: THREE.Texture): THREE.Sha
       uniform float uFlash;
       uniform float uBreakMix;
       uniform float uRage;
+      uniform float uCrimson;
       uniform float uDissolve;
 
       varying vec3 vNormalW;
@@ -1420,10 +2157,13 @@ function createEctoplasmicRevenantShader(ectoplasmTex: THREE.Texture): THREE.Sha
 
         vec3 baseRim = mix(uRimColor, vec3(0.95, 0.8, 0.4), uBreakMix);
         baseRim = mix(baseRim, vec3(0.84, 1.0, 0.99), uRage * 0.45);
+        baseRim = mix(baseRim, vec3(1.0, 0.2, 0.26), uCrimson);
 
-        vec3 col = mix(uCoreColor, uMidColor, clamp(smoke * 0.85 + wisps * 0.35, 0.0, 1.0));
+        vec3 midTarget = mix(uMidColor, vec3(0.42, 0.08, 0.12), uCrimson * 0.82);
+        vec3 col = mix(uCoreColor, midTarget, clamp(smoke * 0.85 + wisps * 0.35, 0.0, 1.0));
         col = mix(col, baseRim, clamp(fresnel * 1.12 + wisps * 0.32, 0.0, 1.0));
-        col += vec3(0.75, 1.0, 0.98) * sharpRim * (0.48 + uRage * 0.4);
+        vec3 rimBoostCol = mix(vec3(0.75, 1.0, 0.98), vec3(1.0, 0.32, 0.36), uCrimson);
+        col += rimBoostCol * sharpRim * (0.48 + uRage * 0.4 + uCrimson * 0.45);
         col = mix(col, vec3(0.92, 1.0, 0.99), clamp(uFlash, 0.0, 1.0));
 
         // Hot spectral erosion edge during death dissolve
@@ -1432,7 +2172,7 @@ function createEctoplasmicRevenantShader(ectoplasmTex: THREE.Texture): THREE.Sha
           col += vec3(0.65, 1.0, 0.96) * edgeGlow * 1.6;
         }
 
-        float alpha = (0.22 + fresnel * 0.72 + wisps * 0.24 + uFlash * 0.32) * hemFade * uOpacity;
+        float alpha = (0.22 + fresnel * 0.72 + wisps * 0.24 + uFlash * 0.32 + uCrimson * 0.14) * hemFade * uOpacity;
         if (alpha < 0.025) discard;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
       }
@@ -1534,17 +2274,22 @@ function createGraveMistVortexShader(
 }
 
 // ============================================================================
-// ANNWN WRAITH RIG (Spectre du Voile Barrow-Reaper & Ombre d'Ys Drowned Revenant)
+// ANNWN WRAITH RIG (Spectre du Voile, Ombre d'Ys & Le Sonneur Englouti d'Ys Boss)
 // ============================================================================
 interface WraithRigProps {
   modeKind: 'battle' | 'breach_guardian';
   battleIndex: number;
-  variant: 'barrow' | 'revenant';
+  variant: 'barrow' | 'revenant' | 'boss';
 }
 
 function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
   const isRevenant = variant === 'revenant';
-  const stripConfigs = isRevenant ? REVENANT_STRIP_CONFIGS : BARROW_STRIP_CONFIGS;
+  const isBoss = variant === 'boss';
+  const stripConfigs = isBoss
+    ? BOSS_STRIP_CONFIGS
+    : isRevenant
+      ? REVENANT_STRIP_CONFIGS
+      : BARROW_STRIP_CONFIGS;
 
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
@@ -1562,6 +2307,15 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
   const rightHandRef = useRef<THREE.Group>(null);
   const rightClawRefs = useRef<(THREE.Mesh | null)[]>([]);
 
+  // Boss-specific articulated refs (Bronze Abbey Bell, iron clapper, lantern-skull flame, shockwaves, debris)
+  const bellPivotRef = useRef<THREE.Group>(null);
+  const bellClapperRef = useRef<THREE.Group>(null);
+  const bossLanternFlameRef = useRef<THREE.Mesh>(null);
+  const bossLanternHaloRef = useRef<THREE.Mesh>(null);
+  const bossLanternLightRef = useRef<THREE.PointLight>(null);
+  const bossShockwaveRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const bossDebrisRefs = useRef<(THREE.Mesh | null)[]>([]);
+
   const mistVortexOuterRef = useRef<THREE.Mesh>(null);
   const mistVortexInnerRef = useRef<THREE.Mesh>(null);
   const graveShardRefs = useRef<(THREE.Mesh | null)[]>([]);
@@ -1573,6 +2327,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
   const telegraphGroupRef = useRef<THREE.Group>(null);
   const telegraphOuterRef = useRef<THREE.Mesh>(null);
   const telegraphInnerRef = useRef<THREE.Mesh>(null);
+  const crimsonSpikesRef = useRef<THREE.Mesh>(null);
   const telegraphLightRef = useRef<THREE.PointLight>(null);
 
   const lightningGroupRef = useRef<THREE.Group>(null);
@@ -1599,9 +2354,17 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     lungeSide: 0,
     simTime: 0,
     frameParity: 0,
+    bossPhase2Blend: 0,
+    lastBossPhase: 1 as 1 | 2,
+    phase2BurstTimer: 0,
+    lastTelegraphCrimson: false,
+    bellSwingAngle: 0,
+    clapperAngle: 0,
+    shockwaveTimer: 0,
   });
 
   const geos = useMemo(() => buildWraithGeometries(), []);
+  const bossGeos = useMemo(() => (isBoss ? buildBossGeometries() : null), [isBoss]);
   const strips = useMemo(
     () =>
       stripConfigs.map((cfg, idx) =>
@@ -1614,10 +2377,12 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     const linenTex = getWraithHorrorTexture('tatteredBurialLinen');
     const boneTex = getWraithHorrorTexture('decayedSpectralBone');
     const ectoplasmTex = getWraithHorrorTexture('ectoplasmNoise');
+    const barnacleTex = isBoss ? getWraithHorrorTexture('barnacleMonkRobe') : linenTex;
+    const bellTex = isBoss ? getWraithHorrorTexture('patinaBronzeBell') : boneTex;
 
     // Readable weathered funerary slate-cloth (#3d5359) + crisp cold cyan Fresnel rim (#6ce8dc)
     // Solid opaque while alive so Sobel ink lines, shadows & inverted-hull outlines never bleed through!
-    const cloak = createBdToonMaterial('#3d5359', {
+    const cloak = createBdToonMaterial(isBoss ? '#36484e' : '#3d5359', {
       hatch: false,
       doubleSide: true,
       emissive: '#142a2f',
@@ -1628,12 +2393,12 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       transparent: false,
       opacity: 1.0,
     });
-    cloak.map = linenTex;
-    cloak.bumpMap = linenTex;
-    cloak.bumpScale = 0.044;
+    cloak.map = isBoss ? barnacleTex : linenTex;
+    cloak.bumpMap = isBoss ? barnacleTex : linenTex;
+    cloak.bumpScale = isBoss ? 0.056 : 0.044;
 
     // Contrasting layered mantle cloth (#2d4046) with strong spectral rim so mantle folds separate crisply
-    const cloakMantle = createBdToonMaterial('#2d4046', {
+    const cloakMantle = createBdToonMaterial(isBoss ? '#29393f' : '#2d4046', {
       hatch: false,
       doubleSide: true,
       emissive: '#0f2226',
@@ -1644,9 +2409,9 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       transparent: false,
       opacity: 1.0,
     });
-    cloakMantle.map = linenTex;
-    cloakMantle.bumpMap = linenTex;
-    cloakMantle.bumpScale = 0.04;
+    cloakMantle.map = isBoss ? barnacleTex : linenTex;
+    cloakMantle.bumpMap = isBoss ? barnacleTex : linenTex;
+    cloakMantle.bumpScale = isBoss ? 0.052 : 0.04;
 
     // Shadowed cavernous interior backing inside deep hood & behind open ribcage
     const innerVoid = createBdToonMaterial('#060c0f', {
@@ -1654,7 +2419,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       opacity: 1.0,
     });
 
-    // Barrow-Reaper exposed decayed ivory-teal anatomical bone (high readability against dark slopes!)
+    // Barrow-Reaper & Boss exposed decayed ivory-teal anatomical bone (high readability against dark slopes!)
     const barrowBone = createBdToonMaterial('#9ac6bf', {
       emissive: '#2e6f6a',
       emissiveIntensity: 0.5,
@@ -1697,15 +2462,95 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     revenantBone.bumpMap = boneTex;
     revenantBone.bumpScale = 0.032;
 
+    // Boss rusted forged iron (hood rim, shoulder yoke, anchor chains, lantern cage, bell clapper!)
+    const bossIron = createBdToonMaterial('#4b4846', {
+      hatch: false,
+      emissive: '#1c1816',
+      emissiveIntensity: 0.28,
+      rimColor: '#98b4b8',
+      rimStrength: 0.52,
+      rimPower: 2.2,
+      transparent: false,
+      opacity: 1.0,
+    });
+    bossIron.map = boneTex;
+    bossIron.bumpMap = boneTex;
+    bossIron.bumpScale = 0.04;
+
+    // Boss colossal 1.15m verdigris-patina Bronze Abbey Bell
+    const bossBell = createBdToonMaterial('#9a9676', {
+      hatch: false,
+      emissive: '#223b36',
+      emissiveIntensity: 0.34,
+      rimColor: '#92e6d6',
+      rimStrength: 0.68,
+      rimPower: 2.0,
+      transparent: false,
+      opacity: 1.0,
+    });
+    bossBell.map = bellTex;
+    bossBell.bumpMap = bellTex;
+    bossBell.bumpScale = 0.055;
+
+    // Boss waterlogged driftwood debris material
+    const bossDriftwood = createBdToonMaterial('#4a4236', {
+      emissive: '#141c1d',
+      emissiveIntensity: 0.25,
+      rimColor: '#76b4ae',
+      rimStrength: 0.36,
+      transparent: false,
+      opacity: 1.0,
+    });
+    bossDriftwood.map = barnacleTex;
+
+    // Boss dual-tone glowing fracture crack materials (Phase 1 cyan -> Phase 2 molten crimson-red & pale-cyan!)
+    const bossBellCracksMain = new THREE.MeshBasicMaterial({
+      color: '#5cf5e8',
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const bossBellCracksCyan = new THREE.MeshBasicMaterial({
+      color: '#7cfcf2',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const bossCoreCracks = new THREE.MeshBasicMaterial({
+      color: '#4cf0e2',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const bossLanternCore = new THREE.MeshBasicMaterial({ color: '#c6fffb' });
+    const bossLanternHalo = new THREE.MeshBasicMaterial({
+      color: '#48f5e6',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const bossShockwaveMat = new THREE.MeshBasicMaterial({
+      color: '#6ef7eb',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
     const revenantShader = createEctoplasmicRevenantShader(ectoplasmTex);
     const eyeWispShader = createEyeFlameWispShader(ectoplasmTex);
     const graveMistOuter = createGraveMistVortexShader(
       ectoplasmTex,
-      isRevenant ? '#4de0d4' : '#3a7a78'
+      isRevenant ? '#4de0d4' : isBoss ? '#2c6f74' : '#3a7a78'
     );
     const graveMistInner = createGraveMistVortexShader(
       ectoplasmTex,
-      isRevenant ? '#7cf7ec' : '#58a8a2'
+      isRevenant ? '#7cf7ec' : isBoss ? '#4eb4b0' : '#58a8a2'
     );
 
     const eyeCore = new THREE.MeshBasicMaterial({ color: '#e6fffd' });
@@ -1758,6 +2603,14 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    const crimsonSpikesMat = new THREE.MeshBasicMaterial({
+      color: '#ff2e3b',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     const lightningMat = new THREE.MeshBasicMaterial({
       color: '#c6fffb',
       transparent: true,
@@ -1803,6 +2656,15 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       barrowBone,
       claws,
       revenantBone,
+      bossIron,
+      bossBell,
+      bossDriftwood,
+      bossBellCracksMain,
+      bossBellCracksCyan,
+      bossCoreCracks,
+      bossLanternCore,
+      bossLanternHalo,
+      bossShockwaveMat,
       revenantShader,
       eyeWispShader,
       graveMistOuter,
@@ -1815,6 +2677,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       reticleInnerMat,
       telegraphOuterMat,
       telegraphInnerMat,
+      crimsonSpikesMat,
       lightningMat,
       slashMat,
       breakMat,
@@ -1822,7 +2685,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       emberMat,
       outline,
     };
-  }, [isRevenant]);
+  }, [isRevenant, isBoss]);
 
   useEffect(() => {
     return () => {
@@ -1851,8 +2714,28 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       geos.mistVortexGeo.dispose();
       geos.clawSlashArcGeo.dispose();
       geos.boneSplinterGeo.dispose();
+      geos.crimsonSpikesGeo.dispose();
       for (let i = 0; i < geos.lightningArcGeos.length; i++) {
         geos.lightningArcGeos[i].dispose();
+      }
+      if (bossGeos) {
+        bossGeos.bossRobeGeo.dispose();
+        bossGeos.bossMantleGeo.dispose();
+        bossGeos.bossIronYokeGeo.dispose();
+        bossGeos.bossChainsGeo.dispose();
+        bossGeos.bossHoodGeo.dispose();
+        bossGeos.bossHoodIronRimGeo.dispose();
+        bossGeos.bossLanternCageGeo.dispose();
+        bossGeos.bossCageJawGeo.dispose();
+        bossGeos.bossBellShellGeo.dispose();
+        bossGeos.bossBellCracksMainGeo.dispose();
+        bossGeos.bossBellCracksCyanGeo.dispose();
+        bossGeos.bossBellClapperGeo.dispose();
+        bossGeos.bossBellTetherGeo.dispose();
+        bossGeos.bossRibCoreGeo.dispose();
+        bossGeos.bellShockwaveGeo.dispose();
+        bossGeos.driftwoodGeo.dispose();
+        bossGeos.chainLinkGeo.dispose();
       }
       for (let i = 0; i < strips.length; i++) {
         strips[i].geo.dispose();
@@ -1863,6 +2746,15 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       mats.barrowBone.dispose();
       mats.claws.dispose();
       mats.revenantBone.dispose();
+      mats.bossIron.dispose();
+      mats.bossBell.dispose();
+      mats.bossDriftwood.dispose();
+      mats.bossBellCracksMain.dispose();
+      mats.bossBellCracksCyan.dispose();
+      mats.bossCoreCracks.dispose();
+      mats.bossLanternCore.dispose();
+      mats.bossLanternHalo.dispose();
+      mats.bossShockwaveMat.dispose();
       mats.revenantShader.dispose();
       mats.eyeWispShader.dispose();
       mats.graveMistOuter.dispose();
@@ -1875,13 +2767,14 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       mats.reticleInnerMat.dispose();
       mats.telegraphOuterMat.dispose();
       mats.telegraphInnerMat.dispose();
+      mats.crimsonSpikesMat.dispose();
       mats.lightningMat.dispose();
       mats.slashMat.dispose();
       mats.breakMat.dispose();
       mats.veilMarkMat.dispose();
       mats.emberMat.dispose();
     };
-  }, [geos, strips, mats]);
+  }, [geos, bossGeos, strips, mats]);
 
   useFrame((state, rawDelta) => {
     if (!rootRef.current) return;
@@ -1900,12 +2793,18 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
         mats.barrowBone.transparent = wantTransp;
         mats.claws.transparent = wantTransp;
         mats.revenantBone.transparent = wantTransp;
+        mats.bossIron.transparent = wantTransp;
+        mats.bossBell.transparent = wantTransp;
+        mats.bossDriftwood.transparent = wantTransp;
         mats.cloak.needsUpdate = true;
         mats.cloakMantle.needsUpdate = true;
         mats.innerVoid.needsUpdate = true;
         mats.barrowBone.needsUpdate = true;
         mats.claws.needsUpdate = true;
         mats.revenantBone.needsUpdate = true;
+        mats.bossIron.needsUpdate = true;
+        mats.bossBell.needsUpdate = true;
+        mats.bossDriftwood.needsUpdate = true;
       }
       mats.cloak.opacity = op;
       mats.cloakMantle.opacity = op;
@@ -1913,6 +2812,9 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       mats.barrowBone.opacity = op;
       mats.claws.opacity = op;
       mats.revenantBone.opacity = op;
+      mats.bossIron.opacity = op;
+      mats.bossBell.opacity = op;
+      mats.bossDriftwood.opacity = op;
     };
 
     const animateStrips = (simT: number, speedMul: number, ampMul: number) => {
@@ -1965,30 +2867,90 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       }
     };
 
-    const animateGraveVortex = (simT: number, speedMul: number, opMul: number) => {
-      mats.graveMistOuter.uniforms.uTime.value = simT * speedMul;
-      mats.graveMistInner.uniforms.uTime.value = simT * speedMul * 1.25;
-      mats.graveMistOuter.uniforms.uOpacity.value = (isRevenant ? 0.36 : 0.44) * opMul;
-      mats.graveMistInner.uniforms.uOpacity.value = (isRevenant ? 0.3 : 0.34) * opMul;
-      if (mistVortexOuterRef.current) {
-        mistVortexOuterRef.current.rotation.y = simT * 0.42 * speedMul;
-      }
-      if (mistVortexInnerRef.current) {
-        mistVortexInnerRef.current.rotation.y = -simT * 0.64 * speedMul;
+    const animateGraveVortex = (
+      simT: number,
+      speedMul: number,
+      opMul: number,
+      phase2Mix = 0
+    ) => {
+      const effectiveSpeed = speedMul * (1.0 + phase2Mix * 0.72);
+      mats.graveMistOuter.uniforms.uTime.value = simT * effectiveSpeed;
+      mats.graveMistInner.uniforms.uTime.value = simT * effectiveSpeed * 1.28;
+      mats.graveMistOuter.uniforms.uOpacity.value = (isRevenant ? 0.36 : isBoss ? 0.5 : 0.44) * opMul;
+      mats.graveMistInner.uniforms.uOpacity.value = (isRevenant ? 0.3 : isBoss ? 0.4 : 0.34) * opMul;
+
+      if (isBoss) {
+        // Phase 1 deep abyssal sea-teal -> Phase 2 surging storm crimson-teal mist
+        mats.graveMistOuter.uniforms.uColor.value.setRGB(
+          THREE.MathUtils.lerp(0.17, 0.52, phase2Mix),
+          THREE.MathUtils.lerp(0.44, 0.16, phase2Mix),
+          THREE.MathUtils.lerp(0.46, 0.24, phase2Mix)
+        );
+        mats.graveMistInner.uniforms.uColor.value.setRGB(
+          THREE.MathUtils.lerp(0.31, 0.85, phase2Mix),
+          THREE.MathUtils.lerp(0.7, 0.28, phase2Mix),
+          THREE.MathUtils.lerp(0.69, 0.22, phase2Mix)
+        );
       }
 
-      mats.soulShardMat.opacity = 0.48 * opMul;
-      for (let i = 0; i < GRAVE_SHARD_CONFIGS.length; i++) {
-        const shard = graveShardRefs.current[i];
-        if (!shard) continue;
-        const cfg = GRAVE_SHARD_CONFIGS[i];
-        const cycle = (simT * cfg.ySpeed * speedMul + cfg.offset + battleIndex * 0.27) % 1;
-        const ang = cfg.angle + simT * cfg.speed * speedMul;
-        const rad = cfg.radius + Math.sin(cycle * Math.PI) * 0.22;
-        shard.position.set(Math.cos(ang) * rad, 0.1 + cycle * 1.85, Math.sin(ang) * rad);
-        shard.rotation.set(simT * 1.9 + i, ang, simT * 1.4 - i);
-        const s = Math.sin(cycle * Math.PI) * (cfg.isBone ? 0.85 : 0.55) + 0.12;
-        shard.scale.setScalar(s);
+      if (mistVortexOuterRef.current) {
+        mistVortexOuterRef.current.rotation.y = simT * 0.42 * effectiveSpeed;
+      }
+      if (mistVortexInnerRef.current) {
+        mistVortexInnerRef.current.rotation.y = -simT * 0.64 * effectiveSpeed;
+      }
+
+      if (isBoss) {
+        // Bobbing broken driftwood planks, rusted chain links & rising crimson-gold/abyssal embers
+        mats.soulShardMat.color.setRGB(
+          THREE.MathUtils.lerp(0.48, 1.0, phase2Mix),
+          THREE.MathUtils.lerp(0.96, 0.44, phase2Mix),
+          THREE.MathUtils.lerp(0.92, 0.16, phase2Mix)
+        );
+        mats.soulShardMat.opacity = (0.56 + phase2Mix * 0.32) * opMul;
+        for (let i = 0; i < BOSS_DEBRIS_CONFIGS.length; i++) {
+          const debris = bossDebrisRefs.current[i];
+          if (!debris) continue;
+          const cfg = BOSS_DEBRIS_CONFIGS[i];
+          const ang = cfg.angle + simT * cfg.speed * effectiveSpeed;
+          if (cfg.kind === 'ember') {
+            const cycle = (simT * cfg.ySpeed * effectiveSpeed + cfg.offset) % 1;
+            const rad = cfg.radius * (1.0 - cycle * 0.35) + Math.sin(cycle * Math.PI) * 0.25;
+            debris.position.set(
+              Math.cos(ang) * rad,
+              0.18 + cycle * (2.6 + phase2Mix * 0.9),
+              Math.sin(ang) * rad
+            );
+            debris.rotation.set(simT * 2.6 + i, ang, simT * 1.9);
+            const sc = (Math.sin(cycle * Math.PI) * 0.85 + 0.18) * (1.0 + phase2Mix * 0.45);
+            debris.scale.setScalar(sc);
+          } else {
+            // Bobbing driftwood & sunken iron chain links riding the swirling abyssal tidal base
+            const bob = Math.sin(simT * 2.1 + cfg.offset * 6.28) * 0.14;
+            const rad = cfg.radius + Math.cos(simT * 1.3 + i) * 0.1;
+            debris.position.set(Math.cos(ang) * rad, 0.28 + bob, Math.sin(ang) * rad);
+            debris.rotation.set(
+              0.35 + Math.sin(simT * 1.7 + i) * 0.35,
+              ang + Math.PI * 0.5,
+              Math.cos(simT * 1.4 + i) * 0.4
+            );
+            debris.scale.setScalar(0.95);
+          }
+        }
+      } else {
+        mats.soulShardMat.opacity = 0.48 * opMul;
+        for (let i = 0; i < GRAVE_SHARD_CONFIGS.length; i++) {
+          const shard = graveShardRefs.current[i];
+          if (!shard) continue;
+          const cfg = GRAVE_SHARD_CONFIGS[i];
+          const cycle = (simT * cfg.ySpeed * speedMul + cfg.offset + battleIndex * 0.27) % 1;
+          const ang = cfg.angle + simT * cfg.speed * speedMul;
+          const rad = cfg.radius + Math.sin(cycle * Math.PI) * 0.22;
+          shard.position.set(Math.cos(ang) * rad, 0.1 + cycle * 1.85, Math.sin(ang) * rad);
+          shard.rotation.set(simT * 1.9 + i, ang, simT * 1.4 - i);
+          const s = Math.sin(cycle * Math.PI) * (cfg.isBone ? 0.85 : 0.55) + 0.12;
+          shard.scale.setScalar(s);
+        }
       }
     };
 
@@ -2030,6 +2992,10 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       mats.claws.emissiveIntensity = 0.65 + proximity * 0.55;
       mats.eyeWispShader.uniforms.uTime.value = t;
       mats.eyeWispShader.uniforms.uIntensity.value = 0.85 + proximity * 0.65;
+      mats.eyeWispShader.uniforms.uColorA.value.setHex(0xc8fffb);
+      mats.eyeWispShader.uniforms.uColorB.value.setHex(0x38d8ce);
+      mats.eyeCore.color.setHex(0xe6fffd);
+      mats.eyeHalo.color.setHex(0x5cf2e6);
       mats.shriekGlowMat.opacity = proximity * 0.55;
 
       // Crouched low & menacingly inside the dark mossy Dolmen arch (clears capstone cleanly!)
@@ -2095,12 +3061,12 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       if (dissolveGroupRef.current) dissolveGroupRef.current.visible = false;
 
       animateStrips(t, 0.95 + proximity * 0.4, 1.0 + proximity * 0.35);
-      animateGraveVortex(t, 0.9 + proximity * 0.4, echoOpacity);
+      animateGraveVortex(t, 0.9 + proximity * 0.4, echoOpacity, 0);
       return;
     }
 
     // =========================================================================
-    // MODE B: V5 HORROR-CHOREOGRAPHED BATTLE WRAITHS
+    // MODE B: V6 HORROR-CHOREOGRAPHED BATTLE WRAITHS & 2-PHASE CLIMAX BOSS
     // =========================================================================
     const battle = store.battle;
     const enemy = battle.enemies[battleIndex];
@@ -2110,6 +3076,10 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       anim.deathElapsed = 0;
       anim.lungeDist = 0;
       anim.lungeSide = 0;
+      anim.bossPhase2Blend = 0;
+      anim.lastBossPhase = 1;
+      anim.phase2BurstTimer = 0;
+      anim.lastTelegraphCrimson = false;
       return;
     }
 
@@ -2123,6 +3093,26 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     const effDt = dt * cinScale;
     anim.simTime += effDt;
     const st = anim.simTime;
+
+    // Smooth Boss Phase 2 metamorphosis tracking (Le Sonneur Englouti d'Ys)
+    const activeBossPhase: 1 | 2 = isBoss && battle.bossPhase === 2 ? 2 : 1;
+    if (isBoss && activeBossPhase === 2 && anim.lastBossPhase !== 2) {
+      anim.phase2BurstTimer = 1.45;
+      anim.shockwaveTimer = 1.35;
+    }
+    anim.lastBossPhase = activeBossPhase;
+    if (anim.phase2BurstTimer > 0) {
+      anim.phase2BurstTimer = Math.max(0, anim.phase2BurstTimer - dt);
+    }
+    if (anim.shockwaveTimer > 0) {
+      anim.shockwaveTimer = Math.max(0, anim.shockwaveTimer - effDt);
+    }
+    anim.bossPhase2Blend = THREE.MathUtils.lerp(
+      anim.bossPhase2Blend,
+      activeBossPhase === 2 ? 1.0 : 0.0,
+      Math.min(1, dt * 2.2)
+    );
+    const p2 = isBoss ? anim.bossPhase2Blend : 0;
 
     const stageYaw = rb.stageYaw;
     const fwdX = -Math.sin(stageYaw);
@@ -2183,11 +3173,20 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       mats.revenantShader.uniforms.uTime.value = st;
       mats.revenantShader.uniforms.uOpacity.value = fadeOp;
       mats.revenantShader.uniforms.uFlash.value = 0.72;
+      mats.revenantShader.uniforms.uCrimson.value = 0;
       mats.revenantShader.uniforms.uDissolve.value = dProg * 1.15;
       mats.eyeWispShader.uniforms.uTime.value = st;
       mats.eyeWispShader.uniforms.uIntensity.value = Math.max(0, 1.4 - dProg * 2.4);
       mats.shriekGlowMat.opacity = Math.max(0, (1 - dProg * 1.8) * 0.9);
-      animateGraveVortex(st, 2.2, Math.max(0, 1 - dProg * 1.6));
+      mats.bossBellCracksMain.opacity = fadeOp;
+      mats.bossBellCracksCyan.opacity = fadeOp;
+      mats.bossCoreCracks.opacity = fadeOp;
+      mats.bossLanternHalo.opacity = fadeOp;
+      mats.bossShockwaveMat.opacity = 0;
+      if (bossLanternLightRef.current) {
+        bossLanternLightRef.current.intensity = Math.max(0, (1 - dProg * 1.7) * 5.0);
+      }
+      animateGraveVortex(st, 2.2, Math.max(0, 1 - dProg * 1.6), p2);
 
       if (targetReticleRef.current) targetReticleRef.current.visible = false;
       if (telegraphGroupRef.current) telegraphGroupRef.current.visible = false;
@@ -2198,20 +3197,21 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
 
       if (dissolveGroupRef.current) {
         dissolveGroupRef.current.visible = true;
+        mats.emberMat.color.setHex(isBoss && p2 > 0.35 ? 0xff6238 : 0x7efaf0);
         mats.emberMat.opacity = Math.max(0, (1 - dProg) * 0.95);
         for (let i = 0; i < DISSOLVE_SHARD_CONFIGS.length; i++) {
           const shard = dissolveShardRefs.current[i];
           if (!shard) continue;
           const cfg = DISSOLVE_SHARD_CONFIGS[i];
           const ang = cfg.angle + dProg * 4.4;
-          const rad = 0.16 + dProg * 1.75 * cfg.radMul;
+          const rad = 0.16 + dProg * (isBoss ? 2.25 : 1.75) * cfg.radMul;
           shard.position.set(
             Math.cos(ang) * rad,
-            0.35 + cfg.yOff + dProg * 2.85,
+            0.35 + cfg.yOff + dProg * (isBoss ? 3.4 : 2.85),
             Math.sin(ang) * rad
           );
           shard.rotation.set(dProg * 6.5 + i, ang, dProg * 5.2 - i);
-          const sc = Math.max(0.01, (1 - dProg) * (cfg.isBone ? 1.45 : 1.15));
+          const sc = Math.max(0.01, (1 - dProg) * (cfg.isBone ? 1.45 : 1.15) * (isBoss ? 1.3 : 1.0));
           shard.scale.setScalar(sc);
         }
       }
@@ -2219,7 +3219,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     }
 
     // -------------------------------------------------------------------------
-    // LIVING BATTLE WRAITH
+    // LIVING BATTLE WRAITH OR 2-PHASE CLIMAX BOSS
     // -------------------------------------------------------------------------
     anim.wasDead = false;
     anim.deathElapsed = 0;
@@ -2229,18 +3229,27 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     if (eAnim !== anim.lastAnim) {
       anim.lastAnim = eAnim;
       anim.animElapsed = 0;
+      if (isBoss && eAnim === 'strike') {
+        anim.shockwaveTimer = 1.05;
+      }
     }
     anim.animElapsed += effDt;
 
     const telegraph = battle.enemyTelegraph;
+    const isMyTelegraph = Boolean(
+      telegraph && telegraph.active && telegraph.enemyIndex === battleIndex
+    );
     const isTelegraphing =
-      eAnim === 'windup' ||
-      Boolean(
-        telegraph &&
-          telegraph.active &&
-          telegraph.enemyIndex === battleIndex &&
-          !telegraph.beatResolved
-      );
+      eAnim === 'windup' || Boolean(isMyTelegraph && telegraph && !telegraph.beatResolved);
+    const isCrimsonTelegraph = Boolean(
+      isMyTelegraph && telegraph && telegraph.attackKind === 'crimson_unblockable'
+    );
+    if (isTelegraphing) {
+      anim.lastTelegraphCrimson = isCrimsonTelegraph;
+    } else if (eAnim === 'idle' || eAnim === 'stagger') {
+      anim.lastTelegraphCrimson = false;
+    }
+
     const isStriking = eAnim === 'strike';
     const isBrokenOrStagger = enemy.broken || eAnim === 'stagger';
     const isActiveCinSwooper = Boolean(
@@ -2274,79 +3283,109 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     }
 
     const hitShakeX = enemy.hitFlash > 0 ? Math.sin(t * 76) * 0.16 : 0;
-    curX += cosF * hitShakeX;
-    curZ -= sinF * hitShakeX;
+    const p2QuakeX =
+      isBoss && anim.phase2BurstTimer > 0
+        ? Math.sin(t * 64) * 0.12 * clamp01(anim.phase2BurstTimer / 1.45)
+        : 0;
+    curX += cosF * (hitShakeX + p2QuakeX);
+    curZ -= sinF * (hitShakeX + p2QuakeX);
     const curY = getWalkableHeight(curX, curZ).height;
 
     rootRef.current.position.set(curX, curY, curZ);
     rootRef.current.rotation.y = faceHeroYaw;
 
     // -------------------------------------------------------------------------
-    // UNCANNY HORROR IDLE: Asymmetric predatory hunch + eerie neck twitches!
+    // UNCANNY HORROR IDLE (Wraiths) & HULKING BELL-RINGER STANCE (Boss!)
     // -------------------------------------------------------------------------
-    const hoverBob = Math.sin(st * 2.15 + battleIndex * 2.3) * 0.11;
-    let bodyY = (isRevenant ? 0.14 : 0.08) + hoverBob;
-    let bodyPitch = (isRevenant ? 0.19 : 0.15) + Math.sin(st * 1.45 + battleIndex) * 0.045;
-    let bodyYaw = Math.sin(st * 1.15 + battleIndex * 1.9) * 0.09;
-    let bodyRoll = Math.sin(st * 1.35 + battleIndex) * 0.055;
+    const hoverBob = Math.sin(st * (isBoss ? 1.55 : 2.15) + battleIndex * 2.3) * (isBoss ? 0.08 : 0.11);
+    let bodyY = (isBoss ? 0.05 : isRevenant ? 0.14 : 0.08) + hoverBob;
+    let bodyPitch = (isBoss ? 0.18 : isRevenant ? 0.19 : 0.15) + Math.sin(st * 1.45 + battleIndex) * 0.04;
+    let bodyYaw = Math.sin(st * (isBoss ? 0.85 : 1.15) + battleIndex * 1.9) * (isBoss ? 0.065 : 0.09);
+    let bodyRoll = Math.sin(st * (isBoss ? 0.95 : 1.35) + battleIndex) * (isBoss ? 0.04 : 0.055);
 
     // Unnatural periodic horror neck/head snap-twitch!
     const twitchTrigger =
       Math.sin(st * 1.65 + battleIndex * 2.4) * Math.sin(st * 2.95 + battleIndex * 1.1);
     const twitchSnap =
       twitchTrigger > 0.78
-        ? Math.sin(st * 48 + battleIndex * 5) * 0.19 * ((twitchTrigger - 0.78) / 0.22)
+        ? Math.sin(st * 48 + battleIndex * 5) * (isBoss ? 0.1 : 0.19) * ((twitchTrigger - 0.78) / 0.22)
         : 0;
 
-    let headPitch = (isRevenant ? -0.06 : -0.04) + Math.sin(st * 1.9 + battleIndex) * 0.045;
+    let headPitch = (isBoss ? -0.1 : isRevenant ? -0.06 : -0.04) + Math.sin(st * 1.9 + battleIndex) * 0.04;
     let headYaw = Math.sin(st * 0.95 + battleIndex * 1.7) * 0.08 + twitchSnap;
-    let headRoll = Math.sin(st * 1.1 + battleIndex) * 0.09 + twitchSnap * 1.25;
+    let headRoll = Math.sin(st * 1.1 + battleIndex) * 0.08 + twitchSnap * 1.25;
     let jawRotX =
-      (isRevenant ? 0.18 : 0.12) +
+      (isBoss ? 0.16 + p2 * 0.18 : isRevenant ? 0.18 : 0.12) +
       Math.sin(st * 2.4 + battleIndex) * 0.05 +
       Math.abs(twitchSnap) * 0.55;
 
-    // Wide, predatory outspread dark-fantasy stance (matching dolmen-combat.jpeg — NEVER tucked in!)
-    const asymL = Math.sin(st * 2.2 + battleIndex * 1.7);
-    const asymR = Math.cos(st * 1.95 + battleIndex * 2.5);
+    const asymL = Math.sin(st * (isBoss ? 1.5 : 2.2) + battleIndex * 1.7);
+    const asymR = Math.cos(st * (isBoss ? 1.4 : 1.95) + battleIndex * 2.5);
 
-    let lArmX = (isRevenant ? -0.58 : -0.44) + asymL * 0.11;
-    let lArmY = -0.34 + asymR * 0.08;
-    let lArmZ = (isRevenant ? 0.52 : 0.56) + asymL * 0.07;
-    let lForeX = -0.68 + asymR * 0.1;
-    let lForeZ = -0.22;
+    // Boss anatomical RIGHT arm (leftShoulderRef at -X, open left flank) holds the colossal 1.15m Bronze Abbey Bell!
+    let lArmX = isBoss ? -0.58 + asymL * 0.08 : (isRevenant ? -0.58 : -0.44) + asymL * 0.11;
+    let lArmY = isBoss ? -0.22 + asymR * 0.06 : -0.34 + asymR * 0.08;
+    let lArmZ = isBoss ? 0.56 + asymL * 0.06 : (isRevenant ? 0.52 : 0.56) + asymL * 0.07;
+    let lForeX = isBoss ? -0.76 + asymR * 0.08 : -0.68 + asymR * 0.1;
+    let lForeZ = isBoss ? -0.14 : -0.22;
 
-    let rArmX = (isRevenant ? -0.42 : -0.48) + asymR * 0.11;
-    let rArmY = 0.34 + asymL * 0.08;
-    let rArmZ = (isRevenant ? -0.52 : -0.56) - asymR * 0.07;
-    let rForeX = -0.64 + asymL * 0.1;
+    // Boss anatomical LEFT arm (rightShoulderRef at +X) reaches menacingly with kelp-draped skeletal talons!
+    let rArmX = isBoss ? -0.52 + asymR * 0.1 : (isRevenant ? -0.42 : -0.48) + asymR * 0.11;
+    let rArmY = isBoss ? 0.28 + asymL * 0.07 : 0.34 + asymL * 0.08;
+    let rArmZ = isBoss ? -0.46 - asymR * 0.06 : (isRevenant ? -0.52 : -0.56) - asymR * 0.07;
+    let rForeX = isBoss ? -0.62 + asymL * 0.09 : -0.64 + asymL * 0.1;
     let rForeZ = 0.22;
+
+    let targetBellSwingX = Math.sin(st * 1.55) * 0.18;
+    let targetBellSwingZ = Math.cos(st * 1.35) * 0.1;
+    let targetClapperX = -Math.sin(st * 1.55 - 0.55) * 0.28;
 
     let talonCurl = 0.04;
     let talonSplay = 1.08;
     let talonTwitch = 0.09;
 
     let telegraphVisible = false;
+    let crimsonSpikesOp = 0;
     let lightningOpacity = 0;
     let lightningHex = 0xc6fffb;
     let slashOpacity = 0;
-    let shriekGlowOp = isRevenant ? 0.16 : 0.08;
-    let eyeFlameIntensity = 1.05;
+    let shriekGlowOp = isBoss ? 0.24 + p2 * 0.48 : isRevenant ? 0.16 : 0.08;
+    let eyeFlameIntensity = isBoss ? 1.25 + p2 * 0.75 : 1.05;
     let revRage = 0;
+    let revCrimson = 0;
+    let crimsonEyeActive = false;
 
-    let cloakEmissiveHex = 0x142a2f;
-    let cloakEmissiveInt = 0.44;
-    let mantleEmissiveHex = 0x0f2226;
-    let mantleEmissiveInt = 0.38;
-    let boneEmissiveHex = 0x2e6f6a;
-    let boneEmissiveInt = 0.52;
-    let clawEmissiveHex = 0x47bbb2;
-    let clawEmissiveInt = 0.65;
+    let cloakEmissiveHex = isBoss && p2 > 0.4 ? 0x3b1518 : 0x142a2f;
+    let cloakEmissiveInt = isBoss ? 0.44 + p2 * 0.22 : 0.44;
+    let mantleEmissiveHex = isBoss && p2 > 0.4 ? 0x2c1014 : 0x0f2226;
+    let mantleEmissiveInt = isBoss ? 0.38 + p2 * 0.2 : 0.38;
+    let boneEmissiveHex = isBoss && p2 > 0.45 ? 0x723228 : 0x2e6f6a;
+    let boneEmissiveInt = isBoss ? 0.54 + p2 * 0.35 : 0.52;
+    let clawEmissiveHex = isBoss && p2 > 0.45 ? 0xd94836 : 0x47bbb2;
+    let clawEmissiveInt = isBoss ? 0.68 + p2 * 0.45 : 0.65;
     let revBoneEmissiveHex = 0x4dd6ca;
     let revBoneEmissiveInt = 0.78;
 
+    // Dramatic Phase 2 Metamorphosis Bell-Toll Roar (when bossPhase flips 1 -> 2!)
+    if (isBoss && anim.phase2BurstTimer > 0 && !isTelegraphing && !isStriking) {
+      const bProg = 1.0 - clamp01(anim.phase2BurstTimer / 1.45);
+      const peak = Math.sin(bProg * Math.PI);
+      bodyPitch = -0.26 * peak;
+      headPitch = -0.42 * peak;
+      jawRotX = 0.88 * peak + 0.2;
+      lArmX = -1.45 * peak - 0.3;
+      lArmZ = 0.72;
+      rArmX = -1.1 * peak - 0.35;
+      rArmZ = -0.78;
+      targetBellSwingX = -0.65 * peak;
+      targetClapperX = Math.sin(t * 26) * 0.65;
+      eyeFlameIntensity = 2.6;
+      shriekGlowOp = 0.95;
+    }
+
     // -------------------------------------------------------------------------
     // PREDATOR WINDUP & SILENT SHRIEK (ENEMY_TELEGRAPH / 'windup')
+    // Supports GOLD-CYAN Parryable vs BLAZING CRIMSON-RED Unblockable Dodge-Only!
     // -------------------------------------------------------------------------
     if (isTelegraphing) {
       const prog =
@@ -2355,115 +3394,199 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           : clamp01(anim.animElapsed / 0.85);
       const pStart = telegraph?.parryWindowStart ?? 0.7;
       const pEnd = telegraph?.parryWindowEnd ?? 0.85;
+      const dStart = telegraph?.dodgeWindowStart ?? 0.56;
+      const dEnd = telegraph?.dodgeWindowEnd ?? 0.85;
       const inParryZone = prog >= pStart && prog <= pEnd;
+      const inDodgeZone = prog >= dStart && prog <= dEnd;
+      const inDangerFlash = isCrimsonTelegraph ? inDodgeZone : inParryZone;
 
       const swoopIntensity = clamp01(anim.lungeDist / 4.2);
-      // Spine arches violently backward in initial coil, then pitches predatory forward in swoop!
-      bodyY = 0.18 + prog * 0.24 - swoopIntensity * 0.12;
-      bodyPitch = -0.18 - prog * 0.36 + swoopIntensity * 0.38;
-      bodyYaw = Math.sin(t * 24) * 0.05 * prog;
+      bodyY = (isBoss ? 0.12 : 0.18) + prog * 0.22 - swoopIntensity * 0.12;
+      bodyPitch = -0.18 - prog * (isBoss ? 0.32 : 0.36) + swoopIntensity * 0.38;
+      bodyYaw = Math.sin(t * 24) * 0.05 * prog + (isBoss ? -0.35 * prog : 0);
       bodyRoll = Math.sin(t * 28) * 0.045 * prog;
 
       headPitch = -0.34 * prog + swoopIntensity * 0.14;
       headYaw = Math.sin(t * 36) * 0.06 * prog;
       headRoll = Math.cos(t * 30) * 0.05 * prog;
 
-      // HINGED SKELETAL JAW UNHINGES WIDE OPEN IN A TERRIFYING SILENT SHRIEK!
       jawRotX = 0.28 + prog * 0.62 + Math.sin(t * 38) * 0.04;
-      shriekGlowOp = 0.35 + prog * 0.65;
-      eyeFlameIntensity = 1.45 + prog * 0.95 + (inParryZone ? 0.65 : 0);
-      revRage = 0.4 + prog * 0.6;
+      shriekGlowOp = 0.42 + prog * 0.58;
+      eyeFlameIntensity = 1.55 + prog * 1.0 + (inDangerFlash ? 0.75 : 0);
+      revRage = 0.45 + prog * 0.55;
 
-      // Arms rear wide & high, claws splayed straight toward the hero/camera!
-      lArmX = -0.78 - prog * 1.42 + swoopIntensity * 0.45;
-      lArmY = -0.38 - prog * 0.32;
-      lArmZ = 0.62 + prog * 0.46;
-      lForeX = -0.25 - prog * 0.32;
-      lForeZ = -0.12;
+      if (isBoss) {
+        // Boss hoists the colossal 1.15m Bronze Abbey Bell high & back like a cataclysmic war-censer!
+        lArmX = -0.68 - prog * 1.68 + swoopIntensity * 0.52;
+        lArmY = -0.32 - prog * 0.28;
+        lArmZ = 0.58 + prog * 0.42;
+        lForeX = -0.38 - prog * 0.45;
+        lForeZ = -0.1;
 
-      rArmX = -0.78 - prog * 1.42 + swoopIntensity * 0.45;
-      rArmY = 0.38 + prog * 0.32;
-      rArmZ = -0.62 - prog * 0.46;
-      rForeX = -0.25 - prog * 0.32;
-      rForeZ = 0.12;
+        rArmX = -0.62 - prog * 1.05 + swoopIntensity * 0.38;
+        rArmY = 0.42 + prog * 0.25;
+        rArmZ = -0.58 - prog * 0.38;
+        rForeX = -0.36 - prog * 0.3;
+        rForeZ = 0.16;
+
+        targetBellSwingX = -0.55 - prog * 0.62;
+        targetBellSwingZ = -0.12 + Math.sin(t * 22) * 0.08;
+        targetClapperX = 0.48 + Math.sin(t * 28) * 0.32;
+        if (p2 > 0.5 && prog > 0.45 && anim.shockwaveTimer <= 0.05) {
+          anim.shockwaveTimer = 0.85;
+        }
+      } else {
+        lArmX = -0.78 - prog * 1.42 + swoopIntensity * 0.45;
+        lArmY = -0.38 - prog * 0.32;
+        lArmZ = 0.62 + prog * 0.46;
+        lForeX = -0.25 - prog * 0.32;
+        lForeZ = -0.12;
+
+        rArmX = -0.78 - prog * 1.42 + swoopIntensity * 0.45;
+        rArmY = 0.38 + prog * 0.32;
+        rArmZ = -0.62 - prog * 0.46;
+        rForeX = -0.25 - prog * 0.32;
+        rForeZ = 0.12;
+      }
 
       talonCurl = -0.28 - prog * 0.18;
       talonSplay = 1.45 + prog * 0.35;
       talonTwitch = 0.16;
 
-      clawEmissiveHex = inParryZone ? 0xffe494 : 0x86fff4;
-      clawEmissiveInt = inParryZone ? 3.0 : 1.35 + prog * 1.1;
-      boneEmissiveHex = inParryZone ? 0x88743c : 0x4ad4c8;
-      boneEmissiveInt = inParryZone ? 1.3 : 0.85 + prog * 0.65;
-      cloakEmissiveHex = inParryZone ? 0x2c5656 : 0x163c42;
-      cloakEmissiveInt = inParryZone ? 0.92 : 0.62;
-      revBoneEmissiveHex = inParryZone ? 0xffe08a : 0x8efcf2;
-      revBoneEmissiveInt = inParryZone ? 1.85 : 1.15 + prog * 0.65;
-
-      // Crackling cold silver-cyan runic lightning arcs between splayed talons!
-      lightningOpacity = inParryZone
-        ? 0.95
-        : clamp01((prog - 0.12) * 1.35) * (0.55 + (Math.sin(t * 58) > 0 ? 0.38 : 0.08));
-      lightningHex = inParryZone ? 0xfff0b0 : 0xc2fffb;
-
       telegraphVisible = true;
-      const convergeRatio = clamp01(prog / Math.max(0.1, pStart));
-      const outerScale = THREE.MathUtils.lerp(1.65, 0.56, convergeRatio);
-      const innerScale = inParryZone ? 0.64 + Math.sin(t * 48) * 0.1 : 0.55;
+      const convergeRatio = clamp01(prog / Math.max(0.1, isCrimsonTelegraph ? dStart : pStart));
+      const outerScale = THREE.MathUtils.lerp(1.75, 0.56, convergeRatio);
+      const innerScale = inDangerFlash ? 0.66 + Math.sin(t * 50) * 0.12 : 0.56;
 
       if (telegraphOuterRef.current && telegraphInnerRef.current) {
         telegraphOuterRef.current.scale.setScalar(outerScale);
-        telegraphOuterRef.current.rotation.z = t * 3.8;
+        telegraphOuterRef.current.rotation.z = t * (isCrimsonTelegraph ? 5.6 : 3.8);
         telegraphInnerRef.current.scale.setScalar(innerScale);
-        telegraphInnerRef.current.rotation.z = -t * 5.2;
+        telegraphInnerRef.current.rotation.z = -t * (isCrimsonTelegraph ? 7.2 : 5.2);
       }
 
-      mats.telegraphOuterMat.color.setHex(inParryZone ? 0xfff0c2 : 0xc89b4b);
-      mats.telegraphOuterMat.opacity = inParryZone ? 0.96 : 0.48 + convergeRatio * 0.4;
-      mats.telegraphInnerMat.color.setHex(inParryZone ? 0xe8c468 : 0x6ef7eb);
-      mats.telegraphInnerMat.opacity = inParryZone ? 0.96 : 0.54 + convergeRatio * 0.36;
+      if (isCrimsonTelegraph) {
+        // UNMISTAKABLE BLAZING CRIMSON-RED DODGE-ONLY VOILE TELEGRAPH!
+        crimsonEyeActive = true;
+        revCrimson = 0.55 + prog * 0.45;
+        crimsonSpikesOp = inDodgeZone ? 0.98 : 0.58 + convergeRatio * 0.38;
+        if (crimsonSpikesRef.current) {
+          const spikeScale = THREE.MathUtils.lerp(1.55, 0.78, convergeRatio) + (inDodgeZone ? Math.sin(t * 52) * 0.12 : 0);
+          crimsonSpikesRef.current.scale.setScalar(spikeScale);
+          crimsonSpikesRef.current.rotation.z = -t * 4.8;
+        }
 
-      if (telegraphLightRef.current) {
-        telegraphLightRef.current.intensity = inParryZone ? 6.8 : 2.4 + prog * 2.4;
-        telegraphLightRef.current.color.setHex(inParryZone ? 0xe8c468 : 0x6ce8dc);
+        mats.telegraphOuterMat.color.setHex(inDodgeZone ? 0xff707a : 0xff2e3b);
+        mats.telegraphOuterMat.opacity = inDodgeZone ? 0.98 : 0.62 + convergeRatio * 0.34;
+        mats.telegraphInnerMat.color.setHex(inDodgeZone ? 0xffd2d6 : 0xff1e2d);
+        mats.telegraphInnerMat.opacity = inDodgeZone ? 0.98 : 0.66 + convergeRatio * 0.32;
+        mats.crimsonSpikesMat.color.setHex(inDodgeZone ? 0xff626c : 0xff2434);
+
+        if (telegraphLightRef.current) {
+          telegraphLightRef.current.intensity = inDodgeZone ? 8.6 : 3.6 + prog * 3.4;
+          telegraphLightRef.current.color.setHex(0xff2436);
+        }
+
+        lightningOpacity = inDodgeZone
+          ? 0.98
+          : clamp01((prog - 0.08) * 1.4) * (0.65 + (Math.sin(t * 62) > 0 ? 0.34 : 0.08));
+        lightningHex = inDodgeZone ? 0xff8a92 : 0xff2e3b;
+
+        clawEmissiveHex = inDodgeZone ? 0xff8a92 : 0xff2e3b;
+        clawEmissiveInt = inDodgeZone ? 3.2 : 1.7 + prog * 1.1;
+        boneEmissiveHex = inDodgeZone ? 0xff4652 : 0xa81c28;
+        boneEmissiveInt = inDodgeZone ? 1.55 : 0.95 + prog * 0.65;
+        cloakEmissiveHex = inDodgeZone ? 0x6b141c : 0x3b0c12;
+        cloakEmissiveInt = inDodgeZone ? 1.05 : 0.68;
+        mantleEmissiveHex = 0x380c12;
+        mantleEmissiveInt = 0.72;
+        revBoneEmissiveHex = inDodgeZone ? 0xff8088 : 0xff3242;
+        revBoneEmissiveInt = inDodgeZone ? 2.1 : 1.35 + prog * 0.65;
+      } else {
+        // CRISP ANTIQUE-GOLD & SPECTRAL-CYAN PARRYABLE TELEGRAPH!
+        mats.telegraphOuterMat.color.setHex(inParryZone ? 0xfff0c2 : 0xc89b4b);
+        mats.telegraphOuterMat.opacity = inParryZone ? 0.96 : 0.48 + convergeRatio * 0.4;
+        mats.telegraphInnerMat.color.setHex(inParryZone ? 0xe8c468 : 0x6ef7eb);
+        mats.telegraphInnerMat.opacity = inParryZone ? 0.96 : 0.54 + convergeRatio * 0.36;
+
+        if (telegraphLightRef.current) {
+          telegraphLightRef.current.intensity = inParryZone ? 6.8 : 2.4 + prog * 2.4;
+          telegraphLightRef.current.color.setHex(inParryZone ? 0xe8c468 : 0x6ce8dc);
+        }
+
+        lightningOpacity = inParryZone
+          ? 0.95
+          : clamp01((prog - 0.12) * 1.35) * (0.55 + (Math.sin(t * 58) > 0 ? 0.38 : 0.08));
+        lightningHex = inParryZone ? 0xfff0b0 : 0xc2fffb;
+
+        clawEmissiveHex = inParryZone ? 0xffe494 : 0x86fff4;
+        clawEmissiveInt = inParryZone ? 3.0 : 1.35 + prog * 1.1;
+        boneEmissiveHex = inParryZone ? 0x88743c : 0x4ad4c8;
+        boneEmissiveInt = inParryZone ? 1.3 : 0.85 + prog * 0.65;
+        cloakEmissiveHex = inParryZone ? 0x2c5656 : 0x163c42;
+        cloakEmissiveInt = inParryZone ? 0.92 : 0.62;
+        revBoneEmissiveHex = inParryZone ? 0xffe08a : 0x8efcf2;
+        revBoneEmissiveInt = inParryZone ? 1.85 : 1.15 + prog * 0.65;
       }
     } else if (isStriking) {
       // -----------------------------------------------------------------------
-      // VICIOUS RAKING DUAL-CLAW SLASH ('strike')
+      // CATACLYSMIC WAR-BELL SLAM (Boss) OR VICIOUS DUAL-CLAW SLASH (Wraiths)
       // -----------------------------------------------------------------------
-      const sProg = clamp01(anim.animElapsed / 0.32);
+      const sProg = clamp01(anim.animElapsed / 0.34);
       const snap = Math.sin(sProg * Math.PI);
+      const wasCrimson = anim.lastTelegraphCrimson;
+      crimsonEyeActive = wasCrimson;
+      revCrimson = wasCrimson ? 0.85 : 0;
+
       bodyY = 0.02;
-      bodyPitch = 0.54;
-      bodyYaw = Math.sin(sProg * Math.PI) * 0.18;
+      bodyPitch = isBoss ? 0.44 : 0.54;
+      bodyYaw = Math.sin(sProg * Math.PI) * (isBoss ? 0.42 : 0.18);
       headPitch = -0.32;
-      jawRotX = 0.68;
-      shriekGlowOp = 0.72;
-      eyeFlameIntensity = 2.1;
+      jawRotX = 0.72;
+      shriekGlowOp = 0.78;
+      eyeFlameIntensity = 2.25;
       revRage = 1.0;
 
-      // Cross-raking violent dual-claw sweep
-      lArmX = 0.95;
-      lArmY = 0.82;
-      lArmZ = 0.08;
-      lForeX = -0.22;
-      lForeZ = 0.25;
+      if (isBoss) {
+        // Sweeping overhead battle-censer Bronze Bell slam across the arena!
+        lArmX = 1.18;
+        lArmY = 0.72;
+        lArmZ = 0.12;
+        lForeX = -0.14;
+        lForeZ = 0.18;
 
-      rArmX = 0.95;
-      rArmY = -0.82;
-      rArmZ = -0.08;
-      rForeX = -0.22;
-      rForeZ = -0.25;
+        rArmX = 0.68;
+        rArmY = -0.62;
+        rArmZ = -0.24;
+        rForeX = -0.32;
+        rForeZ = -0.18;
+
+        targetBellSwingX = 1.25;
+        targetBellSwingZ = 0.42;
+        targetClapperX = -0.82;
+      } else {
+        lArmX = 0.95;
+        lArmY = 0.82;
+        lArmZ = 0.08;
+        lForeX = -0.22;
+        lForeZ = 0.25;
+
+        rArmX = 0.95;
+        rArmY = -0.82;
+        rArmZ = -0.08;
+        rForeX = -0.22;
+        rForeZ = -0.25;
+      }
 
       talonCurl = 0.28;
       talonSplay = 1.38;
       talonTwitch = 0.05;
 
-      clawEmissiveHex = 0xa2fff8;
+      clawEmissiveHex = wasCrimson ? 0xff4652 : 0xa2fff8;
       clawEmissiveInt = 2.6;
-      boneEmissiveHex = 0x6ef7eb;
-      boneEmissiveInt = 1.15;
-      slashOpacity = Math.max(0.28, snap * 0.95);
+      boneEmissiveHex = wasCrimson ? 0xff3b46 : 0x6ef7eb;
+      boneEmissiveInt = 1.2;
+      slashOpacity = Math.max(0.3, snap * 0.96);
     } else if (isBrokenOrStagger) {
       // -----------------------------------------------------------------------
       // BROKEN / STAGGERED: Hunched violently forward, jaw slack, Break sparks!
@@ -2475,16 +3598,14 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       headPitch = 0.44;
       headYaw = Math.sin(st * 9 + battleIndex) * 0.12;
       headRoll = Math.cos(st * 11 + battleIndex) * 0.14;
-      // Slack rattling jaw
       jawRotX = 0.52 + Math.sin(st * 15) * 0.09;
       eyeFlameIntensity = 0.45;
       shriekGlowOp = 0.0;
 
-      // Limp hanging arms
-      lArmX = 0.44;
+      lArmX = isBoss ? 0.34 : 0.44;
       lArmY = 0.08;
-      lArmZ = 0.14;
-      lForeX = -0.12;
+      lArmZ = isBoss ? 0.28 : 0.14;
+      lForeX = -0.16;
       lForeZ = 0.0;
 
       rArmX = 0.44;
@@ -2492,6 +3613,10 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       rArmZ = -0.14;
       rForeX = -0.12;
       rForeZ = 0.0;
+
+      targetBellSwingX = -0.28 + Math.sin(st * 3.8) * 0.08;
+      targetBellSwingZ = -0.12;
+      targetClapperX = Math.sin(st * 5.2) * 0.12;
 
       talonCurl = 0.32;
       talonSplay = 0.72;
@@ -2524,19 +3649,21 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       revBoneEmissiveHex = 0xffffff;
       revBoneEmissiveInt = 2.4;
 
-      bodyPitch -= 0.4;
-      bodyRoll += (battleIndex === 0 ? -0.18 : 0.18);
+      bodyPitch -= isBoss ? 0.32 : 0.4;
+      bodyRoll += battleIndex === 0 ? -0.18 : 0.18;
       headPitch -= 0.34;
       jawRotX = Math.min(0.92, jawRotX + 0.45);
       shriekGlowOp = 0.88;
       eyeFlameIntensity = 2.4;
 
-      lArmX = -1.18;
+      lArmX = isBoss ? -0.95 : -1.18;
       lArmZ = 0.82;
       lForeX = -0.18;
       rArmX = -1.18;
       rArmZ = -0.82;
       rForeX = -0.18;
+      targetBellSwingX = -0.68;
+      targetClapperX = 0.62;
       talonCurl = -0.35;
       talonSplay = 1.65;
     }
@@ -2561,15 +3688,184 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       enemy.hitFlash > 0 ? 0.82 : isTelegraphing ? 0.24 : 0;
     mats.revenantShader.uniforms.uBreakMix.value = isBrokenOrStagger ? 0.88 : 0;
     mats.revenantShader.uniforms.uRage.value = revRage;
+    mats.revenantShader.uniforms.uCrimson.value = revCrimson;
     mats.revenantShader.uniforms.uDissolve.value = 0;
 
+    // Color-code predator eyes & wisps: Crimson Unblockable -> BLOOD RED, Boss Phase 2 -> MOLTEN CRIMSON-AMBER, else SPECTRAL CYAN!
     mats.eyeWispShader.uniforms.uTime.value = st;
     mats.eyeWispShader.uniforms.uIntensity.value = eyeFlameIntensity;
+    if (crimsonEyeActive) {
+      mats.eyeCore.color.setHex(0xffd0d4);
+      mats.eyeHalo.color.setHex(0xff2434);
+      mats.eyeWispShader.uniforms.uColorA.value.setHex(0xff949c);
+      mats.eyeWispShader.uniforms.uColorB.value.setHex(0xff1e2d);
+      mats.shriekGlowMat.color.setHex(0xff3240);
+    } else if (isBoss && p2 > 0.02) {
+      mats.eyeCore.color.setRGB(
+        THREE.MathUtils.lerp(0.9, 1.0, p2),
+        THREE.MathUtils.lerp(1.0, 0.82, p2),
+        THREE.MathUtils.lerp(0.99, 0.56, p2)
+      );
+      mats.eyeHalo.color.setRGB(
+        THREE.MathUtils.lerp(0.36, 1.0, p2),
+        THREE.MathUtils.lerp(0.95, 0.3, p2),
+        THREE.MathUtils.lerp(0.9, 0.16, p2)
+      );
+      mats.eyeWispShader.uniforms.uColorA.value.setRGB(
+        THREE.MathUtils.lerp(0.78, 1.0, p2),
+        THREE.MathUtils.lerp(1.0, 0.62, p2),
+        THREE.MathUtils.lerp(0.98, 0.24, p2)
+      );
+      mats.eyeWispShader.uniforms.uColorB.value.setRGB(
+        THREE.MathUtils.lerp(0.22, 0.96, p2),
+        THREE.MathUtils.lerp(0.85, 0.16, p2),
+        THREE.MathUtils.lerp(0.81, 0.12, p2)
+      );
+      mats.shriekGlowMat.color.setRGB(
+        THREE.MathUtils.lerp(0.49, 1.0, p2),
+        THREE.MathUtils.lerp(0.99, 0.34, p2),
+        THREE.MathUtils.lerp(0.94, 0.16, p2)
+      );
+    } else {
+      mats.eyeCore.color.setHex(0xe6fffd);
+      mats.eyeHalo.color.setHex(0x5cf2e6);
+      mats.eyeWispShader.uniforms.uColorA.value.setHex(0xc8fffb);
+      mats.eyeWispShader.uniforms.uColorB.value.setHex(0x38d8ce);
+      mats.shriekGlowMat.color.setHex(0x7efcf0);
+    }
+
     mats.eyeHalo.opacity = Math.min(0.95, 0.56 * eyeFlameIntensity);
     mats.shriekGlowMat.opacity = shriekGlowOp;
     if (shriekGlowRef.current) {
       shriekGlowRef.current.visible = shriekGlowOp > 0.03;
       shriekGlowRef.current.scale.setScalar(0.85 + jawRotX * 0.75);
+    }
+
+    // Boss-specific glowing abyssal lantern-skull, cracked Bronze Abbey Bell, ribcage furnace & bell-toll shockwaves
+    if (isBoss) {
+      const flamePulse = 0.88 + Math.sin(t * (9.5 + p2 * 7.5)) * 0.16;
+      const useCrimson = crimsonEyeActive ? 1.0 : p2;
+
+      mats.bossLanternCore.color.setRGB(
+        THREE.MathUtils.lerp(0.78, 1.0, useCrimson),
+        THREE.MathUtils.lerp(1.0, crimsonEyeActive ? 0.72 : 0.86, useCrimson),
+        THREE.MathUtils.lerp(0.98, crimsonEyeActive ? 0.72 : 0.45, useCrimson)
+      );
+      mats.bossLanternHalo.color.setRGB(
+        THREE.MathUtils.lerp(0.28, 1.0, useCrimson),
+        THREE.MathUtils.lerp(0.96, crimsonEyeActive ? 0.18 : 0.32, useCrimson),
+        THREE.MathUtils.lerp(0.9, crimsonEyeActive ? 0.22 : 0.12, useCrimson)
+      );
+      mats.bossLanternHalo.opacity = Math.min(0.96, (0.68 + p2 * 0.26) * flamePulse);
+
+      if (bossLanternFlameRef.current) {
+        bossLanternFlameRef.current.scale.set(
+          0.92 + useCrimson * 0.22,
+          (1.0 + useCrimson * 0.35) * flamePulse,
+          0.92 + useCrimson * 0.22
+        );
+      }
+      if (bossLanternHaloRef.current) {
+        bossLanternHaloRef.current.scale.setScalar((1.0 + useCrimson * 0.38) * flamePulse);
+      }
+      if (bossLanternLightRef.current) {
+        bossLanternLightRef.current.intensity = (3.4 + useCrimson * 3.4) * flamePulse;
+        bossLanternLightRef.current.color.setRGB(
+          THREE.MathUtils.lerp(0.32, 1.0, useCrimson),
+          THREE.MathUtils.lerp(0.92, crimsonEyeActive ? 0.2 : 0.38, useCrimson),
+          THREE.MathUtils.lerp(0.88, crimsonEyeActive ? 0.24 : 0.14, useCrimson)
+        );
+      }
+
+      // Bronze Bell dual-tone cracks (Phase 1 cyan -> Phase 2 blazing molten crimson-red + surging pale cyan!)
+      mats.bossBell.emissive.setRGB(
+        THREE.MathUtils.lerp(0.13, enemy.hitFlash > 0 ? 0.8 : 0.56, p2),
+        THREE.MathUtils.lerp(0.23, enemy.hitFlash > 0 ? 0.95 : 0.14, p2),
+        THREE.MathUtils.lerp(0.21, enemy.hitFlash > 0 ? 0.92 : 0.12, p2)
+      );
+      mats.bossBell.emissiveIntensity =
+        enemy.hitFlash > 0 ? 1.85 : 0.34 + p2 * 0.42 + (isTelegraphing ? 0.35 : 0);
+
+      mats.bossBellCracksMain.color.setRGB(
+        THREE.MathUtils.lerp(0.36, 1.0, useCrimson),
+        THREE.MathUtils.lerp(0.96, 0.18, useCrimson),
+        THREE.MathUtils.lerp(0.91, 0.22, useCrimson)
+      );
+      mats.bossBellCracksMain.opacity = Math.min(
+        1.0,
+        (0.55 + p2 * 0.42 + (isTelegraphing ? 0.25 : 0)) * (0.86 + Math.sin(t * 11) * 0.14)
+      );
+      // Secondary cracks surge blazing pale-cyan in Phase 2 for molten crimson + cyan contrast!
+      mats.bossBellCracksCyan.color.setHex(crimsonEyeActive ? 0xff707a : 0x7efcf4);
+      mats.bossBellCracksCyan.opacity = Math.min(
+        0.96,
+        (0.45 + p2 * 0.46) * (0.82 + Math.cos(t * 13) * 0.18)
+      );
+
+      // Ribcage furnace core cracks
+      mats.bossCoreCracks.color.setRGB(
+        THREE.MathUtils.lerp(0.3, 1.0, useCrimson),
+        THREE.MathUtils.lerp(0.94, 0.24, useCrimson),
+        THREE.MathUtils.lerp(0.88, 0.18, useCrimson)
+      );
+      mats.bossCoreCracks.opacity = Math.min(
+        0.98,
+        (0.62 + p2 * 0.36) * (0.85 + Math.sin(t * 9.2) * 0.15)
+      );
+
+      // Smooth heavy pendulum Bronze Bell & inner iron clapper swing (counter-rotated for true gravity hang!)
+      anim.bellSwingAngle = THREE.MathUtils.lerp(
+        anim.bellSwingAngle,
+        targetBellSwingX,
+        Math.min(1, effDt * (isStriking ? 18 : 6))
+      );
+      anim.clapperAngle = THREE.MathUtils.lerp(
+        anim.clapperAngle,
+        targetClapperX,
+        Math.min(1, effDt * 11)
+      );
+      if (bellPivotRef.current) {
+        const handX = isTelegraphing ? -0.45 : -0.18;
+        const armPitch = bodyPitch + lArmX + lForeX + handX;
+        const armRoll = bodyRoll + lArmZ + lForeZ + 0.14;
+        bellPivotRef.current.rotation.set(
+          -armPitch + anim.bellSwingAngle,
+          0,
+          -armRoll + targetBellSwingZ
+        );
+      }
+      if (bellClapperRef.current) {
+        bellClapperRef.current.rotation.set(
+          anim.clapperAngle,
+          0,
+          Math.sin(st * 2.8) * 0.12
+        );
+      }
+
+      // Dramatic expanding bell-toll acoustic shockwave rings on Phase 2 burst & bell slams!
+      const swActive = anim.shockwaveTimer > 0;
+      if (swActive) {
+        const swProg = 1.0 - clamp01(anim.shockwaveTimer / 1.2);
+        mats.bossShockwaveMat.color.setHex(
+          crimsonEyeActive || p2 > 0.4 ? 0xff424c : 0x76fff4
+        );
+        mats.bossShockwaveMat.opacity = Math.max(0, (1.0 - swProg) * 0.92);
+        for (let i = 0; i < 2; i++) {
+          const sw = bossShockwaveRefs.current[i];
+          if (!sw) continue;
+          const localP = clamp01((swProg - i * 0.18) / 0.82);
+          sw.visible = localP > 0.01 && localP < 0.99;
+          const ringScale = 0.55 + localP * (isBoss ? 3.8 : 2.2);
+          sw.scale.set(ringScale, 1.0, ringScale);
+          sw.position.y = -1.08 - localP * 0.18;
+        }
+      } else {
+        mats.bossShockwaveMat.opacity = 0;
+        for (let i = 0; i < 2; i++) {
+          const sw = bossShockwaveRefs.current[i];
+          if (sw) sw.visible = false;
+        }
+      }
     }
 
     // Apply articulated skeletal joint rotations
@@ -2601,29 +3897,33 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     // Vertex-animated tattered burial shroud / sleeves / drowned kelp ribbons
     animateStrips(
       st,
-      isTelegraphing || isStriking ? 2.1 : 1.05,
-      isTelegraphing || isStriking ? 1.65 : 1.05
+      (isTelegraphing || isStriking ? 2.1 : 1.05) * (1 + p2 * 0.5),
+      (isTelegraphing || isStriking ? 1.65 : 1.05) * (1 + p2 * 0.35)
     );
-    animateGraveVortex(st, isTelegraphing || isStriking ? 1.85 : 1.0, 1.0);
+    animateGraveVortex(st, isTelegraphing || isStriking ? 1.85 : 1.0, 1.0, p2);
 
     // Selected target ground reticle
     if (targetReticleRef.current && reticleOuterRef.current && reticleInnerRef.current) {
       const isSelected = battle.selectedTargetIndex === battleIndex && enemy.alive;
       targetReticleRef.current.visible = isSelected;
       if (isSelected) {
-        const pulse = 1 + Math.sin(t * 4.6) * 0.045;
+        const pulse = (isBoss ? 1.38 : 1.0) * (1 + Math.sin(t * 4.6) * 0.045);
         targetReticleRef.current.scale.setScalar(pulse);
         reticleOuterRef.current.rotation.z = st * 1.0;
         reticleInnerRef.current.rotation.z = -st * 1.6;
       }
     }
 
-    // Converging telegraph ring
+    // Converging telegraph ring + Crimson Unblockable Rupture Spikes
     if (telegraphGroupRef.current) {
       telegraphGroupRef.current.visible = telegraphVisible;
     }
+    if (crimsonSpikesRef.current) {
+      crimsonSpikesRef.current.visible = telegraphVisible && crimsonSpikesOp > 0.02;
+      mats.crimsonSpikesMat.opacity = crimsonSpikesOp;
+    }
 
-    // Crackling runic lightning arcs between talons
+    // Crackling runic lightning arcs between talons / Bronze Abbey Bell
     if (lightningGroupRef.current) {
       lightningGroupRef.current.visible = lightningOpacity > 0.03;
       if (lightningOpacity > 0.03) {
@@ -2634,14 +3934,15 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           if (!arc) continue;
           arc.rotation.z = Math.sin(t * (38 + i * 13) + i * 2.1) * 0.45;
           arc.rotation.x = Math.cos(t * (32 + i * 11) + i) * 0.35;
-          const jitterScale = 0.85 + Math.abs(Math.sin(t * (45 + i * 17))) * 0.4;
-          arc.scale.set(1.0 + i * 0.08, jitterScale, jitterScale);
+          const jitterScale = (isBoss ? 1.35 : 0.85) + Math.abs(Math.sin(t * (45 + i * 17))) * 0.4;
+          arc.scale.set((isBoss ? 1.45 : 1.0) + i * 0.08, jitterScale, jitterScale);
         }
       }
     }
 
-    // Dual crossed razor-claw slash arcs on strike
+    // Dual crossed razor-claw / war-bell slash arcs on strike (color-coded crimson vs cyan!)
     if (slashGroupRef.current) {
+      mats.slashMat.color.setHex(anim.lastTelegraphCrimson ? 0xff3b46 : 0x96fff6);
       mats.slashMat.opacity = slashOpacity;
       slashGroupRef.current.visible = slashOpacity > 0.02;
       if (slashOpacity > 0.02) {
@@ -2661,7 +3962,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           const sp = breakSparkRefs.current[i];
           if (!sp) continue;
           const ang = BREAK_SPARK_ANGLES[i] + st * 2.9;
-          const rad = 0.4 + Math.sin(st * 8 + i) * 0.06;
+          const rad = (isBoss ? 0.58 : 0.4) + Math.sin(st * 8 + i) * 0.06;
           sp.position.set(
             Math.cos(ang) * rad,
             Math.sin(st * 7 + i * 1.3) * 0.07,
@@ -2678,19 +3979,20 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       veilMarkRef.current.visible = enemy.markedByVeil;
       if (enemy.markedByVeil) {
         veilMarkRef.current.rotation.y = st * 2.2;
-        veilMarkRef.current.position.y = (isRevenant ? 2.48 : 2.74) + Math.sin(st * 4.0) * 0.06;
+        veilMarkRef.current.position.y =
+          (isBoss ? 3.55 : isRevenant ? 2.48 : 2.74) + Math.sin(st * 4.0) * 0.06;
       }
     }
   });
 
-  const shoulderPosX = isRevenant ? 0.34 : 0.4;
-  const shoulderPosY = isRevenant ? 1.72 : 1.85;
+  const shoulderPosX = isBoss ? 0.58 : isRevenant ? 0.34 : 0.4;
+  const shoulderPosY = isBoss ? 2.48 : isRevenant ? 1.72 : 1.85;
   const forearmY = isRevenant ? -0.42 : -0.45;
   const handY = isRevenant ? -0.44 : -0.46;
   const boneMat = isRevenant ? mats.revenantBone : mats.barrowBone;
   const clawMat = isRevenant ? mats.revenantBone : mats.claws;
   const stripMat = isRevenant ? mats.revenantShader : mats.cloak;
-  const armScale = isRevenant ? 0.96 : 1.06;
+  const armScale = isBoss ? 1.36 : isRevenant ? 0.96 : 1.06;
 
   return (
     <group ref={rootRef} visible={false}>
@@ -2713,24 +4015,178 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
         </mesh>
       </group>
 
-      {/* SWIRLING GRAVE-MIST VORTEX HUGGING THE LEVITATING BASE */}
+      {/* SWIRLING GRAVE-MIST / ABYSSAL TIDAL VORTEX HUGGING THE LEVITATING BASE */}
       <mesh
         ref={mistVortexOuterRef}
         geometry={geos.mistVortexGeo}
+        scale={isBoss ? [1.54, 1.38, 1.54] : [1, 1, 1]}
         material={mats.graveMistOuter}
         renderOrder={1}
       />
       <mesh
         ref={mistVortexInnerRef}
         geometry={geos.mistVortexGeo}
-        scale={[0.7, 1.25, 0.7]}
+        scale={isBoss ? [1.08, 1.72, 1.08] : [0.7, 1.25, 0.7]}
         material={mats.graveMistInner}
         renderOrder={1}
       />
 
       {/* FLOATING SCULPTED DARK-FANTASY UNDEAD BODY */}
       <group ref={bodyRef}>
-        {!isRevenant ? (
+        {isBoss && bossGeos ? (
+          <>
+            {/* ===============================================================
+                CREATURE 3: LE SONNEUR ENGLOUTI D'YS (3.3m 2-Phase Climax Boss)
+                Barnacle-crusted monastic robes + rusted iron yoke & anchor chains +
+                exposed chained 3D ribcage furnace + iron-rimmed hood + cavernous
+                glowing abyssal lantern-skull cage + barred hinged jaw!
+               =============================================================== */}
+
+            {/* Colossal 3.3m barnacle-crusted drenched monastic abbey robe */}
+            <mesh geometry={bossGeos.bossRobeGeo} material={mats.cloak} castShadow />
+            <mesh
+              geometry={bossGeos.bossRobeGeo}
+              scale={[1.018, 1.006, 1.018]}
+              material={mats.outline}
+            />
+
+            {/* Massive hunched barnacle-crusted monastic shoulder mantle */}
+            <mesh geometry={bossGeos.bossMantleGeo} material={mats.cloakMantle} castShadow />
+            <mesh
+              geometry={bossGeos.bossMantleGeo}
+              scale={[1.02, 1.01, 1.02]}
+              material={mats.outline}
+            />
+
+            {/* Bolted rusted iron bell-ringer shoulder yoke & shackles */}
+            <mesh geometry={bossGeos.bossIronYokeGeo} material={mats.bossIron} castShadow />
+
+            {/* Heavy hanging rusted iron anchor chains draped across chest & waist */}
+            <mesh geometry={bossGeos.bossChainsGeo} material={mats.bossIron} castShadow />
+
+            {/* Deep shadowed thoracic hollow behind massive exposed ribcage */}
+            <mesh position={[0, 2.02, -0.06]} material={mats.innerVoid}>
+              <cylinderGeometry args={[0.26, 0.16, 1.06, 8]} />
+            </mesh>
+
+            {/* Massive 3D Curved Anatomical Ribcage, Sternum, Clavicles, Pelvis & Dorsal Spine */}
+            <mesh
+              geometry={geos.ribcageSpineGeo}
+              position={[0, 0.34, 0.06]}
+              scale={[1.4, 1.22, 1.34]}
+              material={mats.barrowBone}
+              castShadow
+            />
+
+            {/* Glowing Abyssal / Phase-2 Molten Crimson Furnace Cracks inside the Boss Ribcage */}
+            <mesh
+              geometry={bossGeos.bossRibCoreGeo}
+              material={mats.bossCoreCracks}
+              renderOrder={2}
+            />
+
+            {/* DEEP RAGGED IRON-RIMMED HOOD + CAVERNOUS ABYSSAL LANTERN-SKULL (Peaks at 3.32m!) */}
+            <group ref={headRef} position={[0, 2.66, 0.2]}>
+              {/* Massive overhanging monastic hood + ink outline */}
+              <mesh geometry={bossGeos.bossHoodGeo} material={mats.cloak} castShadow />
+              <mesh
+                geometry={bossGeos.bossHoodGeo}
+                scale={[1.024, 1.018, 1.024]}
+                material={mats.outline}
+              />
+
+              {/* Forged riveted iron arch rim lining the hood front */}
+              <mesh geometry={bossGeos.bossHoodIronRimGeo} material={mats.bossIron} castShadow />
+
+              {/* Cavernous inner hood void shadow backing */}
+              <mesh position={[0, 0.22, -0.05]} material={mats.innerVoid}>
+                <sphereGeometry args={[0.21, 10, 10]} />
+              </mesh>
+
+              {/* Massive gaunt skeletal cranium encased inside wrought-iron lantern cage */}
+              <mesh
+                geometry={geos.craniumGeo}
+                position={[0, 0.08, 0.04]}
+                scale={[1.28, 1.28, 1.28]}
+                material={mats.barrowBone}
+              />
+              <mesh geometry={bossGeos.bossLanternCageGeo} material={mats.bossIron} />
+
+              {/* Articulated Iron-Barred Lower Skeletal Cage Jaw (unhinges wide roaring flame!) */}
+              <group ref={jawRef} position={[0, 0.16, 0.05]}>
+                <mesh geometry={bossGeos.bossCageJawGeo} material={mats.bossIron} />
+              </group>
+
+              {/* Blazing Abyssal Lantern-Skull Flame Core inside the Iron Cage (Cyan P1 -> Molten Crimson-Amber P2!) */}
+              <mesh
+                ref={bossLanternFlameRef}
+                position={[0, 0.22, 0.12]}
+                material={mats.bossLanternCore}
+                renderOrder={3}
+              >
+                <octahedronGeometry args={[0.075, 1]} />
+              </mesh>
+              <mesh
+                ref={bossLanternHaloRef}
+                position={[0, 0.22, 0.13]}
+                material={mats.bossLanternHalo}
+                renderOrder={3}
+              >
+                <sphereGeometry args={[0.135, 9, 9]} />
+              </mesh>
+              <pointLight
+                ref={bossLanternLightRef}
+                position={[0, 0.22, 0.26]}
+                color="#48f5e6"
+                intensity={3.6}
+                distance={6.8}
+                decay={2}
+              />
+
+              {/* Inner shriek glow inside roaring iron-caged jaw */}
+              <mesh
+                ref={shriekGlowRef}
+                position={[0, 0.11, 0.16]}
+                material={mats.shriekGlowMat}
+                visible={false}
+                renderOrder={3}
+              >
+                <sphereGeometry args={[0.068, 7, 7]} />
+              </mesh>
+
+              {/* Blazing Sunken Lantern Eye-Cores + Massive Streaming Ghostly/Molten Flame Wisps */}
+              <mesh position={[-0.062, 0.25, 0.195]} material={mats.eyeCore}>
+                <sphereGeometry args={[0.022, 7, 7]} />
+              </mesh>
+              <mesh position={[-0.062, 0.25, 0.198]} material={mats.eyeHalo} renderOrder={3}>
+                <sphereGeometry args={[0.048, 7, 7]} />
+              </mesh>
+              <mesh
+                geometry={geos.eyeWispGeo}
+                position={[-0.072, 0.255, 0.18]}
+                rotation={[0.08, -0.34, 0.18]}
+                scale={[1.45, 1.45, 1.45]}
+                material={mats.eyeWispShader}
+                renderOrder={3}
+              />
+
+              <mesh position={[0.062, 0.25, 0.195]} material={mats.eyeCore}>
+                <sphereGeometry args={[0.022, 7, 7]} />
+              </mesh>
+              <mesh position={[0.062, 0.25, 0.198]} material={mats.eyeHalo} renderOrder={3}>
+                <sphereGeometry args={[0.048, 7, 7]} />
+              </mesh>
+              <mesh
+                geometry={geos.eyeWispGeo}
+                position={[0.072, 0.255, 0.18]}
+                rotation={[0.08, 0.34, -0.18]}
+                scale={[1.45, 1.45, 1.45]}
+                material={mats.eyeWispShader}
+                renderOrder={3}
+              />
+            </group>
+          </>
+        ) : !isRevenant ? (
           <>
             {/* ===============================================================
                 CREATURE 1: SPECTRE DU VOILE (2.55m Towering Hooded Barrow-Reaper)
@@ -2951,7 +4407,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           </>
         )}
 
-        {/* VERTEX-ANIMATED FLOWING SHROUD RIBBONS (6 coat drapes on Barrow, 6 rising drowned kelp ribbons on Revenant) */}
+        {/* VERTEX-ANIMATED FLOWING SHROUD / MONASTIC / DROWNED KELP RIBBONS */}
         {stripConfigs.map((cfg, idx) =>
           cfg.isSleeve ? null : (
             <mesh
@@ -2965,15 +4421,13 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           )
         )}
 
-        {/* LONG, GNARLED, HYPER-ARTICULATED LEFT SKELETAL ARM + TWIN FOREARM BONES + 5-TALON CLAW */}
+        {/* -X SIDE ARM (Anatomical RIGHT arm — wields the 1.15m Bronze Abbey Bell on Boss!) */}
         <group
           ref={leftShoulderRef}
-          position={[-shoulderPosX, shoulderPosY, 0.03]}
+          position={[-shoulderPosX, shoulderPosY, 0.05]}
           scale={[armScale, armScale, armScale]}
         >
-          {/* Gaunt humerus bone */}
           <mesh geometry={geos.humerusGeo} material={boneMat} castShadow={!isRevenant} />
-          {/* Tattered upper sleeve wrap (Barrow) OR translucent ghost-flesh deltoid/arm sheath (Revenant) */}
           <mesh
             geometry={isRevenant ? geos.revenantArmSheathGeo : geos.barrowSleeveCapGeo}
             material={isRevenant ? mats.revenantShader : mats.cloakMantle}
@@ -2982,9 +4436,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           />
 
           <group ref={leftForearmRef} position={[0, forearmY, 0.015]}>
-            {/* Exposed TWIN forearm bones (radius + ulna) + bony elbow spur */}
             <mesh geometry={geos.forearmBonesGeo} material={boneMat} castShadow={!isRevenant} />
-            {/* Outer ghost-flesh forearm sheath on Revenant OR ragged hanging elbow sleeve drape on Barrow */}
             {isRevenant ? (
               <mesh
                 geometry={geos.revenantForearmSheathGeo}
@@ -3000,7 +4452,6 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
               />
             )}
 
-            {/* Articulated Skeletal Left Hand + 5 Curved Razor-Thin Talons */}
             <group ref={leftHandRef} position={[0, handY, 0.04]}>
               <mesh geometry={geos.handPalmGeo} material={clawMat} />
               {CLAW_FINGER_CONFIGS.map((f, idx) => (
@@ -3016,14 +4467,66 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
                   material={clawMat}
                 />
               ))}
+
+              {/* COLOSSAL 1.15m CRACKED VERDIGRIS-PATINA BRONZE ABBEY BELL + IRON CLAPPER + CHAINS (Boss Right Arm!) */}
+              {isBoss && bossGeos && (
+                <group
+                  ref={bellPivotRef}
+                  position={[0, -0.08, 0.02]}
+                  scale={[1 / armScale, 1 / armScale, 1 / armScale]}
+                >
+                  {/* Thick rusted iron tether chains binding wrist to bell crown cannons */}
+                  <mesh geometry={bossGeos.bossBellTetherGeo} material={mats.bossIron} castShadow />
+
+                  {/* 1.15m LatheGeometry Bronze Abbey Bell with Celtic frieze + ink outline */}
+                  <mesh geometry={bossGeos.bossBellShellGeo} material={mats.bossBell} castShadow />
+                  <mesh
+                    geometry={bossGeos.bossBellShellGeo}
+                    scale={[1.022, 1.012, 1.022]}
+                    material={mats.outline}
+                  />
+
+                  {/* Dual-Tone Glowing Bell Fracture Cracks (Phase 1 cyan -> Phase 2 molten crimson + pale cyan!) */}
+                  <mesh
+                    geometry={bossGeos.bossBellCracksMainGeo}
+                    material={mats.bossBellCracksMain}
+                    renderOrder={3}
+                  />
+                  <mesh
+                    geometry={bossGeos.bossBellCracksCyanGeo}
+                    material={mats.bossBellCracksCyan}
+                    renderOrder={3}
+                  />
+
+                  {/* Heavy Articulated Swinging Iron Clapper inside the hollow bell */}
+                  <group ref={bellClapperRef} position={[0, -0.14, 0]}>
+                    <mesh geometry={bossGeos.bossBellClapperGeo} material={mats.bossIron} />
+                  </group>
+
+                  {/* 2 Expanding Bell-Toll Acoustic Shockwave Rings */}
+                  {[0, 1].map((idx) => (
+                    <mesh
+                      key={idx}
+                      ref={(el) => {
+                        bossShockwaveRefs.current[idx] = el;
+                      }}
+                      geometry={bossGeos.bellShockwaveGeo}
+                      position={[0, -1.12, 0]}
+                      material={mats.bossShockwaveMat}
+                      visible={false}
+                      renderOrder={4}
+                    />
+                  ))}
+                </group>
+              )}
             </group>
           </group>
         </group>
 
-        {/* LONG, GNARLED, HYPER-ARTICULATED RIGHT SKELETAL ARM + TWIN FOREARM BONES + 5-TALON CLAW */}
+        {/* +X SIDE ARM (Anatomical LEFT arm — kelp-draped splayed skeletal talons on Boss!) */}
         <group
           ref={rightShoulderRef}
-          position={[shoulderPosX, shoulderPosY, 0.03]}
+          position={[shoulderPosX, shoulderPosY, 0.05]}
           scale={[armScale, armScale, armScale]}
         >
           <mesh geometry={geos.humerusRightGeo} material={boneMat} castShadow={!isRevenant} />
@@ -3055,7 +4558,6 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
               />
             )}
 
-            {/* Articulated Skeletal Right Hand + 5 Curved Razor-Thin Talons */}
             <group ref={rightHandRef} position={[0, handY, 0.04]}>
               <mesh geometry={geos.handPalmRightGeo} material={clawMat} />
               {CLAW_FINGER_CONFIGS.map((f, idx) => (
@@ -3075,8 +4577,12 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           </group>
         </group>
 
-        {/* CRACKLING COLD SILVER-CYAN RUNIC LIGHTNING ARCS BETWEEN TALONS DURING WINDUP */}
-        <group ref={lightningGroupRef} position={[0, 1.62, 0.56]} visible={false}>
+        {/* CRACKLING RUNIC LIGHTNING ARCS BETWEEN TALONS / BRONZE BELL DURING WINDUP */}
+        <group
+          ref={lightningGroupRef}
+          position={[0, isBoss ? 2.15 : 1.62, isBoss ? 0.78 : 0.56]}
+          visible={false}
+        >
           {geos.lightningArcGeos.map((arcGeo, idx) => (
             <mesh
               key={idx}
@@ -3085,47 +4591,72 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
               }}
               geometry={arcGeo}
               material={mats.lightningMat}
+              renderOrder={4}
             />
           ))}
         </group>
 
-        {/* TIGHT OMINOUS CONVERGING TELEGRAPH RING AROUND CLAWS */}
-        <group ref={telegraphGroupRef} position={[0, 1.56, 0.68]} visible={false}>
-          <mesh ref={telegraphOuterRef} material={mats.telegraphOuterMat}>
+        {/* COLOR-CODED DEFENSE TELEGRAPH HALO (Gold-Cyan Parryable vs Blazing Crimson + Jagged Rupture Spikes!) */}
+        <group
+          ref={telegraphGroupRef}
+          position={[0, isBoss ? 2.12 : 1.56, isBoss ? 0.94 : 0.68]}
+          scale={isBoss ? [1.32, 1.32, 1.32] : [1, 1, 1]}
+          visible={false}
+        >
+          <mesh ref={telegraphOuterRef} material={mats.telegraphOuterMat} renderOrder={4}>
             <ringGeometry args={[0.68, 0.77, 24]} />
           </mesh>
-          <mesh ref={telegraphInnerRef} material={mats.telegraphInnerMat}>
+          <mesh ref={telegraphInnerRef} material={mats.telegraphInnerMat} renderOrder={4}>
             <ringGeometry args={[0.47, 0.54, 4]} />
           </mesh>
+          {/* 12 Blazing Crimson Rupture Spikes — visible ONLY on Dodge-Only crimson_unblockable attacks! */}
+          <mesh
+            ref={crimsonSpikesRef}
+            geometry={geos.crimsonSpikesGeo}
+            material={mats.crimsonSpikesMat}
+            visible={false}
+            renderOrder={4}
+          />
           <pointLight
             ref={telegraphLightRef}
             color="#c89b4b"
             intensity={4.0}
-            distance={7.5}
+            distance={8.5}
             decay={2}
           />
         </group>
 
-        {/* VICIOUS DUAL-CLAW RAKING X-SLASH ARCS ON STRIKE */}
-        <group ref={slashGroupRef} position={[0, 1.44, 0.72]} visible={false}>
+        {/* VICIOUS DUAL-CLAW / WAR-BELL RAKING X-SLASH ARCS ON STRIKE */}
+        <group
+          ref={slashGroupRef}
+          position={[0, isBoss ? 1.85 : 1.44, isBoss ? 0.96 : 0.72]}
+          scale={isBoss ? [1.42, 1.42, 1.42] : [1, 1, 1]}
+          visible={false}
+        >
           <mesh
             ref={slashLeftRef}
             geometry={geos.clawSlashArcGeo}
             rotation={[0.32, 0, 0.56]}
             material={mats.slashMat}
+            renderOrder={4}
           />
           <mesh
             ref={slashRightRef}
             geometry={geos.clawSlashArcGeo}
             rotation={[0.32, 0, -0.56]}
             material={mats.slashMat}
+            renderOrder={4}
           />
         </group>
 
         {/* STAGGER / BROKEN ANTIQUE-GOLD HALO & CRACKLING SPARKS */}
-        <group ref={breakGroupRef} position={[0, isRevenant ? 2.34 : 2.58, 0.08]} visible={false}>
+        <group
+          ref={breakGroupRef}
+          position={[0, isBoss ? 3.38 : isRevenant ? 2.34 : 2.58, 0.12]}
+          visible={false}
+        >
           <mesh ref={breakRingRef} rotation={[Math.PI * 0.5, 0, 0]} material={mats.breakMat}>
-            <ringGeometry args={[0.36, 0.43, 18]} />
+            <ringGeometry args={isBoss ? [0.52, 0.62, 22] : [0.36, 0.43, 18]} />
           </mesh>
           {BREAK_SPARK_ANGLES.map((_, idx) => (
             <mesh
@@ -3135,26 +4666,53 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
               }}
               material={mats.breakMat}
             >
-              <octahedronGeometry args={[0.062, 0]} />
+              <octahedronGeometry args={[isBoss ? 0.082 : 0.062, 0]} />
             </mesh>
           ))}
         </group>
 
-        {/* DRIFTING BONE SPLINTERS & SOUL-FIRE SHARDS ORBITING LEVITATING BASE */}
-        {GRAVE_SHARD_CONFIGS.map((cfg, idx) => (
-          <mesh
-            key={idx}
-            ref={(el) => {
-              graveShardRefs.current[idx] = el;
-            }}
-            geometry={geos.boneSplinterGeo}
-            material={cfg.isBone ? boneMat : mats.soulShardMat}
-          />
-        ))}
+        {/* BASE ORBITING DEBRIS: Driftwood/Chains/Embers (Boss) OR Bone/Soul Shards (Wraiths) */}
+        {isBoss && bossGeos
+          ? BOSS_DEBRIS_CONFIGS.map((cfg, idx) => (
+              <mesh
+                key={idx}
+                ref={(el) => {
+                  bossDebrisRefs.current[idx] = el;
+                }}
+                geometry={
+                  cfg.kind === 'driftwood'
+                    ? bossGeos.driftwoodGeo
+                    : cfg.kind === 'chain'
+                      ? bossGeos.chainLinkGeo
+                      : geos.boneSplinterGeo
+                }
+                material={
+                  cfg.kind === 'driftwood'
+                    ? mats.bossDriftwood
+                    : cfg.kind === 'chain'
+                      ? mats.bossIron
+                      : mats.soulShardMat
+                }
+              />
+            ))
+          : GRAVE_SHARD_CONFIGS.map((cfg, idx) => (
+              <mesh
+                key={idx}
+                ref={(el) => {
+                  graveShardRefs.current[idx] = el;
+                }}
+                geometry={geos.boneSplinterGeo}
+                material={cfg.isBone ? boneMat : mats.soulShardMat}
+              />
+            ))}
       </group>
 
       {/* Ombrier Veil Mark Sigil */}
-      <group ref={veilMarkRef} position={[0, isRevenant ? 2.48 : 2.74, 0]} visible={false}>
+      <group
+        ref={veilMarkRef}
+        position={[0, isBoss ? 3.55 : isRevenant ? 2.48 : 2.74, 0]}
+        visible={false}
+      >
         <mesh material={mats.veilMarkMat}>
           <octahedronGeometry args={[0.13, 0]} />
         </mesh>
@@ -3191,10 +4749,10 @@ export function WraithEntities() {
       {mode === 'BATTLE' &&
         battleEnemies.map((enemy, idx) => (
           <AnnwnWraithRig
-            key={enemy.id}
+            key={`${enemy.id}-${enemy.isBoss ? 'boss' : enemy.slotIndex % 2}`}
             modeKind="battle"
             battleIndex={idx}
-            variant={enemy.slotIndex % 2 === 1 ? 'revenant' : 'barrow'}
+            variant={enemy.isBoss ? 'boss' : enemy.slotIndex % 2 === 1 ? 'revenant' : 'barrow'}
           />
         ))}
     </>

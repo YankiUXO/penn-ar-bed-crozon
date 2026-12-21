@@ -69,7 +69,6 @@ export const MenhirQteOverlay: React.FC = () => {
       setRings((prev) =>
         prev.map((ring, idx) => {
           if (ring.locked) return ring;
-          // Active ring rotates smoothly; waiting inner rings rotate softly
           const mult = idx === activeIndexRef.current ? 1 : 0.35;
           return { ...ring, angle: ring.angle + ring.speed * mult * dt };
         })
@@ -143,7 +142,6 @@ export const MenhirQteOverlay: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [attemptAlign, handleQuit]);
 
-  // Helper to compute SVG arc for the target tolerance wedge on the active ring
   const activeRing = rings[activeIndex];
   const makeToleranceArc = (radius: number, halfAngle: number) => {
     const cx = 150;
@@ -156,47 +154,50 @@ export const MenhirQteOverlay: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-granite-950/75 backdrop-blur-sm p-4">
-      {/* Awakening Cyan Flash */}
+    <div className="fixed inset-0 z-40 flex items-center justify-center md:justify-end bg-[#06080a]/35 p-4 md:pr-10">
+      {/* Awakening Cold Sea-Cyan Flash */}
       {awakenFlash && (
-        <div className="pointer-events-none fixed inset-0 z-50 bg-annwnCyan/35 animate-pulse" />
+        <div className="pointer-events-none fixed inset-0 z-50 bg-[#5ccbc2]/30 animate-pulse" />
       )}
 
-      <div className="bd-panel w-full max-w-lg p-6 relative flex flex-col items-center gap-4">
+      <div className="bd-panel w-full max-w-md p-5 relative flex flex-col items-center gap-3.5 border-[#3f4a4d]">
         <button
           type="button"
           onClick={handleQuit}
-          className="absolute top-3 right-3 px-2.5 py-1 text-xs font-sans uppercase tracking-wider text-parchment/75 hover:text-parchment bg-granite-950/80 border border-parchment/20 flex items-center gap-1"
+          className="absolute top-3 right-3 px-2 py-1 text-[10.5px] font-sans uppercase tracking-wider text-parchment/75 hover:text-parchment bg-[#0b0e10]/90 border border-[#3a4246] flex items-center gap-1"
         >
           <X className="w-3.5 h-3.5" />
-          <span>Échap · Quitter</span>
+          <span>Échap</span>
         </button>
 
         <div className="text-center space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-sans uppercase tracking-[0.2em] text-annwnCyan">
+          <div className="inline-flex items-center gap-1.5 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#5ccbc2]">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Rituel du Promontoire de Crozon</span>
           </div>
-          <h2 className="font-serif text-2xl font-bold text-parchment">
+          <h2 className="font-serif text-xl font-bold text-[#e6dcc8]">
             Alignement des Sceaux du Menhir
           </h2>
-          <p className="text-sm text-parchment/75">
-            Appuyez sur <kbd className="px-1.5 py-0.5 bg-granite-950 border border-parchment/30 text-annwnCyan font-sans text-xs">ESPACE</kbd>{' '}
-            lorsque le glyphe cyan passe dans l&apos;encoche supérieure.
+          <p className="text-xs text-parchment/75">
+            Pressez{' '}
+            <kbd className="px-1.5 py-0.5 bg-[#07090b] border border-[#5ccbc2]/45 text-[#5ccbc2] font-sans text-[11px] font-bold">
+              ESPACE
+            </kbd>{' '}
+            lorsque le glyphe passe dans l&apos;encoche supérieure.
           </p>
           {classId === 'ombrier-yeun' && (
-            <p className="text-xs text-emerald-300 font-sans">
-              Don de l&apos;Ombrier du Yeun : tolérance runique largement étendue !
+            <p className="text-[11px] text-[#78c6a6] font-sans">
+              Don de l&apos;Ombrier du Yeun : tolérance runique étendue !
             </p>
           )}
         </div>
 
-        {/* SVG Celtic Triskell & 3 Concentric Runic Rings */}
-        <div className="relative w-[300px] h-[300px] flex items-center justify-center">
+        {/* SVG Celtic Triskell & 3 Concentric Weathered Iron / Cyan Rings */}
+        <div className="relative w-[276px] h-[276px] flex items-center justify-center">
           <svg viewBox="0 0 300 300" className="w-full h-full overflow-visible">
             <defs>
               <filter id="cyanGlow" x="-30%" y="-30%" width="160%" height="160%">
-                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feGaussianBlur stdDeviation="3.2" result="blur" />
                 <feMerge>
                   <feMergeNode in="blur" />
                   <feMergeNode in="SourceGraphic" />
@@ -204,13 +205,13 @@ export const MenhirQteOverlay: React.FC = () => {
               </filter>
             </defs>
 
-            {/* Carved granite backing disc */}
+            {/* Carved dark granite backing disc */}
             <circle
               cx="150"
               cy="150"
               r="130"
-              fill="#11181c"
-              stroke="#090c0e"
+              fill="#0c1114"
+              stroke="#07090b"
               strokeWidth="4"
             />
             <circle
@@ -218,7 +219,7 @@ export const MenhirQteOverlay: React.FC = () => {
               cy="150"
               r="125"
               fill="none"
-              stroke="rgba(231,220,200,0.14)"
+              stroke="rgba(200,155,75,0.18)"
               strokeDasharray="4 6"
               strokeWidth="1.5"
             />
@@ -226,8 +227,8 @@ export const MenhirQteOverlay: React.FC = () => {
             {/* Top Alignment Notch Indicator */}
             <path
               d="M 150 12 L 142 26 L 158 26 Z"
-              fill="#4cf2df"
-              stroke="#090c0e"
+              fill="#5ccbc2"
+              stroke="#07090b"
               strokeWidth="1.5"
               filter="url(#cyanGlow)"
             />
@@ -236,7 +237,7 @@ export const MenhirQteOverlay: React.FC = () => {
               y1="26"
               x2="150"
               y2="112"
-              stroke="rgba(76, 242, 223, 0.25)"
+              stroke="rgba(92, 203, 194, 0.25)"
               strokeWidth="1.5"
               strokeDasharray="3 4"
             />
@@ -247,14 +248,14 @@ export const MenhirQteOverlay: React.FC = () => {
                 <path
                   d={makeToleranceArc(activeRing.radius, toleranceRad)}
                   fill="none"
-                  stroke="rgba(76, 242, 223, 0.45)"
+                  stroke="rgba(92, 203, 194, 0.42)"
                   strokeWidth="12"
                   strokeLinecap="round"
                 />
                 <path
                   d={makeToleranceArc(activeRing.radius, perfectToleranceRad)}
                   fill="none"
-                  stroke="rgba(242, 169, 59, 0.85)"
+                  stroke="rgba(200, 155, 75, 0.85)"
                   strokeWidth="6"
                   strokeLinecap="round"
                 />
@@ -276,10 +277,10 @@ export const MenhirQteOverlay: React.FC = () => {
                     fill="none"
                     stroke={
                       ring.locked
-                        ? '#4cf2df'
+                        ? '#5ccbc2'
                         : isCurrent
-                        ? 'rgba(231,220,200,0.55)'
-                        : 'rgba(136,152,159,0.28)'
+                        ? 'rgba(224,215,196,0.55)'
+                        : 'rgba(122,136,142,0.28)'
                     }
                     strokeWidth={isCurrent ? 3 : 2}
                     filter={ring.locked ? 'url(#cyanGlow)' : undefined}
@@ -288,8 +289,8 @@ export const MenhirQteOverlay: React.FC = () => {
                   <g transform={`translate(${gx}, ${gy})`}>
                     <circle
                       r={isCurrent ? 13 : 10}
-                      fill={ring.locked ? '#4cf2df' : isCurrent ? '#17363a' : '#182025'}
-                      stroke={ring.locked ? '#090c0e' : isCurrent ? '#4cf2df' : '#53646d'}
+                      fill={ring.locked ? '#5ccbc2' : isCurrent ? '#132a2d' : '#141a1e'}
+                      stroke={ring.locked ? '#07090b' : isCurrent ? '#5ccbc2' : '#4a565c'}
                       strokeWidth="2.2"
                       filter={isCurrent || ring.locked ? 'url(#cyanGlow)' : undefined}
                     />
@@ -299,7 +300,7 @@ export const MenhirQteOverlay: React.FC = () => {
                       textAnchor="middle"
                       fontSize="13"
                       fontWeight="bold"
-                      fill={ring.locked ? '#090c0e' : '#e7dcc8'}
+                      fill={ring.locked ? '#07090b' : '#e6dcc8'}
                     >
                       {ring.glyph}
                     </text>
@@ -311,42 +312,42 @@ export const MenhirQteOverlay: React.FC = () => {
             {/* Central Celtic Triskell Emblem */}
             <g
               transform="translate(150, 150)"
-              opacity={awakenFlash ? 1 : 0.82}
+              opacity={awakenFlash ? 1 : 0.85}
               filter={awakenFlash ? 'url(#cyanGlow)' : undefined}
             >
-              <circle r="24" fill="#0d1417" stroke="#4cf2df" strokeWidth="1.5" strokeOpacity="0.6" />
+              <circle r="24" fill="#090e11" stroke="#5ccbc2" strokeWidth="1.5" strokeOpacity="0.6" />
               {[0, 120, 240].map((deg) => (
                 <path
                   key={deg}
                   transform={`rotate(${deg})`}
                   d="M 0 0 C 6 -8, 16 -8, 15 -1 C 14 4, 8 4, 8 -1"
                   fill="none"
-                  stroke={awakenFlash ? '#f2a93b' : '#4cf2df'}
+                  stroke={awakenFlash ? '#c89b4b' : '#5ccbc2'}
                   strokeWidth="2.4"
                   strokeLinecap="round"
                 />
               ))}
-              <circle r="3" fill="#4cf2df" />
+              <circle r="3" fill="#5ccbc2" />
             </g>
           </svg>
         </div>
 
         {/* Status Feedback */}
-        <div className="min-h-[24px] text-center">
+        <div className="min-h-[22px] text-center">
           {feedback ? (
             <span
-              className={`text-sm font-semibold ${
+              className={`text-xs sm:text-sm font-semibold ${
                 feedback.tone === 'cyan'
-                  ? 'text-annwnCyan'
+                  ? 'text-[#6ee7dc]'
                   : feedback.tone === 'amber'
-                  ? 'text-amberLantern'
-                  : 'text-red-400'
+                  ? 'text-[#c89b4b]'
+                  : 'text-[#d96c6c]'
               }`}
             >
               {feedback.text}
             </span>
           ) : (
-            <span className="text-xs font-sans uppercase tracking-widest text-parchment/60">
+            <span className="text-[11px] font-sans uppercase tracking-widest text-parchment/60">
               Sceau actif : {Math.min(activeIndex + 1, 3)} / 3
             </span>
           )}
@@ -357,7 +358,7 @@ export const MenhirQteOverlay: React.FC = () => {
           type="button"
           onClick={attemptAlign}
           disabled={awakenFlash}
-          className="bd-button w-full py-3 bg-annwnCyan/90 hover:bg-annwnCyan text-granite-950 font-serif font-extrabold uppercase tracking-wider text-base disabled:opacity-60"
+          className="bd-button w-full py-2.5 bg-[#5ccbc2] hover:bg-[#77dcd4] text-[#090c0e] font-serif font-extrabold uppercase tracking-wider text-sm disabled:opacity-60"
         >
           Aligner le Sceau [Espace]
         </button>
