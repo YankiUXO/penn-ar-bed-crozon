@@ -6,11 +6,11 @@ import {
   createInkOutlineMaterial,
 } from '../engine/shaders/bdMaterials';
 import { runtimeState, useGameStore } from '../state/gameStore';
+import { buildHeroRig } from './characterMeshes';
 
 const WAKE_COUNT = 20;
 const SPLASH_COUNT = 16;
 const OAR_SIDES = [1, -1] as const;
-const HARP_STRING_X = [-0.072, -0.036, 0.0, 0.036, 0.072];
 
 interface WakeParticle {
   x: number;
@@ -31,6 +31,10 @@ interface SplashDroplet {
   vz: number;
   age: number;
   life: number;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 function buildClinkerHullGeometry(): {
@@ -197,81 +201,6 @@ function buildClinkerHullGeometry(): {
   return { hullGeo, strakeGeo, gunwaleGeo };
 }
 
-function buildRowerGeometries() {
-  const torsoPts = [
-    new THREE.Vector2(0.146, 0.0),
-    new THREE.Vector2(0.142, 0.08),
-    new THREE.Vector2(0.16, 0.2),
-    new THREE.Vector2(0.192, 0.34),
-    new THREE.Vector2(0.195, 0.44),
-    new THREE.Vector2(0.142, 0.49),
-    new THREE.Vector2(0.08, 0.52),
-  ];
-  const torsoGeo = new THREE.LatheGeometry(torsoPts, 12);
-  torsoGeo.scale(1.06, 1.0, 0.74);
-  torsoGeo.computeVertexNormals();
-
-  const hoodPts = [
-    new THREE.Vector2(0.15, -0.02),
-    new THREE.Vector2(0.14, 0.05),
-    new THREE.Vector2(0.135, 0.14),
-    new THREE.Vector2(0.12, 0.22),
-    new THREE.Vector2(0.084, 0.28),
-    new THREE.Vector2(0.035, 0.31),
-    new THREE.Vector2(0.005, 0.32),
-  ];
-  const hoodGeo = new THREE.LatheGeometry(hoodPts, 12);
-  hoodGeo.scale(0.95, 1.0, 1.15);
-  hoodGeo.computeVertexNormals();
-
-  const headPts = [
-    new THREE.Vector2(0.058, 0.0),
-    new THREE.Vector2(0.082, 0.045),
-    new THREE.Vector2(0.098, 0.115),
-    new THREE.Vector2(0.102, 0.175),
-    new THREE.Vector2(0.084, 0.225),
-    new THREE.Vector2(0.04, 0.25),
-    new THREE.Vector2(0.005, 0.258),
-  ];
-  const headGeo = new THREE.LatheGeometry(headPts, 12);
-  headGeo.scale(0.92, 1.0, 1.04);
-  headGeo.computeVertexNormals();
-
-  const segX = 8;
-  const segY = 10;
-  const cloakGeo = new THREE.PlaneGeometry(0.95, 1.08, segX, segY);
-  const posAttr = cloakGeo.attributes.position as THREE.BufferAttribute;
-  const count = posAttr.count;
-  const restX = new Float32Array(count);
-  const restY = new Float32Array(count);
-  const restZ = new Float32Array(count);
-  const uArr = new Float32Array(count);
-  const vArr = new Float32Array(count);
-
-  for (let i = 0; i < count; i++) {
-    const col = i % (segX + 1);
-    const row = Math.floor(i / (segX + 1));
-    const u = col / segX;
-    const v = row / segY;
-    const cu = u * 2 - 1;
-    const halfW = THREE.MathUtils.lerp(0.21, 0.5, Math.pow(v, 0.85));
-    const x = cu * halfW;
-    const ragged = Math.sin(u * Math.PI * 5 + 0.5) * 0.045;
-    const y = -v * 0.92 + (v > 0.7 ? ((v - 0.7) / 0.3) * ragged : 0);
-    const z = -0.04 - v * 0.14 + Math.sin(cu * Math.PI * 2.5) * 0.025 * v;
-    restX[i] = x;
-    restY[i] = y;
-    restZ[i] = z;
-    uArr[i] = u;
-    vArr[i] = v;
-    posAttr.setXYZ(i, x, y, z);
-  }
-  posAttr.needsUpdate = true;
-  cloakGeo.computeVertexNormals();
-
-  return { torsoGeo, hoodGeo, headGeo, cloakGeo, restX, restY, restZ, uArr, vArr, count };
-}
-
 export function BoatEntity() {
   const mode = useGameStore((s) => s.mode);
   const classId = useGameStore((s) => s.classId);
@@ -288,12 +217,55 @@ export function BoatEntity() {
   const bowLightRef = useRef<THREE.PointLight>(null);
   const sternLightRef = useRef<THREE.PointLight>(null);
 
-  const rowerTorsoRef = useRef<THREE.Group>(null);
-  const rowerHeadRef = useRef<THREE.Group>(null);
-  const rowerLeftArmRef = useRef<THREE.Group>(null);
-  const rowerLeftForearmRef = useRef<THREE.Group>(null);
-  const rowerRightArmRef = useRef<THREE.Group>(null);
-  const rowerRightForearmRef = useRef<THREE.Group>(null);
+  // Sculpted V5 class hero rig seated aboard the boat (only built & kept cleanly per class)
+  const rowerRig = useMemo(() => {
+    const rig = buildHeroRig(classId);
+    // Stow hand weapon while gripping the oars; keep back gear visible
+    rig.weaponInHand.visible = false;
+    if (rig.weaponOnBack) {
+      rig.weaponOnBack.visible = true;
+    }
+    // Boat bow & stern lanterns already illuminate the vessel
+    rig.lanternLight.intensity = 0;
+
+    // Seated braced rowing leg posture on the midship thwart
+    rig.pelvis.position.set(0, 0.5, 0);
+    rig.leftHip.rotation.set(1.24, 0, -0.15);
+    rig.rightHip.rotation.set(1.24, 0, 0.15);
+    rig.leftKnee.rotation.x = -1.22;
+    rig.rightKnee.rotation.x = -1.22;
+    rig.leftAnkle.rotation.x = -0.12;
+    rig.rightAnkle.rotation.x = -0.12;
+    return rig;
+  }, [classId]);
+
+  const rowerCloakMeta = useMemo(() => {
+    const posAttr = rowerRig.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const count = posAttr.count;
+    const segX =
+      typeof rowerRig.cloakMesh.userData.segX === 'number'
+        ? rowerRig.cloakMesh.userData.segX
+        : 16;
+    const segY =
+      typeof rowerRig.cloakMesh.userData.segY === 'number'
+        ? rowerRig.cloakMesh.userData.segY
+        : 20;
+    const uArr = new Float32Array(count);
+    const vArr = new Float32Array(count);
+    const expectedCount = (segX + 1) * (segY + 1);
+    if (count === expectedCount) {
+      for (let i = 0; i < count; i++) {
+        uArr[i] = (i % (segX + 1)) / segX;
+        vArr[i] = Math.floor(i / (segX + 1)) / segY;
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        uArr[i] = 0.5;
+        vArr[i] = clamp01(-rowerRig.cloakBasePositions[i * 3 + 1] / 1.25);
+      }
+    }
+    return { uArr, vArr, count };
+  }, [rowerRig]);
 
   const wakeMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const wakePoolRef = useRef<WakeParticle[]>(
@@ -329,7 +301,6 @@ export function BoatEntity() {
   const cloakFrameRef = useRef(0);
 
   const { hullGeo, strakeGeo, gunwaleGeo } = useMemo(() => buildClinkerHullGeometry(), []);
-  const rowerGeos = useMemo(() => buildRowerGeometries(), []);
 
   const mats = useMemo(() => {
     const hullDark = createBdToonMaterial('#2d241c', {
@@ -356,7 +327,6 @@ export function BoatEntity() {
     });
     const oarWood = createBdToonMaterial('#4f3c29', { textureKind: 'wood', textureRepeat: 2 });
     const crateWood = createBdToonMaterial('#3b2d20', { textureKind: 'wood' });
-    const harpWood = createBdToonMaterial('#5c3e26', { textureKind: 'wood' });
     const sailLinen = createBdToonMaterial('#7d7768', {
       hatch: true,
       doubleSide: true,
@@ -369,26 +339,13 @@ export function BoatEntity() {
       emissive: '#38280b',
       emissiveIntensity: 0.25,
     });
-    const goldCirclet = createBdToonMaterial('#c99c42', {
-      emissive: '#593d10',
-      emissiveIntensity: 0.36,
-    });
     const shieldWood = createBdToonMaterial('#313b3e', { textureKind: 'wood' });
     const leather = createBdToonMaterial('#221a14', { hatch: true });
-    const wolfFur = createBdToonMaterial('#5c5347', { hatch: true, rimColor: '#99978e', rimStrength: 0.24 });
-    const seaScarf = createBdToonMaterial('#4d585a', { hatch: true });
-    const hairWarrior = createBdToonMaterial('#6e5738', { hatch: true });
-    const hairDark = createBdToonMaterial('#1e1a1b', { hatch: true });
-    const antlerDark = createBdToonMaterial('#2f2a22', { hatch: true, rimColor: '#778578', rimStrength: 0.25 });
-    const hoodShadow = createBdToonMaterial('#090c0d', { hatch: false });
-    const sleeveLinen = createBdToonMaterial('#46443d', { hatch: true });
     const iron = createBdToonMaterial('#23292d', {
       hatch: false,
       rimColor: '#8d9ca0',
       rimStrength: 0.3,
     });
-    const bladeSteel = createBdToonMaterial('#738087', { hatch: false });
-    const skin = createBdToonMaterial('#a2836c', { hatch: false });
     const lanternGlow = new THREE.MeshBasicMaterial({ color: '#eb9c38' });
     const lanternDim = new THREE.MeshBasicMaterial({ color: '#4d3b24' });
     const bilgeMat = new THREE.MeshToonMaterial({
@@ -408,32 +365,6 @@ export function BoatEntity() {
       opacity: 0.74,
       depthWrite: false,
     });
-
-    const classTorsoHex =
-      classId === 'garde-menhir'
-        ? '#453325'
-        : classId === 'passeur-ecume'
-        ? '#22343e'
-        : classId === 'barde-tisseur'
-        ? '#362538'
-        : '#222d24';
-    const classCloakHex =
-      classId === 'garde-menhir'
-        ? '#2d312c'
-        : classId === 'passeur-ecume'
-        ? '#20313a'
-        : classId === 'barde-tisseur'
-        ? '#312333'
-        : '#1e2b22';
-
-    const playerTorso = createBdToonMaterial(classTorsoHex, { hatch: true, hatchRepeat: 2 });
-    const playerCloak = createBdToonMaterial(classCloakHex, {
-      hatch: true,
-      doubleSide: true,
-      hatchRepeat: 3,
-      rimColor: classId === 'ombrier-yeun' ? '#589c86' : '#7a8a8e',
-      rimStrength: 0.25,
-    });
     const outline = createInkOutlineMaterial('#0b0f11');
 
     return {
@@ -443,75 +374,51 @@ export function BoatEntity() {
       gunwale,
       oarWood,
       crateWood,
-      harpWood,
       sailLinen,
       rope,
       bronze,
-      goldCirclet,
       shieldWood,
       leather,
-      wolfFur,
-      seaScarf,
-      hairWarrior,
-      hairDark,
-      antlerDark,
-      hoodShadow,
-      sleeveLinen,
       iron,
-      bladeSteel,
-      skin,
       lanternGlow,
       lanternDim,
       bilgeMat,
       wakeMat,
       splashMat,
-      playerTorso,
-      playerCloak,
       outline,
     };
-  }, [classId]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      rowerRig.dispose();
+    };
+  }, [rowerRig]);
 
   useEffect(() => {
     return () => {
       hullGeo.dispose();
       strakeGeo.dispose();
       gunwaleGeo.dispose();
-      rowerGeos.torsoGeo.dispose();
-      rowerGeos.hoodGeo.dispose();
-      rowerGeos.headGeo.dispose();
-      rowerGeos.cloakGeo.dispose();
       mats.hullDark.dispose();
       mats.hullStrake.dispose();
       mats.hullPlank.dispose();
       mats.gunwale.dispose();
       mats.oarWood.dispose();
       mats.crateWood.dispose();
-      mats.harpWood.dispose();
       mats.sailLinen.dispose();
       mats.rope.dispose();
       mats.bronze.dispose();
-      mats.goldCirclet.dispose();
       mats.shieldWood.dispose();
       mats.leather.dispose();
-      mats.wolfFur.dispose();
-      mats.seaScarf.dispose();
-      mats.hairWarrior.dispose();
-      mats.hairDark.dispose();
-      mats.antlerDark.dispose();
-      mats.hoodShadow.dispose();
-      mats.sleeveLinen.dispose();
       mats.iron.dispose();
-      mats.bladeSteel.dispose();
-      mats.skin.dispose();
       mats.lanternGlow.dispose();
       mats.lanternDim.dispose();
       mats.bilgeMat.dispose();
       mats.wakeMat.dispose();
       mats.splashMat.dispose();
-      mats.playerTorso.dispose();
-      mats.playerCloak.dispose();
     };
-  }, [hullGeo, strakeGeo, gunwaleGeo, rowerGeos, mats]);
+  }, [hullGeo, strakeGeo, gunwaleGeo, mats]);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -550,56 +457,76 @@ export function BoatEntity() {
       sailTailRef.current.rotation.z = Math.sin(t * 3.7) * 0.08;
     }
 
+    // Fluid full-torso + arm rowing pull animation on our sculpted V5 hero aboard!
     const boatSpeed = Math.hypot(boat.vx, boat.vz);
     if (isAboard) {
       const pullCurve = Math.sin(boat.oarPhase);
-      const leanAngle = -0.14 + pullCurve * (0.18 + boat.oarStrokeBoost * 0.32);
-      if (rowerTorsoRef.current) {
-        rowerTorsoRef.current.rotation.x = leanAngle;
-        rowerTorsoRef.current.rotation.z = THREE.MathUtils.clamp(-boat.angularVel * 0.14, -0.18, 0.18);
-      }
-      if (rowerHeadRef.current) {
-        rowerHeadRef.current.rotation.x = -leanAngle * 0.5 + Math.sin(t * 1.8) * 0.025;
-        rowerHeadRef.current.rotation.y = THREE.MathUtils.clamp(boat.angularVel * 0.2, -0.26, 0.26);
-      }
-      const armReach = pullCurve * (0.34 + boat.oarStrokeBoost * 0.42);
-      const armLift = Math.cos(boat.oarPhase) * (0.12 + boat.oarStrokeBoost * 0.15);
-      if (rowerLeftArmRef.current) {
-        rowerLeftArmRef.current.rotation.set(0.62 + armReach, 0.16, 0.42 - armLift);
-      }
-      if (rowerLeftForearmRef.current) {
-        rowerLeftForearmRef.current.rotation.x = 0.48 - armReach * 0.5;
-      }
-      if (rowerRightArmRef.current) {
-        rowerRightArmRef.current.rotation.set(0.62 + armReach, -0.16, -0.42 + armLift);
-      }
-      if (rowerRightForearmRef.current) {
-        rowerRightForearmRef.current.rotation.x = 0.48 - armReach * 0.5;
-      }
+      const liftCurve = Math.cos(boat.oarPhase);
+      const boost = boat.oarStrokeBoost;
 
-      const posAttr = rowerGeos.cloakGeo.attributes.position as THREE.BufferAttribute;
+      // Full spine + chest rowing lean (negative X = lean forward toward bow, positive X = pull back!)
+      const spineLean = -0.14 + pullCurve * (0.18 + boost * 0.3);
+      const chestLean = -0.06 + pullCurve * (0.1 + boost * 0.14);
+      const steerBank = THREE.MathUtils.clamp(-boat.angularVel * 0.15, -0.18, 0.18);
+
+      rowerRig.spine.rotation.set(spineLean, 0, steerBank * 0.5);
+      rowerRig.chest.rotation.set(chestLean, 0, steerBank * 0.5);
+      rowerRig.neck.rotation.x = -(spineLean + chestLean) * 0.45;
+      rowerRig.head.rotation.set(
+        -(spineLean + chestLean) * 0.35 + Math.sin(t * 1.8) * 0.025,
+        THREE.MathUtils.clamp(-boat.angularVel * 0.22, -0.28, 0.28),
+        0
+      );
+
+      // Articulated shoulders & elbows pulling port & starboard oars cleanly
+      const shReach = 0.78 - pullCurve * (0.34 + boost * 0.36);
+      const elbFlex = 0.46 + pullCurve * (0.34 + boost * 0.3);
+      const shRoll = 0.38 + liftCurve * (0.1 + boost * 0.14);
+
+      rowerRig.leftShoulder.rotation.set(shReach, -0.18, shRoll);
+      rowerRig.leftElbow.rotation.x = elbFlex;
+      rowerRig.rightShoulder.rotation.set(shReach, 0.18, -shRoll);
+      rowerRig.rightElbow.rotation.x = elbFlex;
+
+      rowerRig.lanternFlameMesh.visible = lanternOn;
+
+      // 16×20 vertex-animated tattered cloak streaming sternward (+Z local -> -Z boat!)
+      const posAttr = rowerRig.cloakMesh.geometry.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
-      const gust = 0.45 + Math.sin(t * 2.1) * 0.2 + Math.min(0.6, boatSpeed * 0.08);
-      const sideWind = 0.22 * gust + THREE.MathUtils.clamp(-boat.angularVel * 0.16, -0.4, 0.4);
-      const backWind = -0.35 * gust;
+      const basePos = rowerRig.cloakBasePositions;
+      const gust = 0.52 + Math.sin(t * 2.1) * 0.2 + Math.min(0.65, boatSpeed * 0.08);
+      const sideWind = -0.26 * gust + THREE.MathUtils.clamp(boat.angularVel * 0.18, -0.45, 0.45);
+      const backWind = 0.38 * gust;
 
-      for (let i = 0; i < rowerGeos.count; i++) {
-        const v = rowerGeos.vArr[i];
-        const u = rowerGeos.uArr[i];
+      for (let i = 0; i < rowerCloakMeta.count; i++) {
+        const v = rowerCloakMeta.vArr[i];
+        const u = rowerCloakMeta.uArr[i];
         const v2 = v * v;
         const ripple = Math.sin(v * 6.4 - t * 5.6 + u * 2.8) * 0.075 * v2;
         const dx = sideWind * v2 + ripple;
         const dz = backWind * v2 + Math.cos(v * 8.2 - t * 6.4 - u * 3.1) * 0.055 * v2;
-        const liftY = Math.min(0.32, (Math.abs(dx) + Math.abs(dz)) * 0.28) * v;
+        const liftY = Math.min(0.35, (Math.abs(dx) + Math.abs(dz)) * 0.28) * v;
         const idx3 = i * 3;
-        arr[idx3] = rowerGeos.restX[i] + dx;
-        arr[idx3 + 1] = rowerGeos.restY[i] + liftY;
-        arr[idx3 + 2] = rowerGeos.restZ[i] + dz;
+        arr[idx3] = basePos[idx3] + dx;
+        arr[idx3 + 1] = basePos[idx3 + 1] + liftY;
+        arr[idx3 + 2] = basePos[idx3 + 2] + dz;
       }
       posAttr.needsUpdate = true;
       cloakFrameRef.current = (cloakFrameRef.current + 1) & 1;
       if (cloakFrameRef.current === 0) {
-        rowerGeos.cloakGeo.computeVertexNormals();
+        rowerRig.cloakMesh.geometry.computeVertexNormals();
+      }
+
+      // Secondary hair braids, scarf tails, coat-tails & ribbons fluttering in sea wind
+      const swayParts = rowerRig.secondarySwayParts;
+      for (let i = 0; i < swayParts.length; i++) {
+        const part = swayParts[i];
+        const ud = part.userData;
+        const baseRx = typeof ud.baseRotX === 'number' ? ud.baseRotX : 0;
+        const baseRz = typeof ud.baseRotZ === 'number' ? ud.baseRotZ : 0;
+        const phase = typeof ud.swayPhase === 'number' ? ud.swayPhase : i * 0.85;
+        part.rotation.x = baseRx + 0.14 * gust + Math.sin(t * 4.8 + phase) * 0.08;
+        part.rotation.z = baseRz - 0.12 * gust + Math.cos(t * 3.9 + phase) * 0.07;
       }
     }
 
@@ -951,214 +878,10 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* CLASS-DISTINCT V4 HERO ABOARD WHEN ROWING (facing bow +Z, back facing camera -Z!) */}
-        {isAboard && (
-          <group position={[0, 0.3, -0.14]}>
-            <mesh position={[0, 0.07, 0]} material={mats.leather}>
-              <boxGeometry args={[0.3, 0.14, 0.26]} />
-            </mesh>
-            <group position={[0.13, 0.05, 0.15]}>
-              <mesh position={[0, -0.02, 0.16]} rotation={[1.28, 0, 0]} material={mats.leather}>
-                <capsuleGeometry args={[0.072, 0.26, 4, 7]} />
-              </mesh>
-              <mesh position={[0, -0.22, 0.36]} rotation={[0.18, 0, 0]} material={mats.leather}>
-                <cylinderGeometry args={[0.072, 0.06, 0.36, 7]} />
-              </mesh>
-            </group>
-            <group position={[-0.13, 0.05, 0.15]}>
-              <mesh position={[0, -0.02, 0.16]} rotation={[1.28, 0, 0]} material={mats.leather}>
-                <capsuleGeometry args={[0.072, 0.26, 4, 7]} />
-              </mesh>
-              <mesh position={[0, -0.22, 0.36]} rotation={[0.18, 0, 0]} material={mats.leather}>
-                <cylinderGeometry args={[0.072, 0.06, 0.36, 7]} />
-              </mesh>
-            </group>
-
-            <group ref={rowerTorsoRef} position={[0, 0.14, 0]}>
-              <mesh geometry={rowerGeos.torsoGeo} material={mats.playerTorso} castShadow />
-              <mesh position={[0, 0.05, 0]} material={mats.leather}>
-                <cylinderGeometry args={[0.17, 0.18, 0.08, 10]} />
-              </mesh>
-
-              {/* CLASS-SPECIFIC UPPER SHOULDERS & BACK GEAR (-Z faces stern/camera!) */}
-              {classId === 'garde-menhir' && (
-                <>
-                  <mesh position={[0, 0.47, -0.02]} scale={[1.2, 1, 0.94]} material={mats.wolfFur} castShadow>
-                    <coneGeometry args={[0.34, 0.26, 12]} />
-                  </mesh>
-                  <mesh position={[0, 0.53, -0.01]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.wolfFur}>
-                    <torusGeometry args={[0.16, 0.065, 8, 14]} />
-                  </mesh>
-                  {([-1, 1] as const).map((side) => (
-                    <mesh key={side} position={[side * 0.24, 0.46, 0]} rotation={[0, 0, -side * 0.26]} material={mats.iron} castShadow>
-                      <sphereGeometry args={[0.11, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.54]} />
-                    </mesh>
-                  ))}
-                </>
-              )}
-
-              {classId === 'passeur-ecume' && (
-                <>
-                  <mesh position={[0, 0.53, -0.03]} material={mats.playerTorso}>
-                    <cylinderGeometry args={[0.172, 0.152, 0.15, 10, 1, true, Math.PI * 0.28, Math.PI * 1.44]} />
-                  </mesh>
-                  <mesh position={[0, 0.53, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.seaScarf}>
-                    <torusGeometry args={[0.132, 0.05, 8, 12]} />
-                  </mesh>
-                  {/* Back whaling harpoon + boarding saber scabbard */}
-                  <group position={[0.02, 0.3, -0.2]} rotation={[-0.04, 0, -0.52]}>
-                    <mesh material={mats.oarWood}>
-                      <cylinderGeometry args={[0.02, 0.024, 1.42, 6]} />
-                    </mesh>
-                    <mesh position={[0, 0.74, 0]} material={mats.bladeSteel}>
-                      <coneGeometry args={[0.048, 0.22, 4]} />
-                    </mesh>
-                  </group>
-                </>
-              )}
-
-              {classId === 'barde-tisseur' && (
-                <>
-                  <mesh position={[0, 0.46, -0.02]} scale={[1.08, 1, 0.88]} material={mats.playerCloak}>
-                    <coneGeometry args={[0.3, 0.2, 12]} />
-                  </mesh>
-                  {/* Carved wooden Breton Celtic Harp strapped across the back! */}
-                  <group position={[-0.02, 0.34, -0.22]} rotation={[-0.06, 0, 0.24]}>
-                    <mesh position={[-0.11, -0.02, 0]} rotation={[0, 0, 0.18]} material={mats.harpWood}>
-                      <boxGeometry args={[0.07, 0.54, 0.06]} />
-                    </mesh>
-                    <mesh position={[0.11, 0, 0]} rotation={[0, 0, -0.15]} material={mats.harpWood}>
-                      <cylinderGeometry args={[0.022, 0.026, 0.54, 7]} />
-                    </mesh>
-                    <mesh position={[0, 0.26, 0]} rotation={[0, 0, -0.18]} material={mats.goldCirclet}>
-                      <boxGeometry args={[0.28, 0.045, 0.04]} />
-                    </mesh>
-                    <mesh position={[0, -0.25, 0]} material={mats.harpWood}>
-                      <boxGeometry args={[0.22, 0.05, 0.05]} />
-                    </mesh>
-                    {HARP_STRING_X.map((sx, idx) => (
-                      <mesh key={idx} position={[sx, 0.01, 0]} material={mats.goldCirclet}>
-                        <cylinderGeometry args={[0.0045, 0.0045, 0.48, 4]} />
-                      </mesh>
-                    ))}
-                  </group>
-                </>
-              )}
-
-              {classId === 'ombrier-yeun' && (
-                <mesh position={[0, 0.47, -0.02]} scale={[1.1, 1, 0.9]} material={mats.playerCloak}>
-                  <coneGeometry args={[0.31, 0.22, 11]} />
-                </mesh>
-              )}
-
-              {/* Bronze brooch & Vertex-Animated Cloak streaming sternward (-Z) */}
-              <group position={[0.03, 0.45, -0.175]}>
-                <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.bronze}>
-                  <cylinderGeometry args={[0.064, 0.064, 0.026, 12]} />
-                </mesh>
-              </group>
-              <mesh
-                geometry={rowerGeos.cloakGeo}
-                position={[0, 0.47, -0.14]}
-                material={mats.playerCloak}
-                castShadow
-              />
-
-              {/* CLASS-DISTINCT HEAD / HAIR / HEADGEAR facing bow (+Z) */}
-              <group ref={rowerHeadRef} position={[0, 0.56, -0.005]}>
-                {classId === 'garde-menhir' && (
-                  <group>
-                    <mesh geometry={rowerGeos.headGeo} material={mats.skin} castShadow />
-                    <mesh position={[0, 0.2, -0.01]} material={mats.hairWarrior}>
-                      <boxGeometry args={[0.115, 0.075, 0.19]} />
-                    </mesh>
-                    <mesh position={[0, 0.14, -0.13]} rotation={[-0.35, 0, 0]} material={mats.hairWarrior}>
-                      <capsuleGeometry args={[0.026, 0.18, 4, 7]} />
-                    </mesh>
-                  </group>
-                )}
-
-                {classId === 'passeur-ecume' && (
-                  <group>
-                    <mesh geometry={rowerGeos.headGeo} material={mats.skin} castShadow />
-                    <mesh position={[0, 0.06, 0.01]} material={mats.seaScarf}>
-                      <cylinderGeometry args={[0.1, 0.106, 0.09, 10]} />
-                    </mesh>
-                    <mesh position={[0, 0.2, -0.01]} rotation={[0.12, 0, 0]} material={mats.playerTorso} castShadow>
-                      <cylinderGeometry args={[0.095, 0.115, 0.1, 10]} />
-                    </mesh>
-                    <mesh position={[0, 0.165, 0]} rotation={[0.12, 0, 0]} material={mats.leather}>
-                      <torusGeometry args={[0.118, 0.025, 7, 14]} />
-                    </mesh>
-                  </group>
-                )}
-
-                {classId === 'barde-tisseur' && (
-                  <group>
-                    <mesh geometry={rowerGeos.headGeo} material={mats.skin} castShadow />
-                    <mesh position={[0, 0.17, -0.02]} material={mats.hairDark} castShadow>
-                      <sphereGeometry args={[0.112, 10, 9]} />
-                    </mesh>
-                    <mesh position={[0, 0.07, -0.075]} rotation={[-0.18, 0, 0]} material={mats.hairDark}>
-                      <boxGeometry args={[0.17, 0.22, 0.08]} />
-                    </mesh>
-                    <mesh position={[0, 0.195, 0]} rotation={[Math.PI * 0.5 + 0.08, 0, 0]} material={mats.goldCirclet}>
-                      <torusGeometry args={[0.112, 0.013, 6, 16]} />
-                    </mesh>
-                  </group>
-                )}
-
-                {classId === 'ombrier-yeun' && (
-                  <group>
-                    <mesh position={[0, 0.11, 0.05]} material={mats.hoodShadow}>
-                      <sphereGeometry args={[0.092, 8, 8]} />
-                    </mesh>
-                    <mesh geometry={rowerGeos.hoodGeo} position={[0, 0, -0.015]} material={mats.playerCloak} castShadow />
-                    <mesh position={[0, 0.14, -0.14]} rotation={[-1.22, 0, 0]} material={mats.playerCloak}>
-                      <coneGeometry args={[0.096, 0.24, 7]} />
-                    </mesh>
-                    {/* Branching dark stag-antlers rising above the druid hood! */}
-                    {([-1, 1] as const).map((side) => (
-                      <group key={side} position={[side * 0.09, 0.22, -0.02]} rotation={[0.22, 0, -side * 0.42]}>
-                        <mesh position={[0, 0.13, 0]} material={mats.antlerDark}>
-                          <cylinderGeometry args={[0.013, 0.022, 0.28, 6]} />
-                        </mesh>
-                        <mesh position={[side * 0.06, 0.34, 0.03]} rotation={[-0.18, 0, -side * 0.35]} material={mats.antlerDark}>
-                          <cylinderGeometry args={[0.008, 0.014, 0.26, 6]} />
-                        </mesh>
-                        <mesh position={[side * 0.11, 0.28, -0.01]} rotation={[-0.05, 0, -side * 0.85]} material={mats.antlerDark}>
-                          <coneGeometry args={[0.01, 0.16, 5]} />
-                        </mesh>
-                      </group>
-                    ))}
-                  </group>
-                )}
-              </group>
-
-              {/* Articulated Rowing Arms */}
-              <group ref={rowerLeftArmRef} position={[0.24, 0.44, 0.02]}>
-                <mesh position={[0, -0.14, 0]} material={mats.sleeveLinen} castShadow>
-                  <capsuleGeometry args={[0.052, 0.19, 4, 7]} />
-                </mesh>
-                <group ref={rowerLeftForearmRef} position={[0, -0.28, 0]}>
-                  <mesh position={[0, -0.12, 0]} material={mats.leather} castShadow>
-                    <cylinderGeometry args={[0.048, 0.038, 0.24, 7]} />
-                  </mesh>
-                </group>
-              </group>
-              <group ref={rowerRightArmRef} position={[-0.24, 0.44, 0.02]}>
-                <mesh position={[0, -0.14, 0]} material={mats.sleeveLinen} castShadow>
-                  <capsuleGeometry args={[0.052, 0.19, 4, 7]} />
-                </mesh>
-                <group ref={rowerRightForearmRef} position={[0, -0.28, 0]}>
-                  <mesh position={[0, -0.12, 0]} material={mats.leather} castShadow>
-                    <cylinderGeometry args={[0.048, 0.038, 0.24, 7]} />
-                  </mesh>
-                </group>
-              </group>
-            </group>
-          </group>
-        )}
+        {/* HIGH-DETAIL V5 SCULPTED CLASS HERO SEATED & ROWING ABOARD! */}
+        <group position={[0, -0.12, -0.14]} rotation={[0, Math.PI, 0]} visible={isAboard}>
+          <primitive object={rowerRig.root} />
+        </group>
       </group>
 
       {Array.from({ length: WAKE_COUNT }).map((_, i) => (

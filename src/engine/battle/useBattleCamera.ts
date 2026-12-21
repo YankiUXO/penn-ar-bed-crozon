@@ -81,6 +81,7 @@ export function useBattleCamera(): void {
     // Hero home & live choreographed position (matching PlayerRig)
     const heroHomeX = rb.stageCenterX - fwdX * BATTLE_HALF_SPAN;
     const heroHomeZ = rb.stageCenterZ - fwdZ * BATTLE_HALF_SPAN;
+    const heroHomeY = getWalkableHeight(heroHomeX, heroHomeZ).height;
     const heroLiveX = heroHomeX + fwdX * cin.heroOffsetFwd + rightX * cin.heroOffsetSide;
     const heroLiveZ = heroHomeZ + fwdZ * cin.heroOffsetFwd + rightZ * cin.heroOffsetSide;
     const heroGroundY = getWalkableHeight(heroLiveX, heroLiveZ).height;
@@ -127,63 +128,64 @@ export function useBattleCamera(): void {
     const tl = targetLookRef.current;
 
     // -------------------------------------------------------------------------
-    // FF7-INSPIRED DYNAMIC CINEMATIC CAMERA DIRECTOR
+    // V5 FF7-INSPIRED DYNAMIC CINEMATIC CAMERA DIRECTOR
     // -------------------------------------------------------------------------
     if (cin.kind === 'basic_attack' && cin.subPhase !== 'none') {
       if (cin.subPhase === 'windup') {
-        // Tight heroic low-angle close-up on hero's face & weapon glinting
+        // Crisp 3/4 front-side medium close-up (~3.2m) showcasing V5 class face, headgear & weapon glint
+        const pan = cin.phaseProgress * 0.25;
+        const fwdDist = 2.45 - pan * 0.5;
+        const sideDist = 2.05 + pan * 0.45;
         tp.set(
-          heroLiveX + fwdX * 1.7 + rightX * 1.4,
-          heroLiveY + 1.25,
-          heroLiveZ + fwdZ * 1.7 + rightZ * 1.4
+          heroLiveX + fwdX * fwdDist + rightX * sideDist,
+          heroLiveY + 1.24,
+          heroLiveZ + fwdZ * fwdDist + rightZ * sideDist
         );
-        tl.set(heroLiveX, heroLiveY + 1.42, heroLiveZ);
-        targetFov = 45;
-        targetRoll = -0.028;
+        tl.set(heroLiveX, heroLiveY + 1.44, heroLiveZ);
+        targetFov = 43;
+        targetRoll = -0.025;
         lerpSpeed = 8.5;
       } else if (cin.subPhase === 'approach') {
-        // Dynamic low lateral tracking shot pacing alongside hero's charge
+        // Heroic ~4.2m 3/4 side-front tracking shot (62 deg off front-right) — never behind/under cape!
+        const anchorX = heroLiveX * 0.55 + enemyHomeX * 0.45;
+        const anchorZ = heroLiveZ * 0.55 + enemyHomeZ * 0.45;
         tp.set(
-          heroLiveX + fwdX * 0.65 + rightX * 3.15,
-          heroGroundY + 1.18,
-          heroLiveZ + fwdZ * 0.65 + rightZ * 3.15
+          anchorX + fwdX * 1.45 + rightX * 3.9,
+          Math.max(heroGroundY, enemyHomeY) + 1.24,
+          anchorZ + fwdZ * 1.45 + rightZ * 3.9
         );
         tl.set(
-          (heroLiveX + enemyHomeX) * 0.5,
-          (heroLiveY + enemyHomeY) * 0.5 + 1.25,
-          (heroLiveZ + enemyHomeZ) * 0.5
+          heroLiveX * 0.5 + enemyHomeX * 0.5,
+          heroGroundY + 1.24 + cin.heroJumpY * 0.45,
+          heroLiveZ * 0.5 + enemyHomeZ * 0.5
         );
-        targetFov = 47;
-        targetRoll = 0.035;
-        lerpSpeed = 9.0;
+        targetFov = 46;
+        targetRoll = 0.032;
+        lerpSpeed = 8.8;
       } else if (cin.subPhase === 'impact_slowmo') {
-        // Dramatic low-angle Dutch-tilt slow-mo close-up right on the strike apex!
-        const orbit = cin.phaseProgress * 0.45;
-        const sideMult = 2.25 - orbit * 0.4;
-        const fwdBack = 1.85 + orbit * 0.3;
+        // Dramatic ~4.0m low 3/4 side-front Dutch-tilt slow-mo close-up framing hero + weapon arc + struck wraith!
+        const drift = cin.phaseProgress * 0.5;
+        const clashX = heroLiveX * 0.42 + enemyHomeX * 0.58;
+        const clashZ = heroLiveZ * 0.42 + enemyHomeZ * 0.58;
         tp.set(
-          enemyHomeX - fwdX * fwdBack + rightX * sideMult,
-          enemyHomeY + 1.02,
-          enemyHomeZ - fwdZ * fwdBack + rightZ * sideMult
+          clashX - fwdX * (1.25 - drift * 0.3) + rightX * (3.75 - drift * 0.35),
+          enemyHomeY + 1.12,
+          clashZ - fwdZ * (1.25 - drift * 0.3) + rightZ * (3.75 - drift * 0.35)
         );
-        tl.set(
-          (heroLiveX + enemyHomeX) * 0.5,
-          enemyHomeY + 1.28,
-          (heroLiveZ + enemyHomeZ) * 0.5
-        );
-        targetFov = 38;
-        targetRoll = 0.072;
-        lerpSpeed = 11.0;
+        tl.set(clashX, enemyHomeY + 1.28, clashZ);
+        targetFov = 39;
+        targetRoll = 0.06;
+        lerpSpeed = 10.5;
       } else {
         // Follow-through & agile return pull-back
         tp.set(
-          heroHomeX - fwdX * 1.8 + rightX * 2.55,
-          heroGroundY + 1.5,
-          heroHomeZ - fwdZ * 1.8 + rightZ * 2.55
+          heroHomeX - fwdX * 2.1 + rightX * 2.75,
+          heroHomeY + 1.54,
+          heroHomeZ - fwdZ * 2.1 + rightZ * 2.75
         );
         tl.set(
           (heroLiveX + enemyHomeX) * 0.5,
-          rb.stageY + 1.32,
+          rb.stageY + 1.34,
           (heroLiveZ + enemyHomeZ) * 0.5
         );
         targetFov = 46;
@@ -200,53 +202,64 @@ export function useBattleCamera(): void {
       const isBriseMenhir = skillId === 'brise-menhir';
 
       if (selfOrbital) {
-        // Sweeping 110° low heroic orbit around the casting hero & shield/candlelight VFX
-        const ang = yaw - 0.55 + cin.progress * 1.95;
-        const dist = 3.35 - Math.sin(cin.progress * Math.PI) * 0.35;
+        // Sweeping front-side heroic arc (~3.4m) showcasing sculpted face, gear & shield/candlelight VFX
+        const arcAngle = -0.45 + cin.progress * 1.45; // sweeps cleanly across hero's front/sides
+        const dist = 3.45 - Math.sin(cin.progress * Math.PI) * 0.25;
+        const cosA = Math.cos(arcAngle);
+        const sinA = Math.sin(arcAngle);
         tp.set(
-          heroLiveX + Math.sin(ang) * dist,
-          heroLiveY + 1.32 + Math.sin(cin.progress * Math.PI) * 0.28,
-          heroLiveZ + Math.cos(ang) * dist
+          heroLiveX + (fwdX * cosA + rightX * sinA) * dist,
+          heroLiveY + 1.32 + Math.sin(cin.progress * Math.PI) * 0.22,
+          heroLiveZ + (fwdZ * cosA + rightZ * sinA) * dist
         );
-        tl.set(heroLiveX, heroLiveY + 1.32, heroLiveZ);
-        targetFov = cin.subPhase === 'impact_slowmo' ? 40 : 44;
-        targetRoll = -0.035;
+        tl.set(heroLiveX, heroLiveY + 1.36, heroLiveZ);
+        targetFov = cin.subPhase === 'impact_slowmo' ? 41 : 44;
+        targetRoll = -0.032;
         lerpSpeed = 7.5;
       } else if (cin.subPhase === 'windup') {
-        // Theatrical low close-up circling hero's distinct class silhouette & weapon
-        const ang = yaw + 0.65 - cin.phaseProgress * 0.8;
-        const dist = 2.65;
+        // Crisp 3/4 front-side medium close-up (~3.2m, slightly low angle) highlighting unique V5 class identity!
+        const arcAng = 0.52 + cin.phaseProgress * 0.36; // ~30 deg -> ~50 deg off front-right
+        const dist = 3.2;
+        const cosA = Math.cos(arcAng);
+        const sinA = Math.sin(arcAng);
         tp.set(
-          heroLiveX + Math.sin(ang) * dist,
-          heroLiveY + 1.18,
-          heroLiveZ + Math.cos(ang) * dist
+          heroLiveX + (fwdX * cosA + rightX * sinA) * dist,
+          heroLiveY + 1.24,
+          heroLiveZ + (fwdZ * cosA + rightZ * sinA) * dist
         );
-        tl.set(heroLiveX, heroLiveY + 1.48, heroLiveZ);
-        targetFov = 44;
-        targetRoll = -0.04;
-        lerpSpeed = 8.0;
+        tl.set(heroLiveX, heroLiveY + 1.46, heroLiveZ);
+        targetFov = 42;
+        targetRoll = -0.028;
+        lerpSpeed = 8.2;
       } else if (isBriseMenhir && cin.subPhase === 'approach') {
-        // Steep worm's-eye angle looking UP at the Garde-Menhir soaring 2.45m against the storm clouds!
+        // Epic ~4.3m low 3/4 side-front angle (62 deg off front-right) looking dramatically UP & ACROSS
+        // at the soaring warrior, raised runic hammer, billowing cloak silhouette & targeted wraiths — NEVER under the cape!
+        const anchorX = heroLiveX * 0.5 + enemyHomeX * 0.5;
+        const anchorZ = heroLiveZ * 0.5 + enemyHomeZ * 0.5;
         tp.set(
-          heroLiveX + fwdX * 1.85 + rightX * 2.15,
-          heroGroundY + 0.85,
-          heroLiveZ + fwdZ * 1.85 + rightZ * 2.15
+          anchorX + fwdX * 1.85 + rightX * 3.85,
+          Math.min(heroGroundY, enemyHomeY) + 1.05,
+          anchorZ + fwdZ * 1.85 + rightZ * 3.85
         );
-        tl.set(heroLiveX, heroLiveY + 1.35, heroLiveZ);
+        tl.set(
+          heroLiveX * 0.62 + enemyHomeX * 0.38,
+          heroGroundY + 1.15 + cin.heroJumpY * 0.58,
+          heroLiveZ * 0.62 + enemyHomeZ * 0.38
+        );
         targetFov = 46;
-        targetRoll = -0.06;
-        lerpSpeed = 9.5;
+        targetRoll = -0.048;
+        lerpSpeed = 9.0;
       } else if (rangedAoe) {
-        // Dramatic 75° sweeping orbital camera showing both casting hero & towering 3D spell devouring wraiths
+        // Dramatic 75 deg sweeping orbital camera framing both casting hero & towering 3D spell devouring wraiths
         const sweep =
           cin.subPhase === 'approach'
             ? cin.phaseProgress * 0.35
             : 0.35 + cin.phaseProgress * 0.95;
         const orbAng = yaw + 1.05 - sweep * 1.15;
-        const radius = cin.subPhase === 'impact_slowmo' ? 6.1 : 6.8;
+        const radius = cin.subPhase === 'impact_slowmo' ? 6.2 : 6.85;
         tp.set(
           rb.stageCenterX + Math.sin(orbAng) * radius,
-          rb.stageY + (cin.subPhase === 'impact_slowmo' ? 1.95 : 2.35),
+          rb.stageY + (cin.subPhase === 'impact_slowmo' ? 1.98 : 2.35),
           rb.stageCenterZ + Math.cos(orbAng) * radius
         );
         const lookFocusX =
@@ -259,42 +272,46 @@ export function useBattleCamera(): void {
             : rb.stageCenterZ + fwdZ * 1.65;
         tl.set(lookFocusX, rb.stageY + 1.42, lookFocusZ);
         targetFov = cin.subPhase === 'impact_slowmo' ? 40 : 44;
-        targetRoll = cin.subPhase === 'impact_slowmo' ? -0.052 : -0.028;
+        targetRoll = cin.subPhase === 'impact_slowmo' ? -0.05 : -0.028;
         lerpSpeed = 6.8;
       } else if (cin.subPhase === 'approach') {
-        // Estoc d'Écume rapid flank tracking shot
+        // Estoc d'Écume ~4.2m low 3/4 front-left tracking shot framing blazing flash-step & target
+        const anchorX = heroLiveX * 0.52 + enemyHomeX * 0.48;
+        const anchorZ = heroLiveZ * 0.52 + enemyHomeZ * 0.48;
         tp.set(
-          heroLiveX + fwdX * 0.9 + rightX * 3.0,
-          heroGroundY + 1.12,
-          heroLiveZ + fwdZ * 0.9 + rightZ * 3.0
+          anchorX + fwdX * 1.65 - rightX * 3.85,
+          Math.max(heroGroundY, enemyHomeY) + 1.18,
+          anchorZ + fwdZ * 1.65 - rightZ * 3.85
         );
         tl.set(
-          (heroLiveX + enemyHomeX) * 0.5,
-          enemyHomeY + 1.25,
-          (heroLiveZ + enemyHomeZ) * 0.5
+          heroLiveX * 0.48 + enemyHomeX * 0.52,
+          enemyHomeY + 1.26,
+          heroLiveZ * 0.48 + enemyHomeZ * 0.52
         );
         targetFov = 46;
-        targetRoll = 0.042;
-        lerpSpeed = 9.5;
+        targetRoll = 0.04;
+        lerpSpeed = 9.2;
       } else if (cin.subPhase === 'impact_slowmo') {
-        // Low-angle Dutch-tilt slow-mo climax right on the erupting spires / X-slashes!
-        const drift = cin.phaseProgress * 0.6;
+        // Heroic ~4.2m low 3/4 side-front slow-mo climax framing striking hero, wraiths & erupting granite spires / X-slashes!
+        const drift = cin.phaseProgress * 0.55;
         const sideSign = isBriseMenhir ? 1 : -1;
+        const clashX = heroLiveX * 0.38 + enemyHomeX * 0.62;
+        const clashZ = heroLiveZ * 0.38 + enemyHomeZ * 0.62;
         tp.set(
-          enemyHomeX - fwdX * (2.55 - drift * 0.35) + rightX * (sideSign * (2.7 - drift * 0.45)),
-          enemyHomeY + 1.05,
-          enemyHomeZ - fwdZ * (2.55 - drift * 0.35) + rightZ * (sideSign * (2.7 - drift * 0.45))
+          clashX - fwdX * (1.45 - drift * 0.35) + rightX * (sideSign * (3.95 - drift * 0.35)),
+          enemyHomeY + 1.16,
+          clashZ - fwdZ * (1.45 - drift * 0.35) + rightZ * (sideSign * (3.95 - drift * 0.35))
         );
-        tl.set(enemyHomeX, enemyHomeY + 1.38, enemyHomeZ);
-        targetFov = 38;
-        targetRoll = sideSign * 0.075;
-        lerpSpeed = 10.5;
+        tl.set(clashX, enemyHomeY + 1.38, clashZ);
+        targetFov = 40;
+        targetRoll = sideSign * 0.058;
+        lerpSpeed = 10.0;
       } else {
         // Follow-through & return
         tp.set(
-          heroHomeX - fwdX * 2.1 + rightX * 2.3,
-          heroGroundY + 1.55,
-          heroHomeZ - fwdZ * 2.1 + rightZ * 2.3
+          heroHomeX - fwdX * 2.25 + rightX * 2.45,
+          heroHomeY + 1.56,
+          heroHomeZ - fwdZ * 2.25 + rightZ * 2.45
         );
         tl.set(rb.stageCenterX + fwdX * 1.2, rb.stageY + 1.38, rb.stageCenterZ + fwdZ * 1.2);
         targetFov = 46;
@@ -303,53 +320,53 @@ export function useBattleCamera(): void {
       }
     } else if (cin.kind === 'parry_counter' && cin.subPhase !== 'none') {
       if (cin.subPhase === 'windup') {
-        // Ultra-tight slow-mo steel clash freeze right beside hero's parrying blade!
+        // Tight 3/4 front-left slow-mo steel clash freeze beside hero's parrying blade!
         tp.set(
-          heroHomeX + fwdX * 1.5 - rightX * 1.65,
-          heroGroundY + 1.22,
-          heroHomeZ + fwdZ * 1.5 - rightZ * 1.65
+          heroHomeX + fwdX * 2.15 - rightX * 2.15,
+          heroHomeY + 1.24,
+          heroHomeZ + fwdZ * 2.15 - rightZ * 2.15
         );
-        tl.set(heroHomeX + fwdX * 0.65, heroGroundY + 1.35, heroHomeZ + fwdZ * 0.65);
-        targetFov = 39;
-        targetRoll = -0.068;
-        lerpSpeed = 12.5;
-      } else if (cin.subPhase === 'approach') {
-        // Sweeping whip-pan tracking the hero's leaping counter-charge
-        tp.set(
-          heroLiveX + fwdX * 1.2 - rightX * 2.65,
-          heroGroundY + 1.15,
-          heroLiveZ + fwdZ * 1.2 - rightZ * 2.65
-        );
-        tl.set(
-          (heroLiveX + enemyHomeX) * 0.5,
-          (heroLiveY + enemyHomeY) * 0.5 + 1.25,
-          (heroLiveZ + enemyHomeZ) * 0.5
-        );
-        targetFov = 42;
-        targetRoll = -0.045;
-        lerpSpeed = 11.0;
-      } else if (cin.subPhase === 'impact_slowmo') {
-        // Blistering low Dutch-tilt close-up on the slow-mo counter cleave!
-        const sweep = cin.phaseProgress * 0.7;
-        tp.set(
-          enemyHomeX - fwdX * 2.15 - rightX * (2.25 - sweep * 0.75),
-          enemyHomeY + 1.0,
-          enemyHomeZ - fwdZ * 2.15 - rightZ * (2.25 - sweep * 0.75)
-        );
-        tl.set(
-          (heroLiveX + enemyHomeX) * 0.5,
-          enemyHomeY + 1.28,
-          (heroLiveZ + enemyHomeZ) * 0.5
-        );
-        targetFov = 37;
-        targetRoll = 0.082;
+        tl.set(heroHomeX + fwdX * 0.55, heroHomeY + 1.38, heroHomeZ + fwdZ * 0.55);
+        targetFov = 40;
+        targetRoll = -0.058;
         lerpSpeed = 12.0;
+      } else if (cin.subPhase === 'approach') {
+        // Sweeping ~4.1m 3/4 side-front whip-pan tracking the hero's leaping counter-charge
+        const anchorX = heroLiveX * 0.5 + enemyHomeX * 0.5;
+        const anchorZ = heroLiveZ * 0.5 + enemyHomeZ * 0.5;
+        tp.set(
+          anchorX + fwdX * 1.55 - rightX * 3.75,
+          Math.max(heroGroundY, enemyHomeY) + 1.18,
+          anchorZ + fwdZ * 1.55 - rightZ * 3.75
+        );
+        tl.set(
+          anchorX,
+          heroGroundY + 1.24 + cin.heroJumpY * 0.45,
+          anchorZ
+        );
+        targetFov = 43;
+        targetRoll = -0.042;
+        lerpSpeed = 10.5;
+      } else if (cin.subPhase === 'impact_slowmo') {
+        // Blistering ~3.9m low 3/4 side-front Dutch-tilt close-up on the slow-mo counter cleave!
+        const sweep = cin.phaseProgress * 0.6;
+        const clashX = heroLiveX * 0.42 + enemyHomeX * 0.58;
+        const clashZ = heroLiveZ * 0.42 + enemyHomeZ * 0.58;
+        tp.set(
+          clashX - fwdX * 1.4 - rightX * (3.65 - sweep * 0.55),
+          enemyHomeY + 1.12,
+          clashZ - fwdZ * 1.4 - rightZ * (3.65 - sweep * 0.55)
+        );
+        tl.set(clashX, enemyHomeY + 1.28, clashZ);
+        targetFov = 38;
+        targetRoll = 0.068;
+        lerpSpeed = 11.5;
       } else {
         // Heroic aftermath pull-back
         tp.set(
-          heroHomeX - fwdX * 2.3 + rightX * 1.85,
-          heroGroundY + 1.52,
-          heroHomeZ - fwdZ * 2.3 + rightZ * 1.85
+          heroHomeX - fwdX * 2.45 + rightX * 1.95,
+          heroHomeY + 1.54,
+          heroHomeZ - fwdZ * 2.45 + rightZ * 1.95
         );
         tl.set(rb.stageCenterX + fwdX * 1.4, rb.stageY + 1.38, rb.stageCenterZ + fwdZ * 1.4);
         targetFov = 46;
@@ -360,83 +377,81 @@ export function useBattleCamera(): void {
       // Visceral over-the-hero's-shoulder shot watching the wraith physically swoop into the hero's face!
       const telProg = battle.enemyTelegraph?.progress ?? 0;
       tp.set(
-        heroHomeX - fwdX * 2.15 - rightX * (1.58 - sway * 0.25),
-        heroGroundY + 1.48 + vertSway * 0.4,
-        heroHomeZ - fwdZ * 2.15 - rightZ * (1.58 - sway * 0.25)
+        heroHomeX - fwdX * 2.25 - rightX * (1.68 - sway * 0.25),
+        heroHomeY + 1.52 + vertSway * 0.4,
+        heroHomeZ - fwdZ * 2.25 - rightZ * (1.68 - sway * 0.25)
       );
-      tl.set(
-        enemyLiveX,
-        enemyLiveY + 1.38,
-        enemyLiveZ
-      );
+      tl.set(enemyLiveX, enemyLiveY + 1.38, enemyLiveZ);
       targetFov = 46 - telProg * 4.5;
-      targetRoll = 0.028;
+      targetRoll = 0.026;
       lerpSpeed = 7.4;
     } else {
       // Standard Expedition 33 tactical cues (PLAYER_MENU, PLAYER_QTE, ENEMY_INTRO, INTRO/VICTORY)
       switch (battle.cameraCue) {
         case 'hero_shoulder': {
+          // Unobstructed tactical over-the-shoulder framing hero on left third & BOTH V5 Wraiths + Dolmen ahead!
           tp.set(
-            heroHomeX - fwdX * 2.65 + rightX * (1.52 + sway * 0.45),
-            heroGroundY + 1.56 + vertSway,
-            heroHomeZ - fwdZ * 2.65 + rightZ * (1.52 + sway * 0.45)
+            heroHomeX - fwdX * 2.85 + rightX * (1.72 + sway * 0.42),
+            heroHomeY + 1.62 + vertSway,
+            heroHomeZ - fwdZ * 2.85 + rightZ * (1.72 + sway * 0.42)
           );
           tl.set(
-            rb.stageCenterX + fwdX * 2.3 + rightX * (latSign * 0.45),
-            rb.stageY + 1.48,
-            rb.stageCenterZ + fwdZ * 2.3 + rightZ * (latSign * 0.45)
+            rb.stageCenterX + fwdX * 2.55 + rightX * (latSign * 0.28),
+            rb.stageY + 1.46,
+            rb.stageCenterZ + fwdZ * 2.55 + rightZ * (latSign * 0.28)
           );
-          targetFov = 46;
-          targetRoll = -0.032;
+          targetFov = 47;
+          targetRoll = -0.026;
           lerpSpeed = 4.8;
           break;
         }
 
         case 'action_closeup': {
+          // Dynamic 3/4 side framing during Attack Timing QTE
           const qteProgress = battle.attackQte?.progress ?? 0.5;
-          const pushIn = 0.35 * qteProgress;
+          const pushIn = 0.3 * qteProgress;
           tp.set(
-            heroHomeX + fwdX * (1.15 + pushIn) + rightX * (2.65 - pushIn * 0.5),
-            heroGroundY + 1.38 + vertSway * 0.5,
-            heroHomeZ + fwdZ * (1.15 + pushIn) + rightZ * (2.65 - pushIn * 0.5)
+            heroHomeX + fwdX * (1.55 + pushIn) + rightX * (3.25 - pushIn * 0.4),
+            heroHomeY + 1.36 + vertSway * 0.4,
+            heroHomeZ + fwdZ * (1.55 + pushIn) + rightZ * (3.25 - pushIn * 0.4)
           );
           tl.set(
-            (heroHomeX + enemyHomeX) * 0.5 + fwdX * 0.35,
-            (heroGroundY + enemyHomeY) * 0.5 + 1.25,
-            (heroHomeZ + enemyHomeZ) * 0.5 + fwdZ * 0.35
+            (heroHomeX + enemyHomeX) * 0.5 + fwdX * 0.25,
+            (heroHomeY + enemyHomeY) * 0.5 + 1.28,
+            (heroHomeZ + enemyHomeZ) * 0.5 + fwdZ * 0.25
           );
-          targetFov = 42;
-          targetRoll = 0.038;
+          targetFov = 43;
+          targetRoll = 0.032;
           lerpSpeed = 7.2;
           break;
         }
 
         case 'enemy_focus': {
           tp.set(
-            heroHomeX - fwdX * 1.85 - rightX * (1.85 - sway * 0.3),
-            heroGroundY + 1.48 + vertSway * 0.4,
-            heroHomeZ - fwdZ * 1.85 - rightZ * (1.85 - sway * 0.3)
+            heroHomeX - fwdX * 2.05 - rightX * (1.95 - sway * 0.3),
+            heroHomeY + 1.52 + vertSway * 0.4,
+            heroHomeZ - fwdZ * 2.05 - rightZ * (1.95 - sway * 0.3)
           );
           tl.set(enemyLiveX, enemyLiveY + 1.42, enemyLiveZ);
           targetFov = 45;
-          targetRoll = 0.025;
+          targetRoll = 0.024;
           lerpSpeed = 6.4;
           break;
         }
 
         case 'parry_counter': {
           tp.set(
-            heroHomeX + fwdX * 1.85 - rightX * 2.15,
-            heroGroundY + 1.18,
-            heroHomeZ + fwdZ * 1.85 - rightZ * 2.15
+            heroHomeX + fwdX * 1.9 - rightX * 3.4,
+            heroHomeY + 1.22,
+            heroHomeZ + fwdZ * 1.9 - rightZ * 3.4
           );
           tl.set(
             (heroHomeX + enemyHomeX) * 0.5,
-            (heroGroundY + enemyHomeY) * 0.5 + 1.22,
+            (heroHomeY + enemyHomeY) * 0.5 + 1.24,
             (heroHomeZ + enemyHomeZ) * 0.5
           );
-          targetFov = 38;
-          targetRoll = -0.068;
+          targetFov = 39;
+          targetRoll = -0.058;
           lerpSpeed = 10.5;
           break;
         }
