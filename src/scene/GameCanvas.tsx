@@ -6,6 +6,7 @@ import { useBoatController } from '../engine/nautical/useBoatController';
 import { BdPostProcess } from '../engine/shaders/BdPostProcess';
 import { useTpsController } from '../engine/tps/useTpsController';
 import { useGameStore } from '../state/gameStore';
+import { BattleVfxStage } from './BattleVfxStage';
 import { BoatEntity } from './BoatEntity';
 import { CrozonCove } from './CrozonCove';
 import { PlayerRig } from './PlayerRig';
@@ -62,6 +63,7 @@ export const GameCanvas: React.FC = () => {
           <BoatEntity />
           <YannNpc />
           <WraithEntities />
+          <BattleVfxStage />
           <Controllers />
           <BdPostProcess />
         </Suspense>

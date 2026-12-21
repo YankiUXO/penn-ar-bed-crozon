@@ -1,5 +1,6 @@
 import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
+import { musicEngine } from './musicEngine';
 
 const PENTATONIC_FREQS = [293.66, 329.63, 392.0, 440.0, 493.88, 587.33]; // D4 E4 G4 A4 B4 D5
 
@@ -34,7 +35,10 @@ class SoundEngine {
   }
 
   private bindEventBus(): void {
-    eventBus.on('RUNE_ACTIVATED', () => this.playMenhirAwaken());
+    eventBus.on('RUNE_ACTIVATED', () => {
+      this.playMenhirAwaken();
+      musicEngine.playMenhirStinger();
+    });
     eventBus.on('PERFECT_PARRY', () => this.playPerfectParry());
     eventBus.on('PLAYER_HIT', () => this.playHit());
     eventBus.on('SPELL_CAST', ({ classId }) => this.playSpell(classId));
@@ -45,7 +49,9 @@ class SoundEngine {
     eventBus.on('BATTLE_STARTED', () => this.setBattleAmbientDuck(true));
     eventBus.on('BATTLE_ENDED', ({ victory }) => {
       this.setBattleAmbientDuck(false);
-      if (victory) this.playRuneChime(5, true);
+      if (victory) {
+        musicEngine.playVictoryStinger();
+      }
     });
     eventBus.on('BATTLE_DODGE', () => this.playDodge());
     eventBus.on('BATTLE_PARRY', ({ counterTriggered }) => {
@@ -105,16 +111,16 @@ class SoundEngine {
       this.masterGain.gain.value = this.muted ? 0 : this.volume * 0.86;
       this.masterGain.connect(this.ctx.destination);
 
-      // Stormy Atlantic ambient bed carefully leveled so the gothic orchestral music breathes
+      // Stormy Atlantic ambient bed carefully balanced so the studio orchestral soundtrack breathes with clarity
       this.ambientGain = this.ctx.createGain();
-      this.ambientGain.gain.value = this.inBattle ? 0.36 : 0.6;
+      this.ambientGain.gain.value = this.inBattle ? 0.28 : 0.48;
       this.ambientGain.connect(this.masterGain);
 
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = 0.96;
       this.sfxGain.connect(this.masterGain);
 
-      // Dark cliffside convolution reverb for steel parries, abbey bells & runic spells
+      // Dark cliffside convolution reverb for steel parries, slow-mo impacts, abbey bells & runic spells
       this.sfxReverbSend = this.ctx.createGain();
       this.sfxReverbSend.gain.value = 0.55;
       const sfxConvolver = this.ctx.createConvolver();
@@ -160,7 +166,7 @@ class SoundEngine {
     if (!this.ctx || !this.ambientGain) return;
     const now = this.ctx.currentTime;
     this.ambientGain.gain.cancelScheduledValues(now);
-    this.ambientGain.gain.setTargetAtTime(inBattle ? 0.36 : 0.6, now, 0.45);
+    this.ambientGain.gain.setTargetAtTime(inBattle ? 0.28 : 0.48, now, 0.45);
   }
 
   private ensureReady(): AudioContext | null {
@@ -1049,6 +1055,238 @@ class SoundEngine {
     gain.connect(this.sfxGain);
     src.start(now);
     src.stop(now + 0.28);
+  }
+
+  /**
+   * FF7-style cinematic slow-motion impact:
+   * - Deep time-dilation bass drop (95 Hz -> 34 Hz sub-sweep)
+   * - Airy reverse-whoosh suction leading into the impact apex
+   * - Crisp forged-steel / granite impact transient blooming in cove reverb
+   */
+  public playSlowMoImpact(heavy = false): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer || !this.pinkNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const dropDur = heavy ? 0.68 : 0.48;
+
+    // 1. Airy reverse-whoosh time-dilation suction (0..95ms)
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.pinkNoiseBuffer;
+    const wBp = ctx.createBiquadFilter();
+    wBp.type = 'bandpass';
+    wBp.Q.value = 1.6;
+    wBp.frequency.setValueAtTime(260, now);
+    wBp.frequency.exponentialRampToValueAtTime(heavy ? 1850 : 1420, now + 0.095);
+
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.001, now);
+    wGain.gain.exponentialRampToValueAtTime(heavy ? 0.34 : 0.24, now + 0.092);
+    wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    whoosh.connect(wBp);
+    wBp.connect(wGain);
+    wGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) wGain.connect(this.sfxReverbSend);
+    whoosh.start(now);
+    whoosh.stop(now + 0.18);
+
+    // 2. Deep cinematic time-dilation sub-bass drop (95 Hz -> 34 Hz)
+    const impactTime = now + 0.065;
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(95, impactTime);
+    sub.frequency.exponentialRampToValueAtTime(34, impactTime + dropDur);
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, impactTime);
+    subGain.gain.linearRampToValueAtTime(heavy ? 0.68 : 0.52, impactTime + 0.016);
+    subGain.gain.exponentialRampToValueAtTime(heavy ? 0.24 : 0.16, impactTime + dropDur * 0.45);
+    subGain.gain.exponentialRampToValueAtTime(0.0008, impactTime + dropDur + 0.12);
+
+    sub.connect(subGain);
+    subGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) subGain.connect(this.sfxReverbSend);
+    sub.start(impactTime);
+    sub.stop(impactTime + dropDur + 0.16);
+
+    // 3. Crisp steel/stone impact crunch transient
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const cBp = ctx.createBiquadFilter();
+    cBp.type = 'bandpass';
+    cBp.frequency.setValueAtTime(heavy ? 1950 : 2300, impactTime);
+    cBp.frequency.exponentialRampToValueAtTime(360, impactTime + 0.18);
+    cBp.Q.value = 1.4;
+
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.001, impactTime);
+    cGain.gain.linearRampToValueAtTime(heavy ? 0.42 : 0.3, impactTime + 0.006);
+    cGain.gain.exponentialRampToValueAtTime(0.001, impactTime + 0.21);
+
+    crack.connect(cBp);
+    cBp.connect(cGain);
+    cGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) cGain.connect(this.sfxReverbSend);
+    crack.start(impactTime);
+    crack.stop(impactTime + 0.24);
+
+    // 4. Heavy forged metallic ring tail on heavy/crit impacts
+    if (heavy) {
+      const ring = ctx.createOscillator();
+      ring.type = 'triangle';
+      ring.frequency.setValueAtTime(293.66, impactTime); // D4 resonant steel core
+      ring.frequency.exponentialRampToValueAtTime(278, impactTime + 0.72);
+      const rGain = ctx.createGain();
+      rGain.gain.setValueAtTime(0.001, impactTime);
+      rGain.gain.linearRampToValueAtTime(0.16, impactTime + 0.015);
+      rGain.gain.exponentialRampToValueAtTime(0.0008, impactTime + 0.76);
+      ring.connect(rGain);
+      rGain.connect(this.sfxGain);
+      if (this.sfxReverbSend) rGain.connect(this.sfxReverbSend);
+      ring.start(impactTime);
+      ring.stop(impactTime + 0.8);
+    }
+  }
+
+  /**
+   * Atmospheric rising dark-fantasy elemental spell charge tailored to each Breton class.
+   */
+  public playSpellCharge(classId: string): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const dur = 0.78;
+
+    if (classId === 'garde-menhir') {
+      // Rising granite earth tremor + cyan carved-rune harmonic resonance
+      const hum = ctx.createOscillator();
+      hum.type = 'sine';
+      hum.frequency.setValueAtTime(52, now);
+      hum.frequency.exponentialRampToValueAtTime(110, now + dur);
+
+      const hGain = ctx.createGain();
+      hGain.gain.setValueAtTime(0.001, now);
+      hGain.gain.exponentialRampToValueAtTime(0.36, now + dur * 0.88);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.14);
+
+      hum.connect(hGain);
+      hGain.connect(this.sfxGain);
+      if (this.sfxReverbSend) hGain.connect(this.sfxReverbSend);
+      hum.start(now);
+      hum.stop(now + dur + 0.18);
+
+      const rune = ctx.createOscillator();
+      rune.type = 'triangle';
+      rune.frequency.setValueAtTime(293.66, now);
+      rune.frequency.exponentialRampToValueAtTime(587.33, now + dur);
+
+      const rGain = ctx.createGain();
+      rGain.gain.setValueAtTime(0.001, now);
+      rGain.gain.exponentialRampToValueAtTime(0.16, now + dur * 0.85);
+      rGain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.16);
+
+      rune.connect(rGain);
+      rGain.connect(this.sfxGain);
+      if (this.sfxReverbSend) rGain.connect(this.sfxReverbSend);
+      rune.start(now);
+      rune.stop(now + dur + 0.2);
+    } else if (classId === 'passeur-ecume') {
+      // Swirling Atlantic gale rush + storm-forged harpoon harmonic glint
+      const wind = ctx.createBufferSource();
+      wind.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 2.4;
+      bp.frequency.setValueAtTime(260, now);
+      bp.frequency.exponentialRampToValueAtTime(2150, now + dur);
+
+      const wGain = ctx.createGain();
+      wGain.gain.setValueAtTime(0.001, now);
+      wGain.gain.exponentialRampToValueAtTime(0.32, now + dur * 0.86);
+      wGain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.12);
+
+      wind.connect(bp);
+      bp.connect(wGain);
+      wGain.connect(this.sfxGain);
+      if (this.sfxReverbSend) wGain.connect(this.sfxReverbSend);
+      wind.start(now);
+      wind.stop(now + dur + 0.16);
+
+      const glint = ctx.createOscillator();
+      glint.type = 'sine';
+      glint.frequency.setValueAtTime(440, now);
+      glint.frequency.exponentialRampToValueAtTime(880, now + dur);
+      const gGain = ctx.createGain();
+      gGain.gain.setValueAtTime(0.001, now);
+      gGain.gain.exponentialRampToValueAtTime(0.14, now + dur * 0.88);
+      gGain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.14);
+      glint.connect(gGain);
+      gGain.connect(this.sfxGain);
+      if (this.sfxReverbSend) gGain.connect(this.sfxReverbSend);
+      glint.start(now);
+      glint.stop(now + dur + 0.18);
+    } else if (classId === 'barde-tisseur') {
+      // Rising Celtic harmonic minor chordal bloom (D4 -> A4 -> D5 -> F5)
+      const freqs = [293.66, 440.0, 587.33, 698.46];
+      freqs.forEach((f, idx) => {
+        const t = now + idx * 0.11;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f * 0.96, t);
+        osc.frequency.exponentialRampToValueAtTime(f, t + 0.35);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.13, t + 0.25);
+        g.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.25);
+
+        osc.connect(g);
+        g.connect(this.sfxGain!);
+        if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+        osc.start(t);
+        osc.stop(now + dur + 0.3);
+      });
+    } else {
+      // Ombrier du Yeun: eerie rising Phrygian shadow-mist shimmer + briar rustle
+      const freqs = [311.13, 329.63, 466.16];
+      freqs.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(f * 0.92, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 1.04, now + dur);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.exponentialRampToValueAtTime(0.11, now + dur * 0.85);
+        g.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.18);
+
+        osc.connect(g);
+        g.connect(this.sfxGain!);
+        if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+        osc.start(now);
+        osc.stop(now + dur + 0.22);
+      });
+
+      const mist = ctx.createBufferSource();
+      mist.buffer = this.pinkNoiseBuffer;
+      const mBp = ctx.createBiquadFilter();
+      mBp.type = 'bandpass';
+      mBp.Q.value = 3.0;
+      mBp.frequency.setValueAtTime(620, now);
+      mBp.frequency.exponentialRampToValueAtTime(1650, now + dur);
+      const mGain = ctx.createGain();
+      mGain.gain.setValueAtTime(0.001, now);
+      mGain.gain.exponentialRampToValueAtTime(0.18, now + dur * 0.85);
+      mGain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.14);
+      mist.connect(mBp);
+      mBp.connect(mGain);
+      mGain.connect(this.sfxGain);
+      if (this.sfxReverbSend) mGain.connect(this.sfxReverbSend);
+      mist.start(now);
+      mist.stop(now + dur + 0.18);
+    }
   }
 }
 

@@ -3,10 +3,157 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { WORLD_LANDMARKS, getTerrainHeight } from '../config/crozonWorld';
 import { runtimeState, useGameStore } from '../state/gameStore';
-import { createBdToonMaterial, createInkOutlineMaterial } from '../engine/shaders/bdMaterials';
+import {
+  createBdToonMaterial,
+  createInkOutlineMaterial,
+  createToonGradientTexture,
+} from '../engine/shaders/bdMaterials';
+
+function createPrng(seedInit: number): () => number {
+  let s = seedInit;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
 
 /**
- * Weathered inked parchment nautical chart texture echoing yann-tavern.jpeg.
+ * 512px hand-painted Franco-Belgian weathered waxed oilskin sea-coat texture:
+ * coarse canvas weave, rain-darkened folds, hand-inked mariner stitching along seams,
+ * and subtle salt-spray grime matching yann-tavern.jpeg.
+ */
+function createOilskinCoatTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const rand = createPrng(29417);
+
+  // Damp weathered olive-brown waxed oilskin base
+  ctx.fillStyle = '#4e483a';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle vertical rain-drenched cloth folds & oilskin wax mottling
+  for (let i = 0; i < 60; i++) {
+    const x = rand() * size;
+    const w = 12 + rand() * 34;
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    const dark = rand() > 0.45;
+    g.addColorStop(0, 'rgba(30, 26, 20, 0)');
+    g.addColorStop(0.5, dark ? 'rgba(26, 23, 18, 0.24)' : 'rgba(116, 108, 86, 0.16)');
+    g.addColorStop(1, 'rgba(30, 26, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, 0, w, size);
+  }
+
+  // Fine woven sailcloth / oilskin cross-weave
+  ctx.strokeStyle = 'rgba(22, 20, 16, 0.14)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < size; i += 6) {
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(size, i);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, size);
+    ctx.stroke();
+  }
+
+  // Hand-inked vertical coat seam & rough mariner whip-stitching (like yann-tavern.jpeg!)
+  for (const sx of [128, 384]) {
+    ctx.strokeStyle = 'rgba(14, 15, 16, 0.72)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, size);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(182, 170, 142, 0.45)';
+    ctx.lineWidth = 1.6;
+    for (let sy = 8; sy < size; sy += 16) {
+      ctx.beginPath();
+      ctx.moveTo(sx - 6, sy);
+      ctx.lineTo(sx + 6, sy + 5);
+      ctx.stroke();
+    }
+  }
+
+  // Delicate diagonal Franco-Belgian pen shading strokes
+  ctx.strokeStyle = 'rgba(15, 17, 19, 0.22)';
+  ctx.lineWidth = 0.9;
+  for (let i = 0; i < 140; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 10 + rand() * 18;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - len * 0.55, y + len * 0.85);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 512px hand-painted distressed dark oiled leather texture for Yann's boots, belt & pouches.
+ */
+function createWeatheredLeatherTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const rand = createPrng(64811);
+  ctx.fillStyle = '#332921';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle scuffs & salt-stained crease lines
+  for (let i = 0; i < 120; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 18 + rand() * 55;
+    const ang = (rand() - 0.5) * 1.1;
+    ctx.strokeStyle = rand() > 0.4 ? 'rgba(18, 14, 11, 0.42)' : 'rgba(110, 92, 74, 0.22)';
+    ctx.lineWidth = 1.2 + rand() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+
+  // Leather grain stippling
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(14, 11, 9, 0.22)' : 'rgba(98, 82, 66, 0.16)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 512px weathered inked parchment nautical chart texture echoing yann-tavern.jpeg.
  */
 function createNauticalChartTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -19,18 +166,16 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Damp aged sepia parchment base
-  ctx.fillStyle = '#c4b18b';
+  ctx.fillStyle = '#c8b691';
   ctx.fillRect(0, 0, w, h);
 
   const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 55, w * 0.5, h * 0.5, 330);
-  grad.addColorStop(0, 'rgba(222, 206, 172, 0.30)');
-  grad.addColorStop(0.72, 'rgba(138, 108, 68, 0.22)');
-  grad.addColorStop(1, 'rgba(68, 48, 26, 0.58)');
+  grad.addColorStop(0, 'rgba(228, 212, 178, 0.34)');
+  grad.addColorStop(0.72, 'rgba(138, 108, 68, 0.20)');
+  grad.addColorStop(1, 'rgba(68, 48, 26, 0.56)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Double inked cartographic border with degree ticks
   ctx.strokeStyle = '#241a11';
   ctx.lineWidth = 6;
   ctx.strokeRect(18, 18, w - 36, h - 36);
@@ -49,7 +194,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
     ctx.stroke();
   }
 
-  // Rhumb lines radiating from compass rose
   const rx = 368;
   const ry = 366;
   ctx.strokeStyle = 'rgba(48, 34, 22, 0.36)';
@@ -62,7 +206,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
     ctx.stroke();
   }
 
-  // Inked wave ripples
   ctx.strokeStyle = 'rgba(54, 44, 34, 0.38)';
   ctx.lineWidth = 1.8;
   for (let i = 0; i < 18; i++) {
@@ -75,7 +218,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
     ctx.stroke();
   }
 
-  // Inked Crozon western cliffs & Menhir bluff
   ctx.fillStyle = 'rgba(116, 94, 62, 0.50)';
   ctx.strokeStyle = '#20170f';
   ctx.lineWidth = 3.4;
@@ -99,7 +241,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
     ctx.stroke();
   }
 
-  // Chapel islet
   ctx.fillStyle = 'rgba(116, 94, 62, 0.52)';
   ctx.strokeStyle = '#20170f';
   ctx.lineWidth = 3.2;
@@ -117,7 +258,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
   ctx.lineTo(368, 164);
   ctx.stroke();
 
-  // Dotted dark crimson secret passage ("Passe du Large")
   ctx.strokeStyle = '#742018';
   ctx.lineWidth = 4.2;
   ctx.setLineDash([12, 10]);
@@ -127,7 +267,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Compass rose
   ctx.strokeStyle = '#221910';
   ctx.lineWidth = 2.6;
   ctx.beginPath();
@@ -149,7 +288,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
     ctx.fill();
   }
 
-  // Crimson X mark at the Passe du Large
   ctx.strokeStyle = '#7c2017';
   ctx.lineWidth = 5;
   ctx.beginPath();
@@ -166,9 +304,6 @@ function createNauticalChartTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-/**
- * Shortest signed angular difference from a -> b in [-PI, PI].
- */
 function shortestAngleDelta(from: number, to: number): number {
   let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -176,10 +311,8 @@ function shortestAngleDelta(from: number, to: number): number {
 }
 
 /**
- * Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos (V3 realistic 7.5-head 1.88m proportions
- * matching yann-tavern.jpeg): grim desaturated wet oilskin sea-coat, sculpted weathered face,
- * diagonal black leather eye patch, braided silver-grey beard, dark tarred oak chart barrel,
- * inked parchment nautical chart, and warm amber square iron-and-brass mariner lantern.
+ * Yann le Veilleur NPC at WORLD_LANDMARKS.yannPos (V4 high-detail 512px hand-painted oilskin coat,
+ * distressed leather & inked nautical chart textures on realistic 7.5-head 1.88m proportions).
  */
 export const YannNpc: React.FC = () => {
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
@@ -206,7 +339,7 @@ export const YannNpc: React.FC = () => {
   const currentYawRef = useRef<number>(defaultYaw);
   const headYawRef = useRef<number>(0);
 
-  const { mats, outlineMat, chartTex, barrelGeom } = useMemo(() => {
+  const { mats, outlineMat, coatTex, leatherTex, chartTex, barrelGeom } = useMemo(() => {
     const barrelPts = [
       new THREE.Vector2(0.0, 0.0),
       new THREE.Vector2(0.35, 0.0),
@@ -219,9 +352,47 @@ export const YannNpc: React.FC = () => {
     const bGeom = new THREE.LatheGeometry(barrelPts, 14);
     bGeom.computeVertexNormals();
 
+    const gradientMap = createToonGradientTexture();
+    const oTex = createOilskinCoatTexture();
+    const lTex = createWeatheredLeatherTexture();
     const cTex = createNauticalChartTexture();
+
+    const seaCoatParams: THREE.MeshToonMaterialParameters = {
+      color: new THREE.Color('#c8c4b8'),
+      gradientMap,
+      fog: true,
+    };
+    if (oTex) {
+      seaCoatParams.map = oTex;
+      seaCoatParams.bumpMap = oTex;
+      seaCoatParams.bumpScale = 0.045;
+    }
+
+    const coatTrimParams: THREE.MeshToonMaterialParameters = {
+      color: new THREE.Color('#8e897c'),
+      gradientMap,
+      fog: true,
+    };
+    if (oTex) {
+      coatTrimParams.map = oTex;
+      coatTrimParams.bumpMap = oTex;
+      coatTrimParams.bumpScale = 0.045;
+    }
+
+    const bootsParams: THREE.MeshToonMaterialParameters = {
+      color: new THREE.Color('#b0a498'),
+      gradientMap,
+      fog: true,
+    };
+    if (lTex) {
+      bootsParams.map = lTex;
+      bootsParams.bumpMap = lTex;
+      bootsParams.bumpScale = 0.04;
+    }
+
     const chartMatParams: THREE.MeshToonMaterialParameters = {
-      color: '#dfd0af',
+      color: '#e5d6b6',
+      gradientMap,
       side: THREE.DoubleSide,
     };
     if (cTex) {
@@ -230,62 +401,53 @@ export const YannNpc: React.FC = () => {
 
     return {
       barrelGeom: bGeom,
+      coatTex: oTex,
+      leatherTex: lTex,
       chartTex: cTex,
       outlineMat: createInkOutlineMaterial('#0b0f11'),
       mats: {
-        seaCoat: createBdToonMaterial('#413c31', {
+        seaCoat: new THREE.MeshToonMaterial(seaCoatParams),
+        coatTrim: new THREE.MeshToonMaterial(coatTrimParams),
+        vest: createBdToonMaterial('#635843', {
           textureKind: 'hatch',
           textureRepeat: 2,
-          rimColor: '#8f8978',
+        }),
+        shirt: createBdToonMaterial('#a89f8c', {
+          textureKind: 'hatch',
+          textureRepeat: 2,
+        }),
+        trousers: createBdToonMaterial('#2d3439', {
+          textureKind: 'hatch',
+          textureRepeat: 2,
+        }),
+        boots: new THREE.MeshToonMaterial(bootsParams),
+        skin: createBdToonMaterial('#be8f72', {
+          rimColor: '#e0bc9f',
           rimStrength: 0.14,
         }),
-        coatTrim: createBdToonMaterial('#2b2720', {
+        hairBeard: createBdToonMaterial('#acb3b5', {
           textureKind: 'hatch',
           textureRepeat: 2,
-        }),
-        vest: createBdToonMaterial('#5c513e', {
-          textureKind: 'hatch',
-          textureRepeat: 2,
-        }),
-        shirt: createBdToonMaterial('#9c9380', {
-          textureKind: 'hatch',
-          textureRepeat: 2,
-        }),
-        trousers: createBdToonMaterial('#292f33', {
-          textureKind: 'hatch',
-          textureRepeat: 2,
-        }),
-        boots: createBdToonMaterial('#211b16', {
-          rimColor: '#665b50',
-          rimStrength: 0.12,
-        }),
-        skin: createBdToonMaterial('#b38569', {
-          rimColor: '#d9b59b',
-          rimStrength: 0.14,
-        }),
-        hairBeard: createBdToonMaterial('#a2a9ab', {
-          textureKind: 'hatch',
-          textureRepeat: 2,
-          rimColor: '#cfd6d8',
+          rimColor: '#d4dbdd',
           rimStrength: 0.16,
         }),
-        eyeWhite: createBdToonMaterial('#d9d6cc'),
+        eyeWhite: createBdToonMaterial('#dfdCD2'),
         eyePatch: createBdToonMaterial('#121518'),
-        brass: createBdToonMaterial('#9c7834', {
-          rimColor: '#e8c476',
+        brass: createBdToonMaterial('#a6823a', {
+          rimColor: '#ecc97c',
           rimStrength: 0.22,
         }),
         iron: createBdToonMaterial('#20262a', {
           rimColor: '#72828a',
           rimStrength: 0.14,
         }),
-        barrelWood: createBdToonMaterial('#52402f', {
+        barrelWood: createBdToonMaterial('#5c4835', {
           textureKind: 'wood',
           textureRepeat: [2, 1],
         }),
-        lanternGlow: createBdToonMaterial('#f7be63', {
+        lanternGlow: createBdToonMaterial('#f7c268', {
           emissive: '#e89635',
-          emissiveIntensity: 2.4,
+          emissiveIntensity: 2.6,
         }),
         chartMat: new THREE.MeshToonMaterial(chartMatParams),
         beaconMat: createBdToonMaterial('#e8a845', {
@@ -299,10 +461,12 @@ export const YannNpc: React.FC = () => {
   useEffect(() => {
     return () => {
       barrelGeom.dispose();
+      coatTex?.dispose();
+      leatherTex?.dispose();
       chartTex?.dispose();
       Object.values(mats).forEach((m) => m.dispose());
     };
-  }, [barrelGeom, chartTex, mats]);
+  }, [barrelGeom, coatTex, leatherTex, chartTex, mats]);
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -349,7 +513,7 @@ export const YannNpc: React.FC = () => {
 
     if (lanternLightRef.current) {
       lanternLightRef.current.intensity =
-        9.2 + Math.sin(t * 7.2) * 0.85 + Math.cos(t * 13.5) * 0.35;
+        9.4 + Math.sin(t * 7.2) * 0.85 + Math.cos(t * 13.5) * 0.35;
     }
 
     if (beaconGroupRef.current) {
@@ -373,40 +537,32 @@ export const YannNpc: React.FC = () => {
     <group position={[WORLD_LANDMARKS.yannPos.x, baseY, WORLD_LANDMARKS.yannPos.z]}>
       {/* Realistic 7.5-Head (1.88m) Weathered Medieval Mariner Yann le Veilleur */}
       <group ref={figureRef} rotation={[0, defaultYaw, 0]}>
-        {/* Tall Cuffed Wet Leather Sea-Boots + Realistic Elongated Mariner Legs */}
         {[-0.125, 0.125].map((lx, idx) => (
           <group key={idx} position={[lx, 0, idx === 0 ? 0.02 : -0.02]}>
-            {/* Boot foot */}
             <mesh position={[0, 0.05, 0.065]} material={mats.boots} castShadow>
               <boxGeometry args={[0.115, 0.095, 0.245]} />
             </mesh>
-            {/* Calf boot shaft */}
             <mesh position={[0, 0.25, 0]} material={mats.boots} castShadow>
               <cylinderGeometry args={[0.072, 0.082, 0.42, 8]} />
             </mesh>
-            {/* Folded wet leather cuff */}
             <mesh position={[0, 0.44, 0]} material={mats.coatTrim}>
               <cylinderGeometry args={[0.086, 0.078, 0.075, 8]} />
             </mesh>
-            {/* Realistic upper leg / thigh */}
             <mesh position={[0, 0.72, 0]} material={mats.trousers} castShadow>
               <cylinderGeometry args={[0.09, 0.074, 0.50, 8]} />
             </mesh>
           </group>
         ))}
 
-        {/* Grounded Pelvis & Split Long Wet Oilskin Sea-Coat Tails */}
         <mesh position={[0, 0.96, 0]} material={mats.trousers}>
           <cylinderGeometry args={[0.175, 0.185, 0.16, 9]} />
         </mesh>
-        {/* Back long coat tail */}
         <mesh position={[0, 0.66, -0.095]} rotation={[0.09, 0, 0]} material={mats.seaCoat} castShadow>
           <boxGeometry args={[0.40, 0.78, 0.12]} />
         </mesh>
         <mesh position={[0, 0.66, -0.095]} rotation={[0.09, 0, 0]} material={outlineMat} scale={[1.02, 1.01, 1.04]}>
           <boxGeometry args={[0.40, 0.78, 0.12]} />
         </mesh>
-        {/* Left & right draped open front oilskin skirts */}
         {[-1, 1].map((side) => (
           <mesh
             key={side}
@@ -419,9 +575,7 @@ export const YannNpc: React.FC = () => {
           </mesh>
         ))}
 
-        {/* Realistic Tapered Upper Torso Group (7.5-head proportions) */}
         <group ref={torsoRef} position={[0, 1.04, 0]}>
-          {/* Inner weathered waistcoat & corded linen shirt */}
           <mesh position={[0, 0.22, 0.06]} material={mats.vest} castShadow>
             <cylinderGeometry args={[0.195, 0.165, 0.52, 9]} />
           </mesh>
@@ -434,7 +588,6 @@ export const YannNpc: React.FC = () => {
             </mesh>
           ))}
 
-          {/* Main Layered Oilskin Coat Ribcage & Waist */}
           <mesh position={[0, 0.23, -0.015]} material={mats.seaCoat} castShadow>
             <cylinderGeometry args={[0.235, 0.185, 0.58, 10]} />
           </mesh>
@@ -442,12 +595,10 @@ export const YannNpc: React.FC = () => {
             <cylinderGeometry args={[0.235, 0.185, 0.58, 10]} />
           </mesh>
 
-          {/* Weathered shoulder capelet / yoke (realistic 0.50m shoulder breadth) */}
           <mesh position={[0, 0.45, -0.01]} material={mats.seaCoat} castShadow>
             <boxGeometry args={[0.52, 0.125, 0.27]} />
           </mesh>
 
-          {/* Wide Notched Weathered Oilskin Lapels & Turned Storm Collar */}
           {[-1, 1].map((side) => (
             <mesh
               key={side}
@@ -463,7 +614,6 @@ export const YannNpc: React.FC = () => {
             <cylinderGeometry args={[0.165, 0.20, 0.15, 10, 1, false, Math.PI * 0.22, Math.PI * 1.56]} />
           </mesh>
 
-          {/* Studded Mariner Leather Belt, Brass Buckle & Compass Pouch */}
           <mesh position={[0, -0.04, 0]} material={mats.boots}>
             <cylinderGeometry args={[0.20, 0.20, 0.08, 10]} />
           </mesh>
@@ -477,7 +627,6 @@ export const YannNpc: React.FC = () => {
             <sphereGeometry args={[0.019, 6, 6]} />
           </mesh>
 
-          {/* Left Articulated Arm (gesturing over chart / toward player) */}
           <group ref={leftArmRef} position={[0.265, 0.43, 0.01]}>
             <mesh position={[0, -0.155, 0]} material={mats.seaCoat} castShadow>
               <cylinderGeometry args={[0.072, 0.062, 0.34, 8]} />
@@ -495,7 +644,6 @@ export const YannNpc: React.FC = () => {
             </group>
           </group>
 
-          {/* Right Articulated Arm (pointing / resting toward barrel chart) */}
           <group ref={rightArmRef} position={[-0.265, 0.43, 0.01]}>
             <mesh position={[0, -0.155, 0]} material={mats.seaCoat} castShadow>
               <cylinderGeometry args={[0.072, 0.062, 0.34, 8]} />
@@ -513,29 +661,23 @@ export const YannNpc: React.FC = () => {
             </group>
           </group>
 
-          {/* Realistic Neck & Sculpted 7.5-Head Grizzled Face (crown at ~1.88m) */}
           <mesh position={[0, 0.54, 0.01]} material={mats.skin}>
             <cylinderGeometry args={[0.056, 0.068, 0.12, 8]} />
           </mesh>
 
           <group ref={headRef} position={[0, 0.69, 0.02]}>
-            {/* Sculpted realistic cranium (~0.23m head height) */}
             <mesh scale={[0.88, 1.08, 0.96]} material={mats.skin} castShadow>
               <sphereGeometry args={[0.118, 12, 12]} />
             </mesh>
             <mesh scale={[0.91, 1.11, 0.99]} material={outlineMat}>
               <sphereGeometry args={[0.118, 12, 12]} />
             </mesh>
-
-            {/* Strong weathered jawline & cheekbones */}
             <mesh position={[0, -0.048, 0.032]} material={mats.skin}>
               <boxGeometry args={[0.138, 0.095, 0.125]} />
             </mesh>
-            {/* Prominent furrowed brow ridge */}
             <mesh position={[0, 0.042, 0.098]} material={mats.skin}>
               <boxGeometry args={[0.148, 0.032, 0.048]} />
             </mesh>
-            {/* Aquiline weathered nose */}
             <mesh position={[0, -0.002, 0.122]} rotation={[-0.18, 0, 0]} material={mats.skin}>
               <boxGeometry args={[0.03, 0.056, 0.044]} />
             </mesh>
@@ -545,7 +687,6 @@ export const YannNpc: React.FC = () => {
               </mesh>
             ))}
 
-            {/* Swept-back silver-grey hair & nape locks */}
             <mesh position={[0, 0.046, -0.026]} scale={[1.02, 0.92, 1.08]} material={mats.hairBeard} castShadow>
               <sphereGeometry args={[0.124, 10, 9]} />
             </mesh>
@@ -553,7 +694,6 @@ export const YannNpc: React.FC = () => {
               <boxGeometry args={[0.175, 0.115, 0.065]} />
             </mesh>
 
-            {/* Bushy furrowed grey eyebrows */}
             <mesh position={[0.044, 0.05, 0.115]} rotation={[0, 0.12, -0.18]} material={mats.hairBeard}>
               <boxGeometry args={[0.056, 0.019, 0.024]} />
             </mesh>
@@ -561,7 +701,6 @@ export const YannNpc: React.FC = () => {
               <boxGeometry args={[0.056, 0.019, 0.024]} />
             </mesh>
 
-            {/* Left visible keen weathered eye */}
             <mesh position={[0.042, 0.022, 0.108]} material={mats.eyeWhite}>
               <sphereGeometry args={[0.016, 6, 6]} />
             </mesh>
@@ -569,7 +708,6 @@ export const YannNpc: React.FC = () => {
               <sphereGeometry args={[0.01, 6, 6]} />
             </mesh>
 
-            {/* Iconic Diagonal Black Leather Eye Patch over Right Eye + Strap */}
             <mesh position={[-0.044, 0.022, 0.114]} rotation={[0, -0.26, 0.06]} material={mats.eyePatch}>
               <boxGeometry args={[0.054, 0.048, 0.024]} />
             </mesh>
@@ -577,7 +715,6 @@ export const YannNpc: React.FC = () => {
               <torusGeometry args={[0.122, 0.009, 5, 18]} />
             </mesh>
 
-            {/* Sculpted Grey Mariner Moustache */}
             <mesh position={[-0.034, -0.036, 0.112]} rotation={[0, 0.12, 0.24]} material={mats.hairBeard}>
               <boxGeometry args={[0.066, 0.026, 0.032]} />
             </mesh>
@@ -585,7 +722,6 @@ export const YannNpc: React.FC = () => {
               <boxGeometry args={[0.066, 0.026, 0.032]} />
             </mesh>
 
-            {/* Full Grey Mariner Beard + Braided Central Chin Tail with Leather Cord */}
             <mesh position={[0, -0.082, 0.072]} material={mats.hairBeard} castShadow>
               <coneGeometry args={[0.106, 0.175, 8]} />
             </mesh>
@@ -616,7 +752,6 @@ export const YannNpc: React.FC = () => {
           </mesh>
         ))}
 
-        {/* Spread inked nautical chart */}
         <mesh
           position={[-0.04, 0.995, 0.02]}
           rotation={[-Math.PI / 2, 0, 0.32]}
@@ -632,7 +767,6 @@ export const YannNpc: React.FC = () => {
           <cylinderGeometry args={[0.018, 0.018, 0.54, 7]} />
         </mesh>
 
-        {/* Square-Paned Iron & Brass Mariner Lantern casting warm amber glow through the storm */}
         <group position={[0.22, 0.98, 0.15]} rotation={[0, 0.25, 0]}>
           <mesh position={[0, 0.032, 0]} material={mats.iron} castShadow>
             <boxGeometry args={[0.19, 0.064, 0.19]} />
@@ -663,14 +797,13 @@ export const YannNpc: React.FC = () => {
             ref={lanternLightRef}
             position={[0, 0.28, 0]}
             color="#e89635"
-            intensity={9.2}
+            intensity={9.4}
             distance={16}
             decay={1.65}
           />
         </group>
       </group>
 
-      {/* Subtle Floating Amber Quest Indicator when Open Sea is Still Locked */}
       <group
         ref={beaconGroupRef}
         position={[0, 2.38, 0]}

@@ -261,6 +261,9 @@ export const BattleHud: React.FC = () => {
   const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
   const livingEnemies = battle.enemies.filter((e) => e.alive);
   const canHeal = battle.ap >= 1 && hp < maxHp;
+  const letterboxActive = Boolean(battle.letterboxActive);
+  const cinematicTitle = battle.cinematicTitle || null;
+  const floatingPopups = battle.floatingPopups ?? [];
 
   const phaseLabel =
     battle.phase === 'INTRO'
@@ -308,14 +311,133 @@ export const BattleHud: React.FC = () => {
     tele.progress >= tele.dodgeWindowStart &&
     tele.progress <= tele.dodgeWindowEnd;
 
+  // Group floating popups by target so simultaneous damage + break stack cleanly
+  const targetPopupCounters: Record<'hero' | 'enemy0' | 'enemy1', number> = {
+    hero: 0,
+    enemy0: 0,
+    enemy1: 0,
+  };
+
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-3 md:p-5 select-none">
+      {/* Inline keyframes for FF7 floating combat popups & gilded title reveal */}
+      <style>{`
+        @keyframes pabFloatRise {
+          0% { opacity: 0; transform: translate(-50%, 14px) scale(0.76); }
+          16% { opacity: 1; transform: translate(-50%, -4px) scale(1.12); }
+          32% { opacity: 1; transform: translate(-50%, -10px) scale(1.0); }
+          80% { opacity: 1; transform: translate(-50%, -26px) scale(1.0); }
+          100% { opacity: 0; transform: translate(-50%, -40px) scale(0.95); }
+        }
+        @keyframes pabTitleReveal {
+          0% { opacity: 0; transform: translate(-50%, -8px) scale(0.94); letter-spacing: 0.34em; }
+          100% { opacity: 1; transform: translate(-50%, 0) scale(1.0); letter-spacing: 0.24em; }
+        }
+      `}</style>
+
+      {/* FF7 / EXPEDITION 33 WIDESCREEN CINEMA LETTERBOX BARS */}
+      <div
+        className={`pointer-events-none fixed inset-x-0 top-0 z-50 bg-[#040608] border-b border-[#c89b4b]/40 transition-all duration-300 ease-out ${
+          letterboxActive ? 'h-10 md:h-12 opacity-100' : 'h-0 opacity-0 border-b-0'
+        }`}
+      />
+      <div
+        className={`pointer-events-none fixed inset-x-0 bottom-0 z-50 bg-[#040608] border-t border-[#c89b4b]/40 transition-all duration-300 ease-out ${
+          letterboxActive ? 'h-10 md:h-12 opacity-100' : 'h-0 opacity-0 border-t-0'
+        }`}
+      />
+
+      {/* EMBOSSED GILDED SPELL / COUNTER CINEMATIC TITLE BANNER */}
+      {cinematicTitle &&
+        battle.phase !== 'VICTORY' &&
+        battle.phase !== 'DEFEAT' && (
+          <div
+            key={cinematicTitle}
+            className="pointer-events-none fixed left-1/2 top-[54px] md:top-[62px] z-50 flex flex-col items-center"
+            style={{
+              animation: 'pabTitleReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+            }}
+          >
+            <div className="px-10 md:px-14 py-2 bg-gradient-to-r from-transparent via-[#07090b]/92 to-transparent">
+              {/* Top etched gold rule with diamond ornament */}
+              <div className="flex items-center justify-center gap-2 mb-1">
+                <div className="h-[1px] w-14 md:w-24 bg-gradient-to-r from-transparent to-[#c89b4b]/85" />
+                <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black shadow-[0_0_8px_rgba(200,155,75,0.75)]" />
+                <div className="h-[1px] w-14 md:w-24 bg-gradient-to-l from-transparent to-[#c89b4b]/85" />
+              </div>
+
+              <div className="font-serif text-lg md:text-2xl font-extrabold uppercase tracking-[0.24em] text-[#e6c47c] whitespace-nowrap text-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.98)]">
+                « {cinematicTitle} »
+              </div>
+
+              {/* Bottom etched gold rule */}
+              <div className="mt-1 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/70 to-transparent" />
+            </div>
+          </div>
+        )}
+
+      {/* FLOATING INKED COMBAT NUMBERS & IMPACT POPUPS */}
+      {floatingPopups.length > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
+          {floatingPopups.map((popup) => {
+            const stackIdx = targetPopupCounters[popup.target] ?? 0;
+            targetPopupCounters[popup.target] = stackIdx + 1;
+            const yOffsetPx = stackIdx * 34;
+
+            const anchorStyle: React.CSSProperties =
+              popup.target === 'enemy0'
+                ? { left: '35%', top: `calc(40% - ${yOffsetPx}px)` }
+                : popup.target === 'enemy1'
+                ? { left: '65%', top: `calc(40% - ${yOffsetPx}px)` }
+                : { left: '24%', bottom: `calc(24% + ${yOffsetPx}px)` };
+
+            const toneClass =
+              popup.tone === 'crit'
+                ? 'text-3xl md:text-4xl text-[#f3ca70] drop-shadow-[0_0_16px_rgba(243,202,112,0.75),0_3px_0_#050708]'
+                : popup.tone === 'break'
+                ? 'text-xl md:text-2xl text-[#6ee7dc] drop-shadow-[0_0_14px_rgba(92,203,194,0.75),0_2px_0_#050708]'
+                : popup.tone === 'heal'
+                ? 'text-2xl md:text-3xl text-[#e7c272] drop-shadow-[0_0_12px_rgba(231,194,114,0.65),0_2px_0_#050708]'
+                : popup.tone === 'parry'
+                ? 'text-2xl md:text-3xl text-[#f2c86e] drop-shadow-[0_0_18px_rgba(242,200,110,0.85),0_3px_0_#050708]'
+                : 'text-2xl md:text-3xl text-[#f0e7d5] drop-shadow-[0_3px_0_#050708]';
+
+            return (
+              <div
+                key={popup.id}
+                className="fixed z-40"
+                style={{
+                  ...anchorStyle,
+                  animation: 'pabFloatRise 1.55s cubic-bezier(0.18, 0.89, 0.32, 1.12) forwards',
+                }}
+              >
+                <div
+                  className={`font-serif font-extrabold uppercase tracking-[0.12em] whitespace-nowrap px-2.5 py-0.5 ${
+                    popup.tone === 'crit' || popup.tone === 'parry'
+                      ? 'bg-[#07090b]/60 border-y border-[#c89b4b]/65'
+                      : popup.tone === 'break'
+                      ? 'bg-[#07090b]/60 border-y border-[#5ccbc2]/60'
+                      : ''
+                  } ${toneClass}`}
+                >
+                  {popup.text}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Darker gothic battle letterbox shading */}
       <div className="pointer-events-none fixed inset-x-0 top-0 h-24 bg-gradient-to-b from-[#07090b]/85 to-transparent" />
       <div className="pointer-events-none fixed inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#07090b]/90 to-transparent" />
 
       {/* TOP BAR: Turn Counter | Enemy Cards | Quick Audio/Settings */}
-      <div className="relative z-10 flex items-start justify-between gap-3">
+      <div
+        className={`relative z-10 flex items-start justify-between gap-3 transition-all duration-300 ${
+          letterboxActive ? 'opacity-20 -translate-y-2 pointer-events-none' : 'opacity-100'
+        }`}
+      >
         {/* Turn Badge */}
         <div className="pointer-events-auto flex flex-col gap-1">
           <div className="-skew-x-6 px-3.5 py-2 bg-[#0b0e10]/90 border border-[#c89b4b]/55 shadow-[3px_4px_12px_rgba(0,0,0,0.85)]">
@@ -521,8 +643,9 @@ export const BattleHud: React.FC = () => {
         </div>
       </div>
 
-      {/* CENTER DRAMATIC CALLOUT BANNER (cleanly below enemy cards, auto-fades, suppressed during QTE/end banner) */}
+      {/* CENTER DRAMATIC CALLOUT BANNER (cleanly below enemy cards, auto-fades, suppressed during QTE/cinematic title/end banner) */}
       {battle.callout &&
+        !cinematicTitle &&
         battle.phase !== 'PLAYER_QTE' &&
         battle.phase !== 'VICTORY' &&
         battle.phase !== 'DEFEAT' && (
@@ -780,7 +903,7 @@ export const BattleHud: React.FC = () => {
 
       {/* VICTORY / DEFEAT BANNER */}
       {(battle.phase === 'VICTORY' || battle.phase === 'DEFEAT') && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#06080a]/65 backdrop-blur-[2px] p-4">
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/65 backdrop-blur-[2px] p-4">
           <div className="bd-panel-parchment w-full max-w-md px-6 py-6 text-center space-y-4 border-[#c89b4b]/75">
             <div className="text-[11px] font-sans uppercase tracking-[0.28em] text-[#c89b4b]">
               {battle.phase === 'VICTORY'
@@ -820,7 +943,11 @@ export const BattleHud: React.FC = () => {
       )}
 
       {/* BOTTOM BAR: Left Player Vitals & Élan (AP) | Right Expedition 33 Angled Command Menu */}
-      <div className="relative z-10 flex items-end justify-between gap-4">
+      <div
+        className={`relative z-10 flex items-end justify-between gap-4 transition-all duration-300 ${
+          letterboxActive ? 'opacity-20 translate-y-2 pointer-events-none' : 'opacity-100'
+        }`}
+      >
         {/* BOTTOM-LEFT: Player Vitals, Shield & 6 Élan Diamond Pips */}
         <div className="pointer-events-auto w-full max-w-[300px]">
           <div className="-skew-x-3 px-4 py-3 space-y-2.5 bg-[#0b0e10]/92 border border-[#3e4548] shadow-[4px_5px_14px_rgba(4,6,8,0.9)]">

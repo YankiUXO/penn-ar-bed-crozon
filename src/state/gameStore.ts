@@ -67,6 +67,67 @@ export interface BattleEnemyState {
   alive: boolean;
 }
 
+export type BattleCinematicKind =
+  | 'none'
+  | 'basic_attack'
+  | 'skill'
+  | 'parry_counter'
+  | 'enemy_lunge'
+  | 'lantern_heal';
+
+export type BattleCinematicSubPhase =
+  | 'none'
+  | 'windup'
+  | 'approach'
+  | 'impact_slowmo'
+  | 'follow_through'
+  | 'return';
+
+export interface BattleFloatingPopup {
+  id: number;
+  text: string;
+  tone: 'damage' | 'crit' | 'break' | 'heal' | 'parry';
+  target: 'hero' | 'enemy0' | 'enemy1';
+}
+
+export interface BattleCinematicRuntime {
+  kind: BattleCinematicKind;
+  skillId: string;
+  subPhase: BattleCinematicSubPhase;
+  progress: number;
+  phaseProgress: number;
+  hitStopTimer: number;
+  timeScale: number;
+  heroOffsetFwd: number;
+  heroOffsetSide: number;
+  heroJumpY: number;
+  targetIndex: number;
+  impactTriggered: boolean;
+  enemyLungeFwd: number;
+  enemyLungeSide: number;
+  isCrit: boolean;
+}
+
+export function createIdleBattleCinematic(): BattleCinematicRuntime {
+  return {
+    kind: 'none',
+    skillId: '',
+    subPhase: 'none',
+    progress: 0,
+    phaseProgress: 0,
+    hitStopTimer: 0,
+    timeScale: 1.0,
+    heroOffsetFwd: 0,
+    heroOffsetSide: 0,
+    heroJumpY: 0,
+    targetIndex: 0,
+    impactTriggered: false,
+    enemyLungeFwd: 0,
+    enemyLungeSide: 0,
+    isCrit: false,
+  };
+}
+
 export interface BattleState {
   active: boolean;
   isStoryEncounter: boolean;
@@ -116,6 +177,9 @@ export interface BattleState {
   } | null;
   cameraCue: BattleCameraCue;
   slowMoFactor: number;
+  cinematicTitle: string | null;
+  letterboxActive: boolean;
+  floatingPopups: BattleFloatingPopup[];
 }
 
 export interface LogbookEntry {
@@ -197,6 +261,9 @@ export function createInitialBattleState(): BattleState {
     callout: null,
     cameraCue: 'wide_dramatic',
     slowMoFactor: 1,
+    cinematicTitle: null,
+    letterboxActive: false,
+    floatingPopups: [],
   };
 }
 
@@ -256,6 +323,7 @@ export const runtimeState = {
     enemyAnims: [] as Array<BattleEnemyAnim>,
     enemyAnimTimers: [] as number[],
     slowMoFactor: 1 as number,
+    cinematic: createIdleBattleCinematic(),
   },
   spellVfx: {
     active: false,
@@ -504,6 +572,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       enemyAnims: [],
       enemyAnimTimers: [],
       slowMoFactor: 1,
+      cinematic: createIdleBattleCinematic(),
     };
     runtimeState.menhirPulseTimer = 0;
 
@@ -721,6 +790,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       enemyAnims: ['idle', 'idle'],
       enemyAnimTimers: [0, 0],
       slowMoFactor: 1,
+      cinematic: createIdleBattleCinematic(),
     };
 
     const enemies: BattleEnemyState[] = [
@@ -824,6 +894,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         },
         cameraCue: 'wide_dramatic',
         slowMoFactor: 1,
+        cinematicTitle: null,
+        letterboxActive: false,
+        floatingPopups: [],
       },
     });
 
@@ -840,6 +913,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.battle.enemyAnims = [];
     runtimeState.battle.enemyAnimTimers = [];
     runtimeState.battle.slowMoFactor = 1;
+    Object.assign(runtimeState.battle.cinematic, createIdleBattleCinematic());
     runtimeState.wraiths = [];
     runtimeState.camera.yaw = runtimeState.player.yaw;
     runtimeState.camera.pitch = 0.22;
@@ -1129,6 +1203,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       enemyAnims: [],
       enemyAnimTimers: [],
       slowMoFactor: 1,
+      cinematic: createIdleBattleCinematic(),
     };
     runtimeState.wraiths = [];
     set({

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { CHARACTER_CLASSES } from '../config/classes';
 import {
   createBdToonMaterial,
   createInkOutlineMaterial,
@@ -11,6 +10,7 @@ import { runtimeState, useGameStore } from '../state/gameStore';
 const WAKE_COUNT = 20;
 const SPLASH_COUNT = 16;
 const OAR_SIDES = [1, -1] as const;
+const HARP_STRING_X = [-0.072, -0.036, 0.0, 0.036, 0.072];
 
 interface WakeParticle {
   x: number;
@@ -33,22 +33,6 @@ interface SplashDroplet {
   life: number;
 }
 
-function toGrimMedievalHex(hex: string, maxSat: number, minL: number, maxL: number): string {
-  const c = new THREE.Color(hex);
-  const hsl = { h: 0, s: 0, l: 0 };
-  c.getHSL(hsl);
-  c.setHSL(
-    hsl.h,
-    Math.min(hsl.s * 0.52, maxSat),
-    THREE.MathUtils.clamp(hsl.l * 0.62, minL, maxL)
-  );
-  return `#${c.getHexString()}`;
-}
-
-/**
- * Builds a stepped lapstrake (clinker-built) weathered Breton hull geometry
- * with overlapping oak strakes and heavy gunwale rail.
- */
 function buildClinkerHullGeometry(): {
   hullGeo: THREE.BufferGeometry;
   strakeGeo: THREE.BufferGeometry;
@@ -76,7 +60,6 @@ function buildClinkerHullGeometry(): {
     const s0 = sections[i];
     const s1 = sections[i + 1];
 
-    // Port strakes (+X)
     pushQuad(
       hullPos,
       [s0.halfW, s0.topY, s0.z],
@@ -92,7 +75,6 @@ function buildClinkerHullGeometry(): {
       [s0.botW, s0.botY, s0.z]
     );
 
-    // Starboard strakes (-X)
     pushQuad(
       hullPos,
       [-s1.halfW, s1.topY, s1.z],
@@ -108,7 +90,6 @@ function buildClinkerHullGeometry(): {
       [-s1.botW, s1.botY, s1.z]
     );
 
-    // Bottom keel
     pushQuad(
       hullPos,
       [s0.botW, s0.botY, s0.z],
@@ -117,7 +98,6 @@ function buildClinkerHullGeometry(): {
       [-s0.botW, s0.botY, s0.z]
     );
 
-    // Exterior clinker lapstrake ridges
     const ridgeFracs = [0.28, 0.56, 0.82];
     for (let r = 0; r < ridgeFracs.length; r++) {
       const f = ridgeFracs[r];
@@ -156,7 +136,6 @@ function buildClinkerHullGeometry(): {
       );
     }
 
-    // Dark tarred gunwale cap rail
     const railH = 0.058;
     const railOut = 0.052;
     const railIn = 0.062;
@@ -180,7 +159,6 @@ function buildClinkerHullGeometry(): {
     }
   }
 
-  // Stern transom
   const st = sections[0];
   pushQuad(
     hullPos,
@@ -219,10 +197,6 @@ function buildClinkerHullGeometry(): {
   return { hullGeo, strakeGeo, gunwaleGeo };
 }
 
-/**
- * Builds sculpted realistic 7.5-head rower torso, draped hood, and vertex-animated cloak
- * matching the V3 PlayerRig silhouette.
- */
 function buildRowerGeometries() {
   const torsoPts = [
     new THREE.Vector2(0.146, 0.0),
@@ -238,19 +212,31 @@ function buildRowerGeometries() {
   torsoGeo.computeVertexNormals();
 
   const hoodPts = [
-    new THREE.Vector2(0.14, -0.02),
-    new THREE.Vector2(0.13, 0.04),
-    new THREE.Vector2(0.125, 0.12),
-    new THREE.Vector2(0.115, 0.19),
-    new THREE.Vector2(0.085, 0.245),
-    new THREE.Vector2(0.04, 0.275),
-    new THREE.Vector2(0.005, 0.285),
+    new THREE.Vector2(0.15, -0.02),
+    new THREE.Vector2(0.14, 0.05),
+    new THREE.Vector2(0.135, 0.14),
+    new THREE.Vector2(0.12, 0.22),
+    new THREE.Vector2(0.084, 0.28),
+    new THREE.Vector2(0.035, 0.31),
+    new THREE.Vector2(0.005, 0.32),
   ];
   const hoodGeo = new THREE.LatheGeometry(hoodPts, 12);
-  hoodGeo.scale(0.95, 1.0, 1.12);
+  hoodGeo.scale(0.95, 1.0, 1.15);
   hoodGeo.computeVertexNormals();
 
-  // Subdivided cloak trailing sternward (-Z) behind the seated rower
+  const headPts = [
+    new THREE.Vector2(0.058, 0.0),
+    new THREE.Vector2(0.082, 0.045),
+    new THREE.Vector2(0.098, 0.115),
+    new THREE.Vector2(0.102, 0.175),
+    new THREE.Vector2(0.084, 0.225),
+    new THREE.Vector2(0.04, 0.25),
+    new THREE.Vector2(0.005, 0.258),
+  ];
+  const headGeo = new THREE.LatheGeometry(headPts, 12);
+  headGeo.scale(0.92, 1.0, 1.04);
+  headGeo.computeVertexNormals();
+
   const segX = 8;
   const segY = 10;
   const cloakGeo = new THREE.PlaneGeometry(0.95, 1.08, segX, segY);
@@ -283,7 +269,7 @@ function buildRowerGeometries() {
   posAttr.needsUpdate = true;
   cloakGeo.computeVertexNormals();
 
-  return { torsoGeo, hoodGeo, cloakGeo, restX, restY, restZ, uArr, vArr, count };
+  return { torsoGeo, hoodGeo, headGeo, cloakGeo, restX, restY, restZ, uArr, vArr, count };
 }
 
 export function BoatEntity() {
@@ -291,7 +277,6 @@ export function BoatEntity() {
   const classId = useGameStore((s) => s.classId);
   const lanternOn = useGameStore((s) => s.lanternOn);
 
-  const cls = CHARACTER_CLASSES[classId];
   const isAboard = mode === 'BOAT';
 
   const boatGroupRef = useRef<THREE.Group>(null);
@@ -303,7 +288,6 @@ export function BoatEntity() {
   const bowLightRef = useRef<THREE.PointLight>(null);
   const sternLightRef = useRef<THREE.PointLight>(null);
 
-  // Rebuilt realistic hooded rower refs
   const rowerTorsoRef = useRef<THREE.Group>(null);
   const rowerHeadRef = useRef<THREE.Group>(null);
   const rowerLeftArmRef = useRef<THREE.Group>(null);
@@ -311,7 +295,6 @@ export function BoatEntity() {
   const rowerRightArmRef = useRef<THREE.Group>(null);
   const rowerRightForearmRef = useRef<THREE.Group>(null);
 
-  // Pooled wake rings & splash droplets (strictly zero allocations in useFrame)
   const wakeMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const wakePoolRef = useRef<WakeParticle[]>(
     Array.from({ length: WAKE_COUNT }, (_, i) => ({
@@ -349,9 +332,6 @@ export function BoatEntity() {
   const rowerGeos = useMemo(() => buildRowerGeometries(), []);
 
   const mats = useMemo(() => {
-    const grimCloakHex = toGrimMedievalHex(cls.colors.cloak, 0.16, 0.12, 0.18);
-
-    // Rich dark tarred wet Breton oak & weathered iron palette (cove-boat.jpeg + GIF)
     const hullDark = createBdToonMaterial('#2d241c', {
       textureKind: 'wood',
       textureRepeat: 3,
@@ -376,6 +356,7 @@ export function BoatEntity() {
     });
     const oarWood = createBdToonMaterial('#4f3c29', { textureKind: 'wood', textureRepeat: 2 });
     const crateWood = createBdToonMaterial('#3b2d20', { textureKind: 'wood' });
+    const harpWood = createBdToonMaterial('#5c3e26', { textureKind: 'wood' });
     const sailLinen = createBdToonMaterial('#7d7768', {
       hatch: true,
       doubleSide: true,
@@ -388,16 +369,26 @@ export function BoatEntity() {
       emissive: '#38280b',
       emissiveIntensity: 0.25,
     });
+    const goldCirclet = createBdToonMaterial('#c99c42', {
+      emissive: '#593d10',
+      emissiveIntensity: 0.36,
+    });
     const shieldWood = createBdToonMaterial('#313b3e', { textureKind: 'wood' });
     const leather = createBdToonMaterial('#221a14', { hatch: true });
-    const brigandine = createBdToonMaterial('#342820', { hatch: true, hatchRepeat: 2 });
+    const wolfFur = createBdToonMaterial('#5c5347', { hatch: true, rimColor: '#99978e', rimStrength: 0.24 });
+    const seaScarf = createBdToonMaterial('#4d585a', { hatch: true });
+    const hairWarrior = createBdToonMaterial('#6e5738', { hatch: true });
+    const hairDark = createBdToonMaterial('#1e1a1b', { hatch: true });
+    const antlerDark = createBdToonMaterial('#2f2a22', { hatch: true, rimColor: '#778578', rimStrength: 0.25 });
+    const hoodShadow = createBdToonMaterial('#090c0d', { hatch: false });
     const sleeveLinen = createBdToonMaterial('#46443d', { hatch: true });
     const iron = createBdToonMaterial('#23292d', {
       hatch: false,
       rimColor: '#8d9ca0',
       rimStrength: 0.3,
     });
-    const skin = createBdToonMaterial('#9c7f69', { hatch: false });
+    const bladeSteel = createBdToonMaterial('#738087', { hatch: false });
+    const skin = createBdToonMaterial('#a2836c', { hatch: false });
     const lanternGlow = new THREE.MeshBasicMaterial({ color: '#eb9c38' });
     const lanternDim = new THREE.MeshBasicMaterial({ color: '#4d3b24' });
     const bilgeMat = new THREE.MeshToonMaterial({
@@ -417,12 +408,31 @@ export function BoatEntity() {
       opacity: 0.74,
       depthWrite: false,
     });
-    const playerCloak = createBdToonMaterial(grimCloakHex, {
+
+    const classTorsoHex =
+      classId === 'garde-menhir'
+        ? '#453325'
+        : classId === 'passeur-ecume'
+        ? '#22343e'
+        : classId === 'barde-tisseur'
+        ? '#362538'
+        : '#222d24';
+    const classCloakHex =
+      classId === 'garde-menhir'
+        ? '#2d312c'
+        : classId === 'passeur-ecume'
+        ? '#20313a'
+        : classId === 'barde-tisseur'
+        ? '#312333'
+        : '#1e2b22';
+
+    const playerTorso = createBdToonMaterial(classTorsoHex, { hatch: true, hatchRepeat: 2 });
+    const playerCloak = createBdToonMaterial(classCloakHex, {
       hatch: true,
       doubleSide: true,
       hatchRepeat: 3,
-      rimColor: '#7a8a8e',
-      rimStrength: 0.24,
+      rimColor: classId === 'ombrier-yeun' ? '#589c86' : '#7a8a8e',
+      rimStrength: 0.25,
     });
     const outline = createInkOutlineMaterial('#0b0f11');
 
@@ -433,24 +443,33 @@ export function BoatEntity() {
       gunwale,
       oarWood,
       crateWood,
+      harpWood,
       sailLinen,
       rope,
       bronze,
+      goldCirclet,
       shieldWood,
       leather,
-      brigandine,
+      wolfFur,
+      seaScarf,
+      hairWarrior,
+      hairDark,
+      antlerDark,
+      hoodShadow,
       sleeveLinen,
       iron,
+      bladeSteel,
       skin,
       lanternGlow,
       lanternDim,
       bilgeMat,
       wakeMat,
       splashMat,
+      playerTorso,
       playerCloak,
       outline,
     };
-  }, [cls.colors.cloak]);
+  }, [classId]);
 
   useEffect(() => {
     return () => {
@@ -459,6 +478,7 @@ export function BoatEntity() {
       gunwaleGeo.dispose();
       rowerGeos.torsoGeo.dispose();
       rowerGeos.hoodGeo.dispose();
+      rowerGeos.headGeo.dispose();
       rowerGeos.cloakGeo.dispose();
       mats.hullDark.dispose();
       mats.hullStrake.dispose();
@@ -466,20 +486,29 @@ export function BoatEntity() {
       mats.gunwale.dispose();
       mats.oarWood.dispose();
       mats.crateWood.dispose();
+      mats.harpWood.dispose();
       mats.sailLinen.dispose();
       mats.rope.dispose();
       mats.bronze.dispose();
+      mats.goldCirclet.dispose();
       mats.shieldWood.dispose();
       mats.leather.dispose();
-      mats.brigandine.dispose();
+      mats.wolfFur.dispose();
+      mats.seaScarf.dispose();
+      mats.hairWarrior.dispose();
+      mats.hairDark.dispose();
+      mats.antlerDark.dispose();
+      mats.hoodShadow.dispose();
       mats.sleeveLinen.dispose();
       mats.iron.dispose();
+      mats.bladeSteel.dispose();
       mats.skin.dispose();
       mats.lanternGlow.dispose();
       mats.lanternDim.dispose();
       mats.bilgeMat.dispose();
       mats.wakeMat.dispose();
       mats.splashMat.dispose();
+      mats.playerTorso.dispose();
       mats.playerCloak.dispose();
     };
   }, [hullGeo, strakeGeo, gunwaleGeo, rowerGeos, mats]);
@@ -494,7 +523,6 @@ export function BoatEntity() {
       boatGroupRef.current.rotation.set(boat.pitch, boat.yaw, boat.roll, 'YXZ');
     }
 
-    // Articulated rowing oars sweeping & dipping
     const strokePower = 0.24 + boat.oarStrokeBoost * 0.6;
     const sweep = Math.sin(boat.oarPhase) * strokePower;
     const dip = Math.cos(boat.oarPhase) * (0.15 + boat.oarStrokeBoost * 0.28);
@@ -508,7 +536,6 @@ export function BoatEntity() {
       stbdOarRef.current.rotation.z = 0.34 + dip;
     }
 
-    // Articulated stern rudder & tiller
     if (rudderRef.current) {
       const targetRudder = THREE.MathUtils.clamp(-boat.angularVel * 0.55, -0.55, 0.55);
       rudderRef.current.rotation.y = THREE.MathUtils.lerp(
@@ -518,13 +545,11 @@ export function BoatEntity() {
       );
     }
 
-    // Reefed sail loose tail fluttering in the Finistère gale
     if (sailTailRef.current) {
       sailTailRef.current.rotation.x = 0.15 + Math.sin(t * 5.2) * 0.14 + Math.cos(t * 8.4) * 0.06;
       sailTailRef.current.rotation.z = Math.sin(t * 3.7) * 0.08;
     }
 
-    // Rebuilt realistic 7.5-head hooded hero rowing + vertex-animated cloak billowing sternward
     const boatSpeed = Math.hypot(boat.vx, boat.vz);
     if (isAboard) {
       const pullCurve = Math.sin(boat.oarPhase);
@@ -552,7 +577,6 @@ export function BoatEntity() {
         rowerRightForearmRef.current.rotation.x = 0.48 - armReach * 0.5;
       }
 
-      // Direct Float32Array vertex animation on rower's tattered cloak (zero allocations!)
       const posAttr = rowerGeos.cloakGeo.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       const gust = 0.45 + Math.sin(t * 2.1) * 0.2 + Math.min(0.6, boatSpeed * 0.08);
@@ -579,7 +603,6 @@ export function BoatEntity() {
       }
     }
 
-    // Rising dark bilge water inside hull
     if (bilgeWaterRef.current) {
       const pct = Math.max(0, Math.min(1, boat.waterLevel / 100));
       bilgeWaterRef.current.visible = pct > 0.02;
@@ -588,7 +611,6 @@ export function BoatEntity() {
       bilgeWaterRef.current.scale.set(wScale, 1, 0.78 + pct * 0.22);
     }
 
-    // Flickering warm amber bow & stern wrought-iron lanterns (#eb9c38)
     const flicker = 1 + Math.sin(t * 8.4) * 0.07 + Math.cos(t * 14.1) * 0.04;
     if (bowLightRef.current) {
       bowLightRef.current.intensity = (lanternOn ? 5.2 : 2.8) * flicker;
@@ -597,7 +619,6 @@ export function BoatEntity() {
       sternLightRef.current.intensity = (lanternOn ? 2.4 : 1.1) * flicker;
     }
 
-    // Spawn splashing foam droplets on oar dip AND dramatic whitewater bow spray at speed
     const sinY = Math.sin(boat.yaw);
     const cosY = Math.cos(boat.yaw);
     const sPool = splashPoolRef.current;
@@ -624,7 +645,6 @@ export function BoatEntity() {
     }
     prevOarDipRef.current = dip;
 
-    // Whitewater bow cutwater spray when plowing through Atlantic swell
     if (boatSpeed > 1.8) {
       bowSprayTimerRef.current += dt;
       if (bowSprayTimerRef.current >= 0.14) {
@@ -664,7 +684,6 @@ export function BoatEntity() {
       }
     }
 
-    // Churned whitewater stern & bow foam wake rings
     const pool = wakePoolRef.current;
     if (boatSpeed > 0.5) {
       wakeSpawnTimerRef.current += dt;
@@ -706,13 +725,11 @@ export function BoatEntity() {
   return (
     <>
       <group ref={boatGroupRef}>
-        {/* Main sculpted dark tarred Breton clinker hull + subtle fine ink outline */}
         <mesh geometry={hullGeo} material={mats.hullDark} castShadow receiveShadow />
         <mesh geometry={hullGeo} scale={[1.018, 1.022, 1.012]} material={mats.outline} />
         <mesh geometry={strakeGeo} material={mats.hullStrake} castShadow />
         <mesh geometry={gunwaleGeo} material={mats.gunwale} castShadow />
 
-        {/* Inner weathered floor grating + dark oak ribs */}
         <mesh position={[0, -0.15, -0.08]} material={mats.hullPlank} receiveShadow>
           <boxGeometry args={[0.94, 0.06, 3.05]} />
         </mesh>
@@ -722,7 +739,6 @@ export function BoatEntity() {
           </mesh>
         ))}
 
-        {/* Wooden rowing thwarts */}
         <mesh position={[0, 0.28, -1.66]} material={mats.hullPlank} castShadow>
           <boxGeometry args={[1.32, 0.075, 0.46]} />
         </mesh>
@@ -733,7 +749,6 @@ export function BoatEntity() {
           <boxGeometry args={[1.44, 0.075, 0.42]} />
         </mesh>
 
-        {/* Weathered iron thole pins (oarlocks) */}
         <mesh position={[1.05, 0.56, 0.05]} material={mats.iron}>
           <cylinderGeometry args={[0.025, 0.03, 0.14, 6]} />
         </mesh>
@@ -741,41 +756,33 @@ export function BoatEntity() {
           <cylinderGeometry args={[0.025, 0.03, 0.14, 6]} />
         </mesh>
 
-        {/* REEFED / HALF-FURLED WEATHERED LINEN SAIL ON LOW STEPPED STUB-MAST (GIF silhouette without blocking view!) */}
+        {/* Reefed weathered linen sail on low stepped stub-mast */}
         <group position={[0, 0.26, 0.88]}>
-          {/* Carved dark oak mast partner block */}
           <mesh position={[0, 0.05, 0]} material={mats.gunwale}>
             <boxGeometry args={[0.28, 0.12, 0.28]} />
           </mesh>
-          {/* Low stepped weathered oak stub-mast (height ~1.48m, clear of camera sightline) */}
           <mesh position={[0, 0.78, 0]} material={mats.oarWood} castShadow>
             <cylinderGeometry args={[0.036, 0.054, 1.48, 8]} />
           </mesh>
-          {/* Iron mast collar */}
           <mesh position={[0, 1.32, 0]} material={mats.iron}>
             <cylinderGeometry args={[0.044, 0.046, 0.08, 8]} />
           </mesh>
-          {/* Slightly angled horizontal yardarm spar with half-furled weathered linen sail */}
           <group position={[0, 1.32, 0.05]} rotation={[0, 0, 0.05]}>
             <mesh rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
               <cylinderGeometry args={[0.024, 0.028, 1.72, 7]} />
             </mesh>
-            {/* Bundled/reefed weathered damp linen sail folds lashed along yard */}
             <mesh position={[0, -0.07, 0.03]} rotation={[0, 0, Math.PI * 0.5]} material={mats.sailLinen} castShadow>
               <cylinderGeometry args={[0.085, 0.095, 1.48, 8]} />
             </mesh>
-            {/* Dark hemp sail reefing lashings */}
             {[-0.55, -0.18, 0.18, 0.55].map((xPos, i) => (
               <mesh key={i} position={[xPos, -0.06, 0.03]} rotation={[0, Math.PI * 0.5, 0]} material={mats.rope}>
                 <torusGeometry args={[0.092, 0.013, 5, 10]} />
               </mesh>
             ))}
-            {/* Short fluttering reefed sail skirt corner */}
             <mesh ref={sailTailRef} position={[0, -0.24, 0.04]} material={mats.sailLinen} castShadow>
               <boxGeometry args={[1.38, 0.24, 0.025]} />
             </mesh>
           </group>
-          {/* Port & Starboard hemp rigging shrouds running to gunwales */}
           <mesh position={[0.48, 0.72, -0.1]} rotation={[0.08, 0, -0.58]} material={mats.rope}>
             <cylinderGeometry args={[0.011, 0.011, 1.42, 5]} />
           </mesh>
@@ -784,7 +791,7 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* Sweeping curved high Breton stempost prow (+Z) */}
+        {/* High curved Breton stempost prow */}
         <group position={[0, 0.56, 2.26]}>
           <mesh position={[0, -0.05, 0.04]} rotation={[0.42, 0, 0]} material={mats.gunwale} castShadow>
             <boxGeometry args={[0.14, 0.74, 0.16]} />
@@ -797,7 +804,7 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* Warm Caged Iron & Brass Bow Lantern (#eb9c38) */}
+        {/* Warm caged bow lantern */}
         <group position={[0, 1.15, 2.18]}>
           <mesh position={[0, 0.12, 0.1]} rotation={[0.4, 0, 0]} material={mats.iron}>
             <cylinderGeometry args={[0.018, 0.022, 0.26, 6]} />
@@ -830,7 +837,7 @@ export function BoatEntity() {
           />
         </group>
 
-        {/* Stern Hanging Lantern on starboard quarter */}
+        {/* Stern hanging lantern */}
         <group position={[-0.56, 0.78, -2.14]}>
           <mesh position={[0, -0.12, 0]} material={mats.iron}>
             <cylinderGeometry args={[0.02, 0.024, 0.36, 6]} />
@@ -854,7 +861,7 @@ export function BoatEntity() {
           />
         </group>
 
-        {/* Articulated Stern Rudder & Carved Tiller */}
+        {/* Stern rudder & tiller */}
         <group ref={rudderRef} position={[0, 0.24, -2.2]}>
           <mesh position={[0, 0.18, 0.01]} material={mats.iron}>
             <boxGeometry args={[0.1, 0.06, 0.09]} />
@@ -870,7 +877,7 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* Coiled wet maritime hemp rope in the bow */}
+        {/* Coiled wet hemp rope & provision crate */}
         <group position={[0.24, 0.02, 1.56]}>
           <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.rope}>
             <torusGeometry args={[0.22, 0.052, 6, 14]} />
@@ -882,8 +889,6 @@ export function BoatEntity() {
             <torusGeometry args={[0.08, 0.038, 6, 10]} />
           </mesh>
         </group>
-
-        {/* Damp provision crate */}
         <group position={[-0.32, 0.1, -0.92]} rotation={[0, 0.14, 0]}>
           <mesh material={mats.crateWood} castShadow>
             <boxGeometry args={[0.46, 0.36, 0.52]} />
@@ -893,7 +898,7 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* Weathered dark wooden Celtic Buckler Shield mounted on port gunwale (cove-boat.jpeg) */}
+        {/* Weathered dark Celtic buckler shield */}
         <group position={[1.01, 0.36, -0.78]} rotation={[0, Math.PI * 0.5, 0.14]}>
           <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.shieldWood} castShadow>
             <cylinderGeometry args={[0.35, 0.35, 0.055, 14]} />
@@ -912,7 +917,6 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* Rising dark bilge water inside hull */}
         <mesh
           ref={bilgeWaterRef}
           position={[0, -0.14, 0]}
@@ -923,7 +927,7 @@ export function BoatEntity() {
           <planeGeometry args={[1.45, 3.25]} />
         </mesh>
 
-        {/* Port Oar (+X) */}
+        {/* Port & Starboard Oars */}
         <group ref={portOarRef} position={[1.05, 0.54, 0.05]}>
           <mesh position={[0.92, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
             <cylinderGeometry args={[0.03, 0.04, 2.7, 7]} />
@@ -935,8 +939,6 @@ export function BoatEntity() {
             <boxGeometry args={[0.72, 0.038, 0.22]} />
           </mesh>
         </group>
-
-        {/* Starboard Oar (-X) */}
         <group ref={stbdOarRef} position={[-1.05, 0.54, 0.05]}>
           <mesh position={[-0.92, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} material={mats.oarWood} castShadow>
             <cylinderGeometry args={[0.03, 0.04, 2.7, 7]} />
@@ -949,10 +951,9 @@ export function BoatEntity() {
           </mesh>
         </group>
 
-        {/* REBUILT REALISTIC 7.5-HEAD HOODED HERO ABOARD IN BOAT MODE */}
+        {/* CLASS-DISTINCT V4 HERO ABOARD WHEN ROWING (facing bow +Z, back facing camera -Z!) */}
         {isAboard && (
           <group position={[0, 0.3, -0.14]}>
-            {/* Seated Pelvis & Braced Tall Leather Boots */}
             <mesh position={[0, 0.07, 0]} material={mats.leather}>
               <boxGeometry args={[0.3, 0.14, 0.26]} />
             </mesh>
@@ -973,45 +974,89 @@ export function BoatEntity() {
               </mesh>
             </group>
 
-            {/* Articulated Leaning Upper Torso */}
             <group ref={rowerTorsoRef} position={[0, 0.14, 0]}>
-              <mesh geometry={rowerGeos.torsoGeo} material={mats.brigandine} castShadow />
+              <mesh geometry={rowerGeos.torsoGeo} material={mats.playerTorso} castShadow />
               <mesh position={[0, 0.05, 0]} material={mats.leather}>
                 <cylinderGeometry args={[0.17, 0.18, 0.08, 10]} />
               </mesh>
 
-              {/* Cowl collar & 3-lame segmented shoulder pauldrons */}
-              <mesh position={[0, 0.47, -0.01]} scale={[1.08, 1, 0.88]} material={mats.playerCloak} castShadow>
-                <coneGeometry args={[0.29, 0.19, 12]} />
-              </mesh>
-              <group position={[0.23, 0.46, 0]} rotation={[0, 0, -0.26]}>
-                <mesh material={mats.iron} castShadow>
-                  <sphereGeometry args={[0.102, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
-                </mesh>
-                <mesh position={[0.02, -0.042, 0]} rotation={[0, 0, -0.15]} material={mats.brigandine}>
-                  <cylinderGeometry args={[0.092, 0.1, 0.05, 9]} />
-                </mesh>
-              </group>
-              <group position={[-0.23, 0.46, 0]} rotation={[0, 0, 0.26]}>
-                <mesh material={mats.iron} castShadow>
-                  <sphereGeometry args={[0.102, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
-                </mesh>
-                <mesh position={[-0.02, -0.042, 0]} rotation={[0, 0, 0.15]} material={mats.brigandine}>
-                  <cylinderGeometry args={[0.092, 0.1, 0.05, 9]} />
-                </mesh>
-              </group>
+              {/* CLASS-SPECIFIC UPPER SHOULDERS & BACK GEAR (-Z faces stern/camera!) */}
+              {classId === 'garde-menhir' && (
+                <>
+                  <mesh position={[0, 0.47, -0.02]} scale={[1.2, 1, 0.94]} material={mats.wolfFur} castShadow>
+                    <coneGeometry args={[0.34, 0.26, 12]} />
+                  </mesh>
+                  <mesh position={[0, 0.53, -0.01]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.wolfFur}>
+                    <torusGeometry args={[0.16, 0.065, 8, 14]} />
+                  </mesh>
+                  {([-1, 1] as const).map((side) => (
+                    <mesh key={side} position={[side * 0.24, 0.46, 0]} rotation={[0, 0, -side * 0.26]} material={mats.iron} castShadow>
+                      <sphereGeometry args={[0.11, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.54]} />
+                    </mesh>
+                  ))}
+                </>
+              )}
 
-              {/* Weathered bronze Celtic round brooch on upper back (-Z) */}
+              {classId === 'passeur-ecume' && (
+                <>
+                  <mesh position={[0, 0.53, -0.03]} material={mats.playerTorso}>
+                    <cylinderGeometry args={[0.172, 0.152, 0.15, 10, 1, true, Math.PI * 0.28, Math.PI * 1.44]} />
+                  </mesh>
+                  <mesh position={[0, 0.53, 0]} rotation={[Math.PI * 0.5, 0, 0]} material={mats.seaScarf}>
+                    <torusGeometry args={[0.132, 0.05, 8, 12]} />
+                  </mesh>
+                  {/* Back whaling harpoon + boarding saber scabbard */}
+                  <group position={[0.02, 0.3, -0.2]} rotation={[-0.04, 0, -0.52]}>
+                    <mesh material={mats.oarWood}>
+                      <cylinderGeometry args={[0.02, 0.024, 1.42, 6]} />
+                    </mesh>
+                    <mesh position={[0, 0.74, 0]} material={mats.bladeSteel}>
+                      <coneGeometry args={[0.048, 0.22, 4]} />
+                    </mesh>
+                  </group>
+                </>
+              )}
+
+              {classId === 'barde-tisseur' && (
+                <>
+                  <mesh position={[0, 0.46, -0.02]} scale={[1.08, 1, 0.88]} material={mats.playerCloak}>
+                    <coneGeometry args={[0.3, 0.2, 12]} />
+                  </mesh>
+                  {/* Carved wooden Breton Celtic Harp strapped across the back! */}
+                  <group position={[-0.02, 0.34, -0.22]} rotation={[-0.06, 0, 0.24]}>
+                    <mesh position={[-0.11, -0.02, 0]} rotation={[0, 0, 0.18]} material={mats.harpWood}>
+                      <boxGeometry args={[0.07, 0.54, 0.06]} />
+                    </mesh>
+                    <mesh position={[0.11, 0, 0]} rotation={[0, 0, -0.15]} material={mats.harpWood}>
+                      <cylinderGeometry args={[0.022, 0.026, 0.54, 7]} />
+                    </mesh>
+                    <mesh position={[0, 0.26, 0]} rotation={[0, 0, -0.18]} material={mats.goldCirclet}>
+                      <boxGeometry args={[0.28, 0.045, 0.04]} />
+                    </mesh>
+                    <mesh position={[0, -0.25, 0]} material={mats.harpWood}>
+                      <boxGeometry args={[0.22, 0.05, 0.05]} />
+                    </mesh>
+                    {HARP_STRING_X.map((sx, idx) => (
+                      <mesh key={idx} position={[sx, 0.01, 0]} material={mats.goldCirclet}>
+                        <cylinderGeometry args={[0.0045, 0.0045, 0.48, 4]} />
+                      </mesh>
+                    ))}
+                  </group>
+                </>
+              )}
+
+              {classId === 'ombrier-yeun' && (
+                <mesh position={[0, 0.47, -0.02]} scale={[1.1, 1, 0.9]} material={mats.playerCloak}>
+                  <coneGeometry args={[0.31, 0.22, 11]} />
+                </mesh>
+              )}
+
+              {/* Bronze brooch & Vertex-Animated Cloak streaming sternward (-Z) */}
               <group position={[0.03, 0.45, -0.175]}>
                 <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.bronze}>
-                  <cylinderGeometry args={[0.068, 0.068, 0.028, 12]} />
-                </mesh>
-                <mesh position={[0, 0, -0.014]} material={mats.leather}>
-                  <torusGeometry args={[0.046, 0.01, 6, 12]} />
+                  <cylinderGeometry args={[0.064, 0.064, 0.026, 12]} />
                 </mesh>
               </group>
-
-              {/* Vertex-Animated Storm-Whipped Cloak streaming over stern (-Z) */}
               <mesh
                 geometry={rowerGeos.cloakGeo}
                 position={[0, 0.47, -0.14]}
@@ -1019,23 +1064,78 @@ export function BoatEntity() {
                 castShadow
               />
 
-              {/* Sculpted Realistic Draped Hood & Head facing bow (+Z) */}
+              {/* CLASS-DISTINCT HEAD / HAIR / HEADGEAR facing bow (+Z) */}
               <group ref={rowerHeadRef} position={[0, 0.56, -0.005]}>
-                <mesh position={[0, 0.07, 0.025]} material={mats.skin}>
-                  <sphereGeometry args={[0.09, 9, 9]} />
-                </mesh>
-                <mesh
-                  geometry={rowerGeos.hoodGeo}
-                  position={[0, 0, -0.015]}
-                  material={mats.playerCloak}
-                  castShadow
-                />
-                <mesh position={[0, 0.13, -0.135]} rotation={[-1.25, 0, 0]} material={mats.playerCloak}>
-                  <coneGeometry args={[0.092, 0.22, 7]} />
-                </mesh>
+                {classId === 'garde-menhir' && (
+                  <group>
+                    <mesh geometry={rowerGeos.headGeo} material={mats.skin} castShadow />
+                    <mesh position={[0, 0.2, -0.01]} material={mats.hairWarrior}>
+                      <boxGeometry args={[0.115, 0.075, 0.19]} />
+                    </mesh>
+                    <mesh position={[0, 0.14, -0.13]} rotation={[-0.35, 0, 0]} material={mats.hairWarrior}>
+                      <capsuleGeometry args={[0.026, 0.18, 4, 7]} />
+                    </mesh>
+                  </group>
+                )}
+
+                {classId === 'passeur-ecume' && (
+                  <group>
+                    <mesh geometry={rowerGeos.headGeo} material={mats.skin} castShadow />
+                    <mesh position={[0, 0.06, 0.01]} material={mats.seaScarf}>
+                      <cylinderGeometry args={[0.1, 0.106, 0.09, 10]} />
+                    </mesh>
+                    <mesh position={[0, 0.2, -0.01]} rotation={[0.12, 0, 0]} material={mats.playerTorso} castShadow>
+                      <cylinderGeometry args={[0.095, 0.115, 0.1, 10]} />
+                    </mesh>
+                    <mesh position={[0, 0.165, 0]} rotation={[0.12, 0, 0]} material={mats.leather}>
+                      <torusGeometry args={[0.118, 0.025, 7, 14]} />
+                    </mesh>
+                  </group>
+                )}
+
+                {classId === 'barde-tisseur' && (
+                  <group>
+                    <mesh geometry={rowerGeos.headGeo} material={mats.skin} castShadow />
+                    <mesh position={[0, 0.17, -0.02]} material={mats.hairDark} castShadow>
+                      <sphereGeometry args={[0.112, 10, 9]} />
+                    </mesh>
+                    <mesh position={[0, 0.07, -0.075]} rotation={[-0.18, 0, 0]} material={mats.hairDark}>
+                      <boxGeometry args={[0.17, 0.22, 0.08]} />
+                    </mesh>
+                    <mesh position={[0, 0.195, 0]} rotation={[Math.PI * 0.5 + 0.08, 0, 0]} material={mats.goldCirclet}>
+                      <torusGeometry args={[0.112, 0.013, 6, 16]} />
+                    </mesh>
+                  </group>
+                )}
+
+                {classId === 'ombrier-yeun' && (
+                  <group>
+                    <mesh position={[0, 0.11, 0.05]} material={mats.hoodShadow}>
+                      <sphereGeometry args={[0.092, 8, 8]} />
+                    </mesh>
+                    <mesh geometry={rowerGeos.hoodGeo} position={[0, 0, -0.015]} material={mats.playerCloak} castShadow />
+                    <mesh position={[0, 0.14, -0.14]} rotation={[-1.22, 0, 0]} material={mats.playerCloak}>
+                      <coneGeometry args={[0.096, 0.24, 7]} />
+                    </mesh>
+                    {/* Branching dark stag-antlers rising above the druid hood! */}
+                    {([-1, 1] as const).map((side) => (
+                      <group key={side} position={[side * 0.09, 0.22, -0.02]} rotation={[0.22, 0, -side * 0.42]}>
+                        <mesh position={[0, 0.13, 0]} material={mats.antlerDark}>
+                          <cylinderGeometry args={[0.013, 0.022, 0.28, 6]} />
+                        </mesh>
+                        <mesh position={[side * 0.06, 0.34, 0.03]} rotation={[-0.18, 0, -side * 0.35]} material={mats.antlerDark}>
+                          <cylinderGeometry args={[0.008, 0.014, 0.26, 6]} />
+                        </mesh>
+                        <mesh position={[side * 0.11, 0.28, -0.01]} rotation={[-0.05, 0, -side * 0.85]} material={mats.antlerDark}>
+                          <coneGeometry args={[0.01, 0.16, 5]} />
+                        </mesh>
+                      </group>
+                    ))}
+                  </group>
+                )}
               </group>
 
-              {/* Articulated Upper & Forearms pulling the Port (+X) & Starboard (-X) Oars */}
+              {/* Articulated Rowing Arms */}
               <group ref={rowerLeftArmRef} position={[0.24, 0.44, 0.02]}>
                 <mesh position={[0, -0.14, 0]} material={mats.sleeveLinen} castShadow>
                   <capsuleGeometry args={[0.052, 0.19, 4, 7]} />
@@ -1056,25 +1156,11 @@ export function BoatEntity() {
                   </mesh>
                 </group>
               </group>
-
-              {/* Weathered leather back-scabbard & hilt silhouette */}
-              <group position={[-0.02, 0.26, -0.19]} rotation={[-0.04, 0, 0.48]}>
-                <mesh material={mats.leather}>
-                  <boxGeometry args={[0.065, 0.88, 0.034]} />
-                </mesh>
-                <mesh position={[0, 0.46, 0]} material={mats.iron}>
-                  <boxGeometry args={[0.22, 0.026, 0.034]} />
-                </mesh>
-                <mesh position={[0, 0.57, 0]} material={mats.leather}>
-                  <cylinderGeometry args={[0.018, 0.02, 0.2, 6]} />
-                </mesh>
-              </group>
             </group>
           </group>
         )}
       </group>
 
-      {/* World-space pooled churned foam wake rings */}
       {Array.from({ length: WAKE_COUNT }).map((_, i) => (
         <mesh
           key={`wake-${i}`}
@@ -1089,7 +1175,6 @@ export function BoatEntity() {
         </mesh>
       ))}
 
-      {/* World-space pooled bow & oar whitewater splash droplets */}
       {Array.from({ length: SPLASH_COUNT }).map((_, i) => (
         <mesh
           key={`splash-${i}`}

@@ -71,17 +71,16 @@ function getRepeatedTexture(
 
 /**
  * 4-band grim 14th-century Finistère dark-gouache ramp (NearestFilter) for MeshToonMaterial.
- * Deep damp iron-slate shadows preserve heavy medieval mood while maintaining crisp graphic-novel separation.
+ * Preserves readable damp slate shadows so dip-pen hatching & stone fissures stay crisp.
  */
 export function createToonGradientTexture(): THREE.DataTexture {
   if (cachedToonGradient) return cachedToonGradient;
 
-  // 4 bands: readable iron-slate shadow, cool storm mid-shadow, muted damp body, pale-silver highlight
   const bands: Array<[number, number, number]> = [
     [102, 112, 120],
-    [146, 154, 160],
-    [196, 200, 198],
-    [242, 243, 236],
+    [148, 156, 162],
+    [198, 202, 200],
+    [242, 244, 236],
   ];
   const data = new Uint8Array(bands.length * 4);
   for (let i = 0; i < bands.length; i++) {
@@ -103,13 +102,12 @@ export function createToonGradientTexture(): THREE.DataTexture {
 }
 
 /**
- * Procedural CanvasTexture with crisp Franco-Belgian fine pen cross-hatching & weathered paper grain
- * for damp medieval cloth, oiled leather, and stonework.
+ * Procedural CanvasTexture with crisp Franco-Belgian fine pen cross-hatching & weathered paper grain.
  */
 export function createCrosshatchTexture(repeat: number | [number, number] = 1): THREE.Texture {
   if (!cachedCrosshatchTexture) {
     if (typeof document === 'undefined') {
-      cachedCrosshatchTexture = makeFallbackTexture(216, 214, 208);
+      cachedCrosshatchTexture = makeFallbackTexture(220, 218, 212);
     } else {
       const size = 256;
       const canvas = document.createElement('canvas');
@@ -118,45 +116,42 @@ export function createCrosshatchTexture(repeat: number | [number, number] = 1): 
       const ctx = canvas.getContext('2d');
 
       if (ctx) {
-        ctx.fillStyle = '#dddcd4';
+        ctx.fillStyle = '#e0dfd8';
         ctx.fillRect(0, 0, size, size);
 
         const rand = createPrng(48271);
 
-        // Damp weathered gouache wash mottling
-        for (let i = 0; i < 150; i++) {
+        // Fine cloth/paper grain washes (subtle, never blotchy)
+        for (let i = 0; i < 90; i++) {
           const x = rand() * size;
           const y = rand() * size;
-          const r = 10 + rand() * 24;
+          const w = 18 + rand() * 34;
+          const h = 3 + rand() * 6;
           ctx.fillStyle =
-            rand() > 0.45 ? 'rgba(92, 100, 102, 0.11)' : 'rgba(232, 232, 224, 0.10)';
+            rand() > 0.5 ? 'rgba(98, 106, 108, 0.06)' : 'rgba(244, 244, 238, 0.08)';
           for (const ox of [-size, 0, size]) {
-            for (const oy of [-size, 0, size]) {
-              ctx.beginPath();
-              ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-              ctx.fill();
-            }
+            ctx.fillRect(x + ox, y, w, h);
           }
         }
 
         // Primary 45-degree fine charcoal dip-pen hatching
-        ctx.strokeStyle = 'rgba(16, 20, 24, 0.22)';
-        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = 'rgba(18, 22, 26, 0.16)';
+        ctx.lineWidth = 0.85;
         for (let i = -size; i < size * 2; i += 7) {
-          const jitter = (rand() - 0.5) * 1.8;
+          const jitter = (rand() - 0.5) * 1.6;
           ctx.beginPath();
           ctx.moveTo(i + jitter, 0);
           ctx.lineTo(i - size + jitter, size);
           ctx.stroke();
         }
 
-        // Secondary broken pen cross-hatching
-        ctx.strokeStyle = 'rgba(14, 18, 22, 0.16)';
-        ctx.lineWidth = 0.8;
-        for (let i = 0; i < 95; i++) {
+        // Broken cross-hatch clusters
+        ctx.strokeStyle = 'rgba(16, 20, 24, 0.12)';
+        ctx.lineWidth = 0.75;
+        for (let i = 0; i < 85; i++) {
           const x = rand() * size;
           const y = rand() * size;
-          const len = 10 + rand() * 20;
+          const len = 9 + rand() * 18;
           for (const ox of [-size, 0, size]) {
             for (const oy of [-size, 0, size]) {
               ctx.beginPath();
@@ -167,11 +162,10 @@ export function createCrosshatchTexture(repeat: number | [number, number] = 1): 
           }
         }
 
-        // Paper grain speckle
-        for (let i = 0; i < 650; i++) {
+        for (let i = 0; i < 550; i++) {
           const x = Math.floor(rand() * size);
           const y = Math.floor(rand() * size);
-          ctx.fillStyle = rand() > 0.45 ? 'rgba(22, 26, 28, 0.10)' : 'rgba(242, 242, 234, 0.10)';
+          ctx.fillStyle = rand() > 0.45 ? 'rgba(24, 28, 30, 0.08)' : 'rgba(245, 245, 238, 0.09)';
           ctx.fillRect(x, y, 1.5, 1.5);
         }
       }
@@ -190,13 +184,14 @@ export function createCrosshatchTexture(repeat: number | [number, number] = 1): 
 }
 
 /**
- * Grim wet Finistère coastal granite rock texture: sharp vertical cliff striations,
- * dark inked fissures, pale grey-green coastal lichen, and fine dip-pen cross-hatching.
+ * Craggy organic Breton coastal granite texture (V4): angular multi-directional fractured facets,
+ * weathered horizontal bedding planes, subtle sea lichen, and fine dip-pen cross-hatching —
+ * ZERO rigid vertical ruler stripes!
  */
 export function createGraniteRockTexture(repeat: number | [number, number] = 1): THREE.Texture {
   if (!cachedGraniteTexture) {
     if (typeof document === 'undefined') {
-      cachedGraniteTexture = makeFallbackTexture(184, 188, 186);
+      cachedGraniteTexture = makeFallbackTexture(214, 218, 214);
     } else {
       const size = 512;
       const canvas = document.createElement('canvas');
@@ -207,82 +202,66 @@ export function createGraniteRockTexture(repeat: number | [number, number] = 1):
       if (ctx) {
         const rand = createPrng(91423);
 
-        // Weathered neutral-cool wet granite base (high enough not to double-darken vertex colors)
         ctx.fillStyle = '#d6dad6';
         ctx.fillRect(0, 0, size, size);
 
-        // Sharp vertical & fractured basalt/granite strata
-        for (let i = 0; i < 28; i++) {
-          const x = (i / 28) * size;
-          const w = 12 + rand() * 30;
-          const shade = rand();
-          ctx.fillStyle =
-            shade < 0.42
-              ? 'rgba(54, 62, 68, 0.30)'
-              : shade < 0.72
-              ? 'rgba(218, 222, 216, 0.22)'
-              : 'rgba(84, 88, 82, 0.24)';
-          for (const ox of [-size, 0, size]) {
-            ctx.beginPath();
-            ctx.moveTo(x + ox, 0);
-            ctx.lineTo(x + ox + w, 0);
-            ctx.lineTo(x + ox + w + (rand() - 0.5) * 16, size);
-            ctx.lineTo(x + ox + (rand() - 0.5) * 16, size);
-            ctx.closePath();
-            ctx.fill();
-          }
-        }
+        // Irregular interlocking angular granite fracture facets (multi-directional, organic)
+        for (let i = 0; i < 65; i++) {
+          const cx = rand() * size;
+          const cy = rand() * size;
+          const rx = 22 + rand() * 58;
+          const ry = 14 + rand() * 34;
+          const rot = (rand() - 0.5) * 0.7;
+          const tone = rand();
+          const fill =
+            tone < 0.35
+              ? 'rgba(72, 80, 86, 0.16)'
+              : tone < 0.72
+              ? 'rgba(232, 234, 228, 0.15)'
+              : 'rgba(98, 106, 94, 0.14)';
 
-        // Stepped wet cleavage shelves
-        for (let i = 0; i < 18; i++) {
-          const y = rand() * size;
-          const h = 8 + rand() * 24;
-          ctx.fillStyle =
-            rand() > 0.48 ? 'rgba(42, 48, 54, 0.26)' : 'rgba(210, 214, 208, 0.16)';
-          ctx.fillRect(0, y, size, h);
-        }
-
-        // Muted damp grey-green coastal lichen patches
-        for (let i = 0; i < 85; i++) {
-          const x = rand() * size;
-          const y = rand() * size;
-          const r = 6 + rand() * 18;
-          ctx.fillStyle =
-            rand() > 0.35 ? 'rgba(92, 108, 76, 0.24)' : 'rgba(128, 126, 104, 0.16)';
           for (const ox of [-size, 0, size]) {
             for (const oy of [-size, 0, size]) {
+              ctx.save();
+              ctx.translate(cx + ox, cy + oy);
+              ctx.rotate(rot);
+              ctx.fillStyle = fill;
               ctx.beginPath();
-              ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+              ctx.moveTo(-rx * 0.85, -ry * 0.5);
+              ctx.lineTo(rx * 0.65, -ry * 0.7);
+              ctx.lineTo(rx * 0.95, ry * 0.3);
+              ctx.lineTo(-rx * 0.45, ry * 0.8);
+              ctx.closePath();
               ctx.fill();
+              ctx.restore();
             }
           }
         }
 
-        // Deep jagged inked cliff cracks + cold wet silver edge highlight
-        for (let c = 0; c < 24; c++) {
+        // Subtle horizontal stratified coastal rock ledges
+        for (let i = 0; i < 14; i++) {
           let x = rand() * size;
           let y = rand() * size;
-          const segs = 7 + Math.floor(rand() * 8);
+          const segs = 6 + Math.floor(rand() * 5);
           const pts: Array<[number, number]> = [[x, y]];
           for (let s = 0; s < segs; s++) {
-            x += (rand() - 0.48) * 24;
-            y += 16 + rand() * 32;
+            x += 22 + rand() * 36;
+            y += (rand() - 0.5) * 14;
             pts.push([x, y]);
           }
-
           for (const ox of [-size, 0, size]) {
             for (const oy of [-size, 0, size]) {
-              ctx.strokeStyle = 'rgba(222, 228, 224, 0.32)';
-              ctx.lineWidth = 2.2;
+              ctx.strokeStyle = 'rgba(242, 244, 238, 0.28)';
+              ctx.lineWidth = 2.0;
               ctx.beginPath();
               pts.forEach(([px, py], idx) => {
-                if (idx === 0) ctx.moveTo(px + ox + 2.0, py + oy);
-                else ctx.lineTo(px + ox + 2.0, py + oy);
+                if (idx === 0) ctx.moveTo(px + ox, py + oy - 1.8);
+                else ctx.lineTo(px + ox, py + oy - 1.8);
               });
               ctx.stroke();
 
-              ctx.strokeStyle = 'rgba(12, 16, 20, 0.72)';
-              ctx.lineWidth = 1.75;
+              ctx.strokeStyle = 'rgba(18, 23, 27, 0.52)';
+              ctx.lineWidth = 1.5;
               ctx.lineCap = 'round';
               ctx.lineJoin = 'round';
               ctx.beginPath();
@@ -295,20 +274,21 @@ export function createGraniteRockTexture(repeat: number | [number, number] = 1):
           }
         }
 
-        // Horizontal strata ink creases
+        // Angled natural rock cleavage fissures (craggy diagonal cracks, NOT straight bars)
         for (let c = 0; c < 18; c++) {
-          let cx = rand() * size;
-          let cy = rand() * size;
-          const segs = 5 + Math.floor(rand() * 5);
-          const pts: Array<[number, number]> = [[cx, cy]];
+          let x = rand() * size;
+          let y = rand() * size;
+          const segs = 5 + Math.floor(rand() * 6);
+          const drift = (rand() - 0.5) * 28;
+          const pts: Array<[number, number]> = [[x, y]];
           for (let s = 0; s < segs; s++) {
-            cx += 18 + rand() * 30;
-            cy += (rand() - 0.5) * 12;
-            pts.push([cx, cy]);
+            x += drift + (rand() - 0.5) * 22;
+            y += 14 + rand() * 24;
+            pts.push([x, y]);
           }
           for (const ox of [-size, 0, size]) {
             for (const oy of [-size, 0, size]) {
-              ctx.strokeStyle = 'rgba(14, 18, 22, 0.56)';
+              ctx.strokeStyle = 'rgba(14, 18, 22, 0.58)';
               ctx.lineWidth = 1.4;
               ctx.beginPath();
               pts.forEach(([px, py], idx) => {
@@ -320,17 +300,17 @@ export function createGraniteRockTexture(repeat: number | [number, number] = 1):
           }
         }
 
-        // Dense Franco-Belgian engraving diagonal ink cross-hatching clusters
-        ctx.strokeStyle = 'rgba(14, 18, 22, 0.28)';
-        ctx.lineWidth = 0.95;
-        for (let i = 0; i < 190; i++) {
+        // Fine Franco-Belgian pen cross-hatching tucked into stone crevices
+        ctx.strokeStyle = 'rgba(18, 22, 26, 0.22)';
+        ctx.lineWidth = 0.85;
+        for (let i = 0; i < 150; i++) {
           const cx = rand() * size;
           const cy = rand() * size;
-          const lines = 4 + Math.floor(rand() * 6);
-          const len = 14 + rand() * 20;
+          const lines = 3 + Math.floor(rand() * 5);
+          const len = 10 + rand() * 16;
           for (let l = 0; l < lines; l++) {
-            const lx = cx + l * 4.2;
-            const ly = cy + l * 1.3;
+            const lx = cx + l * 4.0;
+            const ly = cy + l * 1.2;
             for (const ox of [-size, 0, size]) {
               for (const oy of [-size, 0, size]) {
                 ctx.beginPath();
@@ -342,12 +322,12 @@ export function createGraniteRockTexture(repeat: number | [number, number] = 1):
           }
         }
 
-        // Grit & wet granite mineral speckle
-        for (let i = 0; i < 1400; i++) {
+        // Fine granite mineral grain
+        for (let i = 0; i < 1600; i++) {
           const x = Math.floor(rand() * size);
           const y = Math.floor(rand() * size);
-          ctx.fillStyle = rand() > 0.45 ? 'rgba(18, 22, 26, 0.22)' : 'rgba(225, 228, 222, 0.18)';
-          ctx.fillRect(x, y, 2, 2);
+          ctx.fillStyle = rand() > 0.48 ? 'rgba(20, 24, 28, 0.16)' : 'rgba(235, 238, 232, 0.16)';
+          ctx.fillRect(x, y, 1.6, 1.6);
         }
       }
 
@@ -371,7 +351,7 @@ export function createGraniteRockTexture(repeat: number | [number, number] = 1):
 export function createMasonryTexture(repeat: number | [number, number] = 1): THREE.Texture {
   if (!cachedMasonryTexture) {
     if (typeof document === 'undefined') {
-      cachedMasonryTexture = makeFallbackTexture(170, 174, 170);
+      cachedMasonryTexture = makeFallbackTexture(182, 186, 182);
     } else {
       const size = 512;
       const canvas = document.createElement('canvas');
@@ -382,13 +362,12 @@ export function createMasonryTexture(repeat: number | [number, number] = 1): THR
       if (ctx) {
         const rand = createPrng(314159);
 
-        // Deep charcoal mortar bed
-        ctx.fillStyle = '#1f2428';
+        ctx.fillStyle = '#242a2e';
         ctx.fillRect(0, 0, size, size);
 
         const rows = 8;
         const rowH = size / rows;
-        const stonePalette = ['#b4b8b2', '#a5aca8', '#bcc0b6', '#949c9a', '#a8aba2', '#9ea39c'];
+        const stonePalette = ['#bfc3bd', '#b0b7b3', '#c6cac0', '#a0a8a6', '#b3b6ad', '#aab0a9'];
 
         for (let r = 0; r < rows; r++) {
           const y = r * rowH;
@@ -408,18 +387,15 @@ export function createMasonryTexture(repeat: number | [number, number] = 1): THR
             ctx.roundRect(bx, by, w, h, 3);
             ctx.fill();
 
-            // Cold wet top bevel
-            ctx.fillStyle = 'rgba(225, 230, 224, 0.22)';
+            ctx.fillStyle = 'rgba(232, 236, 230, 0.22)';
             ctx.fillRect(bx + 3, by + 2, w - 6, 5);
 
-            // Damp bottom block shadow
-            ctx.fillStyle = 'rgba(26, 32, 36, 0.30)';
+            ctx.fillStyle = 'rgba(26, 32, 36, 0.28)';
             ctx.fillRect(bx + 3, by + h - 10, w - 6, 8);
 
-            // Fine pen-and-ink stone hatching inside block
-            ctx.strokeStyle = 'rgba(14, 18, 22, 0.28)';
-            ctx.lineWidth = 0.9;
-            const hatchCount = 5 + Math.floor(rand() * 5);
+            ctx.strokeStyle = 'rgba(14, 18, 22, 0.25)';
+            ctx.lineWidth = 0.85;
+            const hatchCount = 5 + Math.floor(rand() * 4);
             for (let k = 0; k < hatchCount; k++) {
               const hx = bx + 6 + k * 6.5;
               ctx.beginPath();
@@ -428,24 +404,22 @@ export function createMasonryTexture(repeat: number | [number, number] = 1): THR
               ctx.stroke();
             }
 
-            // Crisp inked stone joint border
-            ctx.strokeStyle = 'rgba(12, 16, 20, 0.84)';
-            ctx.lineWidth = 2.2;
+            ctx.strokeStyle = 'rgba(14, 18, 22, 0.80)';
+            ctx.lineWidth = 2.0;
             ctx.beginPath();
             ctx.roundRect(bx, by, w, h, 3);
             ctx.stroke();
 
-            // Dark damp olive moss creeping along mortar seams
             if (rand() > 0.62) {
               const mx = bx + rand() * w;
               const my = by + (rand() > 0.5 ? 0 : h);
-              ctx.fillStyle = 'rgba(66, 84, 48, 0.52)';
+              ctx.fillStyle = 'rgba(72, 90, 52, 0.46)';
               ctx.beginPath();
               ctx.ellipse(
                 mx,
                 my,
-                8 + rand() * 14,
-                4 + rand() * 5,
+                7 + rand() * 12,
+                3.5 + rand() * 4.5,
                 (rand() - 0.5) * 0.4,
                 0,
                 Math.PI * 2
@@ -455,24 +429,22 @@ export function createMasonryTexture(repeat: number | [number, number] = 1): THR
           }
         }
 
-        // Vertical damp rainwater weathering streaks
-        for (let i = 0; i < 36; i++) {
+        for (let i = 0; i < 32; i++) {
           const sx = rand() * size;
-          const sw = 3 + rand() * 9;
+          const sw = 3 + rand() * 8;
           const grad = ctx.createLinearGradient(sx, 0, sx, size);
-          grad.addColorStop(0, 'rgba(20, 26, 28, 0.20)');
-          grad.addColorStop(0.5, 'rgba(20, 26, 28, 0.06)');
-          grad.addColorStop(1, 'rgba(20, 26, 28, 0.20)');
+          grad.addColorStop(0, 'rgba(20, 26, 28, 0.16)');
+          grad.addColorStop(0.5, 'rgba(20, 26, 28, 0.04)');
+          grad.addColorStop(1, 'rgba(20, 26, 28, 0.16)');
           ctx.fillStyle = grad;
           ctx.fillRect(sx, 0, sw, size);
         }
 
-        // Stone grit speckles
-        for (let i = 0; i < 950; i++) {
+        for (let i = 0; i < 900; i++) {
           const x = rand() * size;
           const y = rand() * size;
-          ctx.fillStyle = rand() > 0.5 ? 'rgba(16, 20, 24, 0.18)' : 'rgba(220, 224, 218, 0.14)';
-          ctx.fillRect(x, y, 2, 2);
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(16, 20, 24, 0.15)' : 'rgba(225, 229, 223, 0.14)';
+          ctx.fillRect(x, y, 1.8, 1.8);
         }
       }
 
@@ -495,7 +467,7 @@ export function createMasonryTexture(repeat: number | [number, number] = 1): THR
 export function createWeatheredWoodTexture(repeat: number | [number, number] = 1): THREE.Texture {
   if (!cachedWoodTexture) {
     if (typeof document === 'undefined') {
-      cachedWoodTexture = makeFallbackTexture(168, 156, 140);
+      cachedWoodTexture = makeFallbackTexture(178, 166, 150);
     } else {
       const size = 512;
       const canvas = document.createElement('canvas');
@@ -505,23 +477,22 @@ export function createWeatheredWoodTexture(repeat: number | [number, number] = 1
 
       if (ctx) {
         const rand = createPrng(77821);
-        ctx.fillStyle = '#bfb4a2';
+        ctx.fillStyle = '#c8bdab';
         ctx.fillRect(0, 0, size, size);
 
         const planks = 6;
         const plankH = size / planks;
-        const plankTints = ['#c2b7a6', '#b5aa98', '#a89c8a', '#bbb09e', '#ae9f8c'];
+        const plankTints = ['#cbc0af', '#beb3a1', '#b0a492', '#c3b8a6', '#b7a895'];
 
         for (let p = 0; p < planks; p++) {
           const y0 = p * plankH;
           ctx.fillStyle = plankTints[p % plankTints.length];
           ctx.fillRect(0, y0, size, plankH);
 
-          // Coarse weathered timber grain lines
           for (let g = 0; g < 20; g++) {
             const gy = y0 + 4 + rand() * (plankH - 8);
             ctx.strokeStyle =
-              rand() > 0.3 ? 'rgba(38, 28, 20, 0.28)' : 'rgba(224, 218, 204, 0.18)';
+              rand() > 0.3 ? 'rgba(38, 28, 20, 0.25)' : 'rgba(228, 222, 208, 0.18)';
             ctx.lineWidth = 0.9 + rand() * 1.4;
             ctx.beginPath();
             ctx.moveTo(0, gy);
@@ -537,17 +508,16 @@ export function createWeatheredWoodTexture(repeat: number | [number, number] = 1
           if (rand() > 0.45) {
             const kx = 40 + rand() * (size - 80);
             const ky = y0 + plankH * (0.3 + rand() * 0.4);
-            ctx.strokeStyle = 'rgba(28, 20, 14, 0.48)';
+            ctx.strokeStyle = 'rgba(28, 20, 14, 0.44)';
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.ellipse(kx, ky, 14 + rand() * 10, 5 + rand() * 3, 0, 0, Math.PI * 2);
             ctx.stroke();
           }
 
-          // Vertical plank butt joint + forged iron nails
           const jointX = ((p * 173 + 90) % (size - 90)) + 45;
-          ctx.strokeStyle = 'rgba(14, 16, 18, 0.78)';
-          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = 'rgba(14, 16, 18, 0.74)';
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
           ctx.moveTo(jointX, y0);
           ctx.lineTo(jointX, y0 + plankH);
@@ -557,24 +527,23 @@ export function createWeatheredWoodTexture(repeat: number | [number, number] = 1
             for (const ny of [y0 + plankH * 0.28, y0 + plankH * 0.72]) {
               ctx.fillStyle = '#15181c';
               ctx.beginPath();
-              ctx.arc(nx, ny, 3.6, 0, Math.PI * 2);
+              ctx.arc(nx, ny, 3.4, 0, Math.PI * 2);
               ctx.fill();
-              ctx.fillStyle = 'rgba(220, 224, 220, 0.24)';
+              ctx.fillStyle = 'rgba(220, 224, 220, 0.22)';
               ctx.beginPath();
               ctx.arc(nx - 1, ny - 1, 1.2, 0, Math.PI * 2);
               ctx.fill();
             }
           }
 
-          // Bold inked horizontal plank seam
-          ctx.strokeStyle = 'rgba(12, 14, 16, 0.85)';
-          ctx.lineWidth = 3.0;
+          ctx.strokeStyle = 'rgba(12, 14, 16, 0.80)';
+          ctx.lineWidth = 2.8;
           ctx.beginPath();
           ctx.moveTo(0, y0);
           ctx.lineTo(size, y0);
           ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(225, 222, 210, 0.20)';
+          ctx.strokeStyle = 'rgba(228, 225, 214, 0.18)';
           ctx.lineWidth = 1.2;
           ctx.beginPath();
           ctx.moveTo(0, y0 + 2.5);
@@ -597,13 +566,12 @@ export function createWeatheredWoodTexture(repeat: number | [number, number] = 1
 }
 
 /**
- * Gritty Franco-Belgian pen-and-ink earth, damp stone, and cross-hatch splat texture
- * overlaid onto desaturated Finistère moor & cliff terrain.
+ * Fine painterly watercolor & pen-grain terrain texture (kept backwards-compatible, ZERO giant dots!).
  */
 export function createTerrainSplatTexture(repeat: number | [number, number] = 1): THREE.Texture {
   if (!cachedTerrainTexture) {
     if (typeof document === 'undefined') {
-      cachedTerrainTexture = makeFallbackTexture(208, 206, 200);
+      cachedTerrainTexture = makeFallbackTexture(228, 228, 222);
     } else {
       const size = 512;
       const canvas = document.createElement('canvas');
@@ -613,45 +581,18 @@ export function createTerrainSplatTexture(repeat: number | [number, number] = 1)
 
       if (ctx) {
         const rand = createPrng(55109);
-
-        // Damp weathered cold-press neutral base
-        ctx.fillStyle = '#e2e2da';
+        ctx.fillStyle = '#e5e5de';
         ctx.fillRect(0, 0, size, size);
 
-        // Rough dark-gouache earth & stone brushwork
-        for (let i = 0; i < 290; i++) {
-          const x = rand() * size;
-          const y = rand() * size;
-          const rx = 12 + rand() * 30;
-          const ry = 5 + rand() * 13;
-          const angle = (rand() - 0.5) * Math.PI;
-          const bright = rand() > 0.52;
-          ctx.fillStyle = bright
-            ? 'rgba(232, 234, 224, 0.18)'
-            : 'rgba(66, 72, 68, 0.22)';
-
-          for (const ox of [-size, 0, size]) {
-            for (const oy of [-size, 0, size]) {
-              ctx.save();
-              ctx.translate(x + ox, y + oy);
-              ctx.rotate(angle);
-              ctx.beginPath();
-              ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.restore();
-            }
-          }
-        }
-
-        // Crisp hand-inked coastal turf & rock-crack tufts
-        ctx.strokeStyle = 'rgba(18, 22, 24, 0.34)';
-        ctx.lineWidth = 1.15;
+        // Fine wispy organic turf & pen strokes (zero blotchy ovals!)
+        ctx.strokeStyle = 'rgba(24, 28, 28, 0.18)';
+        ctx.lineWidth = 0.9;
         ctx.lineCap = 'round';
-        for (let i = 0; i < 280; i++) {
+        for (let i = 0; i < 420; i++) {
           const x = rand() * size;
           const y = rand() * size;
-          const len = 7 + rand() * 14;
-          const tilt = 0.22 + (rand() - 0.5) * 0.65;
+          const len = 5 + rand() * 11;
+          const tilt = 0.25 + (rand() - 0.5) * 0.55;
           for (const ox of [-size, 0, size]) {
             for (const oy of [-size, 0, size]) {
               ctx.beginPath();
@@ -662,35 +603,11 @@ export function createTerrainSplatTexture(repeat: number | [number, number] = 1)
           }
         }
 
-        // Dense Franco-Belgian diagonal pen cross-hatching patches
-        ctx.strokeStyle = 'rgba(14, 18, 22, 0.22)';
-        ctx.lineWidth = 0.9;
-        for (let i = 0; i < 160; i++) {
+        for (let i = 0; i < 1600; i++) {
           const x = rand() * size;
           const y = rand() * size;
-          const count = 3 + Math.floor(rand() * 5);
-          for (let k = 0; k < count; k++) {
-            const dx = k * 4.8;
-            for (const ox of [-size, 0, size]) {
-              for (const oy of [-size, 0, size]) {
-                ctx.beginPath();
-                ctx.moveTo(x + ox + dx, y + oy);
-                ctx.lineTo(x + ox + dx - 11, y + oy + 14);
-                ctx.stroke();
-              }
-            }
-          }
-        }
-
-        // Wet granite pebbles & grit stippling
-        for (let i = 0; i < 1100; i++) {
-          const x = rand() * size;
-          const y = rand() * size;
-          const r = 1 + rand() * 1.8;
-          ctx.fillStyle = rand() > 0.45 ? 'rgba(20, 24, 26, 0.20)' : 'rgba(224, 226, 218, 0.16)';
-          ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(28, 32, 32, 0.10)' : 'rgba(250, 250, 244, 0.12)';
+          ctx.fillRect(x, y, 1.5, 1.5);
         }
       }
 
@@ -708,15 +625,192 @@ export function createTerrainSplatTexture(repeat: number | [number, number] = 1)
 }
 
 /**
+ * True Multi-Layer Painterly World-Space Breton Terrain Material (V4):
+ * Uses MeshToonMaterial + onBeforeCompile so it natively receives Three.js directional shadows,
+ * hero/pier/chapel point lights, hemisphere bounce, and fog — while computing seamless
+ * world-space triplanar stratified granite cliffs, glistening wet shore shingle,
+ * muddy cliffside dirt footpath (via `aTrail` attribute), and fine wind-beaten olive peat moorland
+ * with dusty mauve heather & lichen brushstrokes (ZERO repeating polka dots or UV stretching!).
+ */
+export function createBretonTerrainMaterial(): THREE.MeshToonMaterial {
+  const mat = new THREE.MeshToonMaterial({
+    color: new THREE.Color('#ffffff'),
+    gradientMap: createToonGradientTexture(),
+    fog: true,
+  });
+
+  mat.customProgramCacheKey = () => 'bd-breton-terrain-v4';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `
+        #include <common>
+        attribute float aTrail;
+        varying vec3 vBdWorldPos;
+        varying vec3 vBdWorldNormal;
+        varying float vBdTrail;
+        `
+      )
+      .replace(
+        '#include <project_vertex>',
+        `
+        #include <project_vertex>
+        vec4 bdWp = modelMatrix * vec4( transformed, 1.0 );
+        vBdWorldPos = bdWp.xyz;
+        vBdWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );
+        vBdTrail = aTrail;
+        `
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `
+        #include <common>
+        varying vec3 vBdWorldPos;
+        varying vec3 vBdWorldNormal;
+        varying float vBdTrail;
+
+        float bdHash21( vec2 p ) {
+          p = fract( p * vec2( 127.1, 311.7 ) );
+          p += dot( p, p + 45.32 );
+          return fract( p.x * p.y );
+        }
+
+        float bdNoise2D( vec2 p ) {
+          vec2 i = floor( p );
+          vec2 f = fract( p );
+          vec2 u = f * f * ( 3.0 - 2.0 * f );
+          return mix(
+            mix( bdHash21( i ), bdHash21( i + vec2( 1.0, 0.0 ) ), u.x ),
+            mix( bdHash21( i + vec2( 0.0, 1.0 ) ), bdHash21( i + vec2( 1.0, 1.0 ) ), u.x ),
+            u.y
+          );
+        }
+
+        float bdFbm( vec2 p ) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2( 0.80, -0.60, 0.60, 0.80 );
+          for ( int i = 0; i < 4; i++ ) {
+            v += a * bdNoise2D( p );
+            p = rot * p * 2.06 + vec2( 11.3, 5.7 );
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        vec3 bdSrgbToLinear( vec3 c ) {
+          return pow( max( c, vec3( 0.0 ) ), vec3( 2.2 ) );
+        }
+        `
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+        vec3 wp = vBdWorldPos;
+        vec3 wn = normalize( vBdWorldNormal );
+        float slopeY = clamp( wn.y, 0.0, 1.0 );
+
+        // Multi-scale organic world-space painterly brush & soil fields (zero tiling!)
+        float macroField = bdFbm( wp.xz * 0.09 );
+        float midBrush = bdFbm( vec2( wp.x * 0.36 + wp.z * 0.14, -wp.x * 0.12 + wp.z * 0.42 ) );
+        float fineStroke = bdNoise2D( vec2( wp.x * 1.9 + midBrush * 1.6, wp.z * 2.4 - midBrush * 1.2 ) );
+        float microGrit = bdNoise2D( wp.xz * 5.2 );
+
+        // 1. Wind-beaten muted olive-brown peat moorland (#434b35) + heather (#57444e) + moss/lichen
+        vec3 colPeat = vec3( 0.263, 0.294, 0.208 );       // #434b35
+        vec3 colDarkMoss = vec3( 0.212, 0.251, 0.173 );   // #36402c
+        vec3 colDrySedge = vec3( 0.345, 0.353, 0.255 );   // #585a41
+        vec3 colHeather = vec3( 0.341, 0.267, 0.306 );    // #57444e
+        vec3 colLichen = vec3( 0.365, 0.396, 0.329 );     // #5d6554
+
+        vec3 moorCol = mix( colDarkMoss, colPeat, smoothstep( 0.24, 0.72, macroField ) );
+        moorCol = mix( moorCol, colDrySedge, smoothstep( 0.52, 0.86, midBrush ) * 0.52 );
+
+        // Organic wild heather patches on elevated moorland
+        float heatherPatch = bdFbm( wp.xz * 0.11 + vec2( 19.4, -7.2 ) );
+        float heatherMask = smoothstep( 0.56, 0.74, heatherPatch ) * smoothstep( 2.0, 3.8, wp.y );
+        moorCol = mix( moorCol, colHeather, heatherMask * 0.68 );
+
+        // Subtle wind-swept brushstroke texture modulation
+        moorCol *= ( 0.88 + fineStroke * 0.20 + ( microGrit - 0.5 ) * 0.08 );
+
+        // 2. Muddy beaten cliff footpath (#4c4338) with worn grey stone grit
+        vec3 colMud = vec3( 0.298, 0.263, 0.220 );        // #4c4338
+        vec3 colPathGrit = vec3( 0.380, 0.369, 0.333 );   // #615e55
+        vec3 trailCol = mix( colMud, colPathGrit, smoothstep( 0.42, 0.78, midBrush * 0.7 + microGrit * 0.3 ) );
+        float trailNoise = 0.78 + 0.32 * bdNoise2D( wp.xz * 0.85 );
+        float trailMask = clamp( vBdTrail * trailNoise, 0.0, 1.0 ) * smoothstep( 0.60, 0.78, slopeY );
+        vec3 surfaceCol = mix( moorCol, trailCol, trailMask * 0.90 );
+
+        // 3. Wet shore & tidal slate shingle (#2f3536) with coastal pebbles
+        vec3 colWetSlate = vec3( 0.184, 0.208, 0.212 );   // #2f3536
+        vec3 colShingle = vec3( 0.310, 0.325, 0.298 );    // #4f534c
+        float pebblePat = bdNoise2D( wp.xz * 3.8 ) * 0.6 + microGrit * 0.4;
+        vec3 shoreCol = mix( colWetSlate, colShingle, smoothstep( 0.35, 0.82, pebblePat ) * smoothstep( 0.0, 1.6, wp.y ) );
+        float shoreMask = 1.0 - smoothstep( 0.95, 2.35, wp.y + ( midBrush - 0.5 ) * 0.55 );
+        surfaceCol = mix( surfaceCol, shoreCol, shoreMask );
+
+        // 4. Triplanar steep stratified Breton granite cliff faces (#353d42 -> #4b5458)
+        vec2 cliffUv = abs( wn.x ) > abs( wn.z ) ? wp.zy : wp.xy;
+        float strataWarp = bdFbm( cliffUv * 0.18 ) * 2.2;
+        float strataBands = bdNoise2D( vec2( cliffUv.x * 0.22, cliffUv.y * 1.45 + strataWarp ) );
+        float fractureLine = 1.0 - smoothstep( 0.0, 0.14, abs( fract( cliffUv.y * 0.68 + strataWarp * 0.45 ) - 0.5 ) * 2.0 );
+        float rainStreak = bdNoise2D( vec2( cliffUv.x * 1.85, cliffUv.y * 0.22 ) );
+
+        vec3 colCliffDark = vec3( 0.208, 0.239, 0.259 );  // #353d42
+        vec3 colCliffMid = vec3( 0.294, 0.329, 0.345 );   // #4b5458
+        vec3 colCliffLit = vec3( 0.388, 0.420, 0.424 );   // #636b6c
+
+        vec3 cliffCol = mix( colCliffDark, colCliffMid, smoothstep( 0.25, 0.72, strataBands ) );
+        cliffCol = mix( cliffCol, colCliffLit, smoothstep( 0.68, 0.92, strataBands ) * 0.55 );
+        // Pale grey-green coastal lichen clinging to upper cliff ledges
+        cliffCol = mix( cliffCol, colLichen, smoothstep( 0.64, 0.86, macroField ) * smoothstep( 2.8, 7.5, wp.y ) * 0.42 );
+        // Fine vertical rainwater streaks & sharp dark granite horizontal fractures
+        cliffCol *= ( 0.86 + rainStreak * 0.18 );
+        cliffCol *= ( 1.0 - fractureLine * 0.36 );
+
+        float cliffMask = smoothstep( 0.76, 0.54, slopeY );
+        // Also expose granite rock on very high rocky promontory crests
+        float highRock = smoothstep( 7.2, 11.5, wp.y ) * ( 1.0 - smoothstep( 0.74, 0.92, slopeY ) );
+        surfaceCol = mix( surfaceCol, cliffCol, clamp( max( cliffMask, highRock ), 0.0, 1.0 ) );
+
+        // Fine Franco-Belgian pen contour stippling on dry/rocky surfaces
+        float inkHatch = smoothstep( 0.78, 0.94, bdNoise2D( vec2( wp.x * 3.1 + wp.z * 2.7, wp.y * 2.2 ) ) );
+        surfaceCol *= ( 1.0 - inkHatch * 0.09 );
+
+        diffuseColor.rgb *= bdSrgbToLinear( surfaceCol );
+        `
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        // Subtle glistening cold sky wet sheen on tidal rocks & rain-slick cliff facets
+        float wetZone = ( 1.0 - smoothstep( 0.4, 1.7, vBdWorldPos.y ) ) + smoothstep( 0.70, 0.45, clamp( normalize( vBdWorldNormal ).y, 0.0, 1.0 ) ) * 0.35;
+        vec3 wetV = normalize( vViewPosition );
+        vec3 wetN = normalize( normal );
+        float wetFresnel = pow( 1.0 - clamp( dot( wetN, wetV ), 0.0, 1.0 ), 3.2 );
+        gl_FragColor.rgb += vec3( 0.11, 0.14, 0.15 ) * wetFresnel * clamp( wetZone, 0.0, 1.0 ) * 0.55;
+        #include <dithering_fragment>
+        `
+      );
+  };
+
+  return mat;
+}
+
+/**
  * Heavy brooding 14th-century Finistère storm sky matching cove-boat.jpeg & Gemini_Generated_Gif.gif:
  * iron-grey/charcoal zenith (#222a2e) -> dense nimbus storm banks (#3d474c) ->
- * cold silver-ochre break low on the distant horizon (#7c847c), melting seamlessly into #445054 storm fog.
+ * cold silver-ochre break low on the distant horizon (#7c847c), melting seamlessly into #4b585d storm fog.
  */
 export function createPaintedSkyTexture(): THREE.Texture {
   if (cachedPaintedSkyTexture) return cachedPaintedSkyTexture;
 
   if (typeof document === 'undefined') {
-    cachedPaintedSkyTexture = makeFallbackTexture(68, 80, 84);
+    cachedPaintedSkyTexture = makeFallbackTexture(75, 88, 93);
     return cachedPaintedSkyTexture;
   }
 
@@ -730,20 +824,18 @@ export function createPaintedSkyTexture(): THREE.Texture {
   if (ctx) {
     const rand = createPrng(88023);
 
-    // Brooding vertical storm gradient: heavy charcoal zenith -> dense nimbus -> cold silver horizon -> fog
     const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
     skyGrad.addColorStop(0.0, '#222a2e');
     skyGrad.addColorStop(0.18, '#2f393e');
     skyGrad.addColorStop(0.35, '#3d474c');
-    skyGrad.addColorStop(0.46, '#697472');
-    skyGrad.addColorStop(0.505, '#7c847c');
-    skyGrad.addColorStop(0.545, '#4c585c');
-    skyGrad.addColorStop(0.60, '#445054');
-    skyGrad.addColorStop(1.0, '#364145');
+    skyGrad.addColorStop(0.46, '#6d7876');
+    skyGrad.addColorStop(0.505, '#828a82');
+    skyGrad.addColorStop(0.545, '#525f64');
+    skyGrad.addColorStop(0.60, '#4b585d');
+    skyGrad.addColorStop(1.0, '#3c484d');
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Cold pale silver-ochre break low on the far headland horizon (restrained, bleak — NOT sunny!)
     const breakX = w * 0.62;
     const breakY = h * 0.455;
     const drawHorizonBreak = (cx: number, cy: number, rx: number, ry: number, color: string) => {
@@ -753,8 +845,8 @@ export function createPaintedSkyTexture(): THREE.Texture {
         ctx.scale(1, ry / rx);
         const g = ctx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
         g.addColorStop(0, color);
-        g.addColorStop(0.52, 'rgba(132, 138, 128, 0.38)');
-        g.addColorStop(1, 'rgba(68, 80, 84, 0)');
+        g.addColorStop(0.52, 'rgba(138, 144, 134, 0.38)');
+        g.addColorStop(1, 'rgba(75, 88, 93, 0)');
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(0, 0, rx, 0, Math.PI * 2);
@@ -762,18 +854,17 @@ export function createPaintedSkyTexture(): THREE.Texture {
         ctx.restore();
       }
     };
-    drawHorizonBreak(breakX, breakY, 290, 95, 'rgba(174, 176, 158, 0.72)');
-    drawHorizonBreak(breakX - 180, breakY + 10, 200, 68, 'rgba(148, 154, 144, 0.42)');
-    drawHorizonBreak(w * 0.22, h * 0.46, 190, 60, 'rgba(128, 140, 140, 0.34)');
+    drawHorizonBreak(breakX, breakY, 290, 95, 'rgba(182, 184, 166, 0.75)');
+    drawHorizonBreak(breakX - 180, breakY + 10, 200, 68, 'rgba(154, 160, 150, 0.44)');
+    drawHorizonBreak(w * 0.22, h * 0.46, 190, 60, 'rgba(132, 144, 144, 0.34)');
 
-    // Faint slanted distant rain squall veils hanging under the storm clouds
     ctx.save();
     for (let i = 0; i < 11; i++) {
       const rx = (i / 11) * w + (rand() - 0.5) * 40;
       const g = ctx.createLinearGradient(rx, h * 0.28, rx + 55, h * 0.54);
       g.addColorStop(0, 'rgba(34, 42, 46, 0.24)');
       g.addColorStop(0.6, 'rgba(54, 64, 68, 0.16)');
-      g.addColorStop(1, 'rgba(68, 80, 84, 0)');
+      g.addColorStop(1, 'rgba(75, 88, 93, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(rx - 22, h * 0.28);
@@ -785,7 +876,6 @@ export function createPaintedSkyTexture(): THREE.Texture {
     }
     ctx.restore();
 
-    // Heavy rolling dark iron-grey storm nimbus puffs (seamless horizontal wrap)
     const drawStormCloud = (cx: number, cy: number, rx: number, ry: number, fillStyle: string) => {
       for (const ox of [-w, 0, w]) {
         ctx.save();
@@ -803,7 +893,6 @@ export function createPaintedSkyTexture(): THREE.Texture {
       }
     };
 
-    // Dense upper & mid brooding storm deck
     for (let i = 0; i < 78; i++) {
       const cx = rand() * w;
       const cy = 14 + rand() * (h * 0.36);
@@ -819,7 +908,6 @@ export function createPaintedSkyTexture(): THREE.Texture {
       );
     }
 
-    // Cold silver-slate backlit cloud rims low near the horizon break
     for (let i = 0; i < 34; i++) {
       const cx = rand() * w;
       const cy = h * 0.28 + rand() * (h * 0.19);
@@ -831,14 +919,13 @@ export function createPaintedSkyTexture(): THREE.Texture {
         cy,
         rx,
         ry,
-        nearBreak ? 'rgba(156, 160, 146, 0.30)' : 'rgba(116, 128, 130, 0.24)'
+        nearBreak ? 'rgba(164, 168, 154, 0.32)' : 'rgba(120, 132, 134, 0.24)'
       );
     }
 
-    // Fine charcoal gouache/ink storm cloud contour wisps
-    ctx.strokeStyle = 'rgba(20, 26, 30, 0.26)';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 44; i++) {
+    ctx.strokeStyle = 'rgba(20, 26, 30, 0.24)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 42; i++) {
       const cx = rand() * w;
       const cy = h * 0.1 + rand() * (h * 0.34);
       const span = 50 + rand() * 115;
@@ -855,11 +942,10 @@ export function createPaintedSkyTexture(): THREE.Texture {
       }
     }
 
-    // Dense damp coastal fog band melting cleanly into scene fog (#445054)
     const mistBand = ctx.createLinearGradient(0, h * 0.48, 0, h * 0.58);
-    mistBand.addColorStop(0, 'rgba(68, 80, 84, 0)');
-    mistBand.addColorStop(0.55, 'rgba(68, 80, 84, 0.78)');
-    mistBand.addColorStop(1, 'rgba(68, 80, 84, 1.0)');
+    mistBand.addColorStop(0, 'rgba(75, 88, 93, 0)');
+    mistBand.addColorStop(0.55, 'rgba(75, 88, 93, 0.78)');
+    mistBand.addColorStop(1, 'rgba(75, 88, 93, 1.0)');
     ctx.fillStyle = mistBand;
     ctx.fillRect(0, h * 0.48, w, h * 0.11);
   }
@@ -900,7 +986,6 @@ function resolveBdTexture(
 /**
  * Creates a Franco-Belgian dark-fantasy cel-shaded MeshToonMaterial using the grim 4-band
  * gouache ramp, optional painterly procedural texture, and subtle Fresnel rain-sheen rim light.
- * Backwards-compatible with all existing callers and cleanly omits undefined map/bumpMap params.
  */
 export function createBdToonMaterial(
   color: string | number,
@@ -911,13 +996,13 @@ export function createBdToonMaterial(
   const tex = resolveBdTexture(options?.textureKind, options?.hatch ?? false, repeat);
   const defaultBump =
     options?.textureKind === 'granite' || options?.textureKind === 'masonry'
-      ? 0.065
+      ? 0.06
       : options?.textureKind === 'wood'
-      ? 0.05
+      ? 0.048
       : options?.textureKind === 'terrain'
-      ? 0.045
+      ? 0.04
       : tex
-      ? 0.032
+      ? 0.03
       : 0;
 
   const matParams: THREE.MeshToonMaterialParameters = {
@@ -995,10 +1080,7 @@ export function createInkOutlineMaterial(thicknessColor = '#0b0f11'): THREE.Mesh
 }
 
 /**
- * Violent Stormy Finistère Atlantic Sea ShaderMaterial (V3 bleak dark-fantasy edition).
- * Matches cove-boat.jpeg & Gemini_Generated_Gif.gif: dark churning Atlantic swells (#0f1d21 / #1b3036 / #2a4449),
- * high-frequency fragment normal chop, fine dark inked trough cross-hatching, lacerated wind-whipped
- * lacy whitewater foam webs, cold silver-grey sky glints, and fierce crashing surf collars.
+ * Violent Stormy Finistère Atlantic Sea ShaderMaterial.
  * Vertex displacement uses the EXACT SAME wave formula as `getWaveHeight(x, z, uTime)` in crozonWorld.ts.
  */
 export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
@@ -1118,7 +1200,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
       }
 
       void main() {
-        // High-frequency storm wind-chop normal perturbation in fragment shader
         vec2 chopUv = vWorldPos.xz * 0.72 + vec2(uTime * 0.55, uTime * 0.34);
         float c0 = vnoise(chopUv);
         float cx = vnoise(chopUv + vec2(0.28, 0.0));
@@ -1134,7 +1215,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float ndl = clamp(dot(N, L), 0.0, 1.0);
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
 
-        // Domain-warped gale-streaked coordinates for lacerated lacy whitewater foam webs
         vec2 windUv = vec2(vWorldPos.x * 0.26 + vWorldPos.z * 0.09, -vWorldPos.x * 0.09 + vWorldPos.z * 0.34);
         vec2 warp = vec2(
           fbm(windUv + vec2(uTime * 0.22, -uTime * 0.14)),
@@ -1144,7 +1224,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float swirlB = fbm(windUv * 3.4 - (warp - 0.5) * 1.6 + vec2(-uTime * 0.28, uTime * 0.18));
         float fineSpray = vnoise(vWorldPos.xz * 1.45 - vec2(uTime * 0.52, -uTime * 0.35));
 
-        // 3-tone dark churning stormy Atlantic cel shading
         float shade = vWaveH * 1.25 + ndl * 0.40 + (swirlA - 0.5) * 0.36 + fresnel * 0.26;
         vec3 waterCol = uDeepColor;
         if (shade > 0.58) {
@@ -1153,14 +1232,12 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
           waterCol = uMidColor;
         }
 
-        // Fine pen-and-ink cross-hatching in deep dark wave troughs
         float troughMask = smoothstep(0.06, -0.24, vWaveH);
         float hatchA = step(0.84, fract((vWorldPos.x * 1.55 + vWorldPos.z * 1.25) * 2.3 + sin(vWorldPos.z * 0.5 + uTime * 1.4) * 0.9));
         float hatchB = step(0.88, fract((vWorldPos.x * 1.1 - vWorldPos.z * 1.65) * 2.1 - cos(vWorldPos.x * 0.45 + uTime) * 0.7));
         float troughInk = clamp(hatchA * 0.75 + hatchB * 0.55 * smoothstep(-0.08, -0.30, vWaveH), 0.0, 1.0);
         waterCol = mix(waterCol, uInkColor, troughMask * troughInk * 0.52);
 
-        // Lacerated organic wind-whipped lacy whitewater foam webs (thin high-frequency ridged filaments)
         float ridgeA = 1.0 - abs(swirlA * 2.0 - 1.0);
         float ridgeB = 1.0 - abs(swirlB * 2.0 - 1.0);
         float webMask = smoothstep(-0.08, 0.26, vWaveH + (fineSpray - 0.5) * 0.24);
@@ -1170,12 +1247,10 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         float veinFoam = step(0.64, webSignal);
         float veinInk = step(0.46, webSignal) - veinFoam;
 
-        // Sharp breaking storm wave whitecaps on steepest crests
         float crestSignal = vWaveH + (swirlA - 0.5) * 0.30 + (fineSpray - 0.5) * 0.14;
         float crestFoam = step(0.44, crestSignal);
         float crestInk = step(0.36, crestSignal) - crestFoam;
 
-        // Fierce crashing surf collars & spray rings around the 6 granite sea stacks
         float rockFoam = 0.0;
         float rockInk = 0.0;
         for (int i = 0; i < 6; i++) {
@@ -1192,7 +1267,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
           }
         }
 
-        // Crashing coastal surf around cove cliffs, pebble beach & chapel/menhir islets
         float beachProx = smoothstep(14.0, 22.0, vWorldPos.z) * smoothstep(9.0, -24.0, vWorldPos.x);
         float chapelShoreProx = smoothstep(12.6, 6.2, length(vWorldPos.xz - vec2(23.0, -19.5)));
         float menhirShoreProx = smoothstep(14.2, 8.2, length(vWorldPos.xz - vec2(-24.0, 6.8)));
@@ -1209,7 +1283,6 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
 
         vec3 col = mix(waterCol, uInkColor, totalInk * 0.64);
 
-        // Cold silver-grey stormy sky reflection glints on wet wind-rippled wave crests
         vec3 R = reflect(-V, N);
         float skyAlign = pow(max(dot(R, normalize(uCloudBreakDir)), 0.0), 8.0);
         float silverGlint = step(0.48, skyAlign + (fineSpray - 0.5) * 0.28 + fresnel * 0.22) * (1.0 - totalFoam);
@@ -1217,10 +1290,8 @@ export function createBretonSeaShaderMaterial(): THREE.ShaderMaterial {
         vec3 glintCol = uSunReflectColor * (1.0 + uLightning * 0.85);
         col = mix(col, glintCol, clamp(silverGlint * 0.36 + wetFresnel * 0.24, 0.0, 0.46));
 
-        // Lacerated storm whitewater foam
         col = mix(col, uFoamColor * (0.94 + uLightning * 0.25), totalFoam * 0.90);
 
-        // Dense wet Finistère storm fog (#445054)
         float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
         vec3 fogTint = mix(uFogColor, vec3(0.46, 0.52, 0.55), uLightning * 0.35);
         col = mix(col, fogTint, fogFactor);

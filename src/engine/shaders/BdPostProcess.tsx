@@ -3,11 +3,12 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 
 /**
- * V3 Realistic Franco-Belgian Pen-and-Ink + Dark Gouache Post-Processing Pass (pure Three.js):
- * - Fine, delicate, variable-weight charcoal dip-pen ink outlines (#0b0f11) fading cleanly with storm fog
- * - Screen-space diagonal pen cross-hatching in deep shadows (luminance < 0.28)
- * - Bleach-bypass dark-fantasy color grading (~22% world desaturation while preserving warm amber
- *   lanterns/candlelight and cold spectral cyan Annwn runes), cool iron-slate shadow lift,
+ * V4 Painterly Bloom + Franco-Belgian Dip-Pen & Dark Gouache Post-Processing Pass (pure Three.js):
+ * - Selective 9-tap circular painterly bloom extracting bright warm amber lanterns/firelight
+ *   and luminous spectral cyan runes / FF7 spell bursts for genuine atmospheric glow in rain mist
+ * - Fine, delicate, variable-weight charcoal dip-pen ink outlines (#0b0f11) fading cleanly with fog
+ * - Screen-space diagonal pen cross-hatching in shadows (luminance < 0.34)
+ * - Bleach-bypass dark-fantasy color grading with gentle cool iron-slate shadow lift,
  *   delicate cold-press watercolor paper grain, and moody graphic-novel border vignette
  */
 export const BdPostProcess: React.FC = () => {
@@ -97,6 +98,19 @@ export const BdPostProcess: React.FC = () => {
           return dot(tm, vec3(0.299, 0.587, 0.114));
         }
 
+        // Extract bright warm lantern/brazier amber and spectral cyan rune/spell HDR pixels for selective bloom
+        vec3 extractSelectiveBloom(vec2 uv) {
+          vec3 hdr = texture2D(tDiffuse, uv).rgb * uExposure;
+          float peak = max(hdr.r, max(hdr.g, hdr.b));
+          float warmBias = smoothstep(0.14, 0.55, hdr.r - hdr.b);
+          float cyanBias = smoothstep(0.10, 0.45, min(hdr.g, hdr.b) - hdr.r);
+          float chromaBoost = max(warmBias, cyanBias);
+          float thresh = mix(1.05, 0.58, chromaBoost);
+          float weight = smoothstep(thresh, thresh + 0.65, peak);
+          // Clamp bloom input gently so ultra-hot VFX never washes out the whole frame
+          return min(hdr, vec3(2.8)) * weight * (0.55 + chromaBoost * 0.65);
+        }
+
         float hash21(vec2 p) {
           p = fract(p * vec2(234.34, 435.345));
           p += dot(p, p + 34.23);
@@ -115,11 +129,27 @@ export const BdPostProcess: React.FC = () => {
         }
 
         void main() {
+          vec2 invRes = 1.0 / max(uResolution, vec2(1.0));
           // Fine sub-pixel pen sampling step (0.78px) for delicate Franco-Belgian dip-pen linework
-          vec2 texel = (1.0 / max(uResolution, vec2(1.0))) * 0.78;
+          vec2 texel = invRes * 0.78;
 
           vec3 hdrColor = texture2D(tDiffuse, vUv).rgb * uExposure;
           float centerDepth = readLinearDepth(vUv);
+
+          // Selective 9-tap circular painterly bloom (2 concentric rings for soft atmospheric rain-mist halo)
+          vec2 r1 = invRes * 3.8;
+          vec2 r2 = invRes * 8.2;
+          vec3 bloomAccum = extractSelectiveBloom(vUv) * 0.22;
+          bloomAccum += extractSelectiveBloom(vUv + vec2( r1.x,  0.0 )) * 0.11;
+          bloomAccum += extractSelectiveBloom(vUv + vec2(-r1.x,  0.0 )) * 0.11;
+          bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,   r1.y)) * 0.11;
+          bloomAccum += extractSelectiveBloom(vUv + vec2( 0.0,  -r1.y)) * 0.11;
+          bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71,  r2.y * 0.71)) * 0.085;
+          bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71,  r2.y * 0.71)) * 0.085;
+          bloomAccum += extractSelectiveBloom(vUv + vec2( r2.x * 0.71, -r2.y * 0.71)) * 0.085;
+          bloomAccum += extractSelectiveBloom(vUv + vec2(-r2.x * 0.71, -r2.y * 0.71)) * 0.085;
+
+          hdrColor += bloomAccum * 0.42;
 
           // 3x3 Sobel on log-depth for fine variable-weight pen silhouettes
           float dTL = log(readLinearDepth(vUv + texel * vec2(-1.0,  1.0)) + 1.0);
@@ -135,7 +165,6 @@ export const BdPostProcess: React.FC = () => {
           float gyD = -dTL - 2.0 * dTC - dTR + dBL + 2.0 * dBC + dBR;
           float depthGrad = sqrt(gxD * gxD + gyD * gyD);
 
-          // Variable weight: crisper near foreground subjects, dissolving softly into Finistère storm fog
           float fogEdgeFade = 1.0 - smoothstep(18.0, 82.0, centerDepth);
           float nearWeight = mix(0.68, 1.0, 1.0 - smoothstep(4.0, 26.0, centerDepth));
           float depthEdge = smoothstep(0.18, 0.56, depthGrad) * fogEdgeFade * nearWeight;
@@ -157,28 +186,25 @@ export const BdPostProcess: React.FC = () => {
           float notSky = 1.0 - smoothstep(uCameraFar * 0.45, uCameraFar * 0.68, centerDepth);
           float lumaEdge = smoothstep(0.32, 0.78, lumaGrad) * notSky * fogEdgeFade * 0.42;
 
-          // Fine pen-ink line mask (variable weight, never chunky black marker)
-          float inkMask = clamp(max(depthEdge * 0.72, lumaEdge), 0.0, 0.74);
+          float inkMask = clamp(max(depthEdge * 0.70, lumaEdge), 0.0, 0.72);
 
           // ACES Filmic tone mapping + linear -> sRGB
           vec3 srgb = linearToSrgb(acesFilmic(hdrColor));
           float lum = dot(srgb, vec3(0.299, 0.587, 0.114));
 
-          // Bleach-bypass dark-fantasy color grading:
-          // Desaturate bleak storm world by ~24% while protecting warm amber lanterns & cold cyan runes!
+          // Bleach-bypass dark-fantasy color grading: preserve warm amber lanterns & cold cyan runes
           float warmAmberMask = smoothstep(0.08, 0.26, srgb.r - srgb.b) * smoothstep(0.24, 0.68, srgb.r);
           float spectralCyanMask = smoothstep(0.06, 0.22, min(srgb.g, srgb.b) - srgb.r) * smoothstep(0.16, 0.55, srgb.g);
           float accentProtect = clamp(warmAmberMask + spectralCyanMask, 0.0, 1.0);
 
-          float satFactor = mix(0.76, 1.06, accentProtect);
+          float satFactor = mix(0.78, 1.08, accentProtect);
           srgb = clamp(mix(vec3(lum), srgb, satFactor), 0.0, 1.0);
 
-          // Gentle cool iron-slate shadow lift (prevents black-on-black crushing so pen hatching & dark silhouettes read cleanly)
+          // Gentle cool iron-slate shadow lift (prevents black-on-black crushing)
           float shadowMask = 1.0 - smoothstep(0.0, 0.48, lum);
           vec3 ironSlateLift = vec3(0.020, 0.026, 0.032) * shadowMask;
           srgb = clamp(srgb + ironSlateLift, 0.0, 1.0);
 
-          // Preserve warm amber firelight glow on lanterns & chapel hearth
           srgb += vec3(0.045, 0.018, -0.015) * warmAmberMask * smoothstep(0.32, 0.85, lum);
           srgb = clamp(srgb, 0.0, 1.0);
 
@@ -188,26 +214,24 @@ export const BdPostProcess: React.FC = () => {
           float diagA = (px.x * 0.76 + px.y * 0.65) + organicJitter;
           float diagB = (px.x * 0.62 - px.y * 0.78) - organicJitter;
 
-          // Fine crisp pen lines (1px hairline every ~5.8px)
           float lineA = 1.0 - smoothstep(0.18, 0.42, abs(fract(diagA / 5.8) - 0.5) * 2.0);
           float lineB = 1.0 - smoothstep(0.16, 0.38, abs(fract(diagB / 6.6) - 0.5) * 2.0);
 
           float hatchDepthFade = notSky * (1.0 - smoothstep(14.0, 68.0, centerDepth));
           float shadowBand1 = smoothstep(0.34, 0.16, lum);
           float shadowBand2 = smoothstep(0.20, 0.07, lum);
-          float penHatch = clamp(lineA * shadowBand1 * 0.80 + lineB * shadowBand2 * 0.58, 0.0, 1.0);
-          penHatch *= hatchDepthFade * (1.0 - accentProtect * 0.85);
+          float penHatch = clamp(lineA * shadowBand1 * 0.78 + lineB * shadowBand2 * 0.56, 0.0, 1.0);
+          penHatch *= hatchDepthFade * (1.0 - accentProtect * 0.88);
 
-          // Apply fine charcoal dip-pen outlines + shadow engraving cross-hatching (#0b0f11)
           vec3 inkSrgb = linearToSrgb(uInkColor);
-          float combinedInk = clamp(max(inkMask, penHatch * 0.28), 0.0, 0.76);
+          float combinedInk = clamp(max(inkMask * (1.0 - accentProtect * 0.45), penHatch * 0.26), 0.0, 0.74);
           srgb = mix(srgb, inkSrgb, combinedInk);
 
-          // Delicate cold-press watercolor paper grain (tactile, subtle)
+          // Delicate cold-press watercolor paper grain
           vec2 paperCoord = px * 0.30;
           float grain = (paperNoise(paperCoord) * 0.65 + paperNoise(paperCoord * 2.15 + vec2(17.3, 9.1)) * 0.35 - 0.5);
           float midMask = smoothstep(0.05, 0.30, lum) * (1.0 - smoothstep(0.75, 0.96, lum));
-          srgb = clamp(srgb + grain * 0.025 * midMask, 0.0, 1.0);
+          srgb = clamp(srgb + grain * 0.024 * midMask, 0.0, 1.0);
 
           // Moody dark-fantasy graphic novel vignette
           vec2 vigUv = vUv * 2.0 - 1.0;

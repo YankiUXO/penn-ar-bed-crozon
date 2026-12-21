@@ -12,12 +12,13 @@ const BATTLE_HALF_SPAN = 3.4;
 const BATTLE_ENEMY_LATERAL = 1.4;
 
 const RIBCAGE_Y = [1.54, 1.45, 1.36, 1.27, 1.19] as const;
+const VERTEBRAE_Y = [1.74, 1.66, 1.58, 1.5, 1.42, 1.34, 1.26] as const;
 const CLAW_FINGERS = [
-  { x: -0.056, z: 0.01, rz: 0.36, len: 0.16 },
-  { x: -0.028, z: 0.03, rz: 0.17, len: 0.2 },
-  { x: 0.0, z: 0.04, rz: 0.0, len: 0.22 },
-  { x: 0.028, z: 0.03, rz: -0.17, len: 0.19 },
-  { x: 0.056, z: 0.01, rz: -0.36, len: 0.15 },
+  { x: -0.058, z: 0.01, rz: 0.36, len: 0.17 },
+  { x: -0.029, z: 0.03, rz: 0.17, len: 0.21 },
+  { x: 0.0, z: 0.04, rz: 0.0, len: 0.23 },
+  { x: 0.029, z: 0.03, rz: -0.17, len: 0.2 },
+  { x: 0.058, z: 0.01, rz: -0.36, len: 0.16 },
 ] as const;
 
 const SHROUD_STRIP_BASES = [
@@ -35,6 +36,120 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+// ============================================================================
+// CACHED 512px HAND-PAINTED UNDEAD TEXTURES (Decayed Bone & Burial Linen)
+// ============================================================================
+type WraithTexKind = 'burial_linen' | 'decayed_bone';
+const wraithTexCache = new Map<WraithTexKind, THREE.Texture>();
+
+function createPrng(seedInit: number): () => number {
+  let seed = seedInit;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function getWraithPainterlyTexture(kind: WraithTexKind): THREE.Texture {
+  const cached = wraithTexCache.get(kind);
+  if (cached) return cached;
+
+  if (typeof document === 'undefined') {
+    const fallback = new THREE.DataTexture(new Uint8Array([200, 204, 202, 255]), 1, 1, THREE.RGBAFormat);
+    fallback.needsUpdate = true;
+    wraithTexCache.set(kind, fallback);
+    return fallback;
+  }
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const rand = createPrng(kind === 'burial_linen' ? 7717 : 8821);
+    ctx.fillStyle = kind === 'burial_linen' ? '#cfd4d2' : '#dedcd2';
+    ctx.fillRect(0, 0, size, size);
+
+    if (kind === 'burial_linen') {
+      // Coarse grave-shroud weave + damp burial soil stains + ragged pen-and-ink crosshatch
+      ctx.strokeStyle = 'rgba(18, 26, 28, 0.22)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < size; i += 6) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + (rand() - 0.5) * 4, size);
+        ctx.stroke();
+        if (i % 12 === 0) {
+          ctx.beginPath();
+          ctx.moveTo(0, i);
+          ctx.lineTo(size, i + (rand() - 0.5) * 5);
+          ctx.stroke();
+        }
+      }
+      // Damp grave-mold & ash patches
+      for (let i = 0; i < 120; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const r = 12 + rand() * 40;
+        ctx.fillStyle = rand() > 0.45 ? 'rgba(12, 22, 24, 0.16)' : 'rgba(62, 118, 115, 0.12)';
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Vertical torn thread slits near lower hem
+      ctx.strokeStyle = 'rgba(6, 10, 12, 0.58)';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 42; i++) {
+        const x = rand() * size;
+        const y = size * 0.52 + rand() * size * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rand() - 0.5) * 14, y + 32 + rand() * 55);
+        ctx.stroke();
+      }
+    } else {
+      // Decayed skeletal bone: marrow striations, dark age fissures & grave moss stains
+      for (let i = 0; i < 280; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const len = 18 + rand() * 64;
+        ctx.strokeStyle = rand() > 0.4 ? 'rgba(26, 36, 36, 0.28)' : 'rgba(102, 148, 140, 0.22)';
+        ctx.lineWidth = 1.0 + rand() * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rand() - 0.5) * 10, y + len);
+        ctx.stroke();
+      }
+      // Fine jagged fracture cracks
+      ctx.strokeStyle = 'rgba(10, 14, 15, 0.52)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 28; i++) {
+        let cx = rand() * size;
+        let cy = rand() * size;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 5; s++) {
+          cx += (rand() - 0.5) * 24;
+          cy += 8 + rand() * 18;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  wraithTexCache.set(kind, tex);
+  return tex;
+}
+
 interface ShroudStripData {
   geo: THREE.PlaneGeometry;
   restX: Float32Array;
@@ -44,9 +159,6 @@ interface ShroudStripData {
   count: number;
 }
 
-/**
- * Builds a subdivided tattered cloth / kelp strip deformed every frame in useFrame.
- */
 function buildTatteredStrip(width: number, length: number, upward = false): ShroudStripData {
   const segX = 2;
   const segY = 8;
@@ -61,8 +173,8 @@ function buildTatteredStrip(width: number, length: number, upward = false): Shro
   for (let i = 0; i < count; i++) {
     const col = i % (segX + 1);
     const row = Math.floor(i / (segX + 1));
-    const u = col / segX; // 0..1
-    const v = row / segY; // 0 (root) .. 1 (tattered tip)
+    const u = col / segX;
+    const v = row / segY;
     const taper = 1 - v * 0.78;
     const x = (u - 0.5) * width * taper;
     const y = upward ? v * length : -v * length;
@@ -79,18 +191,13 @@ function buildTatteredStrip(width: number, length: number, upward = false): Shro
   return { geo, restX, restY, restZ, vArr, count };
 }
 
-/**
- * Builds gaunt sculpted LatheGeometries for the Barrow Wraith (hood, tattered shroud)
- * and Drowned Revenant (emaciated torso & skull contour) — ZERO chunky cones!
- */
 function buildWraithGeometries() {
-  // Gaunt draped Barrow Wraith shroud torso (tall, narrow, emaciated)
   const shroudPts = [
-    new THREE.Vector2(0.32, 0.25),
+    new THREE.Vector2(0.34, 0.24),
     new THREE.Vector2(0.24, 0.58),
-    new THREE.Vector2(0.17, 0.96), // narrow gaunt waist
+    new THREE.Vector2(0.17, 0.96),
     new THREE.Vector2(0.22, 1.32),
-    new THREE.Vector2(0.27, 1.66), // hunched shoulders
+    new THREE.Vector2(0.27, 1.66),
     new THREE.Vector2(0.16, 1.82),
     new THREE.Vector2(0.11, 1.88),
   ];
@@ -98,12 +205,11 @@ function buildWraithGeometries() {
   shroudGeo.scale(1.06, 1.0, 0.78);
   shroudGeo.computeVertexNormals();
 
-  // Deep gaunt draped Barrow hood (~0.38m tall, sinister overhanging cowl)
   const hoodPts = [
-    new THREE.Vector2(0.175, -0.05),
-    new THREE.Vector2(0.16, 0.04),
-    new THREE.Vector2(0.155, 0.14),
-    new THREE.Vector2(0.135, 0.24),
+    new THREE.Vector2(0.178, -0.05),
+    new THREE.Vector2(0.162, 0.04),
+    new THREE.Vector2(0.156, 0.14),
+    new THREE.Vector2(0.136, 0.24),
     new THREE.Vector2(0.088, 0.32),
     new THREE.Vector2(0.032, 0.37),
     new THREE.Vector2(0.004, 0.39),
@@ -112,13 +218,12 @@ function buildWraithGeometries() {
   hoodGeo.scale(0.92, 1.0, 1.24);
   hoodGeo.computeVertexNormals();
 
-  // Emaciated Drowned Revenant anatomical torso (fading waist -> sculpted gaunt ribcage -> neck)
   const revTorsoPts = [
     new THREE.Vector2(0.03, 0.38),
     new THREE.Vector2(0.11, 0.72),
-    new THREE.Vector2(0.135, 1.02), // gaunt waist
+    new THREE.Vector2(0.135, 1.02),
     new THREE.Vector2(0.175, 1.28),
-    new THREE.Vector2(0.225, 1.56), // skeletal chest
+    new THREE.Vector2(0.225, 1.56),
     new THREE.Vector2(0.165, 1.74),
     new THREE.Vector2(0.072, 1.82),
     new THREE.Vector2(0.068, 1.92),
@@ -127,27 +232,24 @@ function buildWraithGeometries() {
   revTorsoGeo.scale(1.08, 1.0, 0.68);
   revTorsoGeo.computeVertexNormals();
 
-  // Gaunt skeletal skull cranium for Drowned Revenant
+  // Sharper sculpted anatomical skull cranium + hollow zygomatic taper
   const skullPts = [
-    new THREE.Vector2(0.045, -0.06),
-    new THREE.Vector2(0.068, 0.0),
-    new THREE.Vector2(0.095, 0.08),
-    new THREE.Vector2(0.112, 0.16),
-    new THREE.Vector2(0.105, 0.23),
-    new THREE.Vector2(0.072, 0.28),
-    new THREE.Vector2(0.01, 0.295),
+    new THREE.Vector2(0.04, -0.06),
+    new THREE.Vector2(0.062, 0.0),
+    new THREE.Vector2(0.098, 0.085),
+    new THREE.Vector2(0.09, 0.135),
+    new THREE.Vector2(0.114, 0.175),
+    new THREE.Vector2(0.106, 0.235),
+    new THREE.Vector2(0.07, 0.285),
+    new THREE.Vector2(0.01, 0.298),
   ];
-  const skullGeo = new THREE.LatheGeometry(skullPts, 11);
-  skullGeo.scale(0.88, 1.0, 1.06);
+  const skullGeo = new THREE.LatheGeometry(skullPts, 12);
+  skullGeo.scale(0.88, 1.0, 1.08);
   skullGeo.computeVertexNormals();
 
   return { shroudGeo, hoodGeo, revTorsoGeo, skullGeo };
 }
 
-/**
- * Custom Fresnel ghostly drowned-revenant shader matching the eerie cyan apparition
- * on the left side of dolmen-combat.jpeg (transparent dark core + luminous cold sea-mist rim).
- */
 function createDrownedRevenantShaderMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -186,15 +288,14 @@ function createDrownedRevenantShaderMaterial(): THREE.ShaderMaterial {
         vec3 N = normalize(vNormalW);
         vec3 V = normalize(vViewDir);
         float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 2.15);
+        float fresnel = pow(1.0 - ndv, 2.1);
 
-        // Subtle upward drifting spectral shroud wisps
-        float drift = sin(vWorldPos.y * 10.0 - uTime * 3.4 + vWorldPos.x * 5.0) * 0.5 + 0.5;
-        float wispBand = smoothstep(0.35, 0.92, drift) * 0.24;
+        float drift = sin(vWorldPos.y * 10.5 - uTime * 3.4 + vWorldPos.x * 5.0) * 0.5 + 0.5;
+        float wispBand = smoothstep(0.35, 0.92, drift) * 0.25;
 
         vec3 rimTarget = mix(uRimColor, vec3(0.86, 0.72, 0.36), uBreakMix);
-        vec3 col = mix(uCoreColor, rimTarget, clamp(fresnel * 1.2 + wispBand, 0.0, 1.0));
-        col = mix(col, vec3(0.85, 0.98, 0.97), clamp(uFlash, 0.0, 1.0));
+        vec3 col = mix(uCoreColor, rimTarget, clamp(fresnel * 1.24 + wispBand, 0.0, 1.0));
+        col = mix(col, vec3(0.88, 0.99, 0.98), clamp(uFlash, 0.0, 1.0));
 
         float alpha = (0.18 + fresnel * 0.78 + wispBand * 0.35 + uFlash * 0.35) * uOpacity;
         if (alpha < 0.02) discard;
@@ -252,6 +353,8 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     deathElapsed: 0,
     wasDead: false,
     lungeDist: 0,
+    lungeSide: 0,
+    simTime: 0,
     frameParity: 0,
   });
 
@@ -260,8 +363,8 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     () =>
       SHROUD_STRIP_BASES.map((_, idx) =>
         buildTatteredStrip(
-          isRevenant ? 0.14 : 0.19,
-          isRevenant ? 0.78 + (idx % 2) * 0.16 : 0.86 + (idx % 2) * 0.14,
+          isRevenant ? 0.14 : 0.2,
+          isRevenant ? 0.8 + (idx % 2) * 0.16 : 0.88 + (idx % 2) * 0.14,
           isRevenant
         )
       ),
@@ -269,41 +372,56 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
   );
 
   const mats = useMemo(() => {
-    const cloak = createBdToonMaterial('#162022', {
-      hatch: true,
+    const linenTex = getWraithPainterlyTexture('burial_linen');
+    const boneTex = getWraithPainterlyTexture('decayed_bone');
+
+    const cloak = createBdToonMaterial('#172225', {
+      hatch: false,
       doubleSide: true,
-      hatchRepeat: 3,
       emissive: '#09181b',
-      emissiveIntensity: 0.32,
-      rimColor: '#5c8a8c',
-      rimStrength: 0.34,
-      rimPower: 3.0,
+      emissiveIntensity: 0.34,
+      rimColor: '#5e8e90',
+      rimStrength: 0.38,
+      rimPower: 2.9,
       transparent: true,
       opacity: 0.96,
     });
-    const cloakDark = createBdToonMaterial('#0e1517', {
-      hatch: true,
+    cloak.map = linenTex;
+    cloak.bumpMap = linenTex;
+    cloak.bumpScale = 0.03;
+
+    const cloakDark = createBdToonMaterial('#0f1719', {
+      hatch: false,
       doubleSide: true,
       transparent: true,
       opacity: 0.96,
     });
+    cloakDark.map = linenTex;
+
     const innerVoid = createBdToonMaterial('#040708', {
       transparent: true,
       opacity: 0.98,
     });
-    const boneTeal = createBdToonMaterial('#477072', {
-      emissive: '#347875',
-      emissiveIntensity: 0.48,
+
+    const boneTeal = createBdToonMaterial('#587d7d', {
+      emissive: '#357875',
+      emissiveIntensity: 0.46,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
     });
+    boneTeal.map = boneTex;
+    boneTeal.bumpMap = boneTex;
+    boneTeal.bumpScale = 0.028;
+
     const eyes = new THREE.MeshBasicMaterial({ color: '#6ef7eb' });
-    const claws = createBdToonMaterial('#25393c', {
+    const claws = createBdToonMaterial('#293f42', {
       emissive: '#3f9993',
-      emissiveIntensity: 0.45,
+      emissiveIntensity: 0.48,
       transparent: true,
       opacity: 0.96,
     });
+    claws.map = boneTex;
+
     const revenantShader = createDrownedRevenantShaderMaterial();
     const mistWispMat = new THREE.MeshBasicMaterial({
       color: '#5ccbc2',
@@ -425,7 +543,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     const store = useGameStore.getState();
     const anim = animRef.current;
 
-    const animateStrips = (speedMul: number, ampMul: number) => {
+    const animateStrips = (simT: number, speedMul: number, ampMul: number) => {
       anim.frameParity = (anim.frameParity + 1) & 1;
       for (let s = 0; s < strips.length; s++) {
         const st = strips[s];
@@ -435,8 +553,8 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
         for (let i = 0; i < st.count; i++) {
           const v = st.vArr[i];
           const v2 = v * v;
-          const waveX = Math.sin(v * 5.6 - t * 3.8 * speedMul + phase) * 0.14 * ampMul * v2;
-          const waveZ = Math.cos(v * 4.8 - t * 3.2 * speedMul + phase) * 0.16 * ampMul * v2;
+          const waveX = Math.sin(v * 5.6 - simT * 3.8 * speedMul + phase) * 0.15 * ampMul * v2;
+          const waveZ = Math.cos(v * 4.8 - simT * 3.2 * speedMul + phase) * 0.17 * ampMul * v2;
           const idx3 = i * 3;
           arr[idx3] = st.restX[i] + waveX;
           arr[idx3 + 1] = st.restY[i];
@@ -450,7 +568,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     };
 
     // =========================================================================
-    // MODE A: EXPLORATION DOLMEN GUARDIAN (lurking grimly above Spectral Breach)
+    // MODE A: EXPLORATION DOLMEN GUARDIAN
     // =========================================================================
     if (modeKind === 'breach_guardian') {
       const showGuardian =
@@ -474,7 +592,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       rootRef.current.position.set(bx, by, bz);
       rootRef.current.rotation.y = lookYaw;
 
-      const echoOpacity = store.banishedWraiths ? 0.52 : 0.86;
+      const echoOpacity = store.banishedWraiths ? 0.52 : 0.88;
       mats.cloak.opacity = echoOpacity;
       mats.cloakDark.opacity = echoOpacity;
       mats.claws.opacity = echoOpacity;
@@ -508,7 +626,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       if (veilMarkRef.current) veilMarkRef.current.visible = false;
       if (dissolveGroupRef.current) dissolveGroupRef.current.visible = false;
 
-      animateStrips(0.9, 1.0);
+      animateStrips(t, 0.9, 1.0);
 
       mats.mistWispMat.opacity = 0.34;
       for (let i = 0; i < MIST_WISP_ANGLES.length; i++) {
@@ -524,7 +642,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     }
 
     // =========================================================================
-    // MODE B: EXPEDITION 33 BATTLE MODE WRAITHS
+    // MODE B: V4 FF7-CHOREOGRAPHED BATTLE WRAITHS
     // =========================================================================
     const battle = store.battle;
     const enemy = battle.enemies[battleIndex];
@@ -533,14 +651,21 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       anim.wasDead = false;
       anim.deathElapsed = 0;
       anim.lungeDist = 0;
+      anim.lungeSide = 0;
       return;
     }
 
     const rb = runtimeState.battle;
-    const slowMo = Math.max(0.18, rb.slowMoFactor || 1);
-    const effDt = dt * slowMo;
+    const cin = rb.cinematic;
+    const cinScale = cin
+      ? cin.hitStopTimer > 0
+        ? 0.04
+        : Math.max(0.14, cin.timeScale || rb.slowMoFactor || 1)
+      : Math.max(0.18, rb.slowMoFactor || 1);
+    const effDt = dt * cinScale;
+    anim.simTime += effDt;
+    const st = anim.simTime;
 
-    // Exact stage math matching battle-core #8
     const stageYaw = rb.stageYaw;
     const fwdX = -Math.sin(stageYaw);
     const fwdZ = -Math.cos(stageYaw);
@@ -639,41 +764,61 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     const telegraph = battle.enemyTelegraph;
     const isTelegraphing =
       eAnim === 'windup' ||
-      Boolean(telegraph && telegraph.active && telegraph.enemyIndex === battleIndex && !telegraph.beatResolved);
+      Boolean(
+        telegraph && telegraph.active && telegraph.enemyIndex === battleIndex && !telegraph.beatResolved
+      );
     const isStriking = eAnim === 'strike';
     const isBrokenOrStagger = enemy.broken || eAnim === 'stagger';
+    const isActiveCinSwooper =
+      Boolean(cin && cin.kind === 'enemy_lunge' && battleIndex === rb.activeEnemyIndex);
 
-    const targetLunge = isStriking ? 3.25 : isTelegraphing ? -0.38 : 0;
-    anim.lungeDist = THREE.MathUtils.lerp(
-      anim.lungeDist,
-      targetLunge,
-      Math.min(1, effDt * (isStriking ? 19 : 7))
-    );
-
+    // Physical arena swoop: translate directly by cinematic.enemyLungeFwd / Side during ENEMY_TELEGRAPH!
     const sinF = Math.sin(faceHeroYaw);
     const cosF = Math.cos(faceHeroYaw);
-    const hitShakeX = enemy.hitFlash > 0 ? Math.sin(t * 68) * 0.11 : 0;
-    const curX = baseX + sinF * anim.lungeDist + cosF * hitShakeX;
-    const curZ = baseZ + cosF * anim.lungeDist - sinF * hitShakeX;
+    let curX = baseX;
+    let curZ = baseZ;
+
+    if (isActiveCinSwooper && cin) {
+      anim.lungeDist = cin.enemyLungeFwd;
+      anim.lungeSide = cin.enemyLungeSide;
+      // Swoop directly toward the hero along stage -fwd (= hero side) + lateral centering!
+      curX = baseX - fwdX * cin.enemyLungeFwd + rightX * cin.enemyLungeSide;
+      curZ = baseZ - fwdZ * cin.enemyLungeFwd + rightZ * cin.enemyLungeSide;
+    } else {
+      const hitKnockback = enemy.hitFlash > 0 ? -0.42 : 0;
+      const targetLunge = isStriking ? 3.25 : isTelegraphing ? -0.35 : hitKnockback;
+      anim.lungeDist = THREE.MathUtils.lerp(
+        anim.lungeDist,
+        targetLunge,
+        Math.min(1, effDt * (isStriking ? 19 : 8))
+      );
+      anim.lungeSide = THREE.MathUtils.lerp(anim.lungeSide, 0, Math.min(1, effDt * 8));
+      curX = baseX + sinF * anim.lungeDist;
+      curZ = baseZ + cosF * anim.lungeDist;
+    }
+
+    const hitShakeX = enemy.hitFlash > 0 ? Math.sin(t * 72) * 0.14 : 0;
+    curX += cosF * hitShakeX;
+    curZ -= sinF * hitShakeX;
     const curY = getWalkableHeight(curX, curZ).height;
 
     rootRef.current.position.set(curX, curY, curZ);
     rootRef.current.rotation.y = faceHeroYaw;
 
     // Predatory dark-fantasy hovering sway & twisting gaunt shoulders
-    const hoverBob = Math.sin(t * 2.3 + battleIndex * 2.2) * 0.11;
+    const hoverBob = Math.sin(st * 2.3 + battleIndex * 2.2) * 0.11;
     let bodyY = 0.08 + hoverBob;
-    let bodyPitch = 0.08 + Math.sin(t * 1.5 + battleIndex) * 0.04;
-    let bodyRoll = Math.sin(t * 1.2 + battleIndex) * 0.045;
+    let bodyPitch = 0.08 + Math.sin(st * 1.5 + battleIndex) * 0.04;
+    let bodyRoll = Math.sin(st * 1.2 + battleIndex) * 0.045;
     let headPitch = 0.06;
-    let headRoll = Math.sin(t * 0.9 + battleIndex) * 0.08;
+    let headRoll = Math.sin(st * 0.9 + battleIndex) * 0.08;
 
-    let lArmX = -0.34 + Math.sin(t * 2.4 + battleIndex) * 0.09;
+    let lArmX = -0.34 + Math.sin(st * 2.4 + battleIndex) * 0.09;
     let lArmY = 0.16;
     let lArmZ = 0.26;
     let lForeX = -0.48;
 
-    let rArmX = -0.34 + Math.cos(t * 2.4 + battleIndex) * 0.09;
+    let rArmX = -0.34 + Math.cos(st * 2.4 + battleIndex) * 0.09;
     let rArmY = -0.16;
     let rArmZ = -0.26;
     let rForeX = -0.48;
@@ -687,7 +832,6 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     let clawEmissiveInt = 0.52;
 
     if (isTelegraphing) {
-      // Dread-inducing spine arch & spread talons + tight converging inked ring
       const prog =
         telegraph && telegraph.enemyIndex === battleIndex
           ? clamp01(telegraph.progress)
@@ -696,32 +840,33 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       const pEnd = telegraph?.parryWindowEnd ?? 0.85;
       const inParryZone = prog >= pStart && prog <= pEnd;
 
-      bodyY = 0.16 + prog * 0.2;
-      bodyPitch = -0.1 - prog * 0.38;
-      bodyRoll = Math.sin(t * 22) * 0.028 * prog;
-      headPitch = -0.24 * prog;
+      // Swoops low & menacingly into hero's face with rearing skeletal claws!
+      const swoopIntensity = clamp01(anim.lungeDist / 4.0);
+      bodyY = 0.14 + prog * 0.22 - swoopIntensity * 0.08;
+      bodyPitch = -0.1 - prog * 0.38 + swoopIntensity * 0.14;
+      bodyRoll = Math.sin(t * 22) * 0.03 * prog;
+      headPitch = -0.26 * prog;
       headRoll = 0;
 
-      lArmX = -0.58 - prog * 1.5;
+      lArmX = -0.58 - prog * 1.55;
       lArmY = -0.25 - prog * 0.35;
-      lArmZ = 0.42 + prog * 0.44;
-      lForeX = -0.22 - prog * 0.34;
+      lArmZ = 0.42 + prog * 0.46;
+      lForeX = -0.22 - prog * 0.36;
 
-      rArmX = -0.58 - prog * 1.5;
+      rArmX = -0.58 - prog * 1.55;
       rArmY = 0.25 + prog * 0.35;
-      rArmZ = -0.42 - prog * 0.44;
-      rForeX = -0.22 - prog * 0.34;
+      rArmZ = -0.42 - prog * 0.46;
+      rForeX = -0.22 - prog * 0.36;
 
-      // Claws ignite cold silver-cyan & pale gold tightly on talons
       clawEmissiveHex = inParryZone ? 0xf2d988 : 0x7be6dc;
-      clawEmissiveInt = inParryZone ? 2.6 : 1.15 + prog * 0.9;
+      clawEmissiveInt = inParryZone ? 2.8 : 1.15 + prog * 0.95;
       cloakEmissiveHex = inParryZone ? 0x264b4b : 0x102c30;
-      cloakEmissiveInt = inParryZone ? 0.85 : 0.5;
+      cloakEmissiveInt = inParryZone ? 0.88 : 0.52;
 
       telegraphVisible = true;
       const convergeRatio = clamp01(prog / Math.max(0.1, pStart));
-      const outerScale = THREE.MathUtils.lerp(1.65, 0.58, convergeRatio);
-      const innerScale = inParryZone ? 0.64 + Math.sin(t * 48) * 0.1 : 0.56;
+      const outerScale = THREE.MathUtils.lerp(1.65, 0.56, convergeRatio);
+      const innerScale = inParryZone ? 0.64 + Math.sin(t * 48) * 0.1 : 0.55;
 
       if (telegraphOuterRef.current && telegraphInnerRef.current) {
         telegraphOuterRef.current.scale.setScalar(outerScale);
@@ -731,61 +876,64 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       }
 
       mats.telegraphOuterMat.color.setHex(inParryZone ? 0xfff0c2 : 0xc89b4b);
-      mats.telegraphOuterMat.opacity = inParryZone ? 0.92 : 0.45 + convergeRatio * 0.38;
+      mats.telegraphOuterMat.opacity = inParryZone ? 0.94 : 0.45 + convergeRatio * 0.38;
       mats.telegraphInnerMat.color.setHex(inParryZone ? 0xe8c468 : 0x6ef7eb);
-      mats.telegraphInnerMat.opacity = inParryZone ? 0.92 : 0.52 + convergeRatio * 0.34;
+      mats.telegraphInnerMat.opacity = inParryZone ? 0.94 : 0.52 + convergeRatio * 0.34;
 
       if (telegraphLightRef.current) {
-        telegraphLightRef.current.intensity = inParryZone ? 6.2 : 2.2 + prog * 2.2;
+        telegraphLightRef.current.intensity = inParryZone ? 6.5 : 2.2 + prog * 2.2;
         telegraphLightRef.current.color.setHex(inParryZone ? 0xe8c468 : 0x5ccbc2);
       }
     } else if (isStriking) {
-      // Vicious lunging claw rake!
       const sProg = clamp01(anim.animElapsed / 0.32);
       const snap = Math.sin(sProg * Math.PI);
       bodyY = 0.04;
-      bodyPitch = 0.46;
-      headPitch = -0.26;
+      bodyPitch = 0.48;
+      headPitch = -0.28;
 
-      lArmX = 0.98;
-      lArmY = 0.72;
+      lArmX = 1.02;
+      lArmY = 0.74;
       lArmZ = 0.1;
       lForeX = -0.18;
 
-      rArmX = 0.98;
-      rArmY = -0.72;
+      rArmX = 1.02;
+      rArmY = -0.74;
       rArmZ = -0.1;
       rForeX = -0.18;
 
       clawEmissiveHex = 0x8ef5ec;
-      clawEmissiveInt = 2.2;
-      slashOpacity = Math.max(0.22, snap * 0.85);
+      clawEmissiveInt = 2.4;
+      slashOpacity = Math.max(0.24, snap * 0.88);
     } else if (isBrokenOrStagger) {
-      bodyY = -0.12 + Math.sin(t * 3.0) * 0.035;
-      bodyPitch = 0.44;
-      bodyRoll = Math.sin(t * 20 + battleIndex) * 0.12;
-      headPitch = 0.34;
+      bodyY = -0.14 + Math.sin(st * 3.0) * 0.035;
+      bodyPitch = 0.46;
+      bodyRoll = Math.sin(st * 20 + battleIndex) * 0.14;
+      headPitch = 0.36;
 
-      lArmX = 0.46;
+      lArmX = 0.48;
       lArmZ = 0.1;
       lForeX = -0.14;
 
-      rArmX = 0.46;
+      rArmX = 0.48;
       rArmZ = -0.1;
       rForeX = -0.14;
 
       cloakEmissiveHex = 0x7a5c1b;
-      cloakEmissiveInt = 0.7;
+      cloakEmissiveInt = 0.72;
       clawEmissiveHex = 0xd9b566;
-      clawEmissiveInt = 1.0;
+      clawEmissiveInt = 1.05;
     }
 
+    // Violent recoil when struck or parried!
     if (enemy.hitFlash > 0) {
       cloakEmissiveHex = 0x9cf0e8;
-      cloakEmissiveInt = 2.0;
+      cloakEmissiveInt = 2.1;
       clawEmissiveHex = 0xffffff;
-      clawEmissiveInt = 2.3;
-      bodyPitch -= 0.2;
+      clawEmissiveInt = 2.4;
+      bodyPitch -= 0.34;
+      headPitch -= 0.25;
+      lArmX = -0.95;
+      rArmX = -0.95;
     }
 
     mats.cloak.opacity = 0.96;
@@ -796,10 +944,9 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     mats.claws.emissive.setHex(clawEmissiveHex);
     mats.claws.emissiveIntensity = clawEmissiveInt;
 
-    // Update custom Drowned Revenant shader uniforms
-    mats.revenantShader.uniforms.uTime.value = t;
+    mats.revenantShader.uniforms.uTime.value = st;
     mats.revenantShader.uniforms.uOpacity.value = 0.88;
-    mats.revenantShader.uniforms.uFlash.value = enemy.hitFlash > 0 ? 0.75 : isTelegraphing ? 0.25 : 0;
+    mats.revenantShader.uniforms.uFlash.value = enemy.hitFlash > 0 ? 0.78 : isTelegraphing ? 0.25 : 0;
     mats.revenantShader.uniforms.uBreakMix.value = isBrokenOrStagger ? 0.85 : 0;
 
     if (bodyRef.current) {
@@ -816,16 +963,18 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     if (rightShoulderRef.current) rightShoulderRef.current.rotation.set(rArmX, rArmY, rArmZ);
     if (rightForearmRef.current) rightForearmRef.current.rotation.x = rForeX;
 
-    // Vertex-animated fluttering shroud / rising kelp strips
-    animateStrips(isTelegraphing || isStriking ? 1.9 : 1.0, isTelegraphing || isStriking ? 1.55 : 1.0);
+    animateStrips(
+      st,
+      isTelegraphing || isStriking ? 1.9 : 1.0,
+      isTelegraphing || isStriking ? 1.6 : 1.0
+    );
 
-    // Subtle drifting grave-mist wisps around base
     mats.mistWispMat.opacity = isTelegraphing ? 0.55 : 0.34;
     for (let i = 0; i < MIST_WISP_ANGLES.length; i++) {
       const wisp = mistWispRefs.current[i];
       if (!wisp) continue;
-      const cycle = (t * 0.48 + i * 0.17 + battleIndex * 0.31) % 1;
-      const ang = MIST_WISP_ANGLES[i] + t * 0.75;
+      const cycle = (st * 0.48 + i * 0.17 + battleIndex * 0.31) % 1;
+      const ang = MIST_WISP_ANGLES[i] + st * 0.75;
       const rad = 0.34 + Math.sin(cycle * Math.PI) * 0.26;
       wisp.position.set(Math.cos(ang) * rad, 0.14 + cycle * 1.65, Math.sin(ang) * rad);
       wisp.scale.setScalar(Math.sin(cycle * Math.PI) * 0.085 + 0.015);
@@ -837,8 +986,8 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       if (isSelected) {
         const pulse = 1 + Math.sin(t * 4.6) * 0.045;
         targetReticleRef.current.scale.setScalar(pulse);
-        reticleOuterRef.current.rotation.z = t * 1.0;
-        reticleInnerRef.current.rotation.z = -t * 1.6;
+        reticleOuterRef.current.rotation.z = st * 1.0;
+        reticleInnerRef.current.rotation.z = -st * 1.6;
       }
     }
 
@@ -848,22 +997,22 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     if (slashVfxRef.current) {
       mats.slashMat.opacity = slashOpacity;
       slashVfxRef.current.visible = slashOpacity > 0.02;
-      slashVfxRef.current.rotation.z = Math.sin(t * 18) * 0.24;
+      slashVfxRef.current.rotation.z = Math.sin(st * 18) * 0.24;
     }
 
     if (breakGroupRef.current && breakRingRef.current) {
       breakGroupRef.current.visible = isBrokenOrStagger;
       if (isBrokenOrStagger) {
-        breakRingRef.current.rotation.z = t * 3.4;
+        breakRingRef.current.rotation.z = st * 3.4;
         mats.breakMat.opacity = 0.65 + Math.sin(t * 14) * 0.22;
         for (let i = 0; i < BREAK_SPARK_ANGLES.length; i++) {
           const sp = breakSparkRefs.current[i];
           if (!sp) continue;
-          const ang = BREAK_SPARK_ANGLES[i] + t * 2.8;
-          const rad = 0.38 + Math.sin(t * 8 + i) * 0.05;
-          sp.position.set(Math.cos(ang) * rad, Math.sin(t * 7 + i * 1.3) * 0.06, Math.sin(ang) * rad);
+          const ang = BREAK_SPARK_ANGLES[i] + st * 2.8;
+          const rad = 0.38 + Math.sin(st * 8 + i) * 0.05;
+          sp.position.set(Math.cos(ang) * rad, Math.sin(st * 7 + i * 1.3) * 0.06, Math.sin(ang) * rad);
           sp.rotation.y = ang;
-          sp.rotation.x = t * 5.0;
+          sp.rotation.x = st * 5.0;
         }
       }
     }
@@ -871,8 +1020,8 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
     if (veilMarkRef.current) {
       veilMarkRef.current.visible = enemy.markedByVeil;
       if (enemy.markedByVeil) {
-        veilMarkRef.current.rotation.y = t * 2.2;
-        veilMarkRef.current.position.y = 2.48 + Math.sin(t * 4.0) * 0.06;
+        veilMarkRef.current.rotation.y = st * 2.2;
+        veilMarkRef.current.position.y = 2.48 + Math.sin(st * 4.0) * 0.06;
       }
     }
   });
@@ -883,7 +1032,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
 
   return (
     <group ref={rootRef} visible={false}>
-      {/* Sleek Ground Targeting Reticle for Selected Battle Target */}
+      {/* Ground Targeting Reticle for Selected Battle Target */}
       <group ref={targetReticleRef} position={[0, 0.06, 0]} visible={false}>
         <mesh
           ref={reticleOuterRef}
@@ -906,22 +1055,19 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
       <group ref={bodyRef}>
         {!isRevenant ? (
           <>
-            {/* SLOT 0: HOODED SKELETAL BARROW WRAITH (dolmen-combat.jpeg right!) */}
+            {/* SLOT 0: HOODED SKELETAL BARROW WRAITH (hand-painted burial linen + decayed bone) */}
             <mesh geometry={geos.shroudGeo} material={mats.cloak} castShadow />
             <mesh geometry={geos.shroudGeo} scale={[1.028, 1.01, 1.028]} material={mats.outline} />
 
-            {/* Deep pitch-black inner void inside parted burial shroud */}
             <mesh position={[0, 1.32, -0.02]} material={mats.innerVoid}>
               <cylinderGeometry args={[0.19, 0.14, 0.9, 8]} />
             </mesh>
 
-            {/* Anatomical Pale Bone-Teal Ribcage, Collarbones & Spine peeking through shroud (+Z) */}
+            {/* Exposed Decayed Bone Ribcage, Collarbones & Dorsal Spine Vertebrae */}
             <group position={[0, 0, 0.14]}>
-              {/* Sternum & spinal hints */}
               <mesh position={[0, 1.38, -0.01]} material={mats.boneTeal}>
                 <boxGeometry args={[0.032, 0.44, 0.024]} />
               </mesh>
-              {/* Collarbones (clavicles) */}
               <mesh position={[-0.12, 1.66, -0.02]} rotation={[0, 0.2, 0.18]} material={mats.boneTeal}>
                 <boxGeometry args={[0.22, 0.024, 0.022]} />
               </mesh>
@@ -942,13 +1088,18 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
                 );
               })}
             </group>
+            {/* Protruding dorsal spinal vertebrae along back (-Z) */}
+            {VERTEBRAE_Y.map((vy, idx) => (
+              <mesh key={idx} position={[0, vy, -0.18]} rotation={[0.3, 0, 0]} material={mats.boneTeal}>
+                <octahedronGeometry args={[0.026, 0]} />
+              </mesh>
+            ))}
 
-            {/* Draped ragged mantle collar & hunched gaunt shoulders */}
             <mesh position={[0, 1.72, -0.02]} scale={[1.1, 1, 0.85]} material={mats.cloakDark} castShadow>
               <coneGeometry args={[0.38, 0.34, 10]} />
             </mesh>
 
-            {/* DEEP TATTERED CHARCOAL-SLATE HOOD + HOLLOW FACE + TWO TINY PIERCING CYAN PINPRICK EYES */}
+            {/* DEEP TATTERED BURIAL HOOD + SCULPTED SKULL CHEEKBONES/JAW + TINY CYAN PINPRICK EYES */}
             <group ref={headRef} position={[0, 1.9, 0.06]}>
               <mesh geometry={geos.hoodGeo} position={[0, 0, -0.02]} material={mats.cloak} castShadow />
               <mesh
@@ -957,19 +1108,22 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
                 scale={[1.035, 1.025, 1.035]}
                 material={mats.outline}
               />
-              {/* Draped rear hood fold */}
               <mesh position={[0, 0.24, -0.18]} rotation={[-0.95, 0, 0]} material={mats.cloak}>
                 <coneGeometry args={[0.13, 0.32, 7]} />
               </mesh>
-              {/* Pitch-black hollow face cavity */}
               <mesh position={[0, 0.13, 0.09]} material={mats.innerVoid}>
                 <sphereGeometry args={[0.135, 9, 9]} />
               </mesh>
-              {/* Subtle gaunt skull jawbone hint inside darkness */}
-              <mesh position={[0, 0.03, 0.135]} material={mats.boneTeal}>
-                <boxGeometry args={[0.068, 0.042, 0.05]} />
+              {/* Sculpted skeletal cheekbones & articulated jaw inside shadow */}
+              <mesh position={[-0.056, 0.11, 0.145]} material={mats.boneTeal}>
+                <boxGeometry args={[0.032, 0.03, 0.04]} />
               </mesh>
-              {/* TWO TINY PIERCING COLD CYAN PINPRICK EYES (#6ef7eb) */}
+              <mesh position={[0.056, 0.11, 0.145]} material={mats.boneTeal}>
+                <boxGeometry args={[0.032, 0.03, 0.04]} />
+              </mesh>
+              <mesh position={[0, 0.028, 0.14]} material={mats.boneTeal}>
+                <boxGeometry args={[0.072, 0.044, 0.052]} />
+              </mesh>
               <mesh position={[-0.048, 0.165, 0.215]} material={mats.eyes}>
                 <sphereGeometry args={[0.02, 6, 6]} />
               </mesh>
@@ -980,10 +1134,9 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           </>
         ) : (
           <>
-            {/* SLOT 1: TRANSLUCENT DROWNED REVENANT (dolmen-combat.jpeg left!) */}
+            {/* SLOT 1: TRANSLUCENT DROWNED REVENANT (Fresnel rim + decayed skeletal core) */}
             <mesh geometry={geos.revTorsoGeo} material={mats.revenantShader} />
 
-            {/* Subtle internal skeletal ribcage & collarbone shimmer */}
             <group position={[0, 0, 0.08]}>
               <mesh position={[0, 1.38, -0.01]} material={mats.boneTeal}>
                 <boxGeometry args={[0.028, 0.42, 0.02]} />
@@ -1002,11 +1155,19 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
                 );
               })}
             </group>
+            {/* Glowing ghostly spinal vertebrae */}
+            {VERTEBRAE_Y.map((vy, idx) => (
+              <mesh key={idx} position={[0, vy, -0.11]} material={mats.boneTeal}>
+                <octahedronGeometry args={[0.022, 0]} />
+              </mesh>
+            ))}
 
-            {/* Gaunt Skeletal Skull & Hollow Glowing Eye Sockets */}
+            {/* Sculpted Gaunt Skull Cranium, Jaw & Sunken Glowing Eye Sockets */}
             <group ref={headRef} position={[0, 1.9, 0.05]}>
               <mesh geometry={geos.skullGeo} material={mats.revenantShader} />
-              {/* Sunken dark eye sockets + piercing cold cyan pinpricks */}
+              <mesh position={[0, 0.01, 0.08]} material={mats.boneTeal}>
+                <boxGeometry args={[0.068, 0.052, 0.06]} />
+              </mesh>
               <mesh position={[-0.042, 0.14, 0.095]} material={mats.innerVoid}>
                 <sphereGeometry args={[0.028, 6, 6]} />
               </mesh>
@@ -1023,7 +1184,7 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
           </>
         )}
 
-        {/* VERTEX-ANIMATED FLUTTERING SHROUD STRIPS (Barrow) OR RISING KELP TENDRILS (Revenant) */}
+        {/* VERTEX-ANIMATED FLUTTERING SHROUD STRIPS OR RISING KELP TENDRILS */}
         {SHROUD_STRIP_BASES.map((cfg, idx) => (
           <mesh
             key={idx}
@@ -1043,7 +1204,6 @@ function AnnwnWraithRig({ modeKind, battleIndex, variant }: WraithRigProps) {
             <mesh position={[0, -0.21, 0.03]} rotation={[0.14, 0, 0]} material={clawMat} castShadow={!isRevenant}>
               <capsuleGeometry args={[0.028, 0.36, 4, 7]} />
             </mesh>
-            {/* 5 Spread Elongated Bony Claws */}
             <group position={[0, -0.42, 0.07]}>
               {CLAW_FINGERS.map((f, idx) => (
                 <mesh
@@ -1171,10 +1331,8 @@ export function WraithEntities() {
 
   return (
     <>
-      {/* Exploration Lurking Barrow Wraith Guardian at the Spectral Breach Dolmen */}
       <AnnwnWraithRig modeKind="breach_guardian" battleIndex={-1} variant="barrow" />
 
-      {/* Distinct Dark-Fantasy Battle Wraiths: Slot 0 = Hooded Barrow Wraith, Slot 1 = Translucent Drowned Revenant */}
       {mode === 'BATTLE' &&
         battleEnemies.map((enemy, idx) => (
           <AnnwnWraithRig

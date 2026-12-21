@@ -8,7 +8,6 @@ import {
   WORLD_LANDMARKS,
   getTerrainHeight,
   getWaveHeight,
-  smoothNoise,
   type PierBox,
   type SeaStackDef,
 } from '../config/crozonWorld';
@@ -16,6 +15,7 @@ import { runtimeState, useGameStore } from '../state/gameStore';
 import {
   createBdToonMaterial,
   createBretonSeaShaderMaterial,
+  createBretonTerrainMaterial,
   createInkOutlineMaterial,
   createMistShaderMaterial,
   createPaintedSkyTexture,
@@ -69,7 +69,6 @@ function getDistanceToCliffTrail(x: number, z: number): number {
     const d = distToSegment2D(x, z, ax, az, bx, bz);
     if (d < minD) minD = d;
   }
-  // Also include the wet stone approach ramp from Chapel Pier up to Yann & Chapel
   const chapelRampDist = distToSegment2D(x, z, 17.4, -13.4, 21.2, -17.8);
   return Math.min(minD, chapelRampDist);
 }
@@ -164,7 +163,6 @@ function buildWindBentGrassGeometry(): THREE.BufferGeometry {
       const hNorm = Math.max(0, Math.min(1, py / h));
       const taper = 1 - hNorm * 0.94;
       pos.setX(v, pos.getX(v) * taper);
-      // Strong gale bend along local Z + organic droop
       pos.setZ(v, hNorm * hNorm * arch);
       pos.setY(v, py * (1 - hNorm * 0.18));
 
@@ -180,7 +178,6 @@ function buildWindBentGrassGeometry(): THREE.BufferGeometry {
     plane.setAttribute('color', new THREE.BufferAttribute(cols, 3));
 
     const m = new THREE.Matrix4();
-    // Slight common storm-wind lean so turf feels wind-beaten
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, angle, 0.12));
     const spread = 0.05 + rng() * 0.22;
     m.compose(
@@ -199,8 +196,7 @@ function buildWindBentGrassGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Low gnarled wind-hugging dark-green coastal gorse bramble (ZERO cartoon cones!)
- * Built from flat tangled thorny branches & sparse muted dusty-ochre buds (#8f753a).
+ * Low gnarled wind-hugging dark-green coastal gorse bramble (ZERO cartoon cones!).
  */
 function buildGorseBrambleGeometry(): THREE.BufferGeometry {
   const rng = createRng(419);
@@ -210,7 +206,6 @@ function buildGorseBrambleGeometry(): THREE.BufferGeometry {
   const mutedBudCol = new THREE.Color('#8f753a');
   const tmp = new THREE.Color();
 
-  // 16 low sprawling tangled bramble sprigs hugging the cliff moor
   const sprigs = 16;
   for (let i = 0; i < sprigs; i++) {
     const angle = (i / sprigs) * Math.PI * 2 + (rng() - 0.5) * 0.55;
@@ -225,10 +220,8 @@ function buildGorseBrambleGeometry(): THREE.BufferGeometry {
     const cols = new Float32Array(pos.count * 3);
     for (let v = 0; v < pos.count; v++) {
       const hNorm = Math.max(0, Math.min(1, pos.getY(v) / len));
-      // Jagged irregular bramble profile tapering toward outer tip
       const widthMod = 0.55 + Math.sin(hNorm * Math.PI) * 0.75 * (1 - hNorm * 0.45);
       pos.setX(v, pos.getX(v) * widthMod);
-      // Low crouched wind-flattened arch
       pos.setZ(v, hNorm * 0.34 + hNorm * hNorm * 0.18);
       pos.setY(v, pos.getY(v) * 0.58);
 
@@ -267,7 +260,7 @@ function buildGorseBrambleGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Sparse wind-beaten dusty dark-mauve Breton wild heather sprigs (#745869) hugging the bleak moor.
+ * Sparse wind-beaten dusty dark-mauve Breton wild heather sprigs hugging the bleak moor.
  */
 function buildWildHeatherGeometry(): THREE.BufferGeometry {
   const rng = createRng(739);
@@ -344,7 +337,6 @@ function buildStratifiedBoulderGeometry(): THREE.BufferGeometry {
     let vz = pos.getZ(i);
 
     const ang = Math.atan2(vz, vx);
-    // Sharp fractured slate/granite ledge planes
     const facet = 1 + Math.sin(ang * 3 + 0.8) * 0.22 + Math.cos(ang * 5 - 1.2) * 0.11;
     vx *= facet * 1.24;
     vz *= facet * 0.92;
@@ -371,8 +363,116 @@ function buildStratifiedBoulderGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Weathered chiseled stone runes CanvasTexture for the Menhir & Spectral Dolmen:
- * deep shadowed granite incisions glowing with pale, ancient spectral sea-cyan (#4fc2b8).
+ * Multi-Tiered Jagged Angular Breton Granite Crag Geometry for Sea Stacks & Reef Pillars (V4):
+ * Merges 5 offset, stepped, sharply-faceted basalt/granite rock buttresses & tilted ledges
+ * with mossy flat shelves — eliminating smooth cone silhouettes completely!
+ */
+function buildCraggySeaStackGeometry(stack: SeaStackDef): THREE.BufferGeometry {
+  const rng = createRng(stack.seed * 137 + 19);
+  const parts: THREE.BufferGeometry[] = [];
+  const cWet = new THREE.Color('#2c363a');
+  const cGranite = new THREE.Color('#4c565b');
+  const cLightRock = new THREE.Color('#687170');
+  const cMoss = new THREE.Color('#536146');
+  const tmp = new THREE.Color();
+
+  const buildCragColumn = (
+    ox: number,
+    oz: number,
+    rTop: number,
+    rBot: number,
+    h: number,
+    tiltX: number,
+    tiltZ: number,
+    subSeed: number
+  ) => {
+    const totalH = h + 4.4;
+    const g = new THREE.CylinderGeometry(rTop, rBot, totalH, 7, 6, false);
+    g.translate(0, totalH * 0.5 - 4.4, 0);
+
+    const pos = g.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      let vx = pos.getX(i);
+      let vy = pos.getY(i);
+      let vz = pos.getZ(i);
+      const ang = Math.atan2(vz, vx);
+      const hNorm = Math.max(0, Math.min(1, (vy + 4.4) / totalH));
+
+      // Sharp jagged terraced cliff shelves & angular fractures
+      const shelf = Math.floor(hNorm * 4.0) * 0.08 - hNorm * 0.12;
+      const ridge =
+        Math.sin(ang * 3 + subSeed * 3.1 + hNorm * 2.2) * 0.24 +
+        Math.cos(ang * 5 - subSeed * 1.9) * 0.14;
+      const sc = 1 + ridge + shelf;
+
+      vx = vx * sc + hNorm * tiltX * h * 0.22;
+      vz = vz * sc + hNorm * tiltZ * h * 0.22;
+      // Flat broken stepped crown with slight tilt
+      if (hNorm > 0.88) {
+        vy += (vx * 0.14 - vz * 0.11) + Math.sin(ang * 2 + subSeed) * 0.35;
+      }
+      pos.setXYZ(i, vx + ox, vy, vz + oz);
+
+      if (vy < 1.1) {
+        tmp.copy(cWet);
+      } else if (hNorm > 0.84) {
+        tmp.copy(cLightRock).lerp(cMoss, Math.min(1, (hNorm - 0.84) / 0.14));
+      } else {
+        tmp.copy(cGranite).lerp(cLightRock, Math.max(0, ridge * 2.0 + 0.18));
+      }
+      cols[i * 3 + 0] = tmp.r;
+      cols[i * 3 + 1] = tmp.g;
+      cols[i * 3 + 2] = tmp.b;
+    }
+
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    return g;
+  };
+
+  // Primary jagged crag peak
+  parts.push(
+    buildCragColumn(
+      0,
+      0,
+      stack.radius * 0.34,
+      stack.radius * 0.88,
+      stack.height,
+      (rng() - 0.5) * 0.8,
+      (rng() - 0.5) * 0.8,
+      stack.seed
+    )
+  );
+
+  // 4 stepped flanking basalt/granite rock shoulders & sea-level reef ledges
+  const shoulderCount = 4;
+  for (let s = 0; s < shoulderCount; s++) {
+    const a = (s / shoulderCount) * Math.PI * 2 + rng() * 0.65;
+    const dist = stack.radius * (0.42 + rng() * 0.28);
+    const shHeight = stack.height * (0.32 + rng() * 0.42);
+    const shRad = stack.radius * (0.38 + rng() * 0.26);
+    parts.push(
+      buildCragColumn(
+        Math.cos(a) * dist,
+        Math.sin(a) * dist,
+        shRad * 0.55,
+        shRad * 1.08,
+        shHeight,
+        Math.cos(a) * 0.4,
+        Math.sin(a) * 0.4,
+        stack.seed + s * 2.7
+      )
+    );
+  }
+
+  const merged = mergeBufferGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/**
+ * Weathered chiseled stone runes CanvasTexture for the Menhir & Spectral Dolmen.
  */
 function createMenhirRuneTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -388,7 +488,6 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
   ctx.clearRect(0, 0, w, h);
 
   const drawChiseledGlowStroke = (drawFn: () => void) => {
-    // Deep carved granite recess shadow
     ctx.save();
     ctx.translate(-3, -3);
     ctx.strokeStyle = 'rgba(8, 13, 16, 0.88)';
@@ -398,7 +497,6 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
     drawFn();
     ctx.restore();
 
-    // Restrained ancient spectral sea-cyan outer glow
     ctx.save();
     ctx.strokeStyle = 'rgba(79, 194, 184, 0.34)';
     ctx.lineWidth = 13;
@@ -407,7 +505,6 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
     drawFn();
     ctx.restore();
 
-    // Pale carved mineral-cyan runic core
     ctx.save();
     ctx.strokeStyle = '#7de0d6';
     ctx.lineWidth = 4.6;
@@ -417,7 +514,6 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
     ctx.restore();
   };
 
-  // Ancient Breton Triskell in upper half
   const cx = w * 0.5;
   const cy = h * 0.31;
   drawChiseledGlowStroke(() => {
@@ -451,7 +547,6 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
     }
   });
 
-  // Ancient vertical Celtic/Breton runes in lower half
   drawChiseledGlowStroke(() => {
     ctx.beginPath();
     ctx.moveTo(64, 285);
@@ -514,69 +609,6 @@ function createMenhirRuneTexture(): THREE.CanvasTexture | null {
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
-}
-
-/**
- * Faceted dark wet Breton granite sea-stack geometry with storm-lashed base & damp moss crown.
- */
-function buildSeaStackGeometry(stack: SeaStackDef): THREE.BufferGeometry {
-  const radialSegs = 10;
-  const heightSegs = 7;
-  const totalHeight = stack.height + 4.2;
-  const geom = new THREE.CylinderGeometry(
-    stack.radius * 0.24,
-    stack.radius * 1.18,
-    totalHeight,
-    radialSegs,
-    heightSegs,
-    false
-  );
-  geom.translate(0, totalHeight * 0.5 - 4.2, 0);
-
-  const pos = geom.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const cWet = new THREE.Color('#313c40');
-  const cGranite = new THREE.Color('#576267');
-  const cLightRock = new THREE.Color('#707877');
-  const cMoss = new THREE.Color('#57644b');
-  const tmp = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const angle = Math.atan2(vz, vx);
-    const hNorm = Math.max(0, Math.min(1, (vy + 4.2) / totalHeight));
-
-    const ridge =
-      Math.sin(angle * 3 + stack.seed * 4.1 + hNorm * 2.6) * 0.21 +
-      Math.cos(angle * 5 - stack.seed * 2.7 - hNorm * 3.8) * 0.12;
-    const stepLedge = Math.sin(hNorm * Math.PI * 3.5 + stack.seed) * 0.09;
-    const scale = 1 + ridge + stepLedge;
-
-    const nx = vx * scale + Math.sin(stack.seed * 3.1) * hNorm * stack.radius * 0.18;
-    const nz = vz * scale + Math.cos(stack.seed * 2.3) * hNorm * stack.radius * 0.16;
-    const ny = vy + (hNorm > 0.9 ? Math.sin(angle * 2 + stack.seed) * 0.65 : 0);
-
-    pos.setXYZ(i, nx, ny, nz);
-
-    if (ny < 0.95) {
-      tmp.copy(cWet);
-    } else if (hNorm > 0.82) {
-      tmp.copy(cGranite).lerp(cMoss, (hNorm - 0.82) / 0.18);
-    } else {
-      tmp.copy(cGranite).lerp(cLightRock, Math.max(0, ridge * 2.1 + 0.15));
-    }
-    colors[i * 3 + 0] = tmp.r;
-    colors[i * 3 + 1] = tmp.g;
-    colors[i * 3 + 2] = tmp.b;
-  }
-
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const faceted = geom.toNonIndexed();
-  geom.dispose();
-  faceted.computeVertexNormals();
-  return faceted;
 }
 
 /**
@@ -709,22 +741,453 @@ const StormCloudDeck: React.FC<{ lightningRef: React.MutableRefObject<number> }>
 };
 
 /**
- * Distant 14th-Century Breton Coastal Keep & Village Silhouette on the far headland (48, -36),
- * softly veiled in storm mist — echoing the iconic cliff-castle vista of Gemini_Generated_Gif.gif & cliff-menhir.jpeg.
+ * Atmospheric Cloudbreak Light Shafts (Subtle Slanted Volumetric God-Rays) piercing the brooding storm clouds.
+ */
+const CloudbreakLightShafts: React.FC = () => {
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+
+  const shaftMat = useMemo(() => {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color('#c8ccb8') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+
+        void main() {
+          float horiz = sin(vUv.x * 3.14159265);
+          horiz = pow(max(horiz, 0.0), 2.4);
+          float vert = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
+          float shimmer = 0.78 + 0.22 * sin(vUv.x * 11.0 + uTime * 0.45 + vUv.y * 3.0);
+          float alpha = horiz * vert * shimmer * 0.085;
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(uColor, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      shaftMat.dispose();
+    };
+  }, [shaftMat]);
+
+  useFrame(({ clock }) => {
+    if (matRef.current) {
+      matRef.current.uniforms.uTime.value = clock.elapsedTime;
+    }
+  });
+
+  const shafts: Array<{
+    pos: [number, number, number];
+    rot: [number, number, number];
+    size: [number, number];
+  }> = [
+    { pos: [19, 17, -19], rot: [0.08, -0.45, -0.34], size: [12, 34] },
+    { pos: [4, 19, -28], rot: [0.05, -0.22, -0.30], size: [15, 38] },
+    { pos: [34, 18, -28], rot: [0.06, -0.62, -0.32], size: [14, 36] },
+    { pos: [-16, 18, -14], rot: [0.04, 0.28, -0.35], size: [11, 32] },
+  ];
+
+  return (
+    <group>
+      {shafts.map((s, idx) => (
+        <mesh key={idx} position={s.pos} rotation={s.rot} renderOrder={6}>
+          <planeGeometry args={s.size} />
+          <primitive object={shaftMat} ref={idx === 0 ? matRef : undefined} attach="material" />
+        </mesh>
+      ))}
+    </group>
+  );
+};
+
+/**
+ * Wind-Bent Gnarled Breton Coastal Pines & Twisted Oaks (9 sculpted dark-bark trees framing the cove,
+ * Dolmen, Menhir ridge & cliff horizons just like dolmen-combat.jpeg — zero allocations in useFrame!).
+ */
+const BretonCoastalTrees: React.FC = () => {
+  const canopyRefs = useRef<Array<THREE.Group | null>>([]);
+
+  const { trees, barkMat, canopyDarkMat, canopyMidMat } = useMemo(() => {
+    const bMat = createBdToonMaterial('#352d25', {
+      textureKind: 'wood',
+      textureRepeat: [1, 3],
+      rimColor: '#697472',
+      rimStrength: 0.14,
+    });
+    const cDark = createBdToonMaterial('#2a3625', {
+      textureKind: 'hatch',
+      textureRepeat: 2,
+    });
+    const cMid = createBdToonMaterial('#394630', {
+      textureKind: 'hatch',
+      textureRepeat: 2,
+      rimColor: '#67775f',
+      rimStrength: 0.14,
+    });
+
+    // Carefully positioned outside all trails, spawn, Menhir clearing & battle sightlines!
+    const specs: Array<{ x: number; z: number; scale: number; leanYaw: number; seed: number }> = [
+      { x: -19.8, z: 17.6, scale: 1.18, leanYaw: 0.45, seed: 11 }, // Frames Dolmen west flank
+      { x: -11.4, z: 12.2, scale: 0.96, leanYaw: 0.62, seed: 23 }, // Frames Dolmen east bluff
+      { x: -29.2, z: 11.4, scale: 1.24, leanYaw: 0.35, seed: 37 }, // Behind Menhir ridge
+      { x: -27.8, z: 1.4, scale: 1.05, leanYaw: 0.52, seed: 41 }, // Northern Menhir cliff edge
+      { x: -22.2, z: 25.4, scale: 1.32, leanYaw: 0.40, seed: 53 }, // Southern headland silhouette
+      { x: -4.2, z: 26.8, scale: 1.12, leanYaw: 0.58, seed: 67 }, // Above pebble beach cliff
+      { x: 27.6, z: -15.8, scale: 1.08, leanYaw: 0.48, seed: 79 }, // Chapel islet windward pine
+      { x: 20.6, z: -25.2, scale: 0.95, leanYaw: 0.38, seed: 83 }, // Behind ruined chapel
+      { x: -33.2, z: 18.8, scale: 1.36, leanYaw: 0.44, seed: 97 }, // High western cliff silhouette
+    ];
+
+    const built = specs.map((sp) => {
+      const rng = createRng(sp.seed * 31);
+      const y = getTerrainHeight(sp.x, sp.z);
+      const h = (3.8 + rng() * 1.6) * sp.scale;
+      const lean = 1.15 * sp.scale;
+
+      // Sculpted gnarled wind-bent main trunk via CatmullRomCurve3 -> TubeGeometry
+      const trunkCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.35, 0),
+        new THREE.Vector3(lean * 0.22, h * 0.32, (rng() - 0.5) * 0.35),
+        new THREE.Vector3(lean * 0.65, h * 0.68, (rng() - 0.5) * 0.42),
+        new THREE.Vector3(lean * 1.15, h, (rng() - 0.5) * 0.35),
+      ]);
+      const trunkGeom = new THREE.TubeGeometry(trunkCurve, 10, 0.21 * sp.scale, 6, false);
+
+      // 3 gnarled twisted wind-swept limbs branching from upper trunk
+      const limbGeoms: THREE.BufferGeometry[] = [];
+      const canopyPuffs: Array<{ pos: [number, number, number]; scale: [number, number, number]; dark: boolean }> = [];
+
+      const branchAnchors = [0.58, 0.76, 0.94];
+      branchAnchors.forEach((tAnchor, bi) => {
+        const origin = trunkCurve.getPoint(tAnchor);
+        const dirAngle = (bi - 1) * 0.95 + (rng() - 0.5) * 0.4;
+        const reach = (1.4 + rng() * 0.85) * sp.scale;
+        const mid = new THREE.Vector3(
+          origin.x + Math.cos(dirAngle) * reach * 0.55 + 0.35 * sp.scale,
+          origin.y + (0.25 + rng() * 0.3) * sp.scale,
+          origin.z + Math.sin(dirAngle) * reach * 0.55
+        );
+        const tip = new THREE.Vector3(
+          origin.x + Math.cos(dirAngle) * reach + 0.65 * sp.scale,
+          origin.y + (0.35 + rng() * 0.42) * sp.scale,
+          origin.z + Math.sin(dirAngle) * reach
+        );
+        const bCurve = new THREE.CatmullRomCurve3([origin, mid, tip]);
+        limbGeoms.push(new THREE.TubeGeometry(bCurve, 6, 0.085 * sp.scale, 5, false));
+
+        // Layered windswept flattened dark pine/oak foliage clusters at branch tips
+        canopyPuffs.push({
+          pos: [tip.x, tip.y + 0.14 * sp.scale, tip.z],
+          scale: [(1.15 + rng() * 0.45) * sp.scale, (0.34 + rng() * 0.14) * sp.scale, (0.85 + rng() * 0.32) * sp.scale],
+          dark: bi % 2 === 0,
+        });
+        canopyPuffs.push({
+          pos: [tip.x + 0.42 * sp.scale, tip.y + 0.24 * sp.scale, tip.z + (rng() - 0.5) * 0.35],
+          scale: [(0.82 + rng() * 0.3) * sp.scale, (0.26 + rng() * 0.1) * sp.scale, (0.65 + rng() * 0.25) * sp.scale],
+          dark: bi % 2 !== 0,
+        });
+      });
+
+      // Crown windswept canopy pad
+      const crown = trunkCurve.getPoint(1.0);
+      canopyPuffs.push({
+        pos: [crown.x + 0.3 * sp.scale, crown.y + 0.18 * sp.scale, crown.z],
+        scale: [1.35 * sp.scale, 0.38 * sp.scale, 0.95 * sp.scale],
+        dark: false,
+      });
+
+      const mergedWood = mergeBufferGeometries([trunkGeom, ...limbGeoms]);
+      trunkGeom.dispose();
+      limbGeoms.forEach((g) => g.dispose());
+
+      return {
+        x: sp.x,
+        y,
+        z: sp.z,
+        leanYaw: sp.leanYaw,
+        seed: sp.seed,
+        woodGeom: mergedWood,
+        canopyPuffs,
+      };
+    });
+
+    return { trees: built, barkMat: bMat, canopyDarkMat: cDark, canopyMidMat: cMid };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      trees.forEach((t) => t.woodGeom.dispose());
+      barkMat.dispose();
+      canopyDarkMat.dispose();
+      canopyMidMat.dispose();
+    };
+  }, [trees, barkMat, canopyDarkMat, canopyMidMat]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    for (let i = 0; i < trees.length; i++) {
+      const g = canopyRefs.current[i];
+      if (!g) continue;
+      const seed = trees[i].seed;
+      g.rotation.z = Math.sin(t * 2.1 + seed) * 0.045 + Math.sin(t * 4.3 + seed * 0.5) * 0.018;
+      g.rotation.x = Math.cos(t * 1.7 + seed) * 0.025;
+    }
+  });
+
+  return (
+    <group>
+      {trees.map((tr, idx) => (
+        <group key={idx} position={[tr.x, tr.y, tr.z]} rotation={[0, tr.leanYaw, 0]}>
+          <mesh geometry={tr.woodGeom} material={barkMat} castShadow receiveShadow />
+          <group
+            ref={(el) => {
+              canopyRefs.current[idx] = el;
+            }}
+          >
+            {tr.canopyPuffs.map((pf, pi) => (
+              <mesh
+                key={pi}
+                position={pf.pos}
+                scale={pf.scale}
+                material={pf.dark ? canopyDarkMat : canopyMidMat}
+                castShadow
+                receiveShadow
+              >
+                <dodecahedronGeometry args={[1, 1]} />
+              </mesh>
+            ))}
+          </group>
+        </group>
+      ))}
+    </group>
+  );
+};
+
+/**
+ * Crumbling Breton Dry-Stone Walls (murets) & Ruined 14th-Century Wayside Celtic Cross (calvaire)
+ * lining the muddy footpath up toward the Menhir and Chapel terrace.
+ */
+const MedievalPathProps: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outlineMat }) => {
+  const { muretStones, calvairePos, stoneMat, darkStoneMat, mossStoneMat } = useMemo(() => {
+    const rng = createRng(6217);
+    const stones: Array<{
+      x: number;
+      y: number;
+      z: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      ry: number;
+      moss: boolean;
+    }> = [];
+
+    const buildMuretRun = (x0: number, z0: number, x1: number, z1: number, segs: number) => {
+      const yaw = Math.atan2(x1 - x0, z1 - z0);
+      for (let i = 0; i < segs; i++) {
+        // Leave occasional weathered crumbled gaps
+        if (i === Math.floor(segs * 0.55) && rng() > 0.35) continue;
+        const u = i / Math.max(1, segs - 1);
+        const bx = x0 + (x1 - x0) * u;
+        const bz = z0 + (z1 - z0) * u;
+        const by = getTerrainHeight(bx, bz);
+        const courses = i === 0 || i === segs - 1 ? 2 : 2 + (rng() > 0.4 ? 1 : 0);
+        for (let c = 0; c < courses; c++) {
+          stones.push({
+            x: bx + (rng() - 0.5) * 0.14,
+            y: by + 0.14 + c * 0.25,
+            z: bz + (rng() - 0.5) * 0.14,
+            sx: 0.44 + rng() * 0.22,
+            sy: 0.24 + rng() * 0.08,
+            sz: 0.62 + rng() * 0.26,
+            ry: yaw + (rng() - 0.5) * 0.24,
+            moss: c === courses - 1 && rng() > 0.35,
+          });
+        }
+      }
+    };
+
+    // Crumbling dry-stone wall bordering the coastal cliff path up toward the Menhir
+    buildMuretRun(-18.2, 21.8, -22.2, 16.5, 9);
+    // Low dry-stone enclosure bordering the Chapel headland approach
+    buildMuretRun(21.4, -13.6, 25.6, -15.8, 7);
+
+    const cx = -10.2;
+    const cz = 20.8;
+    const cy = getTerrainHeight(cx, cz);
+
+    return {
+      muretStones: stones,
+      calvairePos: [cx, cy, cz] as [number, number, number],
+      stoneMat: createBdToonMaterial('#676f6e', { textureKind: 'granite', textureRepeat: 2 }),
+      darkStoneMat: createBdToonMaterial('#4d5557', { textureKind: 'granite', textureRepeat: 2 }),
+      mossStoneMat: createBdToonMaterial('#56634b', { textureKind: 'granite', textureRepeat: 2 }),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stoneMat.dispose();
+      darkStoneMat.dispose();
+      mossStoneMat.dispose();
+    };
+  }, [stoneMat, darkStoneMat, mossStoneMat]);
+
+  return (
+    <group>
+      {/* Crumbling Breton dry-stone boundary walls (murets) */}
+      {muretStones.map((st, idx) => (
+        <mesh
+          key={idx}
+          position={[st.x, st.y, st.z]}
+          rotation={[0, st.ry, 0]}
+          material={st.moss ? mossStoneMat : idx % 2 === 0 ? stoneMat : darkStoneMat}
+          castShadow
+          receiveShadow
+        >
+          <boxGeometry args={[st.sx, st.sy, st.sz]} />
+        </mesh>
+      ))}
+
+      {/* Ruined 14th-Century Breton Wayside Celtic Cross (Calvaire) beside the trail fork */}
+      <group position={calvairePos} rotation={[0.04, 0.52, -0.05]}>
+        {/* Stepped mossy granite pedestal */}
+        <mesh position={[0, 0.12, 0]} material={darkStoneMat} castShadow receiveShadow>
+          <boxGeometry args={[1.18, 0.28, 1.18]} />
+        </mesh>
+        <mesh position={[0, 0.38, 0]} material={mossStoneMat} castShadow receiveShadow>
+          <boxGeometry args={[0.78, 0.28, 0.78]} />
+        </mesh>
+        {/* Octagonal weathered granite shaft */}
+        <mesh position={[0, 1.38, 0]} material={stoneMat} castShadow receiveShadow>
+          <cylinderGeometry args={[0.11, 0.16, 1.85, 6]} />
+        </mesh>
+        <mesh position={[0, 1.38, 0]} material={outlineMat} scale={[1.05, 1.01, 1.05]}>
+          <cylinderGeometry args={[0.11, 0.16, 1.85, 6]} />
+        </mesh>
+        {/* Carved Celtic wheel-cross arms */}
+        <mesh position={[0, 2.02, 0]} material={stoneMat} castShadow>
+          <boxGeometry args={[0.88, 0.16, 0.15]} />
+        </mesh>
+        <mesh position={[0, 2.02, 0]} material={stoneMat} castShadow>
+          <torusGeometry args={[0.26, 0.055, 6, 14]} />
+        </mesh>
+      </group>
+    </group>
+  );
+};
+
+/**
+ * Half-Buried Wooden Shipwreck Ribs, Broken Keel & Weathered Barrels on the Southern Pebble Beach.
+ */
+const BeachShipwreck: React.FC = () => {
+  const bx = -4.2;
+  const bz = 23.8;
+  const by = useMemo(() => getTerrainHeight(bx, bz), [bx, bz]);
+
+  const { ribGeoms, woodMat, darkWoodMat, ironMat, ropeMat } = useMemo(() => {
+    const ribs: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 6; i++) {
+      const zOff = (i - 2.5) * 0.58;
+      const spread = 1.05 - Math.abs(i - 2.5) * 0.14;
+      const h = 1.15 - Math.abs(i - 2.5) * 0.14;
+      // Left & right curved oak hull ribs protruding from wet beach shingle
+      for (const side of [-1, 1]) {
+        const broken = i === 1 && side === 1 ? 0.58 : i === 4 && side === -1 ? 0.68 : 1.0;
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, -0.18, zOff),
+          new THREE.Vector3(side * spread * 0.72, 0.24 * broken, zOff),
+          new THREE.Vector3(side * spread * 1.05, h * broken, zOff + side * 0.08),
+        ]);
+        ribs.push(new THREE.TubeGeometry(curve, 8, 0.068, 5, false));
+      }
+    }
+
+    return {
+      ribGeoms: ribs,
+      woodMat: createBdToonMaterial('#4f3f32', { textureKind: 'wood', textureRepeat: [1, 2] }),
+      darkWoodMat: createBdToonMaterial('#382c22', { textureKind: 'wood', textureRepeat: 2 }),
+      ironMat: createBdToonMaterial('#252a2e'),
+      ropeMat: createBdToonMaterial('#73654c'),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      ribGeoms.forEach((g) => g.dispose());
+      woodMat.dispose();
+      darkWoodMat.dispose();
+      ironMat.dispose();
+      ropeMat.dispose();
+    };
+  }, [ribGeoms, woodMat, darkWoodMat, ironMat, ropeMat]);
+
+  return (
+    <group position={[bx, by - 0.06, bz]} rotation={[0.08, -0.68, -0.14]}>
+      {/* Half-buried weathered oak keel beam */}
+      <mesh position={[0, -0.05, 0]} material={darkWoodMat} castShadow receiveShadow>
+        <boxGeometry args={[0.24, 0.26, 3.9]} />
+      </mesh>
+      {/* Broken curved oak shipwreck ribs */}
+      {ribGeoms.map((g, i) => (
+        <mesh key={i} geometry={g} material={i % 2 === 0 ? woodMat : darkWoodMat} castShadow receiveShadow />
+      ))}
+      {/* Broken side hull strake plank clinging to ribs */}
+      <mesh position={[-0.95, 0.42, -0.3]} rotation={[0.06, 0.08, 0.34]} material={woodMat} castShadow>
+        <boxGeometry args={[0.08, 0.28, 2.3]} />
+      </mesh>
+      {/* Washed-up weathered barrel & coiled mooring rope beside the wreck */}
+      <group position={[1.55, 0.24, 0.95]} rotation={[1.25, 0.4, 0.3]}>
+        <mesh material={darkWoodMat} castShadow receiveShadow>
+          <cylinderGeometry args={[0.26, 0.28, 0.68, 9]} />
+        </mesh>
+        <mesh position={[0, 0.2, 0]} rotation={[Math.PI / 2, 0, 0]} material={ironMat}>
+          <torusGeometry args={[0.275, 0.018, 5, 14]} />
+        </mesh>
+        <mesh position={[0, -0.2, 0]} rotation={[Math.PI / 2, 0, 0]} material={ironMat}>
+          <torusGeometry args={[0.275, 0.018, 5, 14]} />
+        </mesh>
+      </group>
+      <mesh position={[1.25, 0.08, -0.85]} rotation={[Math.PI / 2, 0, 0]} material={ropeMat}>
+        <torusGeometry args={[0.28, 0.055, 6, 14]} />
+      </mesh>
+    </group>
+  );
+};
+
+/**
+ * Distant 14th-Century Breton Coastal Keep & Village Silhouette on the far headland (48, -36).
  */
 const DistantCoastalKeep: React.FC = () => {
   const pennantRef = useRef<THREE.Mesh>(null);
 
   const mats = useMemo(
     () => ({
-      rock: createBdToonMaterial('#2a3236', { textureKind: 'granite', textureRepeat: 2 }),
-      stone: createBdToonMaterial('#474f52', { textureKind: 'masonry', textureRepeat: [3, 2] }),
-      darkStone: createBdToonMaterial('#353c40', { textureKind: 'masonry', textureRepeat: 2 }),
-      roof: createBdToonMaterial('#283137'),
-      banner: createBdToonMaterial('#5c2c27'),
+      rock: createBdToonMaterial('#384145', { textureKind: 'granite', textureRepeat: 2 }),
+      stone: createBdToonMaterial('#5a6366', { textureKind: 'masonry', textureRepeat: [3, 2] }),
+      darkStone: createBdToonMaterial('#454d51', { textureKind: 'masonry', textureRepeat: 2 }),
+      roof: createBdToonMaterial('#2e373d'),
+      banner: createBdToonMaterial('#63302b'),
       emberWindow: createBdToonMaterial('#e89635', {
         emissive: '#e89635',
-        emissiveIntensity: 2.2,
+        emissiveIntensity: 2.3,
       }),
     }),
     []
@@ -744,7 +1207,6 @@ const DistantCoastalKeep: React.FC = () => {
 
   return (
     <group position={[48, 0, -36]} rotation={[0, -0.58, 0]}>
-      {/* Craggy sea-cliff headland base rising out of the storm Atlantic */}
       <mesh position={[0, 3.2, 0]} material={mats.rock}>
         <cylinderGeometry args={[10.5, 16.5, 10.5, 9, 2]} />
       </mesh>
@@ -752,12 +1214,10 @@ const DistantCoastalKeep: React.FC = () => {
         <cylinderGeometry args={[7.5, 12.0, 7.5, 8, 1]} />
       </mesh>
 
-      {/* Main 14th-century square stone Keep (Donjon) */}
       <group position={[0, 8.2, 0]}>
         <mesh position={[0, 5.2, 0]} material={mats.stone}>
           <boxGeometry args={[6.4, 10.4, 6.4]} />
         </mesh>
-        {/* Crenellated parapet battlements */}
         <mesh position={[0, 10.75, 0]} material={mats.darkStone}>
           <boxGeometry args={[7.0, 0.85, 7.0]} />
         </mesh>
@@ -771,19 +1231,16 @@ const DistantCoastalKeep: React.FC = () => {
             </mesh>
           </React.Fragment>
         ))}
-        {/* Flagpole & storm-whipped tattered Breton pennant */}
         <mesh position={[0, 13.0, 0]} material={mats.darkStone}>
           <cylinderGeometry args={[0.08, 0.1, 3.8, 5]} />
         </mesh>
         <mesh ref={pennantRef} position={[1.1, 14.3, 0]} material={mats.banner}>
           <boxGeometry args={[2.1, 0.62, 0.08]} />
         </mesh>
-        {/* Tiny warm distant watch-window glow */}
         <mesh position={[0, 7.0, 3.24]} material={mats.emberWindow}>
           <boxGeometry args={[0.55, 1.0, 0.1]} />
         </mesh>
 
-        {/* Flanking curtain walls & 3 round corner watchtowers */}
         <mesh position={[-6.8, 2.2, 1.4]} material={mats.darkStone}>
           <boxGeometry args={[7.6, 5.2, 1.4]} />
         </mesh>
@@ -807,7 +1264,6 @@ const DistantCoastalKeep: React.FC = () => {
         ))}
       </group>
 
-      {/* Clustered medieval Breton harbor village silhouettes below the keep wall */}
       {[
         [10.2, 5.4, 3.4, 3.2, 2.5, 2.4, 0.2],
         [13.8, 5.1, 4.6, 2.8, 2.2, 2.2, -0.15],
@@ -901,7 +1357,7 @@ const WoodenPier: React.FC<{
       const t = clock.elapsedTime;
       const offset = pier.id === 'boarding' ? 0 : 2.3;
       lanternLightRef.current.intensity =
-        9.4 + Math.sin(t * 6.5 + offset) * 0.9 + Math.sin(t * 13.0) * 0.4;
+        9.6 + Math.sin(t * 6.5 + offset) * 0.9 + Math.sin(t * 13.0) * 0.4;
     }
   });
 
@@ -943,7 +1399,6 @@ const WoodenPier: React.FC<{
         );
       })}
 
-      {/* Mooring bollard & damp coiled rope */}
       <group position={bollardPos}>
         <mesh position={[0, 0.24, 0]} material={ironMat} castShadow>
           <cylinderGeometry args={[0.13, 0.17, 0.48, 8]} />
@@ -961,7 +1416,6 @@ const WoodenPier: React.FC<{
         </group>
       </group>
 
-      {/* Crooked weathered lantern post & warm amber caged pier lantern */}
       <group position={lanternPostPos}>
         <mesh position={[0, 1.18, 0]} material={darkWoodMat} castShadow>
           <cylinderGeometry args={[0.08, 0.11, 2.36, 7]} />
@@ -993,7 +1447,7 @@ const WoodenPier: React.FC<{
             ref={lanternLightRef}
             position={[0, -0.04, 0]}
             color="#e89635"
-            intensity={9.4}
+            intensity={9.6}
             distance={18}
             decay={1.7}
           />
@@ -1005,9 +1459,7 @@ const WoodenPier: React.FC<{
 };
 
 /**
- * Ancient asymmetric 4.6m Runic Menhir at WORLD_LANDMARKS.menhir:
- * rugged dark wet granite with mossy cracks, chiseled pale spectral sea-cyan Triskell/runes
- * (#4fc2b8 — ancient & brooding, not bright neon), mossy collar stones & subtle drifting motes.
+ * Ancient asymmetric 4.6m Runic Menhir at WORLD_LANDMARKS.menhir.
  */
 const RunicMenhir: React.FC<{
   outlineMat: THREE.MeshBasicMaterial;
@@ -1038,7 +1490,6 @@ const RunicMenhir: React.FC<{
 
   const { menhirGeom, plinthGeom, stoneMat, mossStoneMat, runeTexture, moteConfigs, moteMat } =
     useMemo(() => {
-      // Rugged asymmetric 4.6m standing stone matching cliff-menhir.jpeg & Gemini_Generated_Gif.gif
       const g = new THREE.CylinderGeometry(0.40, 1.16, 4.65, 8, 8, false);
       g.translate(0, 2.25, 0);
       const pos = g.attributes.position;
@@ -1059,7 +1510,6 @@ const RunicMenhir: React.FC<{
           vz *= 0.80;
         }
         const ang = Math.atan2(vz, vx);
-        // Asymmetric ancient monolithic profile with slight natural lean & shoulder ledges
         const asymLean = hNorm * 0.14;
         const tierStep =
           hNorm > 0.64 && hNorm < 0.78 ? 0.91 : hNorm > 0.30 && hNorm < 0.42 ? 1.06 : 1.0;
@@ -1112,7 +1562,7 @@ const RunicMenhir: React.FC<{
           rimColor: '#769a98',
           rimStrength: 0.15,
         }),
-        mossStoneMat: createBdToonMaterial('#3f4a3f', {
+        mossStoneMat: createBdToonMaterial('#4f5c4d', {
           textureKind: 'granite',
           textureRepeat: 2,
         }),
@@ -1157,8 +1607,7 @@ const RunicMenhir: React.FC<{
     const isSurging = pulseTimer > 0;
     const surgeNorm = isSurging ? Math.min(1, pulseTimer / 4.5) : 0;
 
-    // Restrained ancient spectral sea-cyan glow (brooding, never glaring neon)
-    const idlePulse = 0.72 + Math.sin(t * 1.8) * 0.18;
+    const idlePulse = 0.75 + Math.sin(t * 1.8) * 0.18;
     const activePulse = 1.65 + Math.sin(t * 3.2) * 0.35;
     const emissiveStrength = isSurging
       ? 3.2 + Math.sin(t * 13.0) * 0.65
@@ -1174,7 +1623,7 @@ const RunicMenhir: React.FC<{
         ? 16.0 * (0.4 + 0.6 * surgeNorm)
         : menhirActivated
         ? 6.2 + Math.sin(t * 2.8) * 1.1
-        : 2.2 + Math.sin(t * 1.8) * 0.5;
+        : 2.4 + Math.sin(t * 1.8) * 0.5;
     }
 
     const orbitMult = isSurging ? 2.4 : menhirActivated ? 1.35 : 0.75;
@@ -1230,14 +1679,10 @@ const RunicMenhir: React.FC<{
       position={[WORLD_LANDMARKS.menhir.x, baseY - 0.12, WORLD_LANDMARKS.menhir.z]}
       rotation={[0, facingYaw, 0]}
     >
-      {/* Main asymmetric ancient granite standing stone */}
       <mesh geometry={menhirGeom} material={stoneMat} castShadow receiveShadow />
       <mesh geometry={menhirGeom} material={outlineMat} scale={[1.018, 1.008, 1.018]} />
-
-      {/* Mossy plinth collar */}
       <mesh geometry={plinthGeom} material={mossStoneMat} castShadow receiveShadow />
 
-      {/* Deeply chiseled pale spectral sea-cyan Triskell & Runes */}
       <mesh position={[0.04, 2.38, 0.78]} rotation={[-0.12, 0, 0]}>
         <planeGeometry args={[1.2, 2.46]} />
         <meshStandardMaterial
@@ -1245,7 +1690,7 @@ const RunicMenhir: React.FC<{
           {...(runeTexture ? { map: runeTexture, emissiveMap: runeTexture } : {})}
           color="#6ad4ca"
           emissive="#4fc2b8"
-          emissiveIntensity={0.78}
+          emissiveIntensity={0.8}
           transparent
           alphaTest={0.08}
           depthWrite={false}
@@ -1253,7 +1698,6 @@ const RunicMenhir: React.FC<{
         />
       </mesh>
 
-      {/* Mossy granite offering boulders around base */}
       {[
         [-1.38, 0.26, 0.62, 0.56, 0.75],
         [1.42, 0.22, 0.45, 0.48, 0.70],
@@ -1274,7 +1718,6 @@ const RunicMenhir: React.FC<{
         </mesh>
       ))}
 
-      {/* Subtle floating pale spectral cyan motes */}
       {moteConfigs.map((_, i) => (
         <mesh
           key={i}
@@ -1287,12 +1730,11 @@ const RunicMenhir: React.FC<{
         </mesh>
       ))}
 
-      {/* Pale spectral cyan point light */}
       <pointLight
         ref={pointLightRef}
         position={[0, 2.5, 1.5]}
         color="#4fc2b8"
-        intensity={2.2}
+        intensity={2.4}
         distance={16}
         decay={1.7}
       />
@@ -1336,10 +1778,10 @@ const RunicMenhir: React.FC<{
 };
 
 /**
- * Massive Grim Mossy 3-Stone Breton Dolmen at WORLD_LANDMARKS.spectralBreach ({ x: -15.5, y: 2.25, z: 14.2 }):
- * Directly modeled after dolmen-combat.jpeg — two colossal rough-hewn mossy granite megalith uprights
- * supporting a thick tilted mossy granite capstone slab, subtle etched ancient cyan runes on the stones,
- * and low curling ghostly grave mist pooling beneath the stone threshold (ZERO bright neon boxes!).
+ * Monumental Irregular Mossy Breton Dolmen at WORLD_LANDMARKS.spectralBreach (V4):
+ * Directly modeled after dolmen-combat.jpeg — irregular angled polygonal granite megalith boulders
+ * supporting a massive rough-hewn tilted wedge-shaped mossy capstone slab, gripped by twisted
+ * gnarled oak roots climbing the stones, subtle recessed cyan runes & low swirling grave mist.
  */
 const SpectralBreachDolmen: React.FC<{
   outlineMat: THREE.MeshBasicMaterial;
@@ -1355,50 +1797,56 @@ const SpectralBreachDolmen: React.FC<{
     leftPillarGeom,
     rightPillarGeom,
     capstoneGeom,
+    rootsGeom,
     stoneMat,
     darkStoneMat,
+    rootBarkMat,
     runeTexture,
     graveMistMats,
     wispMat,
     wisps,
   } = useMemo(() => {
-    const sculptMegalith = (
-      w: number,
-      h: number,
-      d: number,
+    // Organic rough-hewn polygonal monolith builder (NOT a boxy cube!)
+    const sculptIrregularBoulder = (
+      rx: number,
+      ry: number,
+      rz: number,
       seed: number,
-      mossTopStart: number
+      mossStart: number,
+      wedgeSlope = 0
     ) => {
-      const g = new THREE.BoxGeometry(w, h, d, 4, 4, 4);
+      const g = new THREE.IcosahedronGeometry(1.0, 2);
       const pos = g.attributes.position;
       const cols = new Float32Array(pos.count * 3);
-      const cDark = new THREE.Color('#444e52');
-      const cMid = new THREE.Color('#5d6666');
-      const cLit = new THREE.Color('#757d78');
-      const cMoss = new THREE.Color('#566647');
+      const cDark = new THREE.Color('#3f484c');
+      const cMid = new THREE.Color('#5a6363');
+      const cLit = new THREE.Color('#747b76');
+      const cMoss = new THREE.Color('#526342');
       const tmp = new THREE.Color();
 
       for (let i = 0; i < pos.count; i++) {
         let vx = pos.getX(i);
         let vy = pos.getY(i);
         let vz = pos.getZ(i);
-        const hNorm = (vy + h * 0.5) / h;
 
-        // Rough-hewn ancient megalith tapering & organic granite cleavage
-        const taper = 1.0 - hNorm * 0.16;
-        const n1 = Math.sin(vx * 2.1 + vy * 1.7 + seed) * 0.14;
-        const n2 = Math.cos(vz * 2.3 - vy * 1.5 + seed * 1.7) * 0.12;
-        vx = vx * taper + n1;
-        vz = vz * taper + n2;
-        vy += Math.sin(vx * 1.8 + vz * 1.6 + seed) * 0.08;
+        const ang = Math.atan2(vz, vx);
+        const facet = 1 + Math.sin(ang * 3 + seed) * 0.16 + Math.cos(vy * 3.4 - seed * 1.5) * 0.12;
+        vx = vx * rx * facet;
+        vz = vz * rz * facet;
+        vy = vy * ry + vx * wedgeSlope;
+
+        // Flatten bottom slightly so megaliths seat firmly & cleave angular granite planes
+        if (vy < -ry * 0.72) vy = -ry * 0.72;
+        vy += Math.round(vy * 2.2) * 0.04;
         pos.setXYZ(i, vx, vy, vz);
 
-        if (hNorm > mossTopStart) {
-          tmp.copy(cLit).lerp(cMoss, Math.min(1, (hNorm - mossTopStart) / (1 - mossTopStart)));
-        } else if (hNorm > 0.25) {
-          tmp.copy(cMid).lerp(cLit, (hNorm - 0.25) / 0.55);
+        const hNorm = Math.max(0, Math.min(1, (vy + ry) / (ry * 2)));
+        if (hNorm > mossStart) {
+          tmp.copy(cLit).lerp(cMoss, Math.min(1, (hNorm - mossStart) / (1 - mossStart)));
+        } else if (hNorm > 0.28) {
+          tmp.copy(cMid).lerp(cLit, (hNorm - 0.28) / 0.52);
         } else {
-          tmp.copy(cDark).lerp(cMid, hNorm / 0.25);
+          tmp.copy(cDark).lerp(cMid, hNorm / 0.28);
         }
         cols[i * 3 + 0] = tmp.r;
         cols[i * 3 + 1] = tmp.g;
@@ -1412,15 +1860,46 @@ const SpectralBreachDolmen: React.FC<{
       return faceted;
     };
 
-    const leftP = sculptMegalith(1.22, 2.35, 1.35, 1.4, 0.72);
-    const rightP = sculptMegalith(1.32, 2.55, 1.42, 3.8, 0.70);
-    const cap = sculptMegalith(3.95, 1.15, 2.15, 7.2, 0.56);
+    const leftP = sculptIrregularBoulder(0.88, 1.28, 0.92, 1.7, 0.68, 0.06);
+    const rightP = sculptIrregularBoulder(0.95, 1.48, 0.96, 4.3, 0.66, -0.05);
+    const cap = sculptIrregularBoulder(2.25, 0.74, 1.28, 8.9, 0.54, 0.14);
 
-    // 3 overlapping low curling spectral grave-mist layers beneath the Dolmen arch
+    // Twisted gnarled oak tree roots gripping & climbing over the ancient mossy dolmen stones
+    const rootCurves = [
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-2.4, -0.1, 0.95),
+        new THREE.Vector3(-1.75, 0.35, 0.65),
+        new THREE.Vector3(-1.45, 1.12, 0.45),
+        new THREE.Vector3(-1.12, 1.88, 0.38),
+        new THREE.Vector3(-0.62, 2.38, 0.52),
+      ]),
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-2.15, -0.08, -0.78),
+        new THREE.Vector3(-1.62, 0.48, -0.58),
+        new THREE.Vector3(-1.42, 1.38, -0.45),
+        new THREE.Vector3(-1.05, 2.25, -0.25),
+      ]),
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(2.45, -0.1, 0.75),
+        new THREE.Vector3(1.88, 0.42, 0.52),
+        new THREE.Vector3(1.55, 1.25, 0.48),
+        new THREE.Vector3(1.18, 2.05, 0.32),
+      ]),
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(2.1, -0.08, -0.92),
+        new THREE.Vector3(1.6, 0.52, -0.68),
+        new THREE.Vector3(1.32, 1.55, -0.52),
+        new THREE.Vector3(0.75, 2.48, -0.42),
+      ]),
+    ];
+    const rParts = rootCurves.map((c, idx) => new THREE.TubeGeometry(c, 12, idx % 2 === 0 ? 0.085 : 0.065, 5, false));
+    const mergedRoots = mergeBufferGeometries(rParts);
+    rParts.forEach((p) => p.dispose());
+
     const gMistMats = [
       createMistShaderMaterial(2.1, 0.34, '#60a8a2'),
-      createMistShaderMaterial(5.4, 0.28, '#558788'),
-      createMistShaderMaterial(8.7, 0.24, '#739a9a'),
+      createMistShaderMaterial(5.4, 0.26, '#558788'),
+      createMistShaderMaterial(8.7, 0.22, '#739a9a'),
     ];
 
     const rng = createRng(8841);
@@ -1436,16 +1915,21 @@ const SpectralBreachDolmen: React.FC<{
       leftPillarGeom: leftP,
       rightPillarGeom: rightP,
       capstoneGeom: cap,
+      rootsGeom: mergedRoots,
       stoneMat: createBdToonMaterial('#ffffff', {
         vertexColors: true,
         textureKind: 'granite',
         textureRepeat: 2,
-        rimColor: '#699994',
-        rimStrength: 0.16,
+        rimColor: '#75a6a2',
+        rimStrength: 0.18,
       }),
-      darkStoneMat: createBdToonMaterial('#343c3f', {
+      darkStoneMat: createBdToonMaterial('#4d5658', {
         textureKind: 'granite',
         textureRepeat: 2,
+      }),
+      rootBarkMat: createBdToonMaterial('#352b22', {
+        textureKind: 'wood',
+        textureRepeat: [1, 3],
       }),
       runeTexture: createMenhirRuneTexture(),
       graveMistMats: gMistMats,
@@ -1465,8 +1949,10 @@ const SpectralBreachDolmen: React.FC<{
       leftPillarGeom.dispose();
       rightPillarGeom.dispose();
       capstoneGeom.dispose();
+      rootsGeom.dispose();
       stoneMat.dispose();
       darkStoneMat.dispose();
+      rootBarkMat.dispose();
       runeTexture?.dispose();
       graveMistMats.forEach((m) => m.dispose());
       wispMat.dispose();
@@ -1475,8 +1961,10 @@ const SpectralBreachDolmen: React.FC<{
     leftPillarGeom,
     rightPillarGeom,
     capstoneGeom,
+    rootsGeom,
     stoneMat,
     darkStoneMat,
+    rootBarkMat,
     runeTexture,
     graveMistMats,
     wispMat,
@@ -1493,7 +1981,7 @@ const SpectralBreachDolmen: React.FC<{
     }
 
     if (breachLightRef.current) {
-      breachLightRef.current.intensity = 3.2 + Math.sin(t * 2.1) * 0.65;
+      breachLightRef.current.intensity = 3.4 + Math.sin(t * 2.1) * 0.65;
     }
 
     for (let i = 0; i < wisps.length; i++) {
@@ -1512,7 +2000,7 @@ const SpectralBreachDolmen: React.FC<{
 
   return (
     <group position={[breach.x, baseY - 0.08, breach.z]} rotation={[0, 0.58, 0]}>
-      {/* Mossy broken threshold flagstones beneath the dolmen arch */}
+      {/* Mossy broken threshold flagstones */}
       {[
         [0, 0.05, 0.2, 2.2, 1.6, 0.1],
         [-0.85, 0.04, 1.35, 1.15, 0.95, -0.25],
@@ -1523,24 +2011,23 @@ const SpectralBreachDolmen: React.FC<{
         </mesh>
       ))}
 
-      {/* Left colossal rough-hewn upright megalith */}
-      <group position={[-1.25, 1.02, -0.1]} rotation={[0.04, 0.14, -0.09]}>
+      {/* Left colossal leaning irregular granite boulder megalith */}
+      <group position={[-1.34, 0.96, -0.08]} rotation={[0.06, 0.24, -0.16]}>
         <mesh geometry={leftPillarGeom} material={stoneMat} castShadow receiveShadow />
-        <mesh geometry={leftPillarGeom} material={outlineMat} scale={[1.018, 1.01, 1.018]} />
+        <mesh geometry={leftPillarGeom} material={outlineMat} scale={[1.015, 1.012, 1.015]} />
       </group>
 
-      {/* Right colossal rough-hewn upright megalith + subtle etched ancient runes */}
-      <group position={[1.28, 1.12, 0.06]} rotation={[-0.03, -0.18, 0.08]}>
+      {/* Right colossal leaning irregular granite boulder megalith + subtle etched runes */}
+      <group position={[1.38, 1.14, 0.08]} rotation={[-0.04, -0.22, 0.13]}>
         <mesh geometry={rightPillarGeom} material={stoneMat} castShadow receiveShadow />
-        <mesh geometry={rightPillarGeom} material={outlineMat} scale={[1.018, 1.01, 1.018]} />
-        {/* Subtle carved pale cyan rune inscription on the right dolmen stone face */}
-        <mesh position={[0, 0.05, 0.72]} rotation={[0, 0.08, 0]}>
-          <planeGeometry args={[0.78, 1.56]} />
+        <mesh geometry={rightPillarGeom} material={outlineMat} scale={[1.015, 1.012, 1.015]} />
+        <mesh position={[-0.06, 0.05, 0.84]} rotation={[0, 0.06, 0]}>
+          <planeGeometry args={[0.72, 1.44]} />
           <meshStandardMaterial
             {...(runeTexture ? { map: runeTexture, emissiveMap: runeTexture } : {})}
             color="#58b9b0"
             emissive="#4fc2b8"
-            emissiveIntensity={0.62}
+            emissiveIntensity={0.68}
             transparent
             alphaTest={0.08}
             depthWrite={false}
@@ -1549,18 +2036,21 @@ const SpectralBreachDolmen: React.FC<{
         </mesh>
       </group>
 
-      {/* Colossal tilted mossy granite capstone slab bridging across the uprights (like dolmen-combat.jpeg!) */}
-      <group position={[0.04, 2.52, -0.02]} rotation={[0.06, -0.04, 0.12]}>
+      {/* Colossal tilted wedge-shaped mossy granite capstone slab */}
+      <group position={[0.08, 2.48, -0.02]} rotation={[0.09, -0.08, 0.18]}>
         <mesh geometry={capstoneGeom} material={stoneMat} castShadow receiveShadow />
-        <mesh geometry={capstoneGeom} material={outlineMat} scale={[1.012, 1.022, 1.016]} />
+        <mesh geometry={capstoneGeom} material={outlineMat} scale={[1.012, 1.018, 1.015]} />
       </group>
+
+      {/* Twisted gnarled oak roots gripping the ancient mossy dolmen stones */}
+      <mesh geometry={rootsGeom} material={rootBarkMat} castShadow receiveShadow />
 
       {/* Flanking ancient mossy fallen offering boulders */}
       {[
-        [-2.35, 0.34, 0.65, 0.65, 0.58],
-        [2.45, 0.38, 0.48, 0.72, 0.62],
-        [-1.85, 0.28, -1.25, 0.58, 0.52],
-        [1.95, 0.32, -1.18, 0.64, 0.56],
+        [-2.42, 0.34, 0.65, 0.68, 0.56],
+        [2.52, 0.38, 0.48, 0.74, 0.62],
+        [-1.92, 0.28, -1.25, 0.58, 0.52],
+        [2.02, 0.32, -1.18, 0.66, 0.56],
       ].map(([bx, by, bz, r, sy], idx) => (
         <mesh
           key={idx}
@@ -1575,7 +2065,7 @@ const SpectralBreachDolmen: React.FC<{
         </mesh>
       ))}
 
-      {/* Low curling ghostly grave mist pooling under the dolmen arch (subtle & eerie) */}
+      {/* Low curling ghostly grave mist pooling softly under the dolmen arch */}
       <mesh
         ref={(el) => {
           graveMistRefs.current[0] = el;
@@ -1610,7 +2100,6 @@ const SpectralBreachDolmen: React.FC<{
         <planeGeometry args={[3.1, 1.45]} />
       </mesh>
 
-      {/* Subtle ghostly pale-cyan grave embers drifting slowly from beneath the dolmen */}
       {wisps.map((_, idx) => (
         <mesh
           key={idx}
@@ -1623,12 +2112,11 @@ const SpectralBreachDolmen: React.FC<{
         </mesh>
       ))}
 
-      {/* Restrained eerie pale spectral sea-cyan glow emanating from the dark dolmen hollow */}
       <pointLight
         ref={breachLightRef}
         position={[0, 1.15, 0.2]}
         color="#4fc2b8"
-        intensity={3.2}
+        intensity={3.4}
         distance={12}
         decay={1.9}
       />
@@ -1637,10 +2125,7 @@ const SpectralBreachDolmen: React.FC<{
 };
 
 /**
- * Grim Ruined 14th-Century Breton Chapel at WORLD_LANDMARKS.chapelCenter (matching cove-boat.jpeg):
- * dark weathered coursed Breton granite masonry, broken wet slate roof, forged iron cross,
- * warm flickering amber candlelit doorway & lancet windows cutting through the storm fog,
- * and carved dark stone stairs ascending the rocky sea-stack.
+ * Grim Ruined 14th-Century Breton Chapel at WORLD_LANDMARKS.chapelCenter.
  */
 const RuinedChapel: React.FC<{
   outlineMat: THREE.MeshBasicMaterial;
@@ -1664,27 +2149,27 @@ const RuinedChapel: React.FC<{
 
   const mats = useMemo(
     () => ({
-      stone: createBdToonMaterial('#747b78', {
+      stone: createBdToonMaterial('#828986', {
         textureKind: 'masonry',
         textureRepeat: [3, 2],
         rimColor: '#909b9c',
         rimStrength: 0.14,
       }),
-      darkStone: createBdToonMaterial('#51585a', {
+      darkStone: createBdToonMaterial('#5f6769', {
         textureKind: 'masonry',
         textureRepeat: [2, 2],
       }),
-      mossFlagstone: createBdToonMaterial('#4b5349', {
+      mossFlagstone: createBdToonMaterial('#555e53', {
         textureKind: 'granite',
         textureRepeat: [3, 3],
       }),
-      slateRoof: createBdToonMaterial('#313b41', {
+      slateRoof: createBdToonMaterial('#38434a', {
         textureKind: 'granite',
         textureRepeat: [4, 2],
         rimColor: '#7b8a90',
         rimStrength: 0.16,
       }),
-      timber: createBdToonMaterial('#47382b', {
+      timber: createBdToonMaterial('#4c3c2e', {
         textureKind: 'wood',
         textureRepeat: [2, 1],
       }),
@@ -1692,14 +2177,14 @@ const RuinedChapel: React.FC<{
         rimColor: '#6f7e85',
         rimStrength: 0.14,
       }),
-      bronze: createBdToonMaterial('#594e33'),
-      doorGlow: createBdToonMaterial('#f5b456', {
+      bronze: createBdToonMaterial('#635739'),
+      doorGlow: createBdToonMaterial('#f7ba5c', {
         emissive: '#e89635',
-        emissiveIntensity: 2.2,
+        emissiveIntensity: 2.4,
       }),
-      windowGlow: createBdToonMaterial('#e5a347', {
+      windowGlow: createBdToonMaterial('#eaa74b', {
         emissive: '#e89635',
-        emissiveIntensity: 1.45,
+        emissiveIntensity: 1.65,
       }),
     }),
     []
@@ -1758,7 +2243,7 @@ const RuinedChapel: React.FC<{
       porchLightRef.current.intensity = 14.5 + flicker;
     }
     if (windowMatRef.current) {
-      windowMatRef.current.emissiveIntensity = 1.4 + Math.sin(t * 5.6 + 1.1) * 0.22;
+      windowMatRef.current.emissiveIntensity = 1.6 + Math.sin(t * 5.6 + 1.1) * 0.22;
     }
   });
 
@@ -1768,7 +2253,6 @@ const RuinedChapel: React.FC<{
         position={[WORLD_LANDMARKS.chapelCenter.x, chapelY - 0.14, WORLD_LANDMARKS.chapelCenter.z]}
         rotation={[0, facingYaw, 0]}
       >
-        {/* Damp mossy flagstone sanctuary terrace */}
         <mesh position={[0, 0.04, 1.4]} material={mats.mossFlagstone} receiveShadow>
           <boxGeometry args={[7.4, 0.24, 11.4]} />
         </mesh>
@@ -1783,12 +2267,10 @@ const RuinedChapel: React.FC<{
           </mesh>
         ))}
 
-        {/* Stone foundation plinth */}
         <mesh position={[0, -0.35, 0]} material={mats.darkStone} receiveShadow>
           <boxGeometry args={[5.2, 1.1, 7.3]} />
         </mesh>
 
-        {/* Main weathered coursed-masonry stone nave walls */}
         <mesh position={[0, 1.7, 0]} material={mats.stone} castShadow receiveShadow>
           <boxGeometry args={[4.5, 3.4, 6.6]} />
         </mesh>
@@ -1802,7 +2284,6 @@ const RuinedChapel: React.FC<{
           </mesh>
         ))}
 
-        {/* Front & back stone gables */}
         <mesh position={[0, 3.38, 3.12]} geometry={gableGeom} material={mats.stone} castShadow />
         <mesh position={[0, 3.38, -3.12]} geometry={gableGeom} material={mats.stone} castShadow />
 
@@ -1817,7 +2298,6 @@ const RuinedChapel: React.FC<{
           </React.Fragment>
         ))}
 
-        {/* Stepped Breton side buttresses */}
         {[-2.2, 0, 2.2].map((bz, idx) => (
           <React.Fragment key={idx}>
             {[-1, 1].map((side) => (
@@ -1833,7 +2313,6 @@ const RuinedChapel: React.FC<{
           </React.Fragment>
         ))}
 
-        {/* Narrow Gothic lancet windows glowing warm amber candlelight */}
         {[-1.1, 1.1].map((wz, idx) => (
           <React.Fragment key={idx}>
             {[-1, 1].map((side) => (
@@ -1874,7 +2353,6 @@ const RuinedChapel: React.FC<{
           </React.Fragment>
         ))}
 
-        {/* Broken wet slate pitched roof revealing ruined oak rafters */}
         <group position={[1.28, 4.46, 0]} rotation={[0, 0, -Math.PI / 4]}>
           <mesh material={mats.slateRoof} castShadow receiveShadow>
             <boxGeometry args={[3.58, 0.22, 6.95]} />
@@ -1908,7 +2386,6 @@ const RuinedChapel: React.FC<{
           </group>
         ))}
 
-        {/* Breton Bell-Gable (Clocher-Mur) with forged iron cross & tarnished bronze bell */}
         <group position={[0, 5.7, 3.12]}>
           <mesh position={[0, 0.06, 0]} material={mats.darkStone} castShadow>
             <boxGeometry args={[1.95, 0.24, 0.68]} />
@@ -1934,7 +2411,6 @@ const RuinedChapel: React.FC<{
           <mesh position={[0, 0.6, 0]} material={mats.iron}>
             <sphereGeometry args={[0.072, 6, 6]} />
           </mesh>
-          {/* Forged dark wrought-iron cross crowning the bell-gable */}
           <mesh position={[0, 3.62, 0]} material={mats.iron} castShadow>
             <boxGeometry args={[0.11, 1.24, 0.11]} />
           </mesh>
@@ -1946,7 +2422,6 @@ const RuinedChapel: React.FC<{
           </mesh>
         </group>
 
-        {/* Rear ridge wrought-iron cross */}
         <group position={[0, 6.12, -3.12]}>
           <mesh material={mats.iron}>
             <boxGeometry args={[0.1, 0.82, 0.1]} />
@@ -1956,7 +2431,6 @@ const RuinedChapel: React.FC<{
           </mesh>
         </group>
 
-        {/* Front entrance porch with warm flickering amber candlelit doorway cutting through the storm fog */}
         <group position={[0, 0, 3.76]}>
           <mesh position={[-0.95, 1.25, 0]} material={mats.stone} castShadow>
             <boxGeometry args={[0.5, 2.5, 1.18]} />
@@ -1990,7 +2464,6 @@ const RuinedChapel: React.FC<{
         </group>
       </group>
 
-      {/* Carved dark granite stairs ascending the rocky sea-stack */}
       {stoneSteps.map((st, idx) => (
         <group key={idx} position={[st.x, st.y - 0.02, st.z]} rotation={[0, st.rotY, 0]}>
           <mesh material={mats.mossFlagstone} receiveShadow castShadow>
@@ -2013,15 +2486,20 @@ const RuinedChapel: React.FC<{
 };
 
 /**
- * Open Sea Gate (Passe du Large) at WORLD_LANDMARKS.openSeaGate.
+ * Authentic Medieval Open Sea Gate (Passe du Large) at WORLD_LANDMARKS.openSeaGate (V4):
+ * ZERO floating neon rings! Built from two towering jagged twin granite reef-gate sea-pillars
+ * crowned with wrought-iron medieval beacon braziers:
+ * - Locked (!openSeaUnlocked): brooding low grey-cyan storm mist drifts between the unlit iron braziers.
+ * - Unlocked (openSeaUnlocked): roaring warm amber fires ignite atop both twin sea-pillar braziers
+ *   + bobbing timber beacon buoys guide the boat north into the Atlantic!
  */
 const OpenSeaGate: React.FC<{
   outlineMat: THREE.MeshBasicMaterial;
 }> = ({ outlineMat }) => {
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
 
-  const barrierRef = useRef<THREE.Mesh>(null);
-  const sigilGroupRef = useRef<THREE.Group>(null);
+  const flameRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const brazierLightsRef = useRef<Array<THREE.PointLight | null>>([]);
   const buoyRefs = useRef<Array<THREE.Group | null>>([]);
 
   const buoyPositions = useMemo(
@@ -2034,73 +2512,90 @@ const OpenSeaGate: React.FC<{
     []
   );
 
-  const { barrierMat, woodMat, ironMat, goldLanternMat } = useMemo(() => {
-    const bMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uColorA: { value: new THREE.Color('#4fc2b8') },
-        uColorB: { value: new THREE.Color('#495c61') },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec3 uColorA;
-        uniform vec3 uColorB;
-        varying vec2 vUv;
+  const { leftPillarGeom, rightPillarGeom, pillarMat, lockMistMatA, lockMistMatB, woodMat, ironMat, flameMat, goldLanternMat } =
+    useMemo(() => {
+      const leftG = buildCraggySeaStackGeometry({
+        x: 0,
+        z: 0,
+        radius: 2.35,
+        height: 8.4,
+        seed: 13.4,
+      });
+      const rightG = buildCraggySeaStackGeometry({
+        x: 0,
+        z: 0,
+        radius: 2.45,
+        height: 8.8,
+        seed: 19.7,
+      });
 
-        void main() {
-          float edgeX = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
-          float edgeY = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
-          float w1 = sin(vUv.x * 18.0 + uTime * 1.4 + sin(vUv.y * 6.0 - uTime)) * 0.5 + 0.5;
-          float w2 = cos(vUv.x * 9.0 - uTime * 1.9 + vUv.y * 10.0) * 0.5 + 0.5;
-          float ribbons = smoothstep(0.32, 0.82, w1 * 0.6 + w2 * 0.4);
-          vec3 col = mix(uColorB, uColorA, ribbons);
-          float alpha = edgeX * edgeY * (0.24 + ribbons * 0.30);
-          if (alpha < 0.01) discard;
-          gl_FragColor = vec4(col, alpha);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-
-    return {
-      barrierMat: bMat,
-      woodMat: createBdToonMaterial('#4f3f30', { textureKind: 'wood', textureRepeat: 1 }),
-      ironMat: createBdToonMaterial('#21272b'),
-      goldLanternMat: createBdToonMaterial('#f5b456', {
-        emissive: '#e89635',
-        emissiveIntensity: 2.3,
-      }),
-    };
-  }, []);
+      return {
+        leftPillarGeom: leftG,
+        rightPillarGeom: rightG,
+        pillarMat: createBdToonMaterial('#ffffff', {
+          vertexColors: true,
+          textureKind: 'granite',
+          textureRepeat: 2,
+          rimColor: '#728287',
+          rimStrength: 0.16,
+        }),
+        lockMistMatA: createMistShaderMaterial(14.2, 0.36, '#627c82'),
+        lockMistMatB: createMistShaderMaterial(19.8, 0.28, '#537378'),
+        woodMat: createBdToonMaterial('#4f3f30', { textureKind: 'wood', textureRepeat: 1 }),
+        ironMat: createBdToonMaterial('#1e2428', { rimColor: '#6b7b82', rimStrength: 0.14 }),
+        flameMat: createBdToonMaterial('#ffbe52', {
+          emissive: '#f28c24',
+          emissiveIntensity: 3.2,
+        }),
+        goldLanternMat: createBdToonMaterial('#f5b456', {
+          emissive: '#e89635',
+          emissiveIntensity: 2.4,
+        }),
+      };
+    }, []);
 
   useEffect(() => {
     return () => {
-      barrierMat.dispose();
+      leftPillarGeom.dispose();
+      rightPillarGeom.dispose();
+      pillarMat.dispose();
+      lockMistMatA.dispose();
+      lockMistMatB.dispose();
       woodMat.dispose();
       ironMat.dispose();
+      flameMat.dispose();
       goldLanternMat.dispose();
     };
-  }, [barrierMat, woodMat, ironMat, goldLanternMat]);
+  }, [
+    leftPillarGeom,
+    rightPillarGeom,
+    pillarMat,
+    lockMistMatA,
+    lockMistMatB,
+    woodMat,
+    ironMat,
+    flameMat,
+    goldLanternMat,
+  ]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     if (!openSeaUnlocked) {
-      barrierMat.uniforms.uTime.value = t;
-      if (sigilGroupRef.current) {
-        sigilGroupRef.current.position.y = 3.2 + Math.sin(t * 1.7) * 0.35;
-      }
+      lockMistMatA.uniforms.uTime.value = t;
+      lockMistMatB.uniforms.uTime.value = t * 1.15;
     } else {
+      for (let i = 0; i < 2; i++) {
+        const fl = flameRefs.current[i];
+        if (fl) {
+          const s = 0.88 + Math.sin(t * 9.5 + i * 2.1) * 0.18 + Math.cos(t * 15.2 + i) * 0.08;
+          fl.scale.set(0.95, s * 1.35, 0.95);
+          fl.rotation.y = t * 2.2 + i;
+        }
+        const lt = brazierLightsRef.current[i];
+        if (lt) {
+          lt.intensity = 18.0 + Math.sin(t * 8.4 + i * 1.9) * 2.4;
+        }
+      }
       for (let i = 0; i < buoyPositions.length; i++) {
         const g = buoyRefs.current[i];
         if (!g) continue;
@@ -2113,27 +2608,80 @@ const OpenSeaGate: React.FC<{
     }
   });
 
+  const pillars: Array<{ x: number; h: number; geom: THREE.BufferGeometry }> = [
+    { x: WORLD_LANDMARKS.openSeaGate.x - 6.8, h: 8.4, geom: leftPillarGeom },
+    { x: WORLD_LANDMARKS.openSeaGate.x + 6.8, h: 8.8, geom: rightPillarGeom },
+  ];
+
   return (
     <group>
+      {/* Towering Twin Jagged Reef-Gate Sea-Pillars crowned with Wrought-Iron Beacon Braziers */}
+      {pillars.map((pl, idx) => (
+        <group key={idx} position={[pl.x, 0, -38.4]}>
+          <mesh geometry={pl.geom} material={pillarMat} castShadow receiveShadow />
+          <mesh geometry={pl.geom} material={outlineMat} scale={[1.015, 1.008, 1.015]} />
+
+          {/* Medieval Wrought-Iron Beacon Brazier Cage atop each Sea-Pillar */}
+          <group position={[0, pl.h + 0.1, 0]}>
+            {/* Tripod iron legs */}
+            {[0, 1, 2].map((li) => {
+              const a = (li / 3) * Math.PI * 2;
+              return (
+                <mesh
+                  key={li}
+                  position={[Math.cos(a) * 0.45, 0.55, Math.sin(a) * 0.45]}
+                  rotation={[Math.sin(a) * 0.22, 0, -Math.cos(a) * 0.22]}
+                  material={ironMat}
+                  castShadow
+                >
+                  <cylinderGeometry args={[0.06, 0.09, 1.35, 5]} />
+                </mesh>
+              );
+            })}
+            {/* Iron fire-basket bowl & cage rings */}
+            <mesh position={[0, 1.15, 0]} material={ironMat} castShadow>
+              <cylinderGeometry args={[0.72, 0.44, 0.55, 8]} />
+            </mesh>
+            <mesh position={[0, 1.55, 0]} rotation={[Math.PI / 2, 0, 0]} material={ironMat}>
+              <torusGeometry args={[0.74, 0.05, 5, 12]} />
+            </mesh>
+
+            {/* Roaring Warm Amber Beacon Fire when Open Sea is Unlocked */}
+            {openSeaUnlocked && (
+              <group position={[0, 1.75, 0]}>
+                <mesh
+                  ref={(el) => {
+                    flameRefs.current[idx] = el;
+                  }}
+                  material={flameMat}
+                >
+                  <coneGeometry args={[0.58, 1.45, 7]} />
+                </mesh>
+                <pointLight
+                  ref={(el) => {
+                    brazierLightsRef.current[idx] = el;
+                  }}
+                  position={[0, 0.65, 0]}
+                  color="#ff9f38"
+                  intensity={18}
+                  distance={38}
+                  decay={1.4}
+                />
+              </group>
+            )}
+          </group>
+        </group>
+      ))}
+
+      {/* Locked State: Low Drifting Cold Storm-Mist Wall between the Twin Pillars (ZERO goofy neon rings!) */}
       {!openSeaUnlocked ? (
         <group position={[WORLD_LANDMARKS.openSeaGate.x, 0, -38.4]}>
-          <mesh ref={barrierRef} position={[0, 4.4, 0]} material={barrierMat}>
-            <planeGeometry args={[17.5, 9.2, 12, 6]} />
+          <mesh position={[0, 3.2, 0]} material={lockMistMatA} renderOrder={4}>
+            <planeGeometry args={[14.5, 7.6]} />
           </mesh>
-          <group ref={sigilGroupRef} position={[0, 3.2, 0.2]}>
-            {[-4.2, 0, 4.2].map((sx, idx) => (
-              <mesh key={idx} position={[sx, idx === 1 ? 0.6 : 0, 0]}>
-                <ringGeometry args={[0.85, 1.0, 18]} />
-                <meshBasicMaterial
-                  color="#58cfc5"
-                  transparent
-                  opacity={0.48}
-                  side={THREE.DoubleSide}
-                  depthWrite={false}
-                />
-              </mesh>
-            ))}
-          </group>
+          <mesh position={[0, 2.2, 1.4]} material={lockMistMatB} renderOrder={4}>
+            <planeGeometry args={[13.5, 5.4]} />
+          </mesh>
         </group>
       ) : (
         <group>
@@ -2160,16 +2708,6 @@ const OpenSeaGate: React.FC<{
               <mesh position={[0, 2.6, 0]} material={ironMat}>
                 <coneGeometry args={[0.36, 0.24, 6]} />
               </mesh>
-              <mesh position={[0, 2.25, 0]}>
-                <sphereGeometry args={[0.68, 10, 10]} />
-                <meshBasicMaterial
-                  color="#e89635"
-                  transparent
-                  opacity={0.22}
-                  depthWrite={false}
-                  blending={THREE.AdditiveBlending}
-                />
-              </mesh>
               {idx < 2 && (
                 <pointLight
                   position={[0, 2.35, 0]}
@@ -2188,8 +2726,7 @@ const OpenSeaGate: React.FC<{
 };
 
 /**
- * Heavy slanted wind-driven Finistère rain squall (720 streaks) + animated ground/water splash ripples
- * (zero per-frame allocations).
+ * Heavy slanted wind-driven Finistère rain squall (720 streaks) + subtle slate-mist water ripples.
  */
 const BretonStormRain: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
@@ -2197,7 +2734,7 @@ const BretonStormRain: React.FC = () => {
   const splashRefs = useRef<Array<THREE.Mesh | null>>([]);
 
   const DROP_COUNT = 720;
-  const SPLASH_COUNT = 24;
+  const SPLASH_COUNT = 22;
   const BOX_XZ = 36;
   const BOX_Y = 19;
   const WIND_X = 5.8;
@@ -2232,14 +2769,14 @@ const BretonStormRain: React.FC = () => {
     const m = new THREE.LineBasicMaterial({
       color: '#a3b3b8',
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.32,
       depthWrite: false,
     });
 
     const splashes = Array.from({ length: SPLASH_COUNT }, (_, idx) => ({
       ox: (rng() - 0.5) * 20,
       oz: (rng() - 0.5) * 20,
-      phase: (idx / SPLASH_COUNT) + rng() * 0.25,
+      phase: idx / SPLASH_COUNT + rng() * 0.25,
       speed: 1.8 + rng() * 0.9,
     }));
 
@@ -2316,7 +2853,6 @@ const BretonStormRain: React.FC = () => {
 
     attr.needsUpdate = true;
 
-    // Subtle thin slate-mist raindrop ripples over water & low wet shore puddles
     for (let i = 0; i < splashData.length; i++) {
       const m = splashRefs.current[i];
       if (!m) continue;
@@ -2356,7 +2892,7 @@ const BretonStormRain: React.FC = () => {
 };
 
 /**
- * Full "Crique de Crozon" V3 Bleak 14th-Century Medieval Finistère 3D Environment.
+ * Full "Crique de Crozon" V4 14th-Century Medieval Finistère Environment.
  */
 export const CrozonCove: React.FC = () => {
   const skyDomeRef = useRef<THREE.Mesh>(null);
@@ -2366,10 +2902,10 @@ export const CrozonCove: React.FC = () => {
   const lightningValRef = useRef<number>(0);
 
   const foamRingRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const sprayPlumeRefs = useRef<Array<THREE.Mesh | null>>([]);
   const mistRefs = useRef<Array<THREE.Mesh | null>>([]);
   const windTimeUniformRef = useRef<{ value: number }>({ value: 0 });
 
-  // Instanced low windswept dark coastal flora, jagged boulders & flat trail flagstones
   const heatherRef = useRef<THREE.InstancedMesh>(null);
   const gorseRef = useRef<THREE.InstancedMesh>(null);
   const grassRef = useRef<THREE.InstancedMesh>(null);
@@ -2383,6 +2919,7 @@ export const CrozonCove: React.FC = () => {
     terrainMat,
     outlineMat,
     seaStackItems,
+    sprayMat,
     woodMat,
     darkWoodMat,
     ropeMat,
@@ -2404,7 +2941,6 @@ export const CrozonCove: React.FC = () => {
   } = useMemo(() => {
     const outline = createInkOutlineMaterial('#0b0f11');
 
-    // Heavy brooding Finistère storm sky dome
     const paintedSkyTex = createPaintedSkyTexture();
     const sMat = new THREE.MeshBasicMaterial({
       map: paintedSkyTex,
@@ -2413,100 +2949,36 @@ export const CrozonCove: React.FC = () => {
       fog: false,
     });
 
-    // 1. Terrain mesh: 110x110, 128x128 subdivisions displaced via exact getTerrainHeight
+    // 1. High-Res Crozon Terrain Mesh + per-vertex `aTrail` attribute for world-space GLSL shader
     const tGeom = new THREE.PlaneGeometry(110, 110, 128, 128);
     tGeom.rotateX(-Math.PI / 2);
     const tPos = tGeom.attributes.position;
+    const trailMask = new Float32Array(tPos.count);
     for (let i = 0; i < tPos.count; i++) {
       const vx = tPos.getX(i);
       const vz = tPos.getZ(i);
-      tPos.setY(i, getTerrainHeight(vx, vz));
+      const vy = getTerrainHeight(vx, vz);
+      tPos.setY(i, vy);
+      if (vy > 1.15) {
+        const d = getDistanceToCliffTrail(vx, vz);
+        const m = Math.max(0, 1 - d / 2.25);
+        trailMask[i] = m * m;
+      } else {
+        trailMask[i] = 0;
+      }
     }
+    tGeom.setAttribute('aTrail', new THREE.BufferAttribute(trailMask, 1));
     tGeom.computeVertexNormals();
 
-    // Heavily desaturated damp 14th-century Finistère moor, muddy cliff trail & wet granite cliffs
-    const tNorm = tGeom.attributes.normal;
-    const tColors = new Float32Array(tPos.count * 3);
+    // True Multi-Layer World-Space Painterly Breton Terrain Shader (ZERO polka-dots or tiling!)
+    const tMat = createBretonTerrainMaterial();
 
-    const colDeepBed = new THREE.Color('#293439');
-    const colWetRocks = new THREE.Color('#3b4448');
-    const colWetPebbles = new THREE.Color('#5c6057');
-    const colBleakHeath = new THREE.Color('#4f5a41');
-    const colDarkMoss = new THREE.Color('#404c35');
-    const colDustyHeatherSoil = new THREE.Color('#5e4e57');
-    const colDustyGorseSoil = new THREE.Color('#665d3f');
-    const colMuddyTrail = new THREE.Color('#635445');
-    const colWetCliff = new THREE.Color('#566166');
-    const colCliffLichen = new THREE.Color('#6d7767');
-    const tmpCol = new THREE.Color();
-
-    for (let i = 0; i < tPos.count; i++) {
-      const vx = tPos.getX(i);
-      const vy = tPos.getY(i);
-      const vz = tPos.getZ(i);
-      const ny = tNorm.getY(i);
-
-      if (vy < 0.7) {
-        const wetT = Math.max(0, Math.min(1, (vy + 1.8) / 2.5));
-        tmpCol.copy(colDeepBed).lerp(colWetRocks, wetT);
-      } else if (vy < 2.15) {
-        const beachT = (vy - 0.7) / 1.45;
-        tmpCol.copy(colWetRocks).lerp(colWetPebbles, Math.min(1, beachT * 1.4));
-      } else if (vy < 6.8) {
-        const mVar = smoothNoise(vx * 0.12 - 2.3, vz * 0.12 + 5.1);
-        tmpCol.copy(colBleakHeath).lerp(colDarkMoss, mVar * 0.55);
-
-        const hPatch = smoothNoise(vx * 0.14 + 4.2, vz * 0.14 - 2.1);
-        const gPatch = smoothNoise(vx * 0.16 - 8.5, vz * 0.16 + 6.3);
-        if (hPatch > 0.65) {
-          tmpCol.lerp(colDustyHeatherSoil, Math.min(0.65, (hPatch - 0.65) * 2.4));
-        } else if (gPatch > 0.68) {
-          tmpCol.lerp(colDustyGorseSoil, Math.min(0.55, (gPatch - 0.68) * 2.1));
-        }
-
-        // Steep cliff faces reveal striated wet dark granite + grey-green coastal lichen
-        if (ny < 0.76) {
-          const rockT = Math.min(1, (0.76 - ny) * 3.2);
-          const lichen = smoothNoise(vx * 0.28, vy * 0.42 + vz * 0.28);
-          tmpCol.lerp(lichen > 0.62 ? colCliffLichen : colWetCliff, rockT);
-        }
-      } else {
-        const lichen = smoothNoise(vx * 0.24, vy * 0.36 + vz * 0.24);
-        tmpCol.copy(colWetCliff).lerp(colCliffLichen, lichen * 0.45);
-        if (ny > 0.76) {
-          tmpCol.lerp(colBleakHeath, Math.min(0.75, (ny - 0.76) * 3.4));
-        }
-      }
-
-      // Muddy cliffside dirt trail winding from beach past Spectral Dolmen to Menhir bluff
-      if (vy > 1.2 && ny > 0.62) {
-        const trailDist = getDistanceToCliffTrail(vx, vz);
-        if (trailDist < 2.2) {
-          const trailBlend = Math.max(0, 1 - trailDist / 2.2);
-          const noiseBreak = 0.72 + smoothNoise(vx * 0.55, vz * 0.55) * 0.28;
-          tmpCol.lerp(colMuddyTrail, trailBlend * trailBlend * 0.85 * noiseBreak);
-        }
-      }
-
-      tColors[i * 3 + 0] = tmpCol.r;
-      tColors[i * 3 + 1] = tmpCol.g;
-      tColors[i * 3 + 2] = tmpCol.b;
-    }
-    tGeom.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
-
-    const tMat = createBdToonMaterial('#ffffff', {
-      vertexColors: true,
-      textureKind: 'terrain',
-      textureRepeat: 26,
-      bumpScale: 0.055,
-    });
-
-    // 2. Dark wet storm-lashed granite sea stacks + surf collar rings
+    // 2. Multi-tiered craggy granite sea stacks + surf collars + crashing sea-spray plumes
     const stackMat = createBdToonMaterial('#ffffff', {
       vertexColors: true,
       textureKind: 'granite',
       textureRepeat: [2, 3],
-      rimColor: '#6f8187',
+      rimColor: '#75878d',
       rimStrength: 0.16,
     });
     const foamMat = new THREE.MeshBasicMaterial({
@@ -2516,10 +2988,11 @@ export const CrozonCove: React.FC = () => {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    const spMat = createMistShaderMaterial(31.4, 0.34, '#c5d2d4');
 
     const stacks = SEA_STACKS.map((stack) => ({
       stack,
-      geom: buildSeaStackGeometry(stack),
+      geom: buildCraggySeaStackGeometry(stack),
       foamGeom: buildFoamRingGeometry(stack.radius, stack.seed),
       mat: stackMat,
       foamMat,
@@ -2540,7 +3013,7 @@ export const CrozonCove: React.FC = () => {
         return true;
       if (
         Math.hypot(x - WORLD_LANDMARKS.spectralBreach.x, z - WORLD_LANDMARKS.spectralBreach.z) <
-        4.2 + extraPad
+        4.4 + extraPad
       )
         return true;
       if (Math.hypot(x - WORLD_LANDMARKS.chapelCenter.x, z - WORLD_LANDMARKS.chapelCenter.z) < 6.8 + extraPad)
@@ -2548,7 +3021,8 @@ export const CrozonCove: React.FC = () => {
       if (Math.hypot(x - WORLD_LANDMARKS.yannPos.x, z - WORLD_LANDMARKS.yannPos.z) < 3.5 + extraPad)
         return true;
       if (Math.hypot(x - 18.4, z - -14.8) < 3.1 + extraPad) return true;
-      // Keep the muddy dirt trail clear of boulders/brambles
+      // Keep beach shipwreck clear
+      if (Math.hypot(x - -4.2, z - 23.8) < 3.2 + extraPad) return true;
       if (getDistanceToCliffTrail(x, z) < 1.35 + extraPad * 0.5) return true;
       for (const p of PIERS) {
         if (
@@ -2563,7 +3037,6 @@ export const CrozonCove: React.FC = () => {
       return false;
     };
 
-    // Scatter low wind-bent grass, gnarled dark gorse brambles & sparse wild heather
     for (let i = 0; i < 720; i++) {
       const x = -39 + rng() * 78;
       const z = -34 + rng() * 68;
@@ -2592,7 +3065,6 @@ export const CrozonCove: React.FC = () => {
       else heatherList.push(item);
     }
 
-    // Scatter jagged broken granite ledges & wet coastal boulders
     for (let i = 0; i < 230; i++) {
       const x = -36 + rng() * 72;
       const z = -32 + rng() * 64;
@@ -2616,7 +3088,6 @@ export const CrozonCove: React.FC = () => {
       });
     }
 
-    // Place flat weathered trail flagstones along the muddy cliffside path (echoing Gemini_Generated_Gif.gif!)
     for (let seg = 0; seg < TRAIL_POINTS.length - 1; seg++) {
       const [ax, az] = TRAIL_POINTS[seg];
       const [bx, bz] = TRAIL_POINTS[seg + 1];
@@ -2627,7 +3098,6 @@ export const CrozonCove: React.FC = () => {
         const fz = az + (bz - az) * u + (rng() - 0.5) * 0.95;
         const fy = getTerrainHeight(fx, fz);
         if (fy < 1.3) continue;
-        // Compute local ground slope tilt so flagstones sit flush on the muddy path
         const hx = getTerrainHeight(fx + 0.4, fz) - getTerrainHeight(fx - 0.4, fz);
         const hz = getTerrainHeight(fx, fz + 0.4) - getTerrainHeight(fx, fz - 0.4);
         flagstoneList.push({
@@ -2644,7 +3114,6 @@ export const CrozonCove: React.FC = () => {
       }
     }
 
-    // GPU storm-wind swaying material for wind-bent coastal grass, gorse & heather
     const makeWindSwayMat = (swayAmp: number, cacheKey: string) => {
       const mat = createBdToonMaterial('#ffffff', {
         vertexColors: true,
@@ -2683,20 +3152,19 @@ export const CrozonCove: React.FC = () => {
       return mat;
     };
 
-    // 4. Rich multi-layered low-hanging sea-mist rolling around cliff bases & sea stacks
     const mConfigs = [
-      { pos: [-8, 1.2, 8] as [number, number, number], scale: [19, 6.2, 1] as [number, number, number], rotY: 0.25, speed: 0.38, seed: 1.1, op: 0.28 },
-      { pos: [6, 1.4, -4] as [number, number, number], scale: [24, 7.4, 1] as [number, number, number], rotY: -0.35, speed: 0.32, seed: 2.4, op: 0.25 },
-      { pos: [-15, 2.0, -12] as [number, number, number], scale: [22, 8.2, 1] as [number, number, number], rotY: 0.42, speed: 0.26, seed: 3.7, op: 0.32 },
-      { pos: [16, 2.4, -10] as [number, number, number], scale: [19, 6.8, 1] as [number, number, number], rotY: -0.55, speed: 0.34, seed: 4.5, op: 0.26 },
-      { pos: [-21, 5.8, 13] as [number, number, number], scale: [22, 7.2, 1] as [number, number, number], rotY: 0.65, speed: 0.24, seed: 5.2, op: 0.24 },
-      { pos: [24, 5.4, -24] as [number, number, number], scale: [25, 8.5, 1] as [number, number, number], rotY: -0.75, speed: 0.22, seed: 6.1, op: 0.26 },
-      { pos: [-3, 1.9, -26] as [number, number, number], scale: [28, 9.2, 1] as [number, number, number], rotY: 0.12, speed: 0.40, seed: 7.3, op: 0.30 },
-      { pos: [26, 2.2, 8] as [number, number, number], scale: [24, 8.0, 1] as [number, number, number], rotY: -0.45, speed: 0.30, seed: 8.6, op: 0.28 },
-      { pos: [-28, 7.2, -8] as [number, number, number], scale: [28, 9.5, 1] as [number, number, number], rotY: 0.85, speed: 0.24, seed: 9.2, op: 0.28 },
-      { pos: [0, 3.0, -38] as [number, number, number], scale: [30, 10.0, 1] as [number, number, number], rotY: 0.05, speed: 0.32, seed: 10.4, op: 0.30 },
-      { pos: [-12, 1.1, -6] as [number, number, number], scale: [18, 5.5, 1] as [number, number, number], rotY: 0.52, speed: 0.36, seed: 11.7, op: 0.26 },
-      { pos: [14, 1.3, 4] as [number, number, number], scale: [20, 6.0, 1] as [number, number, number], rotY: -0.28, speed: 0.34, seed: 12.9, op: 0.24 },
+      { pos: [-8, 1.2, 8] as [number, number, number], scale: [19, 6.2, 1] as [number, number, number], rotY: 0.25, speed: 0.38, seed: 1.1, op: 0.26 },
+      { pos: [6, 1.4, -4] as [number, number, number], scale: [24, 7.4, 1] as [number, number, number], rotY: -0.35, speed: 0.32, seed: 2.4, op: 0.24 },
+      { pos: [-15, 2.0, -12] as [number, number, number], scale: [22, 8.2, 1] as [number, number, number], rotY: 0.42, speed: 0.26, seed: 3.7, op: 0.30 },
+      { pos: [16, 2.4, -10] as [number, number, number], scale: [19, 6.8, 1] as [number, number, number], rotY: -0.55, speed: 0.34, seed: 4.5, op: 0.24 },
+      { pos: [-21, 5.8, 13] as [number, number, number], scale: [22, 7.2, 1] as [number, number, number], rotY: 0.65, speed: 0.24, seed: 5.2, op: 0.22 },
+      { pos: [24, 5.4, -24] as [number, number, number], scale: [25, 8.5, 1] as [number, number, number], rotY: -0.75, speed: 0.22, seed: 6.1, op: 0.24 },
+      { pos: [-3, 1.9, -26] as [number, number, number], scale: [28, 9.2, 1] as [number, number, number], rotY: 0.12, speed: 0.40, seed: 7.3, op: 0.28 },
+      { pos: [26, 2.2, 8] as [number, number, number], scale: [24, 8.0, 1] as [number, number, number], rotY: -0.45, speed: 0.30, seed: 8.6, op: 0.26 },
+      { pos: [-28, 7.2, -8] as [number, number, number], scale: [28, 9.5, 1] as [number, number, number], rotY: 0.85, speed: 0.24, seed: 9.2, op: 0.26 },
+      { pos: [0, 3.0, -38] as [number, number, number], scale: [30, 10.0, 1] as [number, number, number], rotY: 0.05, speed: 0.32, seed: 10.4, op: 0.28 },
+      { pos: [-12, 1.1, -6] as [number, number, number], scale: [18, 5.5, 1] as [number, number, number], rotY: 0.52, speed: 0.36, seed: 11.7, op: 0.24 },
+      { pos: [14, 1.3, 4] as [number, number, number], scale: [20, 6.0, 1] as [number, number, number], rotY: -0.28, speed: 0.34, seed: 12.9, op: 0.22 },
     ];
     const mMats = mConfigs.map((cfg) => createMistShaderMaterial(cfg.seed, cfg.op, '#7b8b8e'));
 
@@ -2709,17 +3177,18 @@ export const CrozonCove: React.FC = () => {
       terrainMat: tMat,
       outlineMat: outline,
       seaStackItems: stacks,
-      woodMat: createBdToonMaterial('#564739', { textureKind: 'wood', textureRepeat: [1, 2] }),
-      darkWoodMat: createBdToonMaterial('#3d3228', { textureKind: 'wood', textureRepeat: [2, 1] }),
-      ropeMat: createBdToonMaterial('#7d6f54', { textureKind: 'hatch', textureRepeat: 2 }),
+      sprayMat: spMat,
+      woodMat: createBdToonMaterial('#5c4b3c', { textureKind: 'wood', textureRepeat: [1, 2] }),
+      darkWoodMat: createBdToonMaterial('#41352b', { textureKind: 'wood', textureRepeat: [2, 1] }),
+      ropeMat: createBdToonMaterial('#827458', { textureKind: 'hatch', textureRepeat: 2 }),
       ironMat: createBdToonMaterial('#21272b', { rimColor: '#6d7c82', rimStrength: 0.14 }),
-      pierLanternGlowMat: createBdToonMaterial('#f5b456', {
+      pierLanternGlowMat: createBdToonMaterial('#f7ba5c', {
         emissive: '#e89635',
-        emissiveIntensity: 2.3,
+        emissiveIntensity: 2.5,
       }),
-      heatherMat: makeWindSwayMat(0.08, 'bd-heather-wind-v3'),
-      gorseMat: makeWindSwayMat(0.055, 'bd-gorse-wind-v3'),
-      grassMat: makeWindSwayMat(0.18, 'bd-coastal-grass-wind-v3'),
+      heatherMat: makeWindSwayMat(0.08, 'bd-heather-wind-v4'),
+      gorseMat: makeWindSwayMat(0.055, 'bd-gorse-wind-v4'),
+      grassMat: makeWindSwayMat(0.18, 'bd-coastal-grass-wind-v4'),
       boulderMat: createBdToonMaterial('#ffffff', {
         vertexColors: true,
         textureKind: 'granite',
@@ -2748,7 +3217,6 @@ export const CrozonCove: React.FC = () => {
     };
   }, []);
 
-  // Populate instanced matrices once on mount
   useEffect(() => {
     const dummy = new THREE.Object3D();
 
@@ -2808,13 +3276,13 @@ export const CrozonCove: React.FC = () => {
     }
   }, [foliageData]);
 
-  // Dispose GPU geometries & materials cleanly on unmount
   useEffect(() => {
     return () => {
       skyMat.dispose();
       seaMat.dispose();
       terrainGeom.dispose();
       terrainMat.dispose();
+      sprayMat.dispose();
       woodMat.dispose();
       darkWoodMat.dispose();
       ropeMat.dispose();
@@ -2850,6 +3318,7 @@ export const CrozonCove: React.FC = () => {
     seaMat,
     terrainGeom,
     terrainMat,
+    sprayMat,
     woodMat,
     darkWoodMat,
     ropeMat,
@@ -2869,12 +3338,11 @@ export const CrozonCove: React.FC = () => {
     seaStackItems,
   ]);
 
-  // Animate storm sea, sky drift, periodic faint sheet-lightning, wind sway, surf rings & coastal mist
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     windTimeUniformRef.current.value = t;
+    sprayMat.uniforms.uTime.value = t * 1.4;
 
-    // Periodic faint distant sheet-lightning double-pulse behind the storm clouds every ~17s
     const cycle = t % 17.4;
     let flash = 0;
     if (cycle > 11.2 && cycle < 11.34) {
@@ -2898,14 +3366,23 @@ export const CrozonCove: React.FC = () => {
       skyDomeRef.current.rotation.y = t * 0.0045;
     }
 
+    // Animate sea-stack foam collars + rising crashing sea-spray plumes
     for (let i = 0; i < seaStackItems.length; i++) {
       const ring = foamRingRefs.current[i];
-      if (!ring) continue;
       const st = seaStackItems[i].stack;
       const swell = getWaveHeight(st.x, st.z, t);
-      ring.position.y = 0.08 + swell * 0.45;
-      const pulse = 1.0 + Math.sin(t * 2.5 + st.seed * 2.0) * 0.07;
-      ring.scale.set(pulse, 1, pulse);
+      if (ring) {
+        ring.position.y = 0.08 + swell * 0.45;
+        const pulse = 1.0 + Math.sin(t * 2.5 + st.seed * 2.0) * 0.07;
+        ring.scale.set(pulse, 1, pulse);
+      }
+      const plume = sprayPlumeRefs.current[i];
+      if (plume) {
+        const crash = (Math.sin(t * 1.9 + st.seed * 3.7) * 0.5 + 0.5);
+        plume.position.y = 1.1 + crash * 1.55;
+        const sc = 0.85 + crash * 0.45;
+        plume.scale.set(st.radius * 2.1 * sc, 2.8 * sc, 1);
+      }
     }
 
     for (let i = 0; i < mistConfigs.length; i++) {
@@ -2931,6 +3408,9 @@ export const CrozonCove: React.FC = () => {
 
       {/* Heavy Drifting Storm Cloud Deck Overhead */}
       <StormCloudDeck lightningRef={lightningValRef} />
+
+      {/* Subtle Volumetric Cloudbreak Light Shafts (God-Rays) */}
+      <CloudbreakLightShafts />
 
       {/* Cold Storm Skylight + Distant Sheet-Lightning Rim + Grim Iron-Slate Hemisphere */}
       <directionalLight
@@ -2959,7 +3439,7 @@ export const CrozonCove: React.FC = () => {
       <hemisphereLight args={['#829298', '#343d40', 1.15]} />
       <ambientLight color="#526065" intensity={0.32} />
 
-      {/* Bleak Damp Finistère Terrain with Muddy Dirt Trail & Pen-Hatch Splat */}
+      {/* World-Space Multi-Layer Painterly Breton Terrain (ZERO polka-dots or UV stretching!) */}
       <mesh geometry={terrainGeom} material={terrainMat} receiveShadow />
 
       {/* Violent Stormy Atlantic Ocean */}
@@ -2968,11 +3448,11 @@ export const CrozonCove: React.FC = () => {
         <primitive object={seaMat} ref={seaMatRef} attach="material" />
       </mesh>
 
-      {/* Storm-Lashed Dark Wet Granite Sea Stacks + Crashing Surf Collar Rings */}
+      {/* Multi-Tiered Craggy Granite Sea Stacks + Crashing Surf Collars + Rising Sea-Spray Plumes */}
       {seaStackItems.map(({ stack, geom, foamGeom, mat, foamMat }, idx) => (
         <group key={idx} position={[stack.x, 0, stack.z]}>
           <mesh geometry={geom} material={mat} castShadow receiveShadow />
-          <mesh geometry={geom} material={outlineMat} scale={[1.016, 1.008, 1.016]} />
+          <mesh geometry={geom} material={outlineMat} scale={[1.015, 1.008, 1.015]} />
           <mesh
             ref={(el) => {
               foamRingRefs.current[idx] = el;
@@ -2981,6 +3461,18 @@ export const CrozonCove: React.FC = () => {
             geometry={foamGeom}
             material={foamMat}
           />
+          {/* Crashing whitewater sea-spray mist plume billowing up from wave impact */}
+          <mesh
+            ref={(el) => {
+              sprayPlumeRefs.current[idx] = el;
+            }}
+            position={[0, 1.4, stack.radius * 0.55]}
+            rotation={[0, idx * 0.85, 0]}
+            material={sprayMat}
+            renderOrder={4}
+          >
+            <planeGeometry args={[1, 1]} />
+          </mesh>
         </group>
       ))}
 
@@ -3023,6 +3515,15 @@ export const CrozonCove: React.FC = () => {
         />
       )}
 
+      {/* Wind-Bent Gnarled Breton Coastal Pines & Twisted Oaks */}
+      <BretonCoastalTrees />
+
+      {/* Crumbling Dry-Stone Breton Walls (murets) & Wayside Celtic Cross (calvaire) */}
+      <MedievalPathProps outlineMat={outlineMat} />
+
+      {/* Half-Buried Wooden Shipwreck Ribs & Washed-Up Barrel on the Southern Pebble Beach */}
+      <BeachShipwreck />
+
       {/* Two Weathered Dark Oak Piers with Amber Storm Lanterns */}
       {PIERS.map((pier) => (
         <WoodenPier
@@ -3045,7 +3546,7 @@ export const CrozonCove: React.FC = () => {
       {/* Ancient Carved Runic Menhir on the Western Moorland Bluff */}
       <RunicMenhir outlineMat={outlineMat} />
 
-      {/* Grim Mossy 3-Stone Breton Spectral Breach Dolmen */}
+      {/* Monumental Irregular Mossy Breton Dolmen with Twisted Oak Roots */}
       <SpectralBreachDolmen outlineMat={outlineMat} />
 
       {/* Grim Ruined 14th-Century Breton Chapel on the North-East Islet */}
@@ -3054,10 +3555,10 @@ export const CrozonCove: React.FC = () => {
       {/* Distant 14th-Century Breton Coastal Keep & Village Silhouette */}
       <DistantCoastalKeep />
 
-      {/* Open Sea Gate (Passe du Large) */}
+      {/* Twin Jagged Reef-Gate Pillars & Medieval Beacon Braziers (Open Sea Gate) */}
       <OpenSeaGate outlineMat={outlineMat} />
 
-      {/* Heavy Slanted Finistère Storm Rain Squall + Ground/Water Splashes */}
+      {/* Heavy Slanted Finistère Storm Rain Squall + Subtle Shore/Water Ripples */}
       <BretonStormRain />
 
       {/* Multi-Layered Low-Hanging Coastal Sea-Mist */}

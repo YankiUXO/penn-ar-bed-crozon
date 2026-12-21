@@ -1,13 +1,24 @@
 import { BattleSkillDef, CHARACTER_CLASSES } from '../../config/classes';
 import { eventBus } from '../../state/eventBus';
 import {
+  BattleCinematicKind,
+  BattleCinematicSubPhase,
   BattleEnemyState,
+  BattleFloatingPopup,
   BattleState,
+  createIdleBattleCinematic,
   runtimeState,
   useGameStore,
 } from '../../state/gameStore';
 import { musicEngine } from '../audio/musicEngine';
 import { soundEngine } from '../audio/soundEngine';
+
+type ExtendedSoundEngine = typeof soundEngine & {
+  playSlowMoImpact?: (heavy?: boolean) => void;
+  playSpellCharge?: (classId: string) => void;
+};
+
+const sfx = soundEngine as ExtendedSoundEngine;
 
 interface EnemyIntentDef {
   name: string;
@@ -31,24 +42,74 @@ const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
 const INTRO_DURATION = 1.25;
 const QTE_BEAT_DURATION = 0.96;
 const QTE_RESOLVE_PAUSE = 0.16;
-const PLAYER_ANIM_DURATION = 0.85;
+const BASIC_ATTACK_DURATION = 1.95;
+const SKILL_CINEMATIC_DURATION = 3.15;
+const LANTERN_HEAL_DURATION = 1.75;
+const GUARD_ANIM_DURATION = 0.85;
 const ENEMY_INTRO_DURATION = 0.65;
 const ENEMY_BROKEN_SKIP_DURATION = 0.95;
 const TELEGRAPH_BEAT_DURATION = 1.35;
-const TELEGRAPH_BEAT_PAUSE = 0.22;
-const COUNTER_ANIM_DURATION = 1.3;
-const COUNTER_IMPACT_TIME = 0.44;
+const TELEGRAPH_BEAT_PAUSE = 0.24;
+const COUNTER_ANIM_DURATION = 2.5;
+const POPUP_TTL_SEC = 1.65;
+
+interface PendingPlayerResolution {
+  kind: 'basic_attack' | 'skill' | 'lantern_heal' | 'guard';
+  skill?: BattleSkillDef;
+  targetIndex: number;
+  perfects: number;
+  hits: number;
+  totalBeats: number;
+  isCrit: boolean;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function easeOutCubic(t: number): number {
+  const u = 1 - clamp01(t);
+  return 1 - u * u * u;
+}
+
+function easeInOutQuad(t: number): number {
+  const x = clamp01(t);
+  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * clamp01(t);
+}
+
+function isMeleeLeapSkill(skillId: string): boolean {
+  return skillId === 'brise-menhir';
+}
+
+function isMeleeDashSkill(skillId: string): boolean {
+  return skillId === 'estoc-ecume';
+}
+
+function enemyPopupTarget(index: number): 'enemy0' | 'enemy1' {
+  return index === 0 ? 'enemy0' : 'enemy1';
+}
 
 class BattleController {
   private calloutSeq = 10;
+  private popupSeq = 1;
+  private popupTimers = new Map<number, number>();
+
   private phaseTimer = 0;
+  private cinematicElapsed = 0;
+  private cinematicDuration = 0;
+  private pendingResolution: PendingPlayerResolution | null = null;
+  private spellMidSfxFired = false;
+
   private qtePauseTimer = 0;
   private telegraphPauseTimer = 0;
   private telegraphPingPlayed = false;
   private telegraphImpactApplied = false;
   private telegraphAttemptUsed = false;
-  private counterElapsed = 0;
-  private counterImpactApplied = false;
+
   private counterBonusActive = false;
   private skipBrokenEnemy = false;
   private activeEnemyIndex = 0;
@@ -62,18 +123,37 @@ class BattleController {
     return { text, tone, seq: this.calloutSeq };
   }
 
+  private createPopup(
+    text: string,
+    tone: BattleFloatingPopup['tone'],
+    target: BattleFloatingPopup['target']
+  ): BattleFloatingPopup {
+    this.popupSeq += 1;
+    this.popupTimers.set(this.popupSeq, POPUP_TTL_SEC);
+    return { id: this.popupSeq, text, tone, target };
+  }
+
+  private resetCinematic(): void {
+    Object.assign(runtimeState.battle.cinematic, createIdleBattleCinematic());
+    runtimeState.battle.slowMoFactor = 1.0;
+    this.cinematicElapsed = 0;
+    this.cinematicDuration = 0;
+    this.spellMidSfxFired = false;
+  }
+
   private resetInternalState(): void {
     this.phaseTimer = INTRO_DURATION;
+    this.pendingResolution = null;
+    this.popupTimers.clear();
     this.qtePauseTimer = 0;
     this.telegraphPauseTimer = 0;
     this.telegraphPingPlayed = false;
     this.telegraphImpactApplied = false;
     this.telegraphAttemptUsed = false;
-    this.counterElapsed = 0;
-    this.counterImpactApplied = false;
     this.counterBonusActive = false;
     this.skipBrokenEnemy = false;
     this.activeEnemyIndex = 0;
+    this.resetCinematic();
   }
 
   private getLivingTargetIndex(enemies: BattleEnemyState[], preferred: number): number {
@@ -222,10 +302,23 @@ class BattleController {
 
     soundEngine.playRuneChime(2, false);
     const nextAp = Math.min(store.battle.maxAp, store.battle.ap + 2);
-    runtimeState.battle.heroAnim = 'parry';
-    runtimeState.battle.heroAnimTimer = 0.75;
-    this.phaseTimer = 0.75;
+    this.resetCinematic();
+    this.pendingResolution = {
+      kind: 'guard',
+      targetIndex: store.battle.selectedTargetIndex,
+      perfects: 0,
+      hits: 0,
+      totalBeats: 0,
+      isCrit: false,
+    };
 
+    runtimeState.battle.heroAnim = 'parry';
+    runtimeState.battle.heroAnimTimer = GUARD_ANIM_DURATION;
+    this.phaseTimer = GUARD_ANIM_DURATION;
+    this.cinematicDuration = GUARD_ANIM_DURATION;
+    this.cinematicElapsed = 0;
+
+    const popup = this.createPopup('+2 ÉLAN · GARDE', 'break', 'hero');
     store.setBattleState({
       phase: 'PLAYER_ANIM',
       ap: nextAp,
@@ -237,6 +330,9 @@ class BattleController {
       attackQte: null,
       callout: this.nextCallout('GARDE & FOCUS (+2 ÉLAN)', 'cyan'),
       cameraCue: 'hero_shoulder',
+      cinematicTitle: null,
+      letterboxActive: false,
+      floatingPopups: [...store.battle.floatingPopups, popup].slice(-6),
     });
   }
 
@@ -253,21 +349,31 @@ class BattleController {
       return;
     }
 
-    const healAmount = Math.round(store.maxHp * 0.38);
-    store.healPlayer(healAmount);
-    soundEngine.playRuneChime(4, true);
+    sfx.playSpellCharge?.(store.classId);
+    this.resetCinematic();
+    this.pendingResolution = {
+      kind: 'lantern_heal',
+      targetIndex: store.battle.selectedTargetIndex,
+      perfects: 0,
+      hits: 1,
+      totalBeats: 1,
+      isCrit: false,
+    };
+
+    const cin = runtimeState.battle.cinematic;
+    cin.kind = 'lantern_heal';
+    cin.skillId = '';
+    cin.subPhase = 'windup';
+    cin.progress = 0;
+    cin.phaseProgress = 0;
+    cin.timeScale = 1.0;
+    cin.impactTriggered = false;
 
     runtimeState.battle.heroAnim = 'cast';
-    runtimeState.battle.heroAnimTimer = 0.85;
-    runtimeState.spellVfx = {
-      active: true,
-      timer: 1.0,
-      x: runtimeState.player.x,
-      y: runtimeState.player.y + 0.9,
-      z: runtimeState.player.z,
-      color: '#ffbd55',
-    };
-    this.phaseTimer = 0.85;
+    runtimeState.battle.heroAnimTimer = LANTERN_HEAL_DURATION;
+    this.cinematicElapsed = 0;
+    this.cinematicDuration = LANTERN_HEAL_DURATION;
+    this.phaseTimer = LANTERN_HEAL_DURATION;
 
     store.setBattleState({
       phase: 'PLAYER_ANIM',
@@ -277,8 +383,10 @@ class BattleController {
         label: "Lanterne d'Ys",
       },
       attackQte: null,
-      callout: this.nextCallout(`LANTERNE D'YS (+${healAmount} PV)`, 'gold'),
+      callout: this.nextCallout("LANTERNE D'YS", 'gold'),
       cameraCue: 'action_closeup',
+      cinematicTitle: "LANTERNE D'YS",
+      letterboxActive: false,
     });
   }
 
@@ -345,7 +453,6 @@ class BattleController {
 
     const tel = battle.enemyTelegraph;
     if (tel.beatResolved || this.telegraphAttemptUsed) return;
-    // Ignore accidental inputs right at frame 0 before telegraph builds up
     if (tel.progress < 0.18) return;
 
     this.telegraphAttemptUsed = true;
@@ -361,9 +468,15 @@ class BattleController {
 
         runtimeState.battle.heroAnim = 'parry';
         runtimeState.battle.heroAnimTimer = 0.48;
-        runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.24);
+        runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.28);
         soundEngine.playPerfectParry();
         eventBus.emit('BATTLE_PARRY', { counterTriggered: willCounter });
+
+        const popup = this.createPopup(
+          willCounter ? 'PARADE PARFAITE !' : 'PARADE +1 ÉLAN',
+          'parry',
+          'hero'
+        );
 
         store.setBattleState({
           ap: nextAp,
@@ -379,9 +492,9 @@ class BattleController {
               : 'PARADE PARFAITE ! (+1 ÉLAN)',
             'gold'
           ),
+          floatingPopups: [...battle.floatingPopups, popup].slice(-6),
         });
       } else {
-        // Mistimed parry leaves hero open to the incoming strike
         store.setBattleState({
           enemyTelegraph: {
             ...tel,
@@ -405,6 +518,7 @@ class BattleController {
       runtimeState.battle.heroAnim = 'dodge';
       runtimeState.battle.heroAnimTimer = 0.48;
       eventBus.emit('BATTLE_DODGE', undefined);
+      const popup = this.createPopup('ESQUIVE !', 'break', 'hero');
 
       store.setBattleState({
         enemyTelegraph: {
@@ -413,6 +527,7 @@ class BattleController {
           beatOutcome: 'dodge',
         },
         callout: this.nextCallout('ESQUIVE !', 'cyan'),
+        floatingPopups: [...battle.floatingPopups, popup].slice(-6),
       });
     } else {
       store.setBattleState({
@@ -429,7 +544,11 @@ class BattleController {
     }
   }
 
-  private resolvePlayerAttackOrSkill(): void {
+  /**
+   * Begins the multi-phase FF7-inspired slow-motion choreography after QTE finishes.
+   * Actual damage / heal / break triggers at the exact `impact_slowmo` apex!
+   */
+  private beginPlayerCinematic(): void {
     const store = useGameStore.getState();
     const { battle } = store;
     const cls = CHARACTER_CLASSES[store.classId];
@@ -438,9 +557,135 @@ class BattleController {
     const perfects = qte?.perfects ?? 0;
     const hits = qte?.hits ?? 0;
     const totalBeats = qte?.totalBeats ?? 1;
+    const targetIdx = this.getLivingTargetIndex(
+      battle.enemies,
+      battle.selectedTargetIndex
+    );
+
+    this.resetCinematic();
+    const cin = runtimeState.battle.cinematic;
+
+    if (pending?.type === 'skill') {
+      const skill = cls.battleSkills.find((s) => s.id === pending.skillId);
+      const isCrit = perfects > 0;
+      this.pendingResolution = {
+        kind: 'skill',
+        skill,
+        targetIndex: targetIdx,
+        perfects,
+        hits,
+        totalBeats,
+        isCrit,
+      };
+
+      cin.kind = 'skill';
+      cin.skillId = skill?.id ?? '';
+      cin.subPhase = 'windup';
+      cin.progress = 0;
+      cin.phaseProgress = 0;
+      cin.targetIndex = targetIdx;
+      cin.isCrit = isCrit;
+      cin.timeScale = 0.92;
+      cin.impactTriggered = false;
+
+      this.cinematicDuration = SKILL_CINEMATIC_DURATION;
+      this.cinematicElapsed = 0;
+      this.phaseTimer = SKILL_CINEMATIC_DURATION;
+
+      runtimeState.battle.heroAnim =
+        skill && (isMeleeLeapSkill(skill.id) || isMeleeDashSkill(skill.id))
+          ? 'lunge'
+          : 'cast';
+      runtimeState.battle.heroAnimTimer = SKILL_CINEMATIC_DURATION;
+
+      sfx.playSpellCharge?.(store.classId);
+
+      store.setBattleState({
+        phase: 'PLAYER_ANIM',
+        selectedTargetIndex: targetIdx,
+        attackQte: null,
+        cameraCue: 'action_closeup',
+        cinematicTitle: skill ? skill.name.toUpperCase() : 'ART RUNIQUE',
+        letterboxActive: true,
+        slowMoFactor: 0.92,
+      });
+      return;
+    }
+
+    // Basic Attack choreography
+    const isCrit = perfects > 0;
+    this.pendingResolution = {
+      kind: 'basic_attack',
+      targetIndex: targetIdx,
+      perfects,
+      hits,
+      totalBeats,
+      isCrit,
+    };
+
+    cin.kind = 'basic_attack';
+    cin.skillId = '';
+    cin.subPhase = 'windup';
+    cin.progress = 0;
+    cin.phaseProgress = 0;
+    cin.targetIndex = targetIdx;
+    cin.isCrit = isCrit;
+    cin.timeScale = 1.0;
+    cin.impactTriggered = false;
+
+    this.cinematicDuration = BASIC_ATTACK_DURATION;
+    this.cinematicElapsed = 0;
+    this.phaseTimer = BASIC_ATTACK_DURATION;
+
+    runtimeState.battle.heroAnim = 'lunge';
+    runtimeState.battle.heroAnimTimer = BASIC_ATTACK_DURATION;
+
+    store.setBattleState({
+      phase: 'PLAYER_ANIM',
+      selectedTargetIndex: targetIdx,
+      attackQte: null,
+      cameraCue: 'action_closeup',
+      cinematicTitle: null,
+      letterboxActive: false,
+      slowMoFactor: 1.0,
+    });
+  }
+
+  /**
+   * Fires EXACTLY when `PLAYER_ANIM` enters `impact_slowmo` so damage, popups,
+   * hit-stop, and slow-motion VFX hit simultaneously with the weapon / spell!
+   */
+  private triggerPlayerCinematicImpact(): void {
+    const res = this.pendingResolution;
+    if (!res || res.kind === 'guard') return;
+
+    const store = useGameStore.getState();
+    const { battle } = store;
+    const cls = CHARACTER_CLASSES[store.classId];
+
+    if (res.kind === 'lantern_heal') {
+      const healAmount = Math.round(store.maxHp * 0.38);
+      store.healPlayer(healAmount);
+      soundEngine.playRuneChime(4, true);
+      runtimeState.spellVfx = {
+        active: true,
+        timer: 1.0,
+        x: runtimeState.player.x,
+        y: runtimeState.player.y + 0.9,
+        z: runtimeState.player.z,
+        color: '#e8a43b',
+      };
+      const popup = this.createPopup(`+${healAmount} PV`, 'heal', 'hero');
+      store.setBattleState({
+        callout: this.nextCallout(`LANTERNE D'YS (+${healAmount} PV)`, 'gold'),
+        floatingPopups: [...battle.floatingPopups, popup].slice(-6),
+      });
+      return;
+    }
 
     const enemies = battle.enemies.map((e) => ({ ...e }));
-    const targetIdx = this.getLivingTargetIndex(enemies, battle.selectedTargetIndex);
+    const targetIdx = this.getLivingTargetIndex(enemies, res.targetIndex);
+    const newPopups: BattleFloatingPopup[] = [];
 
     let nextShieldHp = battle.shieldHp;
     let nextAp = battle.ap;
@@ -451,7 +696,8 @@ class BattleController {
     const applyDamageToEnemy = (
       idx: number,
       rawDmg: number,
-      breakGain: number
+      breakGain: number,
+      isCritHit: boolean
     ): number => {
       const target = enemies[idx];
       if (!target || !target.alive) return 0;
@@ -468,11 +714,20 @@ class BattleController {
       target.hp = Math.max(0, target.hp - finalDmg);
       target.hitFlash = 0.42;
 
+      const pTarget = enemyPopupTarget(idx);
+      newPopups.push(
+        this.createPopup(
+          isCritHit ? `-${finalDmg} CRITIQUE !` : `-${finalDmg}`,
+          isCritHit ? 'crit' : 'damage',
+          pTarget
+        )
+      );
+
       if (target.hp <= 0) {
         target.alive = false;
         target.broken = false;
         runtimeState.battle.enemyAnims[idx] = 'dead';
-        runtimeState.battle.enemyAnimTimers[idx] = 1.2;
+        runtimeState.battle.enemyAnimTimers[idx] = 1.25;
         const remaining = enemies.filter((e) => e.alive).length;
         eventBus.emit('WRAITH_BANISHED', { wraithId: target.id, remaining });
       } else if (!target.broken && breakGain > 0) {
@@ -481,32 +736,31 @@ class BattleController {
           target.broken = true;
           anyBroke = true;
           runtimeState.battle.enemyAnims[idx] = 'stagger';
-          runtimeState.battle.enemyAnimTimers[idx] = 1.0;
+          runtimeState.battle.enemyAnimTimers[idx] = 1.1;
+          newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
         } else {
           runtimeState.battle.enemyAnims[idx] = 'stagger';
-          runtimeState.battle.enemyAnimTimers[idx] = 0.45;
+          runtimeState.battle.enemyAnimTimers[idx] = 0.65;
         }
       }
 
       return finalDmg;
     };
 
-    if (!pending || pending.type === 'attack') {
-      // Basic Attack: 1 beat -> Perfect gives 1.45x Crit + extra Break!
-      const isPerfect = perfects > 0;
-      const isGood = hits > 0;
+    if (res.kind === 'basic_attack') {
+      const isPerfect = res.perfects > 0;
+      const isGood = res.hits > 0;
       const mult = isPerfect ? 1.45 : isGood ? 1.15 : 0.9;
       const baseDmg = cls.stats.lightDamage * 1.15 * mult;
       const breakAmt = isPerfect ? 34 : isGood ? 22 : 14;
 
-      const dealt = applyDamageToEnemy(targetIdx, baseDmg, breakAmt);
-      runtimeState.battle.heroAnim = 'lunge';
-      runtimeState.battle.heroAnimTimer = PLAYER_ANIM_DURATION;
+      const dealt = applyDamageToEnemy(targetIdx, baseDmg, breakAmt, isPerfect);
       soundEngine.playSwing(isPerfect);
       soundEngine.playHit();
+      sfx.playSlowMoImpact?.(isPerfect);
       runtimeState.camera.shake = Math.max(
         runtimeState.camera.shake,
-        isPerfect ? 0.3 : 0.16
+        isPerfect ? 0.42 : 0.24
       );
 
       calloutText = anyBroke
@@ -515,134 +769,132 @@ class BattleController {
           ? `CRITIQUE ! (-${dealt} PV)`
           : `FRAPPE (-${dealt} PV)`;
       calloutTone = anyBroke || isPerfect ? 'gold' : 'cyan';
-    } else if (pending.type === 'skill') {
-      const skill: BattleSkillDef | undefined = cls.battleSkills.find(
-        (s) => s.id === pending.skillId
-      );
+    } else if (res.kind === 'skill' && res.skill) {
+      const skill = res.skill;
+      const { perfects, hits, totalBeats } = res;
+      const qteMult =
+        1 +
+        (perfects / Math.max(1, totalBeats)) * 0.42 +
+        ((hits - perfects) / Math.max(1, totalBeats)) * 0.15;
+      const baseSkillPower =
+        Math.max(cls.stats.spellDamage, cls.stats.heavyDamage) *
+        skill.damageMultiplier *
+        qteMult;
+      const breakScale = 1 + (perfects / Math.max(1, totalBeats)) * 0.3;
 
-      if (skill) {
-        const qteMult =
-          1 +
-          (perfects / Math.max(1, totalBeats)) * 0.42 +
-          ((hits - perfects) / Math.max(1, totalBeats)) * 0.15;
-        const baseSkillPower =
-          Math.max(cls.stats.spellDamage, cls.stats.heavyDamage) *
-          skill.damageMultiplier *
-          qteMult;
-        const breakScale = 1 + (perfects / Math.max(1, totalBeats)) * 0.3;
-
-        if (skill.effect === 'granite_shield') {
-          const shieldGain = 40 + perfects * 18;
-          nextShieldHp += shieldGain;
-          this.counterBonusActive = true;
-          runtimeState.battle.heroAnim = 'cast';
-          runtimeState.battle.heroAnimTimer = PLAYER_ANIM_DURATION;
-          soundEngine.playSpell(store.classId);
-          runtimeState.spellVfx = {
-            active: true,
-            timer: 1.05,
-            x: runtimeState.player.x,
-            y: runtimeState.player.y + 0.9,
-            z: runtimeState.player.z,
-            color: cls.colors.magic,
-          };
-          calloutText = `ÉGIDE DE GRANIT (+${shieldGain} BOUCLIER)`;
-          calloutTone = 'gold';
-        } else if (skill.effect === 'soothing_ballad') {
-          const healAmt = Math.round(store.maxHp * (0.34 + perfects * 0.12));
-          const apGain = 2 + perfects;
-          store.healPlayer(healAmt);
-          nextAp = Math.min(battle.maxAp, nextAp + apGain);
-          runtimeState.battle.heroAnim = 'cast';
-          runtimeState.battle.heroAnimTimer = PLAYER_ANIM_DURATION;
-          soundEngine.playSpell(store.classId);
-          runtimeState.spellVfx = {
-            active: true,
-            timer: 1.05,
-            x: runtimeState.player.x,
-            y: runtimeState.player.y + 0.9,
-            z: runtimeState.player.z,
-            color: cls.colors.magic,
-          };
-          calloutText = `CHANT D'APAISEMENT (+${healAmt} PV, +${apGain} ÉLAN)`;
-          calloutTone = 'gold';
-        } else if (skill.target === 'all') {
-          let totalDealt = 0;
-          for (let i = 0; i < enemies.length; i++) {
-            if (!enemies[i].alive) continue;
-            totalDealt += applyDamageToEnemy(
-              i,
-              baseSkillPower,
-              Math.round(skill.breakPower * breakScale)
-            );
-          }
-          runtimeState.battle.heroAnim = 'cast';
-          runtimeState.battle.heroAnimTimer = PLAYER_ANIM_DURATION;
-          soundEngine.playSpell(store.classId);
-          soundEngine.playHit();
-          runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.36);
-          runtimeState.spellVfx = {
-            active: true,
-            timer: 1.05,
-            x: runtimeState.battle.stageCenterX,
-            y: runtimeState.battle.stageY + 0.9,
-            z: runtimeState.battle.stageCenterZ,
-            color: cls.colors.magic,
-          };
-          calloutText = anyBroke
-            ? `POSTURE BRISÉE ! (${totalDealt} DÉGÂTS)`
-            : `${skill.name.toUpperCase()} ! (${totalDealt} DÉGÂTS)`;
-          calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
-        } else {
-          // Single-target offensive skills
-          const extraCrit =
-            skill.effect === 'harpoon_pierce' && perfects > 0 ? 1.2 : 1.0;
-          const dealt = applyDamageToEnemy(
-            targetIdx,
-            baseSkillPower * extraCrit,
-            Math.round(skill.breakPower * breakScale)
+      if (skill.effect === 'granite_shield') {
+        const shieldGain = 40 + perfects * 18;
+        nextShieldHp += shieldGain;
+        this.counterBonusActive = true;
+        soundEngine.playSpell(store.classId);
+        sfx.playSlowMoImpact?.(true);
+        runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.3);
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 1.05,
+          x: runtimeState.player.x,
+          y: runtimeState.player.y + 0.9,
+          z: runtimeState.player.z,
+          color: cls.colors.magic,
+        };
+        newPopups.push(this.createPopup(`+${shieldGain} ÉGIDE`, 'break', 'hero'));
+        calloutText = `ÉGIDE DE GRANIT (+${shieldGain} BOUCLIER)`;
+        calloutTone = 'gold';
+      } else if (skill.effect === 'soothing_ballad') {
+        const healAmt = Math.round(store.maxHp * (0.34 + perfects * 0.12));
+        const apGain = 2 + perfects;
+        store.healPlayer(healAmt);
+        nextAp = Math.min(battle.maxAp, nextAp + apGain);
+        soundEngine.playSpell(store.classId);
+        soundEngine.playRuneChime(4, true);
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 1.05,
+          x: runtimeState.player.x,
+          y: runtimeState.player.y + 0.9,
+          z: runtimeState.player.z,
+          color: cls.colors.magic,
+        };
+        newPopups.push(this.createPopup(`+${healAmt} PV`, 'heal', 'hero'));
+        newPopups.push(this.createPopup(`+${apGain} ÉLAN`, 'break', 'hero'));
+        calloutText = `CHANT D'APAISEMENT (+${healAmt} PV, +${apGain} ÉLAN)`;
+        calloutTone = 'gold';
+      } else if (skill.target === 'all') {
+        let totalDealt = 0;
+        for (let i = 0; i < enemies.length; i++) {
+          if (!enemies[i].alive) continue;
+          totalDealt += applyDamageToEnemy(
+            i,
+            baseSkillPower,
+            Math.round(skill.breakPower * breakScale),
+            perfects > 0
           );
+        }
+        soundEngine.playSpell(store.classId);
+        soundEngine.playHit();
+        sfx.playSlowMoImpact?.(true);
+        runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.48);
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 1.05,
+          x: runtimeState.battle.stageCenterX,
+          y: runtimeState.battle.stageY + 0.9,
+          z: runtimeState.battle.stageCenterZ,
+          color: cls.colors.magic,
+        };
+        calloutText = anyBroke
+          ? `POSTURE BRISÉE ! (${totalDealt} DÉGÂTS)`
+          : `${skill.name.toUpperCase()} ! (${totalDealt} DÉGÂTS)`;
+        calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
+      } else {
+        // Single-target signature skill
+        const extraCrit =
+          skill.effect === 'harpoon_pierce' && perfects > 0 ? 1.2 : 1.0;
+        const dealt = applyDamageToEnemy(
+          targetIdx,
+          baseSkillPower * extraCrit,
+          Math.round(skill.breakPower * breakScale),
+          perfects > 0
+        );
 
-          // Shockwave splash to other living enemies
-          if (skill.effect === 'shockwave') {
-            for (let i = 0; i < enemies.length; i++) {
-              if (i !== targetIdx && enemies[i].alive) {
-                applyDamageToEnemy(i, baseSkillPower * 0.38, 20);
-              }
+        if (skill.effect === 'shockwave') {
+          for (let i = 0; i < enemies.length; i++) {
+            if (i !== targetIdx && enemies[i].alive) {
+              applyDamageToEnemy(i, baseSkillPower * 0.38, 20, false);
             }
           }
+        }
 
-          // Veil Mark applies +50% damage vulnerability on next hit
-          if (skill.effect === 'veil_mark' && enemies[targetIdx]?.alive) {
-            enemies[targetIdx].markedByVeil = true;
-          }
+        if (skill.effect === 'veil_mark' && enemies[targetIdx]?.alive) {
+          enemies[targetIdx].markedByVeil = true;
+          newPopups.push(
+            this.createPopup('MARQUÉ +50%', 'break', enemyPopupTarget(targetIdx))
+          );
+        }
 
-          runtimeState.battle.heroAnim =
-            skill.effect === 'shockwave' ? 'cast' : 'lunge';
-          runtimeState.battle.heroAnimTimer = PLAYER_ANIM_DURATION;
-          soundEngine.playSpell(store.classId);
-          soundEngine.playHit();
-          runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.34);
+        soundEngine.playSpell(store.classId);
+        soundEngine.playHit();
+        sfx.playSlowMoImpact?.(true);
+        runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.46);
 
-          const wTarget = runtimeState.wraiths[targetIdx];
-          runtimeState.spellVfx = {
-            active: true,
-            timer: 0.95,
-            x: wTarget ? wTarget.x : runtimeState.battle.stageCenterX,
-            y: (wTarget ? wTarget.y : runtimeState.battle.stageY) + 1.0,
-            z: wTarget ? wTarget.z : runtimeState.battle.stageCenterZ,
-            color: cls.colors.magic,
-          };
+        const wTarget = runtimeState.wraiths[targetIdx];
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 1.0,
+          x: wTarget ? wTarget.x : runtimeState.battle.stageCenterX,
+          y: (wTarget ? wTarget.y : runtimeState.battle.stageY) + 1.0,
+          z: wTarget ? wTarget.z : runtimeState.battle.stageCenterZ,
+          color: cls.colors.magic,
+        };
 
-          if (skill.effect === 'veil_mark') {
-            calloutText = `MARQUE DE L'ANNWN (-${dealt} PV · +50% PROCHAIN COUP)`;
-            calloutTone = 'cyan';
-          } else {
-            calloutText = anyBroke
-              ? `POSTURE BRISÉE ! (-${dealt} PV)`
-              : `${skill.name.toUpperCase()} ! (-${dealt} PV)`;
-            calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
-          }
+        if (skill.effect === 'veil_mark') {
+          calloutText = `MARQUE DE L'ANNWN (-${dealt} PV · +50% PROCHAIN COUP)`;
+          calloutTone = 'cyan';
+        } else {
+          calloutText = anyBroke
+            ? `POSTURE BRISÉE ! (-${dealt} PV)`
+            : `${skill.name.toUpperCase()} ! (-${dealt} PV)`;
+          calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
         }
       }
     }
@@ -654,32 +906,224 @@ class BattleController {
     this.syncRuntimeWraiths(enemies);
     const livingRemaining = enemies.filter((e) => e.alive).length;
     const nextTarget = this.getLivingTargetIndex(enemies, targetIdx);
-    this.phaseTimer = PLAYER_ANIM_DURATION;
 
     useGameStore.setState({ activeWraithCount: livingRemaining });
     store.setBattleState({
-      phase: 'PLAYER_ANIM',
       ap: nextAp,
       shieldHp: nextShieldHp,
       enemies,
       selectedTargetIndex: nextTarget,
-      attackQte: null,
       callout: this.nextCallout(calloutText, calloutTone),
-      cameraCue: 'action_closeup',
+      floatingPopups: [...battle.floatingPopups, ...newPopups].slice(-6),
     });
+  }
+
+  /**
+   * Steps the multi-phase FF7 choreography for PLAYER_ANIM (basic_attack, skill, lantern_heal)
+   */
+  private tickPlayerCinematic(dt: number): boolean {
+    const res = this.pendingResolution;
+    if (!res || res.kind === 'guard') {
+      this.phaseTimer -= dt;
+      return this.phaseTimer <= 0;
+    }
+
+    const cin = runtimeState.battle.cinematic;
+
+    // Hit-stop freeze-frame right on impact for crisp FF7 weight!
+    if (cin.hitStopTimer > 0) {
+      cin.hitStopTimer = Math.max(0, cin.hitStopTimer - dt);
+      cin.timeScale = 0.04;
+      runtimeState.battle.slowMoFactor = 0.04;
+      return false;
+    }
+
+    this.cinematicElapsed += dt;
+    const prog = clamp01(this.cinematicElapsed / Math.max(0.01, this.cinematicDuration));
+    cin.progress = prog;
+
+    const targetSide = res.targetIndex === 0 ? -1.4 : 1.4;
+
+    if (res.kind === 'basic_attack') {
+      const wEnd = 0.22;
+      const aEnd = 0.46;
+      const sEnd = 0.76;
+      const fEnd = 0.88;
+
+      if (prog < wEnd) {
+        cin.subPhase = 'windup';
+        cin.phaseProgress = clamp01(prog / wEnd);
+        cin.timeScale = 1.0;
+        cin.heroOffsetFwd = -0.35 * easeOutCubic(cin.phaseProgress);
+        cin.heroOffsetSide = 0;
+        cin.heroJumpY = 0;
+      } else if (prog < aEnd) {
+        cin.subPhase = 'approach';
+        cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
+        cin.timeScale = 1.0;
+        const e = easeInOutQuad(cin.phaseProgress);
+        cin.heroOffsetFwd = lerp(-0.35, 4.85, e);
+        cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
+        cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.55;
+      } else if (prog < sEnd) {
+        cin.subPhase = 'impact_slowmo';
+        cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
+        if (!cin.impactTriggered) {
+          cin.impactTriggered = true;
+          cin.hitStopTimer = 0.09;
+          this.triggerPlayerCinematicImpact();
+        }
+        cin.timeScale = 0.2;
+        cin.heroOffsetFwd = 4.85 + 0.35 * easeOutCubic(cin.phaseProgress);
+        cin.heroOffsetSide = targetSide * 0.85;
+        cin.heroJumpY = 0;
+      } else if (prog < fEnd) {
+        cin.subPhase = 'follow_through';
+        cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
+        cin.timeScale = lerp(0.32, 1.0, cin.phaseProgress);
+        cin.heroOffsetFwd = 5.2;
+        cin.heroOffsetSide = targetSide * 0.85;
+        cin.heroJumpY = 0;
+      } else {
+        cin.subPhase = 'return';
+        cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
+        cin.timeScale = 1.0;
+        const e = easeInOutQuad(cin.phaseProgress);
+        cin.heroOffsetFwd = lerp(5.2, 0, e);
+        cin.heroOffsetSide = lerp(targetSide * 0.85, 0, e);
+        cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.45;
+      }
+    } else if (res.kind === 'skill') {
+      const skillId = cin.skillId;
+      const isLeap = isMeleeLeapSkill(skillId);
+      const isDash = isMeleeDashSkill(skillId);
+      const wEnd = 0.26;
+      const aEnd = 0.5;
+      const sEnd = 0.82;
+      const fEnd = 0.91;
+
+      if (prog < wEnd) {
+        cin.subPhase = 'windup';
+        cin.phaseProgress = clamp01(prog / wEnd);
+        cin.timeScale = 0.92;
+        cin.heroOffsetFwd = isLeap || isDash ? -0.4 * easeOutCubic(cin.phaseProgress) : 0.25 * easeOutCubic(cin.phaseProgress);
+        cin.heroOffsetSide = 0;
+        cin.heroJumpY = 0;
+      } else if (prog < aEnd) {
+        cin.subPhase = 'approach';
+        cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
+        cin.timeScale = 0.95;
+        if (!this.spellMidSfxFired && cin.phaseProgress >= 0.3) {
+          this.spellMidSfxFired = true;
+          soundEngine.playSwing(true);
+        }
+        const e = easeInOutQuad(cin.phaseProgress);
+        if (isLeap) {
+          // Brise-Menhir monumental aerial leap up to 2.45m against the storm clouds!
+          cin.heroOffsetFwd = lerp(-0.4, 4.65, e);
+          cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
+          cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 2.45;
+        } else if (isDash) {
+          // Estoc d'Écume low blazing flash-step
+          cin.heroOffsetFwd = lerp(-0.4, 4.75, e);
+          cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
+          cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.35;
+        } else {
+          // Ranged / channeling / AoE / self-buff bold step forward into incarnated casting pose
+          cin.heroOffsetFwd = lerp(0.25, 1.25, e);
+          cin.heroOffsetSide = 0;
+          cin.heroJumpY = 0;
+        }
+      } else if (prog < sEnd) {
+        cin.subPhase = 'impact_slowmo';
+        cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
+        if (!cin.impactTriggered) {
+          cin.impactTriggered = true;
+          cin.hitStopTimer = 0.11;
+          this.triggerPlayerCinematicImpact();
+        }
+        cin.timeScale = 0.22;
+        if (isLeap || isDash) {
+          cin.heroOffsetFwd = (isLeap ? 4.65 : 4.75) + 0.3 * easeOutCubic(cin.phaseProgress);
+          cin.heroOffsetSide = targetSide * 0.85;
+          cin.heroJumpY = 0;
+        } else {
+          cin.heroOffsetFwd = 1.25;
+          cin.heroOffsetSide = 0;
+          cin.heroJumpY = 0;
+        }
+      } else if (prog < fEnd) {
+        cin.subPhase = 'follow_through';
+        cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
+        cin.timeScale = lerp(0.35, 1.0, cin.phaseProgress);
+      } else {
+        cin.subPhase = 'return';
+        cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
+        cin.timeScale = 1.0;
+        const e = easeInOutQuad(cin.phaseProgress);
+        const startFwd = isLeap ? 4.95 : isDash ? 5.05 : 1.25;
+        const startSide = isLeap || isDash ? targetSide * 0.85 : 0;
+        cin.heroOffsetFwd = lerp(startFwd, 0, e);
+        cin.heroOffsetSide = lerp(startSide, 0, e);
+        cin.heroJumpY =
+          isLeap || isDash ? Math.sin(cin.phaseProgress * Math.PI) * 0.5 : 0;
+      }
+    } else if (res.kind === 'lantern_heal') {
+      const wEnd = 0.3;
+      const aEnd = 0.48;
+      const sEnd = 0.78;
+      const fEnd = 0.9;
+      if (prog < wEnd) {
+        cin.subPhase = 'windup';
+        cin.phaseProgress = clamp01(prog / wEnd);
+        cin.timeScale = 1.0;
+        cin.heroOffsetFwd = lerp(0, 0.45, easeOutCubic(cin.phaseProgress));
+      } else if (prog < aEnd) {
+        cin.subPhase = 'approach';
+        cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
+        cin.timeScale = 0.85;
+        cin.heroOffsetFwd = 0.45;
+      } else if (prog < sEnd) {
+        cin.subPhase = 'impact_slowmo';
+        cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
+        if (!cin.impactTriggered) {
+          cin.impactTriggered = true;
+          this.triggerPlayerCinematicImpact();
+        }
+        cin.timeScale = 0.45;
+        cin.heroOffsetFwd = 0.45;
+      } else if (prog < fEnd) {
+        cin.subPhase = 'follow_through';
+        cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
+        cin.timeScale = lerp(0.5, 1.0, cin.phaseProgress);
+      } else {
+        cin.subPhase = 'return';
+        cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
+        cin.timeScale = 1.0;
+        cin.heroOffsetFwd = lerp(0.45, 0, easeInOutQuad(cin.phaseProgress));
+      }
+    }
+
+    runtimeState.battle.slowMoFactor = cin.timeScale;
+    const storeBattle = useGameStore.getState().battle;
+    if (Math.abs(cin.timeScale - storeBattle.slowMoFactor) > 0.05) {
+      useGameStore.getState().setBattleState({ slowMoFactor: cin.timeScale });
+    }
+
+    return prog >= 1;
   }
 
   private startNextEnemyOrPlayerTurn(startIndex: number): void {
     const store = useGameStore.getState();
     const { battle } = store;
 
-    // Check victory first
+    this.resetCinematic();
+
     if (battle.enemies.every((e) => !e.alive)) {
       this.enterVictory();
       return;
     }
 
-    // Find next living enemy
     let nextIdx = -1;
     for (let i = startIndex; i < battle.enemies.length; i++) {
       if (battle.enemies[i].alive) {
@@ -730,8 +1174,9 @@ class BattleController {
         callout: this.nextCallout(`TOUR ${nextTurn} — À VOUS`, 'cyan'),
         cameraCue: 'hero_shoulder',
         slowMoFactor: 1,
+        cinematicTitle: null,
+        letterboxActive: false,
       });
-      runtimeState.battle.slowMoFactor = 1;
       return;
     }
 
@@ -740,7 +1185,6 @@ class BattleController {
     const enemy = battle.enemies[nextIdx];
 
     if (enemy.broken) {
-      // Broken enemy skips its turn and recovers afterward!
       this.skipBrokenEnemy = true;
       this.phaseTimer = ENEMY_BROKEN_SKIP_DURATION;
       runtimeState.battle.enemyAnims[nextIdx] = 'stagger';
@@ -751,6 +1195,8 @@ class BattleController {
         enemyTelegraph: null,
         callout: this.nextCallout(`${enemy.name.toUpperCase()} BRISÉ !`, 'gold'),
         cameraCue: 'enemy_focus',
+        cinematicTitle: null,
+        letterboxActive: false,
       });
       return;
     }
@@ -768,10 +1214,16 @@ class BattleController {
         'crimson'
       ),
       cameraCue: 'enemy_focus',
+      cinematicTitle: null,
+      letterboxActive: false,
     });
   }
 
-  private startTelegraphBeat(enemyIndex: number, beatIndex: number, parriesLanded: number): void {
+  private startTelegraphBeat(
+    enemyIndex: number,
+    beatIndex: number,
+    parriesLanded: number
+  ): void {
     const store = useGameStore.getState();
     const { battle } = store;
     const enemy = battle.enemies[enemyIndex];
@@ -787,6 +1239,20 @@ class BattleController {
     this.telegraphImpactApplied = false;
     this.telegraphAttemptUsed = false;
     this.telegraphPauseTimer = 0;
+
+    // Initialize enemy_lunge cinematic state so WraithEntities physically swoops into the hero's face
+    const cin = runtimeState.battle.cinematic;
+    cin.kind = 'enemy_lunge';
+    cin.skillId = '';
+    cin.subPhase = 'windup';
+    cin.progress = 0;
+    cin.phaseProgress = 0;
+    cin.hitStopTimer = 0;
+    cin.timeScale = 1.0;
+    cin.targetIndex = enemyIndex;
+    cin.impactTriggered = false;
+    cin.enemyLungeFwd = 0;
+    cin.enemyLungeSide = 0;
 
     runtimeState.battle.activeEnemyIndex = enemyIndex;
     runtimeState.battle.enemyAnims[enemyIndex] = 'windup';
@@ -815,24 +1281,46 @@ class BattleController {
 
   private enterCounterAttack(enemyIndex: number): void {
     const store = useGameStore.getState();
-    this.counterElapsed = 0;
-    this.counterImpactApplied = false;
+    this.cinematicElapsed = 0;
+    this.cinematicDuration = COUNTER_ANIM_DURATION;
     this.phaseTimer = COUNTER_ANIM_DURATION;
+
+    const cin = runtimeState.battle.cinematic;
+    const prevEnemyLunge = cin.enemyLungeFwd;
+    const prevEnemySide = cin.enemyLungeSide;
+
+    cin.kind = 'parry_counter';
+    cin.skillId = '';
+    cin.subPhase = 'windup';
+    cin.progress = 0;
+    cin.phaseProgress = 0;
+    cin.hitStopTimer = 0.08;
+    cin.timeScale = 0.15;
+    cin.heroOffsetFwd = 0;
+    cin.heroOffsetSide = 0;
+    cin.heroJumpY = 0;
+    cin.targetIndex = enemyIndex;
+    cin.impactTriggered = false;
+    cin.enemyLungeFwd = Math.max(2.6, prevEnemyLunge);
+    cin.enemyLungeSide = prevEnemySide;
+    cin.isCrit = true;
 
     runtimeState.battle.activeEnemyIndex = enemyIndex;
     runtimeState.battle.heroAnim = 'counter';
     runtimeState.battle.heroAnimTimer = COUNTER_ANIM_DURATION;
-    runtimeState.battle.slowMoFactor = 0.28;
-    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.35);
+    runtimeState.battle.slowMoFactor = 0.15;
+    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.36);
 
     musicEngine.playCounterSwell();
 
     store.setBattleState({
       phase: 'COUNTER_ANIM',
       enemyTelegraph: null,
-      callout: this.nextCallout("CONTRE-ATTAQUE D'YS !", 'gold'),
+      callout: this.nextCallout('CONTRE-ATTAQUE PARFAITE !', 'gold'),
       cameraCue: 'parry_counter',
-      slowMoFactor: 0.28,
+      slowMoFactor: 0.15,
+      cinematicTitle: 'CONTRE-ATTAQUE PARFAITE',
+      letterboxActive: true,
     });
   }
 
@@ -849,7 +1337,7 @@ class BattleController {
     const graniteBoost = this.counterBonusActive ? 1.35 : 1.0;
     this.counterBonusActive = false;
 
-    let dmg = cls.stats.heavyDamage * 1.8 * graniteBoost;
+    let dmg = cls.stats.heavyDamage * 1.85 * graniteBoost;
     if (target.markedByVeil) {
       dmg *= 1.5;
       target.markedByVeil = false;
@@ -861,6 +1349,11 @@ class BattleController {
     const finalDmg = Math.max(1, Math.round(dmg));
     target.hp = Math.max(0, target.hp - finalDmg);
     target.hitFlash = 0.55;
+
+    const pTarget = enemyPopupTarget(idx);
+    const newPopups: BattleFloatingPopup[] = [
+      this.createPopup(`-${finalDmg} CONTRE !`, 'crit', pTarget),
+    ];
 
     let brokeTarget = false;
     if (target.hp <= 0) {
@@ -875,18 +1368,20 @@ class BattleController {
       if (target.breakGauge >= target.maxBreak) {
         target.broken = true;
         brokeTarget = true;
+        newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
       }
       runtimeState.battle.enemyAnims[idx] = 'stagger';
-      runtimeState.battle.enemyAnimTimers[idx] = 1.0;
+      runtimeState.battle.enemyAnimTimers[idx] = 1.1;
     }
 
     soundEngine.playSwing(true);
     soundEngine.playHit();
+    sfx.playSlowMoImpact?.(true);
     if (brokeTarget) {
       soundEngine.playRuneChime(5, true);
     }
 
-    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.5);
+    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.54);
     const wTarget = runtimeState.wraiths[idx];
     runtimeState.spellVfx = {
       active: true,
@@ -894,7 +1389,7 @@ class BattleController {
       x: wTarget ? wTarget.x : runtimeState.battle.stageCenterX,
       y: (wTarget ? wTarget.y : runtimeState.battle.stageY) + 1.0,
       z: wTarget ? wTarget.z : runtimeState.battle.stageCenterZ,
-      color: '#ffcf66',
+      color: '#e5b84b',
     };
 
     this.syncRuntimeWraiths(enemies);
@@ -913,13 +1408,14 @@ class BattleController {
           : `CONTRE-ATTAQUE ! (-${finalDmg} PV)`,
         'gold'
       ),
+      floatingPopups: [...battle.floatingPopups, ...newPopups].slice(-6),
     });
   }
 
   private enterVictory(): void {
     const store = useGameStore.getState();
+    this.resetCinematic();
     runtimeState.battle.heroAnim = 'idle';
-    runtimeState.battle.slowMoFactor = 1;
     soundEngine.playRuneChime(5, true);
 
     store.setBattleState({
@@ -929,13 +1425,15 @@ class BattleController {
       callout: this.nextCallout('VICTOIRE — SPECTRES BANNIS !', 'gold'),
       cameraCue: 'wide_dramatic',
       slowMoFactor: 1,
+      cinematicTitle: null,
+      letterboxActive: false,
     });
   }
 
   private enterDefeat(): void {
     const store = useGameStore.getState();
+    this.resetCinematic();
     runtimeState.battle.heroAnim = 'hurt';
-    runtimeState.battle.slowMoFactor = 1;
 
     store.setBattleState({
       phase: 'DEFEAT',
@@ -944,6 +1442,8 @@ class BattleController {
       callout: this.nextCallout('LE VOILE VOUS SUBMERGE...', 'crimson'),
       cameraCue: 'wide_dramatic',
       slowMoFactor: 1,
+      cinematicTitle: null,
+      letterboxActive: false,
     });
   }
 
@@ -952,7 +1452,10 @@ class BattleController {
     const { battle } = store;
 
     if (store.mode !== 'BATTLE' || !battle.active) {
-      this.wasBattleActive = false;
+      if (this.wasBattleActive) {
+        this.wasBattleActive = false;
+        this.resetCinematic();
+      }
       return;
     }
 
@@ -962,6 +1465,27 @@ class BattleController {
     }
 
     const dt = Math.min(rawDt, 0.05);
+
+    // Expire floating damage/status popups smoothly after POPUP_TTL_SEC
+    if (this.popupTimers.size > 0) {
+      let anyExpired = false;
+      for (const [id, remaining] of this.popupTimers.entries()) {
+        const next = remaining - dt;
+        if (next <= 0) {
+          this.popupTimers.delete(id);
+          anyExpired = true;
+        } else {
+          this.popupTimers.set(id, next);
+        }
+      }
+      if (anyExpired && battle.floatingPopups.length > 0) {
+        store.setBattleState({
+          floatingPopups: battle.floatingPopups.filter((p) =>
+            this.popupTimers.has(p.id)
+          ),
+        });
+      }
+    }
 
     // Tick runtime timers & VFX smoothly every frame
     if (runtimeState.spellVfx.active) {
@@ -998,11 +1522,11 @@ class BattleController {
       }
     }
 
-    // Decay enemy hitFlash across ALL active battle phases so struck wraiths
-    // clear their white impact flash smoothly even during PLAYER_ANIM / ENEMY turns
-    if (battle.enemies.some((e) => e.hitFlash > 0)) {
+    // Decay enemy hitFlash across ALL active battle phases
+    const preBattle = useGameStore.getState().battle;
+    if (preBattle.enemies.some((e) => e.hitFlash > 0)) {
       store.setBattleState({
-        enemies: battle.enemies.map((e) =>
+        enemies: preBattle.enemies.map((e) =>
           e.hitFlash > 0 ? { ...e, hitFlash: Math.max(0, e.hitFlash - dt) } : e
         ),
       });
@@ -1010,7 +1534,6 @@ class BattleController {
 
     const activeBattle = useGameStore.getState().battle;
 
-    // Phase state machine
     switch (activeBattle.phase) {
       case 'INTRO': {
         this.phaseTimer -= dt;
@@ -1037,7 +1560,7 @@ class BattleController {
       case 'PLAYER_QTE': {
         const qte = activeBattle.attackQte;
         if (!qte || !qte.active) {
-          this.resolvePlayerAttackOrSkill();
+          this.beginPlayerCinematic();
           break;
         }
 
@@ -1055,7 +1578,7 @@ class BattleController {
                 },
               });
             } else {
-              this.resolvePlayerAttackOrSkill();
+              this.beginPlayerCinematic();
             }
           }
           break;
@@ -1063,7 +1586,6 @@ class BattleController {
 
         const nextProgress = Math.min(1, qte.progress + dt / QTE_BEAT_DURATION);
         if (nextProgress >= 1) {
-          // Missed beat by timeout
           musicEngine.playQteTimingHit(false);
           eventBus.emit('BATTLE_QTE_HIT', { perfect: false });
           this.qtePauseTimer = QTE_RESOLVE_PAUSE;
@@ -1087,10 +1609,18 @@ class BattleController {
       }
 
       case 'PLAYER_ANIM': {
-        this.phaseTimer -= dt;
-        if (this.phaseTimer <= 0) {
+        const finished = this.tickPlayerCinematic(dt);
+        if (finished) {
+          this.resetCinematic();
+          this.pendingResolution = null;
           runtimeState.battle.heroAnim = 'idle';
-          if (activeBattle.enemies.every((e) => !e.alive)) {
+          store.setBattleState({
+            cinematicTitle: null,
+            letterboxActive: false,
+            slowMoFactor: 1,
+          });
+          const latest = useGameStore.getState().battle;
+          if (latest.enemies.every((e) => !e.alive)) {
             this.enterVictory();
           } else {
             this.startNextEnemyOrPlayerTurn(0);
@@ -1103,7 +1633,6 @@ class BattleController {
         this.phaseTimer -= dt;
         if (this.phaseTimer <= 0) {
           if (this.skipBrokenEnemy) {
-            // Recover enemy from broken state after losing its turn
             const idx = this.activeEnemyIndex;
             const recovered = activeBattle.enemies.map((e, i) =>
               i === idx ? { ...e, broken: false, breakGauge: 0 } : e
@@ -1125,8 +1654,24 @@ class BattleController {
           break;
         }
 
+        const cin = runtimeState.battle.cinematic;
+        const enemySlotSign = tel.enemyIndex === 0 ? -1.4 : 1.4;
+
         if (this.telegraphPauseTimer > 0) {
           this.telegraphPauseTimer -= dt;
+          // Smoothly retreat wraith back toward its formation during beat pause (unless transitioning to counter!)
+          const willCounterNext =
+            tel.beatIndex + 1 >= tel.totalBeats &&
+            tel.parriesLanded >= tel.totalBeats &&
+            tel.totalBeats > 0;
+          if (!willCounterNext) {
+            const retreatAlpha = clamp01(1 - this.telegraphPauseTimer / TELEGRAPH_BEAT_PAUSE);
+            cin.subPhase = 'return';
+            cin.phaseProgress = retreatAlpha;
+            cin.enemyLungeFwd = lerp(cin.enemyLungeFwd, 0, Math.min(1, dt * 12));
+            cin.enemyLungeSide = lerp(cin.enemyLungeSide, 0, Math.min(1, dt * 12));
+          }
+
           if (this.telegraphPauseTimer <= 0) {
             if (store.hp <= 0) {
               this.enterDefeat();
@@ -1141,6 +1686,8 @@ class BattleController {
             } else if (tel.parriesLanded >= tel.totalBeats && tel.totalBeats > 0) {
               this.enterCounterAttack(tel.enemyIndex);
             } else {
+              cin.enemyLungeFwd = 0;
+              cin.enemyLungeSide = 0;
               runtimeState.battle.enemyAnims[tel.enemyIndex] = 'idle';
               this.startNextEnemyOrPlayerTurn(tel.enemyIndex + 1);
             }
@@ -1149,8 +1696,37 @@ class BattleController {
         }
 
         const nextProgress = Math.min(1, tel.progress + dt / TELEGRAPH_BEAT_DURATION);
+        cin.kind = 'enemy_lunge';
+        cin.targetIndex = tel.enemyIndex;
+        cin.progress = nextProgress;
 
-        // Audio cue right before the defense sweet spot (parry by ear like Expedition 33!)
+        // Animate visceral physical swoop right into the hero's face!
+        if (nextProgress < 0.36) {
+          cin.subPhase = 'windup';
+          cin.phaseProgress = clamp01(nextProgress / 0.36);
+          cin.enemyLungeFwd = -0.55 * easeOutCubic(cin.phaseProgress);
+          cin.enemyLungeSide = 0;
+        } else if (nextProgress < 0.82) {
+          cin.subPhase = 'approach';
+          cin.phaseProgress = clamp01((nextProgress - 0.36) / (0.82 - 0.36));
+          const e = easeInOutQuad(cin.phaseProgress);
+          cin.enemyLungeFwd = lerp(-0.55, 4.45, e);
+          cin.enemyLungeSide = lerp(0, -enemySlotSign * 0.65, e);
+        } else {
+          cin.subPhase = 'follow_through';
+          cin.phaseProgress = clamp01((nextProgress - 0.82) / 0.18);
+          if (tel.beatOutcome === 'parry') {
+            cin.enemyLungeFwd = lerp(4.45, 3.1, easeOutCubic(cin.phaseProgress));
+          } else {
+            cin.enemyLungeFwd = lerp(4.45, 2.2, easeOutCubic(cin.phaseProgress));
+          }
+          cin.enemyLungeSide = lerp(
+            -enemySlotSign * 0.65,
+            -enemySlotSign * 0.25,
+            cin.phaseProgress
+          );
+        }
+
         if (
           !this.telegraphPingPlayed &&
           nextProgress >= Math.max(0.28, tel.dodgeWindowStart - 0.16)
@@ -1159,13 +1735,14 @@ class BattleController {
           musicEngine.playTelegraphPing(tel.beatIndex);
         }
 
-        // Switch wraith animation from windup to slashing lunge at strike apex
-        if (nextProgress >= 0.76 && runtimeState.battle.enemyAnims[tel.enemyIndex] === 'windup') {
+        if (
+          nextProgress >= 0.72 &&
+          runtimeState.battle.enemyAnims[tel.enemyIndex] === 'windup'
+        ) {
           runtimeState.battle.enemyAnims[tel.enemyIndex] = 'strike';
-          runtimeState.battle.enemyAnimTimers[tel.enemyIndex] = 0.42;
+          runtimeState.battle.enemyAnimTimers[tel.enemyIndex] = 0.45;
         }
 
-        // Apply strike damage at impact moment (0.86) if player missed or failed to react
         if (nextProgress >= 0.86 && !this.telegraphImpactApplied) {
           this.telegraphImpactApplied = true;
           const resolvedOutcome = tel.beatResolved ? tel.beatOutcome : 'hit';
@@ -1185,14 +1762,17 @@ class BattleController {
               remainingDmg -= absorbed;
             }
 
+            let heroPopup: BattleFloatingPopup;
             if (remainingDmg > 0) {
               store.damagePlayer(remainingDmg);
               runtimeState.battle.heroAnim = 'hurt';
               runtimeState.battle.heroAnimTimer = 0.45;
+              heroPopup = this.createPopup(`-${remainingDmg}`, 'damage', 'hero');
             } else {
               soundEngine.playRuneChime(1, false);
               runtimeState.battle.heroAnim = 'parry';
               runtimeState.battle.heroAnimTimer = 0.4;
+              heroPopup = this.createPopup('BLOQUÉ !', 'break', 'hero');
             }
 
             const hitCallout =
@@ -1214,6 +1794,7 @@ class BattleController {
                 hitCallout,
                 remainingDmg <= 0 ? 'cyan' : 'crimson'
               ),
+              floatingPopups: [...activeBattle.floatingPopups, heroPopup].slice(-6),
             });
 
             if (useGameStore.getState().hp <= 0) {
@@ -1243,32 +1824,88 @@ class BattleController {
       }
 
       case 'COUNTER_ANIM': {
-        this.counterElapsed += dt;
-        this.phaseTimer -= dt;
+        const cin = runtimeState.battle.cinematic;
 
-        // Dramatic Expedition 33 slow-mo freeze-frame then snappy snap-back
-        const slowMo =
-          this.counterElapsed < COUNTER_IMPACT_TIME
-            ? 0.28
-            : Math.min(
-                1,
-                0.28 + ((this.counterElapsed - COUNTER_IMPACT_TIME) / 0.35) * 0.72
-              );
-        runtimeState.battle.slowMoFactor = slowMo;
-
-        if (!this.counterImpactApplied && this.counterElapsed >= COUNTER_IMPACT_TIME) {
-          this.counterImpactApplied = true;
-          this.applyCounterImpact();
+        if (cin.hitStopTimer > 0) {
+          cin.hitStopTimer = Math.max(0, cin.hitStopTimer - dt);
+          cin.timeScale = 0.04;
+          runtimeState.battle.slowMoFactor = 0.04;
+          break;
         }
 
-        if (Math.abs(slowMo - activeBattle.slowMoFactor) > 0.04) {
-          store.setBattleState({ slowMoFactor: slowMo });
+        this.cinematicElapsed += dt;
+        const prog = clamp01(this.cinematicElapsed / COUNTER_ANIM_DURATION);
+        cin.progress = prog;
+
+        const targetSide = this.activeEnemyIndex === 0 ? -1.4 : 1.4;
+        const wEnd = 0.24;
+        const aEnd = 0.46;
+        const sEnd = 0.78;
+        const fEnd = 0.9;
+
+        if (prog < wEnd) {
+          // 0.15x slow-mo steel clash freeze right after Perfect Parry!
+          cin.subPhase = 'windup';
+          cin.phaseProgress = clamp01(prog / wEnd);
+          cin.timeScale = 0.15;
+          cin.heroOffsetFwd = -0.25 * easeOutCubic(cin.phaseProgress);
+          cin.heroOffsetSide = 0;
+          cin.heroJumpY = 0;
+          cin.enemyLungeFwd = lerp(3.4, 2.2, easeOutCubic(cin.phaseProgress));
+          cin.enemyLungeSide = lerp(cin.enemyLungeSide, 0, cin.phaseProgress * 0.4);
+        } else if (prog < aEnd) {
+          // Hero leaps forward across the arena as the wraith reels back!
+          cin.subPhase = 'approach';
+          cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
+          cin.timeScale = 0.85;
+          const e = easeInOutQuad(cin.phaseProgress);
+          cin.heroOffsetFwd = lerp(-0.25, 4.75, e);
+          cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
+          cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 1.15;
+          cin.enemyLungeFwd = lerp(2.2, 0, e);
+          cin.enemyLungeSide = 0;
+        } else if (prog < sEnd) {
+          // Devastating 0.18x slow-mo cleaving counter-attack!
+          cin.subPhase = 'impact_slowmo';
+          cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
+          if (!cin.impactTriggered) {
+            cin.impactTriggered = true;
+            cin.hitStopTimer = 0.12;
+            this.applyCounterImpact();
+          }
+          cin.timeScale = 0.18;
+          cin.heroOffsetFwd = 4.75 + 0.4 * easeOutCubic(cin.phaseProgress);
+          cin.heroOffsetSide = targetSide * 0.85;
+          cin.heroJumpY = 0;
+          cin.enemyLungeFwd = 0;
+          cin.enemyLungeSide = 0;
+        } else if (prog < fEnd) {
+          cin.subPhase = 'follow_through';
+          cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
+          cin.timeScale = lerp(0.32, 1.0, cin.phaseProgress);
+        } else {
+          cin.subPhase = 'return';
+          cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
+          cin.timeScale = 1.0;
+          const e = easeInOutQuad(cin.phaseProgress);
+          cin.heroOffsetFwd = lerp(5.15, 0, e);
+          cin.heroOffsetSide = lerp(targetSide * 0.85, 0, e);
+          cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.55;
         }
 
-        if (this.phaseTimer <= 0) {
+        runtimeState.battle.slowMoFactor = cin.timeScale;
+        if (Math.abs(cin.timeScale - activeBattle.slowMoFactor) > 0.04) {
+          store.setBattleState({ slowMoFactor: cin.timeScale });
+        }
+
+        if (prog >= 1) {
+          this.resetCinematic();
           runtimeState.battle.heroAnim = 'idle';
-          runtimeState.battle.slowMoFactor = 1;
-          store.setBattleState({ slowMoFactor: 1 });
+          store.setBattleState({
+            slowMoFactor: 1,
+            cinematicTitle: null,
+            letterboxActive: false,
+          });
           if (useGameStore.getState().battle.enemies.every((e) => !e.alive)) {
             this.enterVictory();
           } else {
@@ -1282,3 +1919,5 @@ class BattleController {
 }
 
 export const battleController = new BattleController();
+
+export type { BattleCinematicKind, BattleCinematicSubPhase };
