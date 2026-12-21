@@ -2,7 +2,8 @@ export type RelicId =
   | 'eclat_menhir'
   | 'goutte_annwn'
   | 'medaillon_sainte_marine'
-  | 'compas_amers';
+  | 'compas_amers'
+  | 'torc_tumulus';
 
 export interface RelicDef {
   id: RelicId;
@@ -13,6 +14,13 @@ export interface RelicDef {
 }
 
 export const RELICS_CATALOG: Record<RelicId, RelicDef> = {
+  torc_tumulus: {
+    id: 'torc_tumulus',
+    name: 'Torc du Tumulus',
+    shortEffect: "+1 Élan (PA) dès le début de chaque combat.",
+    lore: "Torc celtique en bronze doré arraché au cromlech du Tumulus des Landes. Sa chaleur ancienne éveille immédiatement la garde runique de son porteur.",
+    sourceHint: 'Purifier le Tumulus des Landes au nord du pont de Ker-Ys',
+  },
   eclat_menhir: {
     id: 'eclat_menhir',
     name: 'Éclat du Menhir',
@@ -47,6 +55,7 @@ export const RELICS_CATALOG: Record<RelicId, RelicDef> = {
 };
 
 export const RELIC_LIST: RelicDef[] = [
+  RELICS_CATALOG.torc_tumulus,
   RELICS_CATALOG.eclat_menhir,
   RELICS_CATALOG.goutte_annwn,
   RELICS_CATALOG.medaillon_sainte_marine,

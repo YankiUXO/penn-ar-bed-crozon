@@ -1,3 +1,4 @@
+import { WORLD_LANDMARKS, getCoastProximity, getCreekCenterZ } from '../../config/crozonWorld';
 import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
 import { musicEngine } from './musicEngine';
@@ -14,15 +15,31 @@ const BRONZE_BELL_PARTIALS: ReadonlyArray<readonly [number, number, number]> = [
   [2.514, 0.09, 1.5],
 ];
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
+  private coastalGain: GainNode | null = null;
+  private hearthGain: GainNode | null = null;
+  private creekGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private sfxReverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private thunderTimer: number | null = null;
+  private emberTimer: number | null = null;
+  private lastSpatialX = WORLD_LANDMARKS.playerSpawn.x as number;
+  private lastSpatialZ = WORLD_LANDMARKS.playerSpawn.z as number;
+  private hearthLevel = 0.72;
   private muted = false;
   private volume = 0.75;
   private inBattle = false;
@@ -63,6 +80,8 @@ class SoundEngine {
     eventBus.on('FOOTSTEP', ({ surface, sprint }) => this.playFootstep(surface, sprint));
     eventBus.on('RELIC_GRANTED', () => this.playArcaneDiscovery(true));
     eventBus.on('LORE_STELE_READ', () => this.playArcaneDiscovery(false));
+    eventBus.on('REGION_DISCOVERED', () => this.playRegionDiscovered());
+    eventBus.on('KATELL_HEALED', () => this.playKatellHeal());
   }
 
   private bindStoreAndGestures(): void {
@@ -114,10 +133,23 @@ class SoundEngine {
       this.masterGain.gain.value = this.muted ? 0 : this.volume * 0.86;
       this.masterGain.connect(this.ctx.destination);
 
-      // Stormy Atlantic ambient bed carefully balanced so the studio orchestral soundtrack breathes with clarity
+      // Stormy Atlantic & Breton countryside ambient bed balanced for studio orchestral clarity
       this.ambientGain = this.ctx.createGain();
       this.ambientGain.gain.value = this.inBattle ? 0.28 : 0.48;
       this.ambientGain.connect(this.masterGain);
+
+      // Spatial biome sub-buses driven by updateSpatialAmbience(x, z)
+      this.coastalGain = this.ctx.createGain();
+      this.coastalGain.gain.value = 0.14;
+      this.coastalGain.connect(this.ambientGain);
+
+      this.hearthGain = this.ctx.createGain();
+      this.hearthGain.gain.value = 0.72;
+      this.hearthGain.connect(this.ambientGain);
+
+      this.creekGain = this.ctx.createGain();
+      this.creekGain.gain.value = 0.0;
+      this.creekGain.connect(this.ambientGain);
 
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = 0.96;
@@ -139,7 +171,9 @@ class SoundEngine {
       this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 5.0);
 
       this.startAmbientLoops();
+      this.updateSpatialAmbience(this.lastSpatialX, this.lastSpatialZ);
       this.scheduleDistantThunder();
+      this.scheduleEmberCrackle();
       this.initialized = true;
     }
 
@@ -237,13 +271,25 @@ class SoundEngine {
   }
 
   /**
-   * Bleak North Atlantic Storm Soundscape:
+   * Bleak North Atlantic & Breton Countryside Spatial Soundscape:
    * 1. Heavy pelting Finistère rain (warm downpour + crisp mist hiss)
-   * 2. Two resonant howling coastal gale wind gusts sweeping over the cliffs
-   * 3. Deep crashing Atlantic surf swells (sub-rumble + frothy wave wash LFO)
+   * 2. Two resonant howling coastal gale wind gusts (routed via coastalGain)
+   * 3. Deep crashing Atlantic surf swells (routed via coastalGain)
+   * 4. Crackling Hamlet Hearth Fire (routed via hearthGain)
+   * 5. Babbling Highland Creek "Ruisseau de Ker-Ys" (routed via creekGain)
    */
   private startAmbientLoops(): void {
-    if (!this.ctx || !this.ambientGain || !this.pinkNoiseBuffer || !this.noiseBuffer) return;
+    if (
+      !this.ctx ||
+      !this.ambientGain ||
+      !this.coastalGain ||
+      !this.hearthGain ||
+      !this.creekGain ||
+      !this.pinkNoiseBuffer ||
+      !this.noiseBuffer
+    ) {
+      return;
+    }
 
     // 1A. Heavy pelting rain body (warm storm downpour)
     const rainBodySrc = this.ctx.createBufferSource();
@@ -281,7 +327,7 @@ class SoundEngine {
     rainMistGain.connect(this.ambientGain);
     rainMistSrc.start(0, 1.3);
 
-    // 2A. Resonant Howling Coastal Gale #1 (low granite-cliff moan, 220-560 Hz)
+    // 2A. Resonant Howling Coastal Gale #1 (low granite-cliff moan, 220-560 Hz -> coastalGain)
     const gale1Src = this.ctx.createBufferSource();
     gale1Src.buffer = this.pinkNoiseBuffer;
     gale1Src.loop = true;
@@ -312,12 +358,12 @@ class SoundEngine {
 
     gale1Src.connect(gale1Filter);
     gale1Filter.connect(gale1Gain);
-    gale1Gain.connect(this.ambientGain);
+    gale1Gain.connect(this.coastalGain);
     gale1Src.start(0, 0.7);
     gale1FreqLfo.start();
     gale1AmpLfo.start();
 
-    // 2B. Resonant Howling Coastal Gale #2 (higher eerie sea-wind gust, 540-1080 Hz)
+    // 2B. Resonant Howling Coastal Gale #2 (higher eerie sea-wind gust, 540-1080 Hz -> coastalGain)
     const gale2Src = this.ctx.createBufferSource();
     gale2Src.buffer = this.pinkNoiseBuffer;
     gale2Src.loop = true;
@@ -348,12 +394,12 @@ class SoundEngine {
 
     gale2Src.connect(gale2Filter);
     gale2Filter.connect(gale2Gain);
-    gale2Gain.connect(this.ambientGain);
+    gale2Gain.connect(this.coastalGain);
     gale2Src.start(0, 2.4);
     gale2FreqLfo.start();
     gale2AmpLfo.start();
 
-    // 3A. Deep Crashing Atlantic Surf Sub-Rumble (slow 0.11 Hz ocean swell)
+    // 3A. Deep Crashing Atlantic Surf Sub-Rumble (slow 0.11 Hz ocean swell -> coastalGain)
     const surfSubSrc = this.ctx.createBufferSource();
     surfSubSrc.buffer = this.pinkNoiseBuffer;
     surfSubSrc.loop = true;
@@ -382,9 +428,9 @@ class SoundEngine {
 
     surfSubSrc.connect(surfSubFilter);
     surfSubFilter.connect(surfSubGain);
-    surfSubGain.connect(this.ambientGain);
+    surfSubGain.connect(this.coastalGain);
 
-    // 3B. Frothy Atlantic Wave-Break Wash (mid-band surf foam crest)
+    // 3B. Frothy Atlantic Wave-Break Wash (mid-band surf foam crest -> coastalGain)
     const surfWashSrc = this.ctx.createBufferSource();
     surfWashSrc.buffer = this.pinkNoiseBuffer;
     surfWashSrc.loop = true;
@@ -404,11 +450,224 @@ class SoundEngine {
 
     surfWashSrc.connect(surfWashFilter);
     surfWashFilter.connect(surfWashGain);
-    surfWashGain.connect(this.ambientGain);
+    surfWashGain.connect(this.coastalGain);
 
     surfSubSrc.start();
     surfWashSrc.start(0, 1.9);
     surfLfo.start();
+
+    // 4. Crackling Hamlet Hearth Fire (warm roaring lowpass ~240 Hz rumble + flame breath -> hearthGain)
+    const hearthLowSrc = this.ctx.createBufferSource();
+    hearthLowSrc.buffer = this.pinkNoiseBuffer;
+    hearthLowSrc.loop = true;
+
+    const hearthLowFilter = this.ctx.createBiquadFilter();
+    hearthLowFilter.type = 'lowpass';
+    hearthLowFilter.frequency.value = 235;
+    hearthLowFilter.Q.value = 0.9;
+
+    const hearthLowGain = this.ctx.createGain();
+    hearthLowGain.gain.value = 0.24;
+
+    const fireLfoA = this.ctx.createOscillator();
+    fireLfoA.type = 'sine';
+    fireLfoA.frequency.value = 0.43;
+    const fireLfoADepth = this.ctx.createGain();
+    fireLfoADepth.gain.value = 0.065;
+    fireLfoA.connect(fireLfoADepth);
+    fireLfoADepth.connect(hearthLowGain.gain);
+
+    const fireFreqLfo = this.ctx.createOscillator();
+    fireFreqLfo.type = 'sine';
+    fireFreqLfo.frequency.value = 0.77;
+    const fireFreqDepth = this.ctx.createGain();
+    fireFreqDepth.gain.value = 55;
+    fireFreqLfo.connect(fireFreqDepth);
+    fireFreqDepth.connect(hearthLowFilter.frequency);
+
+    hearthLowSrc.connect(hearthLowFilter);
+    hearthLowFilter.connect(hearthLowGain);
+    hearthLowGain.connect(this.hearthGain);
+
+    // Subtle mid-warmth flame lap
+    const hearthMidSrc = this.ctx.createBufferSource();
+    hearthMidSrc.buffer = this.pinkNoiseBuffer;
+    hearthMidSrc.loop = true;
+
+    const hearthMidBp = this.ctx.createBiquadFilter();
+    hearthMidBp.type = 'bandpass';
+    hearthMidBp.frequency.value = 560;
+    hearthMidBp.Q.value = 1.5;
+
+    const hearthMidGain = this.ctx.createGain();
+    hearthMidGain.gain.value = 0.044;
+    const fireMidDepth = this.ctx.createGain();
+    fireMidDepth.gain.value = 0.018;
+    fireLfoA.connect(fireMidDepth);
+    fireMidDepth.connect(hearthMidGain.gain);
+
+    hearthMidSrc.connect(hearthMidBp);
+    hearthMidBp.connect(hearthMidGain);
+    hearthMidGain.connect(this.hearthGain);
+
+    hearthLowSrc.start(0, 0.4);
+    hearthMidSrc.start(0, 2.8);
+    fireLfoA.start();
+    fireFreqLfo.start();
+
+    // 5. Babbling Highland Creek "Ruisseau de Ker-Ys" (dual modulated bandpass 650 Hz & 1450 Hz -> creekGain)
+    const creekLowSrc = this.ctx.createBufferSource();
+    creekLowSrc.buffer = this.pinkNoiseBuffer;
+    creekLowSrc.loop = true;
+
+    const creekLowBp = this.ctx.createBiquadFilter();
+    creekLowBp.type = 'bandpass';
+    creekLowBp.frequency.value = 650;
+    creekLowBp.Q.value = 1.6;
+
+    const creekLowGain = this.ctx.createGain();
+    creekLowGain.gain.value = 0.145;
+
+    const brookLfoA = this.ctx.createOscillator();
+    brookLfoA.type = 'sine';
+    brookLfoA.frequency.value = 0.38;
+    const brookFreqA = this.ctx.createGain();
+    brookFreqA.gain.value = 160;
+    brookLfoA.connect(brookFreqA);
+    brookFreqA.connect(creekLowBp.frequency);
+
+    const brookAmpA = this.ctx.createGain();
+    brookAmpA.gain.value = 0.036;
+    brookLfoA.connect(brookAmpA);
+    brookAmpA.connect(creekLowGain.gain);
+
+    creekLowSrc.connect(creekLowBp);
+    creekLowBp.connect(creekLowGain);
+    creekLowGain.connect(this.creekGain);
+
+    // Bright sparkling brook babble (1450 Hz)
+    const creekHighSrc = this.ctx.createBufferSource();
+    creekHighSrc.buffer = this.noiseBuffer;
+    creekHighSrc.loop = true;
+
+    const creekHighBp = this.ctx.createBiquadFilter();
+    creekHighBp.type = 'bandpass';
+    creekHighBp.frequency.value = 1450;
+    creekHighBp.Q.value = 2.4;
+
+    const creekHighGain = this.ctx.createGain();
+    creekHighGain.gain.value = 0.056;
+
+    const brookLfoB = this.ctx.createOscillator();
+    brookLfoB.type = 'sine';
+    brookLfoB.frequency.value = 0.67;
+    const brookFreqB = this.ctx.createGain();
+    brookFreqB.gain.value = 360;
+    brookLfoB.connect(brookFreqB);
+    brookFreqB.connect(creekHighBp.frequency);
+
+    const brookLfoC = this.ctx.createOscillator();
+    brookLfoC.type = 'sine';
+    brookLfoC.frequency.value = 0.94;
+    const brookAmpB = this.ctx.createGain();
+    brookAmpB.gain.value = 0.024;
+    brookLfoC.connect(brookAmpB);
+    brookAmpB.connect(creekHighGain.gain);
+
+    creekHighSrc.connect(creekHighBp);
+    creekHighBp.connect(creekHighGain);
+    creekHighGain.connect(this.creekGain);
+
+    creekLowSrc.start(0, 1.1);
+    creekHighSrc.start(0, 0.5);
+    brookLfoA.start();
+    brookLfoB.start();
+    brookLfoC.start();
+  }
+
+  /**
+   * Smoothly mixes inland hearth fire, highland creek brook, and Atlantic coastal surf/gales
+   * based on live player world coordinates (zero per-call allocations!).
+   */
+  public updateSpatialAmbience(x: number, z: number): void {
+    this.lastSpatialX = x;
+    this.lastSpatialZ = z;
+
+    // 1. Hamlet Hearth Fire: strong within 14m of hamletHearth (2.2, 95.8), silent beyond 22m
+    const hx = x - WORLD_LANDMARKS.hamletHearth.x;
+    const hz = z - WORLD_LANDMARKS.hamletHearth.z;
+    const hearthDist = Math.hypot(hx, hz);
+    const hearthNear = 1 - smoothstep01(4.0, 14.5, hearthDist) * 0.45;
+    const hearthTail = 1 - smoothstep01(14.0, 22.0, hearthDist);
+    const targetHearth = hearthDist >= 22.0 ? 0.0 : clamp01(hearthNear * hearthTail);
+    this.hearthLevel = targetHearth;
+
+    // 2. Babbling Highland Creek: swells smoothly within 14m of getCreekCenterZ(x), peaking at the Stone Arch Bridge
+    const creekZ = getCreekCenterZ(x);
+    const creekDist = Math.abs(z - creekZ);
+    const bridgeBoost = 1 + (1 - smoothstep01(3.5, 11.0, Math.hypot(x - WORLD_LANDMARKS.creekBridge.x, z - WORLD_LANDMARKS.creekBridge.z))) * 0.25;
+    const targetCreek = clamp01((1 - smoothstep01(1.5, 14.5, creekDist)) * bridgeBoost);
+
+    // 3. Atlantic Surf & Coastal Gale: hushed murmur (0.14x) inland at Hamlet (z > 75),
+    // rising across the Barrow moorland (z: 42..75), full storm force (1.0x) at Cove Overlook (z <= 36)
+    const coastProx = getCoastProximity(z); // 0 inland (z >= 75) -> 1 coast (z <= 34)
+    const targetCoast = 0.14 + 0.86 * (coastProx * coastProx * (3 - 2 * coastProx));
+
+    if (!this.ctx || !this.hearthGain || !this.creekGain || !this.coastalGain) return;
+    const now = this.ctx.currentTime;
+
+    this.hearthGain.gain.setTargetAtTime(targetHearth, now, 0.35);
+    this.creekGain.gain.setTargetAtTime(targetCreek, now, 0.35);
+    this.coastalGain.gain.setTargetAtTime(targetCoast, now, 0.35);
+  }
+
+  /**
+   * Organic randomized wood-hearth ember crackle pops (micro bandpass impulses routed via hearthGain).
+   */
+  private scheduleEmberCrackle(): void {
+    if (typeof window === 'undefined') return;
+    if (this.emberTimer !== null) {
+      window.clearTimeout(this.emberTimer);
+    }
+
+    const delayMs = 260 + Math.random() * 820;
+    this.emberTimer = window.setTimeout(() => {
+      this.playEmberPop();
+      this.scheduleEmberCrackle();
+    }, delayMs);
+  }
+
+  private playEmberPop(): void {
+    if (!this.ctx || !this.hearthGain || !this.noiseBuffer) return;
+    if (this.ctx.state !== 'running' || this.muted || this.hearthLevel < 0.04) return;
+
+    const now = this.ctx.currentTime;
+    const count = Math.random() < 0.32 ? 2 : 1;
+
+    for (let i = 0; i < count; i++) {
+      const t = now + i * (0.025 + Math.random() * 0.045);
+      const dur = 0.006 + Math.random() * 0.011;
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2400 + Math.random() * 3200;
+      bp.Q.value = 3.2;
+
+      const g = this.ctx.createGain();
+      const peak = 0.07 + Math.random() * 0.11;
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.0018);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.hearthGain);
+      src.start(t, Math.random() * 2.5);
+      src.stop(t + dur + 0.006);
+    }
   }
 
   /**
@@ -1543,6 +1802,128 @@ class SoundEngine {
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
       osc.start(t);
       osc.stop(t + decay + 0.05);
+    });
+  }
+
+  /**
+   * Subtle deep hollow atmospheric Dark Souls-style stone-whoosh chime on Region Discovery.
+   */
+  public playRegionDiscovered(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Hollow airy stone-cavern whoosh swell
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.pinkNoiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 3.2;
+    bp.frequency.setValueAtTime(460, now);
+    bp.frequency.exponentialRampToValueAtTime(195, now + 1.35);
+
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.0005, now);
+    wGain.gain.linearRampToValueAtTime(0.18, now + 0.24);
+    wGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.5);
+
+    whoosh.connect(bp);
+    bp.connect(wGain);
+    wGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) wGain.connect(this.sfxReverbSend);
+    whoosh.start(now, Math.random() * 2.0);
+    whoosh.stop(now + 1.55);
+
+    // 2. Deep hollow stone resonance (D2 -> D2 soft bloom)
+    const stone = ctx.createOscillator();
+    stone.type = 'sine';
+    stone.frequency.setValueAtTime(75.5, now);
+    stone.frequency.exponentialRampToValueAtTime(73.42, now + 1.6);
+
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.0005, now);
+    sGain.gain.linearRampToValueAtTime(0.24, now + 0.18);
+    sGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.85);
+
+    stone.connect(sGain);
+    sGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) sGain.connect(this.sfxReverbSend);
+    stone.start(now);
+    stone.stop(now + 1.9);
+
+    // 3. Distant hushed open-fifth chime (D4 + A4)
+    [293.66, 440.0].forEach((freq, idx) => {
+      const t = now + 0.08 + idx * 0.09;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.1 : 0.075, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.75);
+
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+      osc.start(t);
+      osc.stop(t + 1.8);
+    });
+  }
+
+  /**
+   * Soothing warm Breton herbal harp chord when healed by Katell la Guérisseuse.
+   */
+  public playKatellHeal(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    // Warm D-major9 Celtic harp roll (D4, F#4, A4, B4, D5, E5)
+    const harpNotes = [293.66, 369.99, 440.0, 493.88, 587.33, 659.25];
+
+    harpNotes.forEach((freq, idx) => {
+      const t = now + idx * 0.064;
+      const decay = 1.65;
+
+      const fund = ctx.createOscillator();
+      fund.type = 'sine';
+      fund.frequency.setValueAtTime(freq, t);
+
+      const harm = ctx.createOscillator();
+      harm.type = 'triangle';
+      harm.frequency.setValueAtTime(freq * 2, t);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.min(2800, freq * 5), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 1.8), t + 0.45);
+
+      const gFund = ctx.createGain();
+      gFund.gain.value = 0.78;
+      const gHarm = ctx.createGain();
+      gHarm.gain.value = 0.22;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0005, t);
+      env.gain.linearRampToValueAtTime(0.15, t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.05, t + 0.45);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + decay);
+
+      fund.connect(gFund);
+      harm.connect(gHarm);
+      gFund.connect(lp);
+      gHarm.connect(lp);
+      lp.connect(env);
+      env.connect(this.sfxGain!);
+      if (this.sfxReverbSend) env.connect(this.sfxReverbSend);
+
+      fund.start(t);
+      harm.start(t);
+      fund.stop(t + decay + 0.05);
+      harm.stop(t + decay + 0.05);
     });
   }
 }

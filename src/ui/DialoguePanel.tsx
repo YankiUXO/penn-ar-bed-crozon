@@ -6,13 +6,14 @@ import {
   Compass,
   Cpu,
   Flame,
+  Heart,
   History,
   Lock,
   LogOut,
   Send,
   Sparkles,
 } from 'lucide-react';
-import { sendToYann, TensionIntent, TensionResult } from '../ai/llmBridge';
+import { sendToKatell, sendToYann, TensionIntent, TensionResult } from '../ai/llmBridge';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useGameStore, YannMood } from '../state/gameStore';
 import { SangFroidQte } from './SangFroidQte';
@@ -34,6 +35,17 @@ const MOOD_META: Record<YannMood, { label: string; colorClass: string }> = {
   hostile: { label: 'Hostile', colorClass: 'bg-[#361010]/90 text-red-200 border-[#a63434]/65' },
 };
 
+const KATELL_MOOD_META: Record<'warm' | 'ominous', { label: string; colorClass: string }> = {
+  warm: {
+    label: 'Bienveillante',
+    colorClass: 'bg-[#241b0e]/90 text-[#e6c47c] border-[#c89b4b]/55',
+  },
+  ominous: {
+    label: 'Inquiète',
+    colorClass: 'bg-[#0e2226]/90 text-[#7de0d8] border-[#5ccbc2]/55',
+  },
+};
+
 interface QuickChoice {
   id: string;
   label: string;
@@ -46,13 +58,20 @@ interface QuickChoice {
 }
 
 export const DialoguePanel: React.FC = () => {
+  const activeNpc = useGameStore((s) => s.activeNpc);
   const yann = useGameStore((s) => s.yann);
   const dialogueHistory = useGameStore((s) => s.dialogueHistory);
+  const katellDialogueHistory = useGameStore((s) => s.katellDialogueHistory);
+  const katellMood = useGameStore((s) => s.katellMood);
+  const healFromKatell = useGameStore((s) => s.healFromKatell);
+  const hp = useGameStore((s) => s.hp);
+  const maxHp = useGameStore((s) => s.maxHp);
   const dialogueBusy = useGameStore((s) => s.dialogueBusy);
   const pendingTensionChoice = useGameStore((s) => s.pendingTensionChoice);
   const setPendingTensionChoice = useGameStore((s) => s.setPendingTensionChoice);
   const closeDialogue = useGameStore((s) => s.closeDialogue);
   const llmMode = useGameStore((s) => s.llmMode);
+  const barrowCleared = useGameStore((s) => s.barrowCleared);
   const menhirActivated = useGameStore((s) => s.menhirActivated);
   const banishedWraiths = useGameStore((s) => s.banishedWraiths);
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
@@ -64,15 +83,17 @@ export const DialoguePanel: React.FC = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);
 
+  const isKatell = activeNpc === 'katell';
+  const activeHistory = isKatell ? katellDialogueHistory : dialogueHistory;
   const hasCompasAmers = relics.includes('compas_amers');
 
   useEffect(() => {
     if (historyOpen) {
       logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [dialogueHistory, dialogueBusy, historyOpen]);
+  }, [activeHistory, dialogueBusy, historyOpen]);
 
-  const quickChoices = useMemo<QuickChoice[]>(() => {
+  const yannChoices = useMemo<QuickChoice[]>(() => {
     const choices: QuickChoice[] = [];
 
     if (banishedWraiths && !openSeaUnlocked) {
@@ -146,9 +167,47 @@ export const DialoguePanel: React.FC = () => {
     return choices.slice(0, 4);
   }, [banishedWraiths, classId, menhirActivated, openSeaUnlocked, yann.secrets]);
 
+  const katellChoices = useMemo<QuickChoice[]>(() => {
+    return [
+      {
+        id: 'katell_barrow',
+        label: barrowCleared
+          ? 'Parler du Torc trouvé au Tumulus des Landes'
+          : 'Interroger Katell sur le Tumulus des Landes',
+        playerText: barrowCleared
+          ? "J'ai dissipé les ombres du Tumulus des Landes et récupéré le vieux Torc. Que sais-tu de cet anneau ?"
+          : 'Quelle est cette brume étrange autour du Tumulus et des pierres levées au nord du ruisseau ?',
+      },
+      {
+        id: 'katell_cove_yann',
+        label: 'Demander la route vers la Crique et Yann le Veilleur',
+        playerText:
+          'Quel chemin mène du hameau jusqu’à la Crique de Crozon, et comment aborder Yann le Veilleur à la chapelle ?',
+      },
+      {
+        id: 'katell_ys_bell',
+        label: "Écouter l'avertissement sur le Glas d'Ys et le Sonneur",
+        playerText:
+          "On entend comme une cloche lointaine dans le vent d'ouest… Qu'est-ce qui rôde autour du menhir de la crique ?",
+      },
+      {
+        id: 'katell_class',
+        label: 'Demander ce que Katell lit dans votre lignée',
+        playerText:
+          'Tu m’observes depuis mon arrivée près du foyer, Katell. Que disent les vieux signes sur ma voie ?',
+      },
+    ];
+  }, [barrowCleared]);
+
+  const activeChoices = isKatell ? katellChoices : yannChoices;
+
   const handleSelectChoice = (choice: QuickChoice) => {
     if (dialogueBusy) return;
     soundEngine.playUiClick();
+    if (isKatell) {
+      void sendToKatell({ playerText: choice.playerText });
+      return;
+    }
     if (choice.tension) {
       setPendingTensionChoice({
         label: choice.playerText,
@@ -167,6 +226,11 @@ export const DialoguePanel: React.FC = () => {
     if (!text || dialogueBusy) return;
     soundEngine.playUiClick();
     setCustomText('');
+
+    if (isKatell) {
+      void sendToKatell({ playerText: text });
+      return;
+    }
 
     if (attachSangFroid) {
       setAttachSangFroid(false);
@@ -189,116 +253,166 @@ export const DialoguePanel: React.FC = () => {
     }
   };
 
-  const moodMeta = MOOD_META[yann.mood];
+  const yannMoodMeta = MOOD_META[yann.mood];
+  const katellMoodMeta = KATELL_MOOD_META[katellMood];
   const trustPct = Math.round(((yann.trust + 100) / 200) * 100);
   const revealedSecretsCount = yann.secrets.filter((s) => s.status === 'revealed').length;
 
-  // Latest spoken Yann message for clean RPG subtitle framing
-  const latestYannMsg = [...dialogueHistory].reverse().find((m) => m.sender === 'yann') ??
-    dialogueHistory[dialogueHistory.length - 1];
+  const latestNpcMsg =
+    [...activeHistory]
+      .reverse()
+      .find((m) => m.sender === (isKatell ? 'katell' : 'yann')) ??
+    activeHistory[activeHistory.length - 1];
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between p-3 md:p-4 select-none">
-      {/* Subtle bottom atmospheric gradient only — upper ~56% stays 100% open to the live 3D Yann Dialogue Camera! */}
+      {/* Subtle bottom atmospheric gradient only — upper ~56% stays 100% open to the live 3D NPC Dialogue Camera! */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[44%] -z-10 bg-gradient-to-t from-[#06080a]/95 via-[#07090b]/72 to-transparent" />
 
-      {/* TOP BAR: Compact Dark-Iron Attitude / Secrets Strip (Left) + Leave Button (Right) */}
+      {/* TOP BAR: Compact Dark-Iron NPC Status Strip (Left) + Leave/Journal (Right) */}
       <div className="flex items-start justify-between gap-3">
-        {/* Top-Left Compact Yann Status Strip */}
-        <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[340px] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
-                Yann le Veilleur
-              </h2>
-              <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60">
-                Chapelle de Crozon
+        {isKatell ? (
+          /* Top-Left Compact Katell Status & Herbal Heal Strip */
+          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[360px] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
+                  Katell la Guérisseuse
+                </h2>
+                <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60">
+                  Hameau de Ker-Ys · Herboriste
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`px-2 py-0.5 text-[10px] font-sans font-semibold border ${moodMeta.colorClass}`}
-              >
-                {moodMeta.label}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-sans font-semibold uppercase border ${
-                  llmMode === 'hybrid'
-                    ? 'bg-[#0e2326]/90 text-[#5ccbc2] border-[#5ccbc2]/45'
-                    : 'bg-[#121619]/90 text-[#c89b4b] border-[#c89b4b]/40'
-                }`}
-              >
-                <Cpu className="w-2.5 h-2.5" />
-                {llmMode === 'hybrid' ? 'Gemini' : 'Local'}
-              </span>
-            </div>
-          </div>
-
-          {/* Compact Trust & Suspicion Bars */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="space-y-0.5">
-              <div className="flex justify-between text-[10px] font-sans">
-                <span className="text-[#86d4a8]">Confiance</span>
-                <span className="font-semibold text-parchment tabular-nums">{yann.trust}</span>
-              </div>
-              <div className="h-1.5 w-full bg-[#07090b] border border-black overflow-hidden">
-                <div
-                  className="h-full bg-[#4b9a6f] transition-all duration-300"
-                  style={{ width: `${trustPct}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-0.5">
-              <div className="flex justify-between text-[10px] font-sans">
-                <span className="text-[#c89b4b]">Méfiance</span>
-                <span className="font-semibold text-parchment tabular-nums">
-                  {yann.suspicion}%
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-[#07090b] border border-black overflow-hidden">
-                <div
-                  className="h-full bg-[#a63434] transition-all duration-300"
-                  style={{ width: `${yann.suspicion}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Secrets Compact Pills */}
-          <div className="flex items-center flex-wrap gap-1 pt-0.5 border-t border-parchment/10">
-            <span className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/55 mr-1">
-              Secrets {revealedSecretsCount}/{yann.secrets.length}
-            </span>
-            {yann.secrets.map((sec) => {
-              const revealed = sec.status === 'revealed';
-              return (
+              <div className="flex items-center gap-1.5">
                 <span
-                  key={sec.id}
-                  title={revealed ? sec.title : 'Secret enfoui'}
-                  className={`inline-flex items-center gap-1 px-1.5 py-[1px] text-[9.5px] font-sans border ${
-                    revealed
-                      ? 'bg-[#0d2224]/90 border-[#5ccbc2]/45 text-[#7de0d8]'
-                      : 'bg-[#0b0e10]/70 border-parchment/15 text-parchment/45'
+                  className={`px-2 py-0.5 text-[10px] font-sans font-semibold border ${katellMoodMeta.colorClass}`}
+                >
+                  {katellMoodMeta.label}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-sans font-semibold uppercase border ${
+                    llmMode === 'hybrid'
+                      ? 'bg-[#0e2326]/90 text-[#5ccbc2] border-[#5ccbc2]/45'
+                      : 'bg-[#121619]/90 text-[#c89b4b] border-[#c89b4b]/40'
                   }`}
                 >
-                  {revealed ? (
-                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                  ) : (
-                    <Lock className="w-2.5 h-2.5 shrink-0" />
-                  )}
-                  <span className="max-w-[96px] truncate">
-                    {revealed ? sec.title : '???'}
-                  </span>
+                  <Cpu className="w-2.5 h-2.5" />
+                  {llmMode === 'hybrid' ? 'Gemini' : 'Local'}
                 </span>
-              );
-            })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                healFromKatell();
+              }}
+              className="bd-button w-full px-3 py-1.5 bg-[#1b150c]/92 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
+              <span>
+                Boire la tisane (Soin complet · {Math.round(hp)}/{maxHp} PV)
+              </span>
+            </button>
           </div>
-        </div>
+        ) : (
+          /* Top-Left Compact Yann Status Strip */
+          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[340px] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
+                  Yann le Veilleur
+                </h2>
+                <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60">
+                  Chapelle de Crozon
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-sans font-semibold border ${yannMoodMeta.colorClass}`}
+                >
+                  {yannMoodMeta.label}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-sans font-semibold uppercase border ${
+                    llmMode === 'hybrid'
+                      ? 'bg-[#0e2326]/90 text-[#5ccbc2] border-[#5ccbc2]/45'
+                      : 'bg-[#121619]/90 text-[#c89b4b] border-[#c89b4b]/40'
+                  }`}
+                >
+                  <Cpu className="w-2.5 h-2.5" />
+                  {llmMode === 'hybrid' ? 'Gemini' : 'Local'}
+                </span>
+              </div>
+            </div>
+
+            {/* Compact Trust & Suspicion Bars */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-0.5">
+                <div className="flex justify-between text-[10px] font-sans">
+                  <span className="text-[#86d4a8]">Confiance</span>
+                  <span className="font-semibold text-parchment tabular-nums">{yann.trust}</span>
+                </div>
+                <div className="h-1.5 w-full bg-[#07090b] border border-black overflow-hidden">
+                  <div
+                    className="h-full bg-[#4b9a6f] transition-all duration-300"
+                    style={{ width: `${trustPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-0.5">
+                <div className="flex justify-between text-[10px] font-sans">
+                  <span className="text-[#c89b4b]">Méfiance</span>
+                  <span className="font-semibold text-parchment tabular-nums">
+                    {yann.suspicion}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full bg-[#07090b] border border-black overflow-hidden">
+                  <div
+                    className="h-full bg-[#a63434] transition-all duration-300"
+                    style={{ width: `${yann.suspicion}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Secrets Compact Pills */}
+            <div className="flex items-center flex-wrap gap-1 pt-0.5 border-t border-parchment/10">
+              <span className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/55 mr-1">
+                Secrets {revealedSecretsCount}/{yann.secrets.length}
+              </span>
+              {yann.secrets.map((sec) => {
+                const revealed = sec.status === 'revealed';
+                return (
+                  <span
+                    key={sec.id}
+                    title={revealed ? sec.title : 'Secret enfoui'}
+                    className={`inline-flex items-center gap-1 px-1.5 py-[1px] text-[9.5px] font-sans border ${
+                      revealed
+                        ? 'bg-[#0d2224]/90 border-[#5ccbc2]/45 text-[#7de0d8]'
+                        : 'bg-[#0b0e10]/70 border-parchment/15 text-parchment/45'
+                    }`}
+                  >
+                    {revealed ? (
+                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                    ) : (
+                      <Lock className="w-2.5 h-2.5 shrink-0" />
+                    )}
+                    <span className="max-w-[96px] truncate">
+                      {revealed ? sec.title : '???'}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Top-Right Compact Actions */}
         <div className="pointer-events-auto flex items-center gap-1.5">
-          {openSeaUnlocked && (
+          {!isKatell && openSeaUnlocked && (
             <span className="px-2.5 py-1.5 text-[10.5px] font-sans font-semibold bg-[#0e2326]/92 border border-[#5ccbc2]/50 text-[#7de0d8] shadow-[0_3px_10px_rgba(0,0,0,0.8)]">
               Passe du Large ouverte
             </span>
@@ -312,7 +426,7 @@ export const DialoguePanel: React.FC = () => {
             className="bd-button px-2.5 py-1.5 bg-[#0e1215]/92 hover:bg-[#1a2126] text-[#d6ccb8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
           >
             <History className="w-3.5 h-3.5 text-[#c89b4b]" />
-            <span>Journal ({dialogueHistory.length})</span>
+            <span>Journal ({activeHistory.length})</span>
             {historyOpen ? (
               <ChevronDown className="w-3 h-3" />
             ) : (
@@ -333,13 +447,18 @@ export const DialoguePanel: React.FC = () => {
         </div>
       </div>
 
-      {/* BOTTOM DOCKED CINEMATIC RPG DIALOGUE PANEL (max-w-4xl, leaves upper 56% completely open!) */}
+      {/* BOTTOM DOCKED CINEMATIC RPG DIALOGUE PANEL */}
       <div className="pointer-events-auto w-full max-w-4xl mx-auto space-y-2">
         {/* Optional Expandable Transcript Drawer */}
         {historyOpen && (
           <div className="bd-panel max-h-[190px] overflow-y-auto px-4 py-3 space-y-2">
-            {dialogueHistory.map((msg) => {
+            {activeHistory.map((msg) => {
               const isPlayer = msg.sender === 'player';
+              const speakerLabel = isPlayer
+                ? 'Vous :'
+                : msg.sender === 'katell'
+                ? 'Katell :'
+                : 'Yann :';
               return (
                 <div
                   key={msg.id}
@@ -357,7 +476,7 @@ export const DialoguePanel: React.FC = () => {
                         isPlayer ? 'text-[#5ccbc2]' : 'text-[#c89b4b]'
                       }`}
                     >
-                      {isPlayer ? 'Vous :' : 'Yann :'}
+                      {speakerLabel}
                     </span>
                     <span className="font-body text-[13px]">{msg.text}</span>
                   </div>
@@ -370,13 +489,13 @@ export const DialoguePanel: React.FC = () => {
 
         {/* Main Sleek RPG Subtitle & Interaction Panel */}
         <div className="bd-panel-parchment px-4 py-3 space-y-2.5 border-[#c89b4b]/45">
-          {/* Yann's Latest Spoken Subtitle Line */}
+          {/* NPC's Latest Spoken Subtitle Line */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-serif text-xs font-extrabold uppercase tracking-[0.2em] text-[#c89b4b]">
-                Yann le Veilleur
+                {isKatell ? 'Katell la Guérisseuse' : 'Yann le Veilleur'}
               </span>
-              {hasCompasAmers && (
+              {!isKatell && hasCompasAmers && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#0e2024]/90 border border-[#5ccbc2]/40 text-[10px] font-sans text-[#7de0d8]">
                   <Compass className="w-3 h-3" />
                   Compas des Amers · Sang-Froid +25%
@@ -386,27 +505,30 @@ export const DialoguePanel: React.FC = () => {
 
             {dialogueBusy ? (
               <p className="text-sm italic text-[#c89b4b] animate-pulse py-1">
-                Yann scrute votre regard à la lueur de la lanterne…
+                {isKatell
+                  ? 'Katell remue les herbes fumantes près du foyer…'
+                  : 'Yann scrute votre regard à la lueur de la lanterne…'}
               </p>
-            ) : latestYannMsg ? (
+            ) : latestNpcMsg ? (
               <>
                 <p className="font-body text-[15px] md:text-base leading-snug text-[#ece3d0]">
-                  « {latestYannMsg.text} »
+                  « {latestNpcMsg.text} »
                 </p>
-                {latestYannMsg.toolEffects && latestYannMsg.toolEffects.length > 0 && (
+                {latestNpcMsg.toolEffects && latestNpcMsg.toolEffects.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {latestYannMsg.toolEffects.map((badge, i) => {
+                    {latestNpcMsg.toolEffects.map((badge, i) => {
                       const isCyan =
                         badge.includes('Route') ||
                         badge.includes('Secret') ||
-                        badge.includes('Confiance +');
+                        badge.includes('Confiance +') ||
+                        badge.includes('Carnet');
                       const isDanger =
                         badge.includes('hostile') ||
                         badge.includes('Confiance -') ||
                         badge.includes('Méfiance +');
                       return (
                         <span
-                          key={`${latestYannMsg.id}-fx-${i}`}
+                          key={`${latestNpcMsg.id}-fx-${i}`}
                           className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-sans font-medium border ${
                             isDanger
                               ? 'bg-[#361010]/85 text-red-200 border-[#a63434]/60'
@@ -426,9 +548,9 @@ export const DialoguePanel: React.FC = () => {
             ) : null}
           </div>
 
-          {/* Embedded Sang-Froid QTE OR Choices + Free-Text */}
+          {/* Embedded Sang-Froid QTE (Yann only) OR Choices + Free-Text */}
           <div className="pt-2 border-t border-parchment/15 space-y-2">
-            {pendingTensionChoice ? (
+            {!isKatell && pendingTensionChoice ? (
               <SangFroidQte
                 label={pendingTensionChoice.label}
                 intent={pendingTensionChoice.intent}
@@ -440,7 +562,7 @@ export const DialoguePanel: React.FC = () => {
               <>
                 {/* Contextual RPG Dialogue Choices */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {quickChoices.map((choice) => (
+                  {activeChoices.map((choice) => (
                     <button
                       key={choice.id}
                       type="button"
@@ -463,7 +585,7 @@ export const DialoguePanel: React.FC = () => {
                   ))}
                 </div>
 
-                {/* Free-text French Input + Optional Sang-Froid Toggle */}
+                {/* Free-text French Input + Optional Sang-Froid Toggle (Yann only) */}
                 <form
                   onSubmit={handleSubmitCustom}
                   className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
@@ -474,7 +596,11 @@ export const DialoguePanel: React.FC = () => {
                       value={customText}
                       onChange={(e) => setCustomText(e.target.value)}
                       disabled={dialogueBusy}
-                      placeholder="Parlez librement à Yann en français (Ys, menhir, passe, chapelle…)"
+                      placeholder={
+                        isKatell
+                          ? 'Parlez librement à Katell en français (tumulus, tisane, Yann, Ys…)'
+                          : 'Parlez librement à Yann en français (Ys, menhir, passe, chapelle…)'
+                      }
                       className="flex-1 px-3 py-1.5 bg-[#07090b]/95 border border-[#343c40] text-xs sm:text-sm text-[#e6dcc8] placeholder:text-parchment/38 focus:outline-none focus:border-[#c89b4b]"
                     />
                     <button
@@ -486,16 +612,18 @@ export const DialoguePanel: React.FC = () => {
                       <span>Dire</span>
                     </button>
                   </div>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-sans text-parchment/70 cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={attachSangFroid}
-                      onChange={(e) => setAttachSangFroid(e.target.checked)}
-                      className="accent-[#c89b4b]"
-                    />
-                    <Flame className="w-3 h-3 text-[#c89b4b]" />
-                    <span>Sang-Froid</span>
-                  </label>
+                  {!isKatell && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-sans text-parchment/70 cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={attachSangFroid}
+                        onChange={(e) => setAttachSangFroid(e.target.checked)}
+                        className="accent-[#c89b4b]"
+                      />
+                      <Flame className="w-3 h-3 text-[#c89b4b]" />
+                      <span>Sang-Froid</span>
+                    </label>
+                  )}
                 </form>
               </>
             )}

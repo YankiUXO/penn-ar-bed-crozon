@@ -144,8 +144,8 @@ export function PlayerRig() {
   const menhirFacingYaw = useMemo(
     () =>
       Math.atan2(
-        WORLD_LANDMARKS.playerSpawn.x - WORLD_LANDMARKS.menhir.x,
-        WORLD_LANDMARKS.playerSpawn.z - WORLD_LANDMARKS.menhir.z
+        WORLD_LANDMARKS.coveBeachSpawn.x - WORLD_LANDMARKS.menhir.x,
+        WORLD_LANDMARKS.coveBeachSpawn.z - WORLD_LANDMARKS.menhir.z
       ),
     []
   );
@@ -513,11 +513,11 @@ export function PlayerRig() {
     let isHurtFlash = p.hitFlash > 0;
 
     if (isShowcase) {
-      // Live 3D Class Showcase on stormy bluff (synced with useBattleCamera.ts!)
+      // Live 3D Class Showcase on Hameau de Ker-Ys green (heroic 3/4 facing toward NNE showcase camera!)
       rootX = WORLD_LANDMARKS.playerSpawn.x;
       rootZ = WORLD_LANDMARKS.playerSpawn.z;
       rootY = getWalkableHeight(rootX, rootZ).height;
-      rootYaw = 0.35;
+      rootYaw = -0.18;
       desiredClip = 'Idle';
       extraWindBack = 0.38;
     } else if (isRitual) {
@@ -709,9 +709,11 @@ export function PlayerRig() {
       const sprinting = speed > cls.stats.moveSpeed + 0.85;
 
       if (isDialogue) {
-        const dxY = WORLD_LANDMARKS.yannPos.x - rootX;
-        const dzY = WORLD_LANDMARKS.yannPos.z - rootZ;
-        rootYaw = Math.atan2(-dxY, -dzY);
+        const npcTarget =
+          store.activeNpc === 'katell' ? WORLD_LANDMARKS.katellPos : WORLD_LANDMARKS.yannPos;
+        const dxN = npcTarget.x - rootX;
+        const dzN = npcTarget.z - rootZ;
+        rootYaw = Math.atan2(-dxN, -dzN);
       }
 
       if (p.action === 'dodge') {
@@ -764,6 +766,8 @@ export function PlayerRig() {
           let surface: 'mud' | 'stone' | 'wood' = 'mud';
           if (walkInfo.onPier) {
             surface = 'wood';
+          } else if (walkInfo.onBridge || (rootZ > 90 && Math.abs(rootX) < 9)) {
+            surface = 'stone';
           } else {
             const dChapel = Math.hypot(
               rootX - WORLD_LANDMARKS.chapelCenter.x,
@@ -949,6 +953,21 @@ export function PlayerRig() {
           WORLD_LANDMARKS.chapelAltar.x,
           WORLD_LANDMARKS.chapelAltar.y + 1.1,
           WORLD_LANDMARKS.chapelAltar.z
+        );
+        considerTarget(
+          WORLD_LANDMARKS.katellPos.x,
+          WORLD_LANDMARKS.katellPos.y + 1.55,
+          WORLD_LANDMARKS.katellPos.z
+        );
+        considerTarget(
+          WORLD_LANDMARKS.hamletSignpost.x,
+          WORLD_LANDMARKS.hamletSignpost.y + 1.75,
+          WORLD_LANDMARKS.hamletSignpost.z
+        );
+        considerTarget(
+          WORLD_LANDMARKS.barrowTumulus.x + 5.2,
+          WORLD_LANDMARKS.barrowTumulus.y + 1.8,
+          WORLD_LANDMARKS.barrowTumulus.z
         );
         for (let i = 0; i < LORE_STELES.length; i++) {
           const stDef = LORE_STELES[i];

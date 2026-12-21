@@ -883,60 +883,70 @@ export function createBretonTerrainMaterial(): THREE.MeshToonMaterial {
         float fineStroke = bdNoise2D( vec2( wp.x * 1.9 + midBrush * 1.6, wp.z * 2.4 - midBrush * 1.2 ) );
         float microGrit = bdNoise2D( wp.xz * 5.2 );
 
-        // 1. Wind-beaten muted olive-brown peat moorland (#434b35) + heather (#57444e) + moss/lichen
-        vec3 colPeat = vec3( 0.275, 0.308, 0.218 );       // #464e38
-        vec3 colDarkMoss = vec3( 0.215, 0.256, 0.178 );   // #37412d
-        vec3 colDrySedge = vec3( 0.360, 0.366, 0.264 );   // #5c5d43
-        vec3 colHeather = vec3( 0.355, 0.276, 0.318 );    // #5b4651
-        vec3 colLichen = vec3( 0.382, 0.412, 0.344 );     // #616958
+        // Inland-to-coast biome factor: 0.0 on salt-lashed Atlantic coast (z <= 32) -> 1.0 in sheltered Breton countryside (z >= 56)
+        float inlandFactor = smoothstep( 32.0, 56.0, wp.z );
+
+        // 1. Coastal moorland (#464e38) transitioning inland into richer mossy woodland & warm heather meadows
+        vec3 colPeat = mix( vec3( 0.275, 0.308, 0.218 ), vec3( 0.258, 0.318, 0.205 ), inlandFactor );
+        vec3 colDarkMoss = mix( vec3( 0.215, 0.256, 0.178 ), vec3( 0.205, 0.272, 0.168 ), inlandFactor );
+        vec3 colDrySedge = mix( vec3( 0.360, 0.366, 0.264 ), vec3( 0.382, 0.370, 0.248 ), inlandFactor );
+        vec3 colHeather = mix( vec3( 0.355, 0.276, 0.318 ), vec3( 0.405, 0.292, 0.348 ), inlandFactor );
+        vec3 colLichen = vec3( 0.382, 0.412, 0.344 );
 
         vec3 moorCol = mix( colDarkMoss, colPeat, smoothstep( 0.24, 0.72, macroField ) );
         moorCol = mix( moorCol, colDrySedge, smoothstep( 0.50, 0.86, midBrush ) * 0.54 );
 
         float heatherPatch = bdFbm( wp.xz * 0.11 + vec2( 19.4, -7.2 ) );
-        float heatherMask = smoothstep( 0.55, 0.74, heatherPatch ) * smoothstep( 2.0, 3.8, wp.y );
-        moorCol = mix( moorCol, colHeather, heatherMask * 0.70 );
+        float heatherMask = smoothstep( 0.55 - inlandFactor * 0.06, 0.74, heatherPatch ) * smoothstep( 2.0, 3.8, wp.y );
+        moorCol = mix( moorCol, colHeather, heatherMask * ( 0.68 + inlandFactor * 0.12 ) );
+
+        // Rich dark mossy creek-bed earth along Ruisseau de Ker-Ys (z ≈ 73.2 + sin(x * 0.085) * 3.2)
+        float creekZ = 73.2 + sin( wp.x * 0.085 ) * 3.2;
+        float creekBankDist = abs( wp.z - creekZ );
+        float creekBankMask = ( 1.0 - smoothstep( 2.4, 6.2, creekBankDist ) ) * inlandFactor;
+        moorCol = mix( moorCol, vec3( 0.175, 0.215, 0.165 ), creekBankMask * 0.55 );
 
         moorCol *= ( 0.89 + fineStroke * 0.18 + ( microGrit - 0.5 ) * 0.08 );
 
-        // 2. Muddy beaten cliff footpath (#4c4338) with worn wet grey stone grit
-        vec3 colMud = vec3( 0.310, 0.270, 0.224 );        // #4f4539
-        vec3 colPathGrit = vec3( 0.396, 0.382, 0.345 );   // #656158
+        // 2. Muddy beaten country lane & cliff footpath with worn grey granite grit
+        vec3 colMud = mix( vec3( 0.310, 0.270, 0.224 ), vec3( 0.345, 0.292, 0.232 ), inlandFactor );
+        vec3 colPathGrit = vec3( 0.396, 0.382, 0.345 );
         vec3 trailCol = mix( colMud, colPathGrit, smoothstep( 0.40, 0.78, midBrush * 0.68 + microGrit * 0.32 ) );
         float trailNoise = 0.78 + 0.32 * bdNoise2D( wp.xz * 0.85 );
         float trailMask = clamp( vBdTrail * trailNoise, 0.0, 1.0 ) * smoothstep( 0.58, 0.78, slopeY );
         vec3 surfaceCol = mix( moorCol, trailCol, trailMask * 0.90 );
 
-        // 3. Wet shore & tidal slate shingle (#2f3536) with coastal pebbles
+        // 3. Wet shore & tidal slate shingle ONLY down at the Atlantic cove (z < 30)
         vec3 colWetSlate = vec3( 0.192, 0.218, 0.224 );
         vec3 colShingle = vec3( 0.322, 0.338, 0.310 );
         float pebblePat = bdNoise2D( wp.xz * 3.9 ) * 0.6 + microGrit * 0.4;
         vec3 shoreCol = mix( colWetSlate, colShingle, smoothstep( 0.35, 0.82, pebblePat ) * smoothstep( 0.0, 1.6, wp.y ) );
-        float shoreMask = 1.0 - smoothstep( 0.95, 2.35, wp.y + ( midBrush - 0.5 ) * 0.55 );
+        float coastZone = 1.0 - smoothstep( 24.0, 34.0, wp.z );
+        float shoreMask = ( 1.0 - smoothstep( 0.95, 2.35, wp.y + ( midBrush - 0.5 ) * 0.55 ) ) * coastZone;
         surfaceCol = mix( surfaceCol, shoreCol, shoreMask );
 
-        // 4. Organic Chiseled Jagged Finistère Granite Cliffs (triplanar, ZERO horizontal stripes!)
+        // 4. Organic Chiseled Jagged Finistère Granite Cliffs (salt-bleached coast -> mossy inland rock)
         vec2 cliffUv = abs( wn.x ) > abs( wn.z ) ? wp.zy : wp.xy;
         float facetVal = bdFbm( cliffUv * 0.32 + vec2( wp.y * 0.14, -wp.x * 0.09 ) );
         float cleavage = bdRockCleavage( cliffUv * 0.65 );
         float rainStreak = bdNoise2D( vec2( cliffUv.x * 2.1, cliffUv.y * 0.18 ) );
 
-        vec3 colCliffDark = vec3( 0.216, 0.248, 0.268 );  // #373f44
-        vec3 colCliffMid = vec3( 0.314, 0.348, 0.364 );   // #50595d
-        vec3 colCliffLit = vec3( 0.415, 0.445, 0.448 );   // #6a7172
+        vec3 colCliffDark = mix( vec3( 0.216, 0.248, 0.268 ), vec3( 0.235, 0.258, 0.242 ), inlandFactor );
+        vec3 colCliffMid = mix( vec3( 0.314, 0.348, 0.364 ), vec3( 0.335, 0.352, 0.332 ), inlandFactor );
+        vec3 colCliffLit = vec3( 0.415, 0.445, 0.448 );
 
         vec3 cliffCol = mix( colCliffDark, colCliffMid, smoothstep( 0.24, 0.66, facetVal ) );
         cliffCol = mix( cliffCol, colCliffLit, smoothstep( 0.64, 0.88, facetVal ) * 0.62 );
-        cliffCol = mix( cliffCol, colLichen, smoothstep( 0.60, 0.84, macroField ) * smoothstep( 2.6, 7.5, wp.y ) * 0.46 );
+        cliffCol = mix( cliffCol, colLichen, smoothstep( 0.56, 0.84, macroField ) * smoothstep( 2.6, 7.5, wp.y ) * ( 0.46 + inlandFactor * 0.20 ) );
         cliffCol *= ( 0.86 + rainStreak * 0.18 );
         cliffCol *= ( 1.0 - cleavage * 0.42 );
 
         float cliffMask = 1.0 - smoothstep( 0.52, 0.76, slopeY );
-        float highRock = smoothstep( 7.2, 11.5, wp.y ) * ( 1.0 - smoothstep( 0.74, 0.92, slopeY ) );
+        float highRock = smoothstep( 7.2, 11.5, wp.y ) * ( 1.0 - smoothstep( 0.74, 0.92, slopeY ) ) * coastZone;
         surfaceCol = mix( surfaceCol, cliffCol, clamp( max( cliffMask, highRock ), 0.0, 1.0 ) );
 
-        // Subtle warm-cool elevation depth gradient (cooler damp lowlands -> slightly warmer weathered crests)
-        vec3 elevTint = mix( vec3( 0.95, 0.99, 1.03 ), vec3( 1.03, 1.01, 0.96 ), smoothstep( 0.5, 9.0, wp.y ) );
+        // Subtle warm-cool atmospheric elevation & biome depth gradient
+        vec3 elevTint = mix( vec3( 0.95, 0.99, 1.03 ), vec3( 1.03, 1.01, 0.96 ), clamp( smoothstep( 0.5, 9.0, wp.y ) + inlandFactor * 0.35, 0.0, 1.0 ) );
         surfaceCol *= elevTint;
 
         diffuseColor.rgb *= bdSrgbToLinear( surfaceCol );
@@ -945,14 +955,16 @@ export function createBretonTerrainMaterial(): THREE.MeshToonMaterial {
       .replace(
         '#include <dithering_fragment>',
         `
-        // Rain-slick wet specular sheen on tidal shingle, cliff rock, and damp muddy footpaths
-        float wetShore = 1.0 - smoothstep( 0.3, 1.8, vBdWorldPos.y );
+        // Rain-slick wet specular sheen on tidal shingle, creek banks, cliff rock, and damp muddy footpaths
+        float wetCoast = ( 1.0 - smoothstep( 0.3, 1.8, vBdWorldPos.y ) ) * ( 1.0 - smoothstep( 24.0, 34.0, vBdWorldPos.z ) );
+        float creekZ2 = 73.2 + sin( vBdWorldPos.x * 0.085 ) * 3.2;
+        float wetCreek = ( 1.0 - smoothstep( 2.2, 5.2, abs( vBdWorldPos.z - creekZ2 ) ) ) * ( 1.0 - smoothstep( 6.6, 7.5, vBdWorldPos.y ) );
         float wetRock = ( 1.0 - smoothstep( 0.46, 0.72, clamp( normalize( vBdWorldNormal ).y, 0.0, 1.0 ) ) ) * 0.45;
         float wetMud = clamp( vBdTrail, 0.0, 1.0 ) * 0.32;
         vec3 wetV = normalize( vViewPosition );
         vec3 wetN = normalize( normal );
         float wetFresnel = pow( 1.0 - clamp( dot( wetN, wetV ), 0.0, 1.0 ), 3.0 );
-        gl_FragColor.rgb += vec3( 0.13, 0.16, 0.17 ) * wetFresnel * clamp( wetShore + wetRock + wetMud, 0.0, 1.0 ) * 0.62;
+        gl_FragColor.rgb += vec3( 0.13, 0.16, 0.17 ) * wetFresnel * clamp( wetCoast + wetCreek * 0.85 + wetRock + wetMud, 0.0, 1.0 ) * 0.62;
         #include <dithering_fragment>
         `
       );
@@ -1407,3 +1419,139 @@ export function createMistShaderMaterial(
     side: THREE.DoubleSide,
   });
 }
+
+/**
+ * Animated Highland Breton Brook ShaderMaterial (Ruisseau de Ker-Ys, V8):
+ * Clear dark peat-slate mountain water (#1a3034 -> #2f4f52) flowing swiftly downhill,
+ * lacy sparkling whitewater cascade ripples, silver storm-sky specular glints,
+ * and soft frothy bank foam blending seamlessly into the mossy earthen creek banks!
+ */
+export function createCreekStreamShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uLightning: { value: 0 },
+      uDeepColor: { value: new THREE.Color('#1a3034') },
+      uShallowColor: { value: new THREE.Color('#2f4f52') },
+      uFoamColor: { value: new THREE.Color('#cbd8d6') },
+      uInkColor: { value: new THREE.Color('#0a1417') },
+      uFogColor: { value: new THREE.Color('#4b585d') },
+      uFogNear: { value: 24.0 },
+      uFogFar: { value: 112.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying float vFogDepth;
+
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        // Subtle rushing creek surface ripple displacement
+        float ripple = sin(p.x * 1.15 - uTime * 4.2 + p.z * 1.9) * 0.035
+                     + cos(p.x * 2.1 - uTime * 5.8 - p.z * 2.4) * 0.02;
+        p.y += ripple;
+        vec4 worldPos = modelMatrix * vec4(p, 1.0);
+        vWorldPos = worldPos.xyz;
+        vec4 mvPos = viewMatrix * worldPos;
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uLightning;
+      uniform vec3 uDeepColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uFoamColor;
+      uniform vec3 uInkColor;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying float vFogDepth;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.54;
+        for (int i = 0; i < 3; i++) {
+          v += a * vnoise(p);
+          p = p * 2.06 + vec2(7.3, 4.1);
+          a *= 0.48;
+        }
+        return v;
+      }
+
+      void main() {
+        // Soft edge fade along mossy earthen creek banks (strictly ascending smoothstep)
+        float bankEdge = smoothstep(0.0, 0.14, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
+        float endFade = smoothstep(0.0, 0.06, vUv.x) * (1.0 - smoothstep(0.94, 1.0, vUv.x));
+        float alpha = bankEdge * endFade;
+        if (alpha < 0.02) discard;
+
+        // Swift downhill stream UV flow
+        vec2 flowA = vec2(vUv.x * 26.0 - uTime * 2.15, vUv.y * 4.2);
+        vec2 flowB = vec2(vUv.x * 42.0 - uTime * 3.10, vUv.y * 7.5 + sin(vUv.x * 18.0) * 0.45);
+        float nA = fbm(flowA);
+        float nB = fbm(flowB + vec2(nA * 1.4, -nA * 0.9));
+
+        // Center channel deeper dark peat-slate -> clearer shallow margins
+        float centerDist = abs(vUv.y - 0.5) * 2.0;
+        vec3 col = mix(uDeepColor, uShallowColor, smoothstep(0.15, 0.85, centerDist * 0.72 + nA * 0.42));
+
+        // Lacy whitewater cascade streaks & rapids rippling around submerged stones
+        float ridge = 1.0 - abs(nB * 2.0 - 1.0);
+        float rapidBand = pow(ridge, 12.0) * (1.0 - smoothstep(0.55, 0.95, centerDist));
+        float bankFoam = smoothstep(0.58, 0.88, centerDist + (nA - 0.5) * 0.35);
+        float foamSignal = max(rapidBand * 1.15, bankFoam * 0.75);
+        float foam = step(0.56, foamSignal);
+        float foamInk = step(0.44, foamSignal) - foam;
+
+        // Delicate Franco-Belgian ink flow contour lines
+        float flowLine = step(0.86, fract(vUv.y * 6.0 + nA * 1.8)) * (1.0 - foam);
+        col = mix(col, uInkColor, clamp(foamInk * 0.55 + flowLine * 0.25, 0.0, 0.65));
+
+        // Cold silver storm-sky glints shimmering on fast ripples
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0);
+        float glint = step(0.74, nA * 0.6 + nB * 0.5) * (1.0 - foam);
+        col = mix(col, vec3(0.68, 0.75, 0.76) * (1.0 + uLightning * 0.8), clamp(glint * 0.32 + fresnel * 0.14, 0.0, 0.42));
+
+        // Sparkling whitewater foam
+        col = mix(col, uFoamColor * (0.96 + uLightning * 0.22), foam * 0.86);
+
+        // Valley fog blend
+        float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
+        col = mix(col, uFogColor, fogFactor * 0.88);
+
+        gl_FragColor = vec4(col, alpha * 0.94);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+

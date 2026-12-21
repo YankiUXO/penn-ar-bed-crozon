@@ -1,6 +1,11 @@
 import { CHARACTER_CLASSES } from '../config/classes';
 import { GameStore, useGameStore, YannMood } from '../state/gameStore';
 import {
+  buildKatellSystemPrompt,
+  KATELL_CLASS_OBSERVATIONS,
+  KATELL_RUMORS_CATALOG,
+} from './katellMemory';
+import {
   buildYannSystemPrompt,
   SecretId,
   YANN_SECRETS_CATALOG,
@@ -972,6 +977,216 @@ export async function sendToYann(params: {
     latestStore.addDialogueMessage({
       sender: 'yann',
       text: result.reply,
+      toolEffects: badges.length > 0 ? badges : undefined,
+    });
+  } finally {
+    useGameStore.getState().setDialogueBusy(false);
+  }
+}
+
+interface KatellBrainResult {
+  reply: string;
+  mood: 'warm' | 'ominous';
+  rumorKey?: keyof typeof KATELL_RUMORS_CATALOG;
+  triggerHeal?: boolean;
+}
+
+export function runLocalKatellBrain(params: {
+  playerText: string;
+  state: GameStore;
+}): KatellBrainResult {
+  const { playerText, state } = params;
+  const norm = normalizeFr(playerText);
+
+  const asksHeal = /(tisane|soin|soigner|herbe|boire|blesse|fatigue|repos|chaleur|foyer|feu)/.test(
+    norm
+  );
+  const asksBarrow =
+    /(tumulus|lande|cercle|pierre|torc|tombe|ancien|cromlech|pont|ruisseau|foret)/.test(norm);
+  const asksYann = /(yann|chapelle|crique|passe|large|barque|mer|route|chemin|poteau|nord)/.test(
+    norm
+  );
+  const asksYs =
+    /(ys|glas|cloche|sonneur|menhir|voile|spectre|annwn|ombre|malediction|rouge|ecarlate|danger)/.test(
+      norm
+    );
+
+  if (asksHeal) {
+    return {
+      reply:
+        "Assieds-toi près des braises, mon enfant. Cette décoction de bruyère noire, de sauge et de miel de lande remettra ton sang en marche — bois jusqu'à la dernière goutte avant d'affronter le grain.",
+      mood: 'warm',
+      triggerHeal: true,
+    };
+  }
+
+  if (asksBarrow) {
+    if (state.barrowCleared) {
+      return {
+        reply:
+          "Tu as apaisé les ombres du Tumulus des Landes et repris le vieux Torc ? Les anciens du hameau ne l'auraient jamais cru. Garde cet anneau contre ton cœur : son élan te servira face aux horreurs de la crique.",
+        mood: 'warm',
+        rumorKey: 'barrow',
+      };
+    }
+    return {
+      reply:
+        "Une fois le Pont du Ruisseau franchi, tu verras le Tumulus des Landes cerclé de pierres dressées. Par les nuits de crachin, une vapeur bleuâtre s'échappe de son portail — on dit qu'un ancien Torc runique y repose encore, mais les ombres de l'Annwn le veillent.",
+      mood: 'ominous',
+      rumorKey: 'barrow',
+    };
+  }
+
+  if (asksYs) {
+    if (state.bossDefeated) {
+      return {
+        reply:
+          "Le glas s'est tu jusque dans nos chaumières quand tu as abattu le Sonneur Englouti… Même les vieux chênes ont cessé de gémir. File à présent voir Yann à la chapelle pour prendre la Passe du Large.",
+        mood: 'warm',
+        rumorKey: 'ys',
+      };
+    }
+    return {
+      reply:
+        "Chut… ne prononce pas le nom d'Ys trop fort quand le vent tourne au noroît. En bas, au menhir de Crozon, le Sonneur Englouti réveille sa cloche d'airain dès que le Voile se déchire. Si son aura vire au rouge sang, n'essaie surtout pas de parer — esquive ou ta garde éclatera !",
+      mood: 'ominous',
+      rumorKey: 'ys',
+    };
+  }
+
+  if (asksYann) {
+    return {
+      reply:
+        "Suis le chemin de terre plein Nord depuis le poteau du hameau, passe le vieux pont de pierre et franchis le col au-dessus de la crique : la mer s'ouvrira d'un coup sous tes pieds. Quant à Yann le Veilleur, à la chapelle de l'îlot, son cœur s'est durci depuis la noyade de son frère — parle-lui droit, sans ruse ni morgue.",
+      mood: 'warm',
+      rumorKey: 'yann',
+    };
+  }
+
+  return {
+    reply: `${KATELL_CLASS_OBSERVATIONS[state.classId]} Si tu descends vers la Crique de Crozon, suis le poteau au nord — ou prends le temps d'une tisane chaude avant le Tumulus des Landes.`,
+    mood: state.classId === 'garde-menhir' || state.classId === 'ombrier-yeun' ? 'ominous' : 'warm',
+  };
+}
+
+async function callGeminiKatell(params: {
+  apiKey: string;
+  systemPrompt: string;
+  contents: GeminiContent[];
+}): Promise<string> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+    params.apiKey
+  )}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: params.systemPrompt }] },
+      contents: params.contents,
+      generationConfig: { temperature: 0.78, maxOutputTokens: 260 },
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Gemini HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as GeminiResponse;
+  if (data.error) {
+    throw new Error(data.error.message || 'Gemini API error');
+  }
+  const reply = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text?.trim() || '')
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (!reply) {
+    throw new Error('Empty Gemini reply');
+  }
+  return reply;
+}
+
+export async function sendToKatell(params: { playerText: string }): Promise<void> {
+  const trimmed = params.playerText.trim();
+  if (!trimmed) return;
+
+  const store = useGameStore.getState();
+  if (store.dialogueBusy) return;
+
+  store.addKatellMessage({
+    sender: 'player',
+    text: trimmed,
+  });
+  store.setDialogueBusy(true);
+
+  try {
+    const freshState = useGameStore.getState();
+    const cls = CHARACTER_CLASSES[freshState.classId];
+    const localPlan = runLocalKatellBrain({ playerText: trimmed, state: freshState });
+    let reply = localPlan.reply;
+
+    if (freshState.geminiApiKey) {
+      const systemPrompt = buildKatellSystemPrompt({
+        classConfig: cls,
+        mood: freshState.katellMood,
+        barrowCleared: freshState.barrowCleared,
+        menhirActivated: freshState.menhirActivated,
+        bossDefeated: freshState.bossDefeated,
+        openSeaUnlocked: freshState.openSeaUnlocked,
+      });
+
+      const historyContents: GeminiContent[] = freshState.katellDialogueHistory
+        .filter((m) => m.sender === 'player' || m.sender === 'katell')
+        .slice(-10)
+        .map((m) => ({
+          role: m.sender === 'player' ? 'user' : 'model',
+          parts: [{ text: m.text }],
+        }));
+
+      try {
+        reply = await callGeminiKatell({
+          apiKey: freshState.geminiApiKey,
+          systemPrompt,
+          contents: historyContents,
+        });
+      } catch {
+        freshState.pushToast(
+          'Gemini indisponible — bascule sur le Cerveau Local de Katell.',
+          'amber'
+        );
+      }
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+
+    const latestStore = useGameStore.getState();
+    const badges: string[] = [];
+
+    useGameStore.setState({ katellMood: localPlan.mood });
+
+    if (localPlan.rumorKey) {
+      const rumor = KATELL_RUMORS_CATALOG[localPlan.rumorKey];
+      const alreadyLogged = latestStore.logbook.some((e) => e.id === rumor.id);
+      latestStore.addLogbookEntry({
+        id: rumor.id,
+        title: rumor.title,
+        summary: rumor.summary,
+        category: 'exploration',
+        artImage: rumor.artImage,
+      });
+      if (!alreadyLogged) {
+        badges.push('Rumeur consignée au Carnet');
+      }
+    }
+
+    if (localPlan.triggerHeal) {
+      latestStore.healFromKatell();
+      badges.push('Vitalité restaurée (Tisane de Ker-Ys)');
+    }
+
+    latestStore.addKatellMessage({
+      sender: 'katell',
+      text: reply,
       toolEffects: badges.length > 0 ? badges : undefined,
     });
   } finally {

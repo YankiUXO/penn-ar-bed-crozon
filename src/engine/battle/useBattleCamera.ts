@@ -128,29 +128,27 @@ export function useBattleCamera(): void {
       clampToGround = false;
     }
     // =========================================================================
-    // 2. LIVE 3D CLASS SHOWCASE CAMERA (CLASS_SELECT)
+    // 2. LIVE 3D CLASS SHOWCASE CAMERA (CLASS_SELECT — Hameau de Ker-Ys!)
     // =========================================================================
     else if (directorMode === 'CLASS_SELECT') {
       const sp = WORLD_LANDMARKS.playerSpawn;
       const heroY = getWalkableHeight(sp.x, sp.z).height;
-      const heroYaw = 0.35; // matches PlayerRig CLASS_SELECT facing
-      const fwdX = -Math.sin(heroYaw);
-      const fwdZ = -Math.cos(heroYaw);
-      const rightX = Math.cos(heroYaw);
-      const rightZ = -Math.sin(heroYaw);
-
-      // Front-right 3/4 showcase along the boulder-free beaten trail / Dolmen clearing (~47 deg off front-right)
-      // Elevated cleanly above the mid-trail terrain (+0.92m clearance) so ZERO foreground rocks or hills
-      // ever obscure the hero's weathered boots, shins, cloak hem, or weapon!
-      const orbitAng = 0.82 + Math.sin(t * 0.24) * 0.14;
-      const dist = 3.5;
+      // In Hameau de Ker-Ys (-2.0, 9.2, 100.5) the entire village green is tabletop-flat at 9.2m!
+      // Position camera front-right (~24 deg off North-East, dist 3.55m) so the sculpted Blender hero
+      // stands unobstructed head-to-boots in the open right 45% with mossy cottages & crackling hearth behind!
+      const orbitAng = 0.4 + Math.sin(t * 0.24) * 0.14;
+      const dist = 3.55;
+      const fwdX = 0;
+      const fwdZ = -1;
+      const rightX = 1;
+      const rightZ = 0;
       const cosA = Math.cos(orbitAng);
       const sinA = Math.sin(orbitAng);
 
       const camX = sp.x + (fwdX * cosA + rightX * sinA) * dist;
       const camZ = sp.z + (fwdZ * cosA + rightZ * sinA) * dist;
       const camGround = Math.max(getTerrainHeight(camX, camZ), getWalkableHeight(camX, camZ).height);
-      const camY = Math.max(heroY + 1.44, camGround + 0.92) + Math.sin(t * 0.45) * 0.04;
+      const camY = Math.max(heroY + 1.24, camGround + 0.85) + Math.sin(t * 0.45) * 0.04;
       tp.set(camX, camY, camZ);
 
       // Compute exact camera-left horizontal unit vector:
@@ -163,12 +161,12 @@ export function useBattleCamera(): void {
       const camLeftX = vz;
       const camLeftZ = -vx;
 
-      // Shift lookAt ~1.02m to the CAMERA'S LEFT so the full sculpted Blender character
-      // (helm/antlers/hood down to boots) stands proudly in the open right half of the viewport!
+      // Shift lookAt ~1.05m to the CAMERA'S LEFT so the full sculpted Blender character
+      // stands proudly in the open right 45% of the viewport, clear of left-side cards!
       tl.set(
-        sp.x + camLeftX * 1.02,
+        sp.x + camLeftX * 1.05,
         heroY + 1.04,
-        sp.z + camLeftZ * 1.02
+        sp.z + camLeftZ * 1.05
       );
       targetFov = 44;
       targetRoll = -0.008;
@@ -180,9 +178,8 @@ export function useBattleCamera(): void {
     else if (directorMode === 'RITUAL_QTE') {
       const m = WORLD_LANDMARKS.menhir;
       const mY = getWalkableHeight(m.x, m.z).height;
-      // Direction from Menhir toward playerSpawn (where the hero stands pressing palm onto stone)
-      const dx = WORLD_LANDMARKS.playerSpawn.x - m.x;
-      const dz = WORLD_LANDMARKS.playerSpawn.z - m.z;
+      const dx = WORLD_LANDMARKS.coveBeachSpawn.x - m.x;
+      const dz = WORLD_LANDMARKS.coveBeachSpawn.z - m.z;
       const len = Math.hypot(dx, dz) || 1;
       const dirX = dx / len;
       const dirZ = dz / len;
@@ -205,30 +202,50 @@ export function useBattleCamera(): void {
       lerpSpeed = 4.5;
     }
     // =========================================================================
-    // 4. CINEMATIC RPG DIALOGUE CAMERA FRAMING YANN LE VEILLEUR (DIALOGUE)
+    // 4. CINEMATIC RPG DIALOGUE CAMERA (Yann le Veilleur OR Katell la Guérisseuse)
     // =========================================================================
     else if (directorMode === 'DIALOGUE') {
-      const yann = WORLD_LANDMARKS.yannPos;
-      const yannY = getWalkableHeight(yann.x, yann.z).height;
       const sway = Math.sin(t * 0.48) * 0.09;
       const vert = Math.cos(t * 0.38) * 0.03;
 
-      // Front-west porch medium close-up ~2.26m out along (-0.72, +0.69) from npc_yann.glb,
-      // framing Yann's sculpted silver beard, leather eye-patch, gesturing hands over the
-      // nautical chart barrel, warm lantern & candlelit chapel doorway in the upper 56%!
-      tp.set(
-        yann.x - 0.72 * 2.26 - 0.22 + sway,
-        yannY + 1.54 + vert,
-        yann.z + 0.69 * 2.26 - 0.2 + sway * 0.35
-      );
-      tl.set(
-        yann.x + 0.1,
-        yannY + 1.22,
-        yann.z - 0.1
-      );
-      targetFov = 41;
-      targetRoll = -0.01;
-      lerpSpeed = 5.2;
+      if (store.activeNpc === 'katell') {
+        const katell = WORLD_LANDMARKS.katellPos;
+        const katellY = getWalkableHeight(katell.x, katell.z).height;
+        // Warm front-3/4 medium close-up from the hearth side framing Katell's sculpted wimple,
+        // herbal shawl, mortar/staff & mossy cottage behind her in the upper 56% above the dialogue bar!
+        tp.set(
+          katell.x - 1.78 + sway,
+          katellY + 1.48 + vert,
+          katell.z + 1.72 + sway * 0.35
+        );
+        tl.set(
+          katell.x + 0.05,
+          katellY + 1.14,
+          katell.z - 0.05
+        );
+        targetFov = 40;
+        targetRoll = -0.008;
+        lerpSpeed = 5.2;
+      } else {
+        const yann = WORLD_LANDMARKS.yannPos;
+        const yannY = getWalkableHeight(yann.x, yann.z).height;
+        // Front-west porch medium close-up ~2.26m out along (-0.72, +0.69) from npc_yann.glb,
+        // framing Yann's sculpted silver beard, leather eye-patch, gesturing hands over the
+        // nautical chart barrel, warm lantern & candlelit chapel doorway in the upper 56%!
+        tp.set(
+          yann.x - 0.72 * 2.26 - 0.22 + sway,
+          yannY + 1.54 + vert,
+          yann.z + 0.69 * 2.26 - 0.2 + sway * 0.35
+        );
+        tl.set(
+          yann.x + 0.1,
+          yannY + 1.22,
+          yann.z - 0.1
+        );
+        targetFov = 41;
+        targetRoll = -0.01;
+        lerpSpeed = 5.2;
+      }
     }
     // =========================================================================
     // 5. V5/V6 FF7 & EXPEDITION 33 BATTLE CAMERA DIRECTOR (BATTLE)

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Backpack, BookOpen, Compass, Gem, Lock, ScrollText, X } from 'lucide-react';
 import { LORE_STELES } from '../config/crozonWorld';
-import { RelicId, RELICS_CATALOG } from '../config/relics';
+import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { LogbookEntry, useGameStore } from '../state/gameStore';
 
@@ -12,13 +12,6 @@ const CATEGORY_LABELS: Record<LogbookEntry['category'], string> = {
   yann: 'Yann le Veilleur',
   combat: 'Annwn',
 };
-
-const ALL_RELIC_IDS: RelicId[] = [
-  'eclat_menhir',
-  'goutte_annwn',
-  'medaillon_sainte_marine',
-  'compas_amers',
-];
 
 export const LogbookDrawer: React.FC = () => {
   const logbookOpen = useGameStore((s) => s.logbookOpen);
@@ -49,7 +42,7 @@ export const LogbookDrawer: React.FC = () => {
                 Carnet de Bord
               </h2>
               <p className="text-xs italic text-parchment/60">
-                Crique de Crozon · Reliques, Stèles &amp; Chroniques
+                Pays de Crozon · Reliques, Stèles &amp; Chroniques
               </p>
             </div>
           </div>
@@ -68,13 +61,13 @@ export const LogbookDrawer: React.FC = () => {
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Reliques d'Ys (X/4) Section */}
+          {/* Reliques d'Ys (X/5) Section */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between text-xs font-sans uppercase tracking-[0.18em] text-[#c89b4b]">
               <span className="flex items-center gap-1.5 font-semibold">
                 <Gem className="w-4 h-4" />
                 <span>
-                  Reliques d&apos;Ys ({relics.length}/{ALL_RELIC_IDS.length})
+                  Reliques d&apos;Ys ({relics.length}/{RELIC_LIST.length})
                 </span>
               </span>
               <span className="flex items-center gap-1 text-[10.5px] text-[#5ccbc2] normal-case tracking-normal">
@@ -84,12 +77,11 @@ export const LogbookDrawer: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 gap-2">
-              {ALL_RELIC_IDS.map((rid) => {
-                const def = RELICS_CATALOG[rid];
-                const owned = relics.includes(rid);
+              {RELIC_LIST.map((def) => {
+                const owned = relics.includes(def.id);
                 return (
                   <div
-                    key={rid}
+                    key={def.id}
                     className={`p-2.5 border transition-colors ${
                       owned
                         ? 'bg-[#17130d]/92 border-[#c89b4b]/65 shadow-[0_2px_10px_rgba(0,0,0,0.65)]'

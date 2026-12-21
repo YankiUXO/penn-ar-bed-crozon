@@ -8,6 +8,7 @@ import { useTpsController } from '../engine/tps/useTpsController';
 import { BattleVfxStage } from './BattleVfxStage';
 import { BoatEntity } from './BoatEntity';
 import { CrozonCove } from './CrozonCove';
+import { KatellNpc } from './KatellNpc';
 import { PlayerRig } from './PlayerRig';
 import { WraithEntities } from './WraithEntities';
 import { YannNpc } from './YannNpc';
@@ -25,7 +26,7 @@ export const GameCanvas: React.FC = () => {
       <Canvas
         shadows
         dpr={[1, 1.75]}
-        camera={{ fov: 56, near: 0.2, far: 220, position: [-8, 12, 34] }}
+        camera={{ fov: 56, near: 0.2, far: 280, position: [2, 13, 108] }}
         gl={{
           antialias: true,
           toneMapping: THREE.ACESFilmicToneMapping,
@@ -38,6 +39,7 @@ export const GameCanvas: React.FC = () => {
           <PlayerRig />
           <BoatEntity />
           <YannNpc />
+          <KatellNpc />
           <WraithEntities />
           <BattleVfxStage />
           <Controllers />

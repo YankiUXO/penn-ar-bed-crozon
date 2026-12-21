@@ -1853,7 +1853,7 @@ function buildCanopyCardGeometry(
  * - oakFoliageGeom (layered crossed alpha-cutout oak leaf boughs)
  * - pineFoliageGeom (layered crossed alpha-cutout maritime pine needle fans)
  */
-function buildAllHeroTreesGeometry(): {
+function buildTreesFromSpecs(specs: ReadonlyArray<HeroTreeSpec>): {
   woodGeom: THREE.BufferGeometry;
   oakFoliageGeom: THREE.BufferGeometry;
   pineFoliageGeom: THREE.BufferGeometry;
@@ -1867,7 +1867,7 @@ function buildAllHeroTreesGeometry(): {
   const tmpCardPos = new THREE.Vector3();
   const tmpEuler = new THREE.Euler();
 
-  for (const spec of HERO_TREE_SPECS) {
+  for (const spec of specs) {
     const rng = createRng(spec.seed * 41);
     const baseY = getTerrainHeight(spec.x, spec.z);
     const isOak = spec.species === 'oak';
@@ -3536,7 +3536,10 @@ const BretonLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ o
   const haloMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
 
   const standaloneSteles = useMemo(
-    () => LORE_STELES.filter((st) => st.id !== 'stele_calvaire'),
+    () =>
+      LORE_STELES.filter(
+        (st) => st.id === 'stele_shipwreck' || st.id === 'stele_menhir'
+      ),
     []
   );
 
@@ -3892,7 +3895,7 @@ export const CrozonFloraAndRocks: React.FC = () => {
     const barkTex = getGnarledBarkTexture();
 
     // 1. Build all 11 Gnarled Multi-Branch Breton Oaks & Coastal Pines
-    const { woodGeom, oakFoliageGeom: oakG, pineFoliageGeom: pineG } = buildAllHeroTreesGeometry();
+    const { woodGeom, oakFoliageGeom: oakG, pineFoliageGeom: pineG } = buildTreesFromSpecs(HERO_TREE_SPECS);
 
     const tBarkMat = new THREE.MeshToonMaterial({
       color: new THREE.Color('#c8c1b4'),
@@ -4586,5 +4589,24 @@ export const CrozonFloraAndRocks: React.FC = () => {
     </group>
   );
 };
+
+export {
+  mergeGeometries,
+  getGnarledBarkTexture,
+  getPineBoughCardTexture,
+  getOakCanopyCardTexture,
+  getMoorGrassCardTexture,
+  getFernFrondCardTexture,
+  getHeatherGorseCardTexture,
+  getLoreSteleGlyphTexture,
+  buildTaperedBranchGeometry,
+  buildCleavedGraniteGeometry,
+  buildTreesFromSpecs,
+  buildCrossedBotanicalCardGeometry,
+  buildMossBlanketGeometry,
+  createTreeFoliageWindMaterial,
+  createGroundFloraWindMaterial,
+};
+export type { HeroTreeSpec, FloraTransform };
 
 export default CrozonFloraAndRocks;

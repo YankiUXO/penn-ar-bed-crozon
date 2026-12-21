@@ -5,6 +5,8 @@ import {
   LORE_STELES,
   LoreSteleDef,
   WORLD_LANDMARKS,
+  WORLD_REGIONS,
+  WorldRegionId,
 } from '../config/crozonWorld';
 import { RELICS_CATALOG, RelicId } from '../config/relics';
 import { eventBus } from './eventBus';
@@ -23,6 +25,8 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type StoryWeatherStage = 'drizzle' | 'squall' | 'storm_break';
 
 export type BattleAttackKind = 'parryable' | 'crimson_unblockable';
+
+export type BattleEncounterKind = 'breach' | 'boss' | 'barrow';
 
 export type CombatAction =
   | 'idle'
@@ -145,6 +149,7 @@ export interface BattleState {
   active: boolean;
   isStoryEncounter: boolean;
   isBossEncounter: boolean;
+  encounterKind: BattleEncounterKind;
   bossPhase: 1 | 2;
   phase: BattlePhase;
   turnNumber: number;
@@ -230,10 +235,15 @@ export interface InteractPrompt {
     | 'dock_chapel'
     | 'dock_beach'
     | 'yann'
+    | 'katell'
+    | 'hamlet_signpost'
+    | 'barrow_tumulus'
     | 'chapel_altar'
     | 'stele_shipwreck'
     | 'stele_calvaire'
     | 'stele_menhir'
+    | 'stele_hamlet'
+    | 'stele_barrow'
     | 'boss_replay';
   label: string;
   sublabel?: string;
@@ -247,7 +257,7 @@ export interface ToastItem {
 
 export interface DialogueMessage {
   id: string;
-  sender: 'player' | 'yann' | 'system';
+  sender: 'player' | 'yann' | 'katell' | 'system';
   text: string;
   tensionTag?: '[SUCCÈS_SANG_FROID]' | '[ÉCHEC_SANG_FROID]';
   toolEffects?: string[];
@@ -275,6 +285,7 @@ export function createInitialBattleState(): BattleState {
     active: false,
     isStoryEncounter: false,
     isBossEncounter: false,
+    encounterKind: 'breach',
     bossPhase: 1,
     phase: 'INTRO',
     turnNumber: 1,
@@ -416,11 +427,14 @@ export interface GameStore {
   // Expedition 33 reactive turn-based battle state
   battle: BattleState;
 
-  // LLM / Yann state
+  // LLM / Yann & Katell NPC state
   geminiApiKey: string;
   llmMode: 'hybrid' | 'local';
+  activeNpc: 'yann' | 'katell';
   yann: YannState;
   dialogueHistory: DialogueMessage[];
+  katellDialogueHistory: DialogueMessage[];
+  katellMood: 'warm' | 'ominous';
   dialogueBusy: boolean;
   pendingTensionChoice: {
     label: string;
@@ -428,6 +442,16 @@ export interface GameStore {
     intent: 'bluff' | 'intimidate' | 'negotiate';
     difficulty: number;
   } | null;
+
+  // V8 Countryside Region & Barrow Progression
+  discoveredRegions: WorldRegionId[];
+  activeRegionBanner: {
+    id: WorldRegionId;
+    title: string;
+    subtitle: string;
+    seq: number;
+  } | null;
+  barrowCleared: boolean;
 
   // Actions
   selectClass: (classId: ClassId) => void;
@@ -444,6 +468,8 @@ export interface GameStore {
   setBeaconCutsceneActive: (v: boolean) => void;
   grantRelic: (id: RelicId) => void;
   markSteleRead: (id: LoreSteleDef['id']) => void;
+  discoverRegion: (id: WorldRegionId) => void;
+  fastTravelToCoveOverlook: () => void;
   setPointerLocked: (locked: boolean) => void;
   setGeminiApiKey: (key: string) => void;
   setInteractPrompt: (prompt: InteractPrompt | null) => void;
@@ -464,7 +490,7 @@ export interface GameStore {
   markWraithBanished: (remaining: number) => void;
 
   // Battle actions
-  startBattle: (arg: boolean | 'breach' | 'boss') => void;
+  startBattle: (arg: boolean | 'breach' | 'boss' | 'barrow') => void;
   endBattle: (victory: boolean) => void;
   setBattleState: (
     patch: Partial<BattleState> | ((prev: BattleState) => BattleState)
@@ -479,17 +505,23 @@ export interface GameStore {
   pushToast: (text: string, tone?: ToastItem['tone']) => void;
   removeToast: (id: string) => void;
 
-  // Dialogue & Yann mutations
+  // Dialogue & NPC mutations (Yann & Katell)
   openDialogueWithYann: () => void;
+  openDialogueWithKatell: () => void;
   closeDialogue: () => void;
   setDialogueBusy: (busy: boolean) => void;
   addDialogueMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
+  addKatellMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
+  setKatellMood: (mood: 'warm' | 'ominous') => void;
+  healFromKatell: () => void;
   setPendingTensionChoice: (choice: GameStore['pendingTensionChoice']) => void;
   updateYannState: (updater: (prev: YannState) => YannState) => void;
   resetSlice: () => void;
 }
 
 let beaconCutsceneTimeoutId: number | null = null;
+let regionBannerSeq = 0;
+let regionBannerTimeoutId: number | null = null;
 
 function createInitialYann(classId: ClassId): YannState {
   const cls = CHARACTER_CLASSES[classId];
@@ -565,10 +597,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   geminiApiKey: STORED_API_KEY,
   llmMode: STORED_API_KEY ? 'hybrid' : 'local',
+  activeNpc: 'yann',
   yann: createInitialYann('garde-menhir'),
   dialogueHistory: [],
+  katellDialogueHistory: [],
+  katellMood: 'warm',
   dialogueBusy: false,
   pendingTensionChoice: null,
+
+  discoveredRegions: [],
+  activeRegionBanner: null,
+  barrowCleared: false,
 
   selectClass: (classId) => {
     const cls = CHARACTER_CLASSES[classId];
@@ -576,15 +615,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
       window.clearTimeout(beaconCutsceneTimeoutId);
       beaconCutsceneTimeoutId = null;
     }
+    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(regionBannerTimeoutId);
+      regionBannerTimeoutId = null;
+    }
 
-    // Reset runtime transforms cleanly
+    // Spawn cleanly in Hameau de Ker-Ys (-2.0, 9.2, 100.5) facing North down the country lane!
     runtimeState.player = {
       x: WORLD_LANDMARKS.playerSpawn.x,
       y: WORLD_LANDMARKS.playerSpawn.y,
       z: WORLD_LANDMARKS.playerSpawn.z,
       vx: 0,
       vz: 0,
-      yaw: 0.35,
+      yaw: 0.0,
       speed: 0,
       action: 'idle',
       actionTimer: 0,
@@ -595,7 +638,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hitFlash: 0,
       veilVisionTimer: 0,
     };
-    runtimeState.camera = { yaw: 0.35, pitch: 0.22, pointerLocked: false, shake: 0 };
+    runtimeState.camera = { yaw: 0.0, pitch: 0.2, pointerLocked: false, shake: 0 };
     runtimeState.boat = {
       x: WORLD_LANDMARKS.boatInitialPos.x,
       y: 0,
@@ -654,22 +697,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
       beaconCutsceneActive: false,
       battle: createInitialBattleState(),
       inventory: ['Lanterne de ceinture en laiton', cls.weaponLabel],
+      activeNpc: 'yann',
       yann: createInitialYann(classId),
       dialogueHistory: [],
+      katellDialogueHistory: [],
+      katellMood: 'warm',
       pendingTensionChoice: null,
+      discoveredRegions: [],
+      activeRegionBanner: null,
+      barrowCleared: false,
       logbook: [
         {
           id: 'arrival_crozon',
-          title: 'Échouage à la Crique de Crozon',
-          summary: `Arrivé sous le crachin en tant que ${cls.name}. Un menhir runique veille sur le promontoire ouest, une faille spectrale pulse sur le sentier, une barque attend au ponton, et la chapelle en ruine brille au-delà de la houle.`,
+          title: 'Départ du Hameau de Ker-Ys',
+          summary: `Arrivé sous le crachin au hameau de Ker-Ys en tant que ${cls.name}. Katell la Guérisseuse veille près du foyer ; le sentier au Nord mène au Pont du Ruisseau, au Tumulus des Landes, puis à la Crique de Crozon.`,
           timestamp: nowTimeStr(),
           category: 'exploration',
           artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
         },
       ],
     });
+    get().discoverRegion('hamlet');
     get().pushToast(
-      `Voie choisie : ${cls.name} — Explorez le menhir, la faille spectrale ou la barque`,
+      `Voie choisie : ${cls.name} — Parlez à Katell près du feu ou suivez le sentier au Nord vers Crozon`,
       'amber'
     );
   },
@@ -776,6 +826,67 @@ export const useGameStore = create<GameStore>((set, get) => ({
     get().pushToast(`Stèle déchiffrée : ${stele.title}`, 'cyan');
   },
 
+  discoverRegion: (id) => {
+    const state = get();
+    if (state.discoveredRegions.includes(id)) return;
+    const meta = WORLD_REGIONS[id];
+    if (!meta) return;
+
+    regionBannerSeq += 1;
+    const seq = regionBannerSeq;
+
+    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(regionBannerTimeoutId);
+      regionBannerTimeoutId = null;
+    }
+
+    set((s) => ({
+      discoveredRegions: [...s.discoveredRegions, id],
+      activeRegionBanner: {
+        id: meta.id,
+        title: meta.title,
+        subtitle: meta.subtitle,
+        seq,
+      },
+    }));
+
+    eventBus.emit('REGION_DISCOVERED', {
+      regionId: meta.id,
+      title: meta.title,
+      subtitle: meta.subtitle,
+    });
+
+    if (typeof window !== 'undefined') {
+      regionBannerTimeoutId = window.setTimeout(() => {
+        regionBannerTimeoutId = null;
+        if (useGameStore.getState().activeRegionBanner?.seq === seq) {
+          useGameStore.setState({ activeRegionBanner: null });
+        }
+      }, 3600);
+    }
+  },
+
+  fastTravelToCoveOverlook: () => {
+    const overlook = WORLD_LANDMARKS.coveOverlook;
+    const groundY = getWalkableHeight(overlook.x, overlook.z).height;
+    runtimeState.player.x = overlook.x;
+    runtimeState.player.y = groundY;
+    runtimeState.player.z = overlook.z;
+    runtimeState.player.vx = 0;
+    runtimeState.player.vz = 0;
+    runtimeState.player.speed = 0;
+    runtimeState.player.yaw = 0.12;
+    runtimeState.camera.yaw = 0.12;
+    runtimeState.camera.pitch = 0.22;
+
+    set({ interactPrompt: null });
+    get().discoverRegion('cove');
+    get().pushToast(
+      "Vous gagnez le Belvédère de Crozon — la crique battue par le suroît s'ouvre en contrebas !",
+      'cyan'
+    );
+  },
+
   setPointerLocked: (locked) => {
     runtimeState.camera.pointerLocked = locked;
     set({ pointerLocked: locked });
@@ -861,7 +972,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   startBattle: (arg) => {
     const state = get();
-    const isBoss = arg === true || arg === 'boss';
+    const encounterKind: BattleEncounterKind =
+      arg === 'barrow' ? 'barrow' : arg === true || arg === 'boss' ? 'boss' : 'breach';
+    const isBoss = encounterKind === 'boss';
+    const isBarrow = encounterKind === 'barrow';
     const isStoryEncounter = isBoss;
 
     if (typeof document !== 'undefined' && document.pointerLockElement) {
@@ -869,11 +983,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     // Tabletop-flat, raycast-verified unobstructed battle stages:
-    // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22, 0.10m total spread, zero hill occlusion, Menhir left & cove behind)
+    // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22, 0.10m spread, Menhir left & cove behind)
+    // - Barrow: Tumulus Moorland clearing (-8.0, 56.5, yaw 1.35, 0.00m spread, Stone Circle behind Wraiths)
     // - Breach: Open coastal meadow (-10.8, 19.2, yaw 1.18, Spectral Breach Dolmen behind Wraiths)
-    const stageCenterX = isBoss ? -24.5 : -10.8;
-    const stageCenterZ = isBoss ? 9.5 : 19.2;
-    const stageYaw = isBoss ? -1.22 : 1.18;
+    const stageCenterX = isBoss ? -24.5 : isBarrow ? -8.0 : -10.8;
+    const stageCenterZ = isBoss ? 9.5 : isBarrow ? 56.5 : 19.2;
+    const stageYaw = isBoss ? -1.22 : isBarrow ? 1.35 : 1.18;
     const stageY = getWalkableHeight(stageCenterX, stageCenterZ).height;
 
     const fwdX = -Math.sin(stageYaw);
@@ -955,42 +1070,79 @@ export const useGameStore = create<GameStore>((set, get) => ({
             isBoss: false,
           },
         ]
-      : [
-          {
-            id: 'wraith-1',
-            name: 'Spectre du Voile',
-            hp: 115,
-            maxHp: 115,
-            breakGauge: 0,
-            maxBreak: 100,
-            broken: false,
-            intentName: 'Griffe du Voile',
-            intentBeats: 1,
-            damagePerBeat: 18,
-            markedByVeil: false,
-            hitFlash: 0,
-            slotIndex: 0,
-            alive: true,
-            isBoss: false,
-          },
-          {
-            id: 'wraith-2',
-            name: "Ombre d'Ys",
-            hp: 100,
-            maxHp: 100,
-            breakGauge: 0,
-            maxBreak: 90,
-            broken: false,
-            intentName: "Faux d'Ys",
-            intentBeats: 2,
-            damagePerBeat: 14,
-            markedByVeil: false,
-            hitFlash: 0,
-            slotIndex: 1,
-            alive: true,
-            isBoss: false,
-          },
-        ];
+      : isBarrow
+        ? [
+            {
+              id: 'wraith-1',
+              name: 'Spectre du Voile',
+              hp: 110,
+              maxHp: 110,
+              breakGauge: 0,
+              maxBreak: 95,
+              broken: false,
+              intentName: 'Griffe du Voile',
+              intentBeats: 1,
+              damagePerBeat: 17,
+              markedByVeil: false,
+              hitFlash: 0,
+              slotIndex: 0,
+              alive: true,
+              isBoss: false,
+            },
+            {
+              id: 'wraith-2',
+              name: "Ombre d'Ys",
+              hp: 90,
+              maxHp: 90,
+              breakGauge: 0,
+              maxBreak: 85,
+              broken: false,
+              intentName: "Faux d'Ys",
+              intentBeats: 2,
+              damagePerBeat: 13,
+              markedByVeil: false,
+              hitFlash: 0,
+              slotIndex: 1,
+              alive: true,
+              isBoss: false,
+            },
+          ]
+        : [
+            {
+              id: 'wraith-1',
+              name: 'Spectre du Voile',
+              hp: 115,
+              maxHp: 115,
+              breakGauge: 0,
+              maxBreak: 100,
+              broken: false,
+              intentName: 'Griffe du Voile',
+              intentBeats: 1,
+              damagePerBeat: 18,
+              markedByVeil: false,
+              hitFlash: 0,
+              slotIndex: 0,
+              alive: true,
+              isBoss: false,
+            },
+            {
+              id: 'wraith-2',
+              name: "Ombre d'Ys",
+              hp: 100,
+              maxHp: 100,
+              breakGauge: 0,
+              maxBreak: 90,
+              broken: false,
+              intentName: "Faux d'Ys",
+              intentBeats: 2,
+              damagePerBeat: 14,
+              markedByVeil: false,
+              hitFlash: 0,
+              slotIndex: 1,
+              alive: true,
+              isBoss: false,
+            },
+          ];
 
     runtimeState.wraiths = [
       {
@@ -1034,6 +1186,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
           ? 'squall'
           : state.storyWeatherStage;
 
+    // Relic `torc_tumulus`: +1 Élan at the start of every battle!
+    const startAp = state.relics.includes('torc_tumulus') ? 4 : 3;
+
     set({
       mode: 'BATTLE',
       hp: battleHp,
@@ -1047,10 +1202,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
         active: true,
         isStoryEncounter,
         isBossEncounter: isBoss,
+        encounterKind,
         bossPhase: 1,
         phase: 'INTRO',
         turnNumber: 1,
-        ap: 3,
+        ap: startAp,
         maxAp: 6,
         selectedTargetIndex: 0,
         guardActive: false,
@@ -1062,13 +1218,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
         callout: {
           text: isBoss
             ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
-            : "FAILLE DE L'ANNWN OUVERTE !",
+            : isBarrow
+              ? 'LES GARDIENS DU TUMULUS SURGISSENT !'
+              : "FAILLE DE L'ANNWN OUVERTE !",
           tone: isBoss ? 'gold' : 'cyan',
           seq: 1,
         },
         cameraCue: 'wide_dramatic',
         slowMoFactor: 1,
-        cinematicTitle: isBoss ? "LE SONNEUR ENGLOUTI D'YS" : null,
+        cinematicTitle: isBoss
+          ? "LE SONNEUR ENGLOUTI D'YS"
+          : isBarrow
+            ? 'TUMULUS DES LANDES'
+            : null,
         letterboxActive: false,
         floatingPopups: [],
       },
@@ -1082,6 +1244,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const state = get();
     const isStory = state.battle.isStoryEncounter;
     const isBoss = state.battle.isBossEncounter;
+    const encounterKind = state.battle.encounterKind;
 
     runtimeState.battle.heroAnim = 'idle';
     runtimeState.battle.heroAnimTimer = 0;
@@ -1104,6 +1267,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         activeWraithCount: 0,
         banishedWraiths: isBoss ? true : state.banishedWraiths,
         bossDefeated: isBoss ? true : state.bossDefeated,
+        barrowCleared: encounterKind === 'barrow' ? true : state.barrowCleared,
         battle: createInitialBattleState(),
         interactPrompt: null,
       });
@@ -1121,6 +1285,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
         eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
         state.pushToast(
           "Le Sonneur Englouti est banni ! Rejoignez la barque au ponton pour gagner la chapelle.",
+          'cyan'
+        );
+      } else if (encounterKind === 'barrow') {
+        state.addLogbookEntry({
+          id: 'barrow_purified',
+          title: 'Tumulus des Landes purifié',
+          summary:
+            "Les spectres veillant devant la sépulture mégalithique ont été dissipés. Parmi les pierres levées reposait le Torc du Tumulus.",
+          category: 'combat',
+          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+        });
+        get().grantRelic('torc_tumulus');
+        state.pushToast(
+          'Tumulus des Landes purifié ! Continuez au Nord vers le Belvédère de Crozon.',
           'cyan'
         );
       } else {
@@ -1142,7 +1320,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       state.pushToast(
         isBoss
           ? "Votre lanterne vous arrache au Glas — touchez le Menhir ou la Faille Spectrale pour retenter l'épreuve."
-          : 'Votre lanterne dissipe la faille — vitalité restaurée.',
+          : 'Votre lanterne dissipe les ombres — vitalité restaurée.',
         'amber'
       );
     }
@@ -1377,6 +1555,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       set({
         mode: 'DIALOGUE',
+        activeNpc: 'yann',
         interactPrompt: null,
         dialogueHistory: [
           {
@@ -1387,7 +1566,59 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ],
       });
     } else {
-      set({ mode: 'DIALOGUE', interactPrompt: null });
+      set({ mode: 'DIALOGUE', activeNpc: 'yann', interactPrompt: null });
+    }
+  },
+
+  openDialogueWithKatell: () => {
+    const state = get();
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+
+    // Place hero cleanly beside the crackling hearth facing Katell so Katell turns toward the camera!
+    const katell = WORLD_LANDMARKS.katellPos;
+    const talkX = 2.8;
+    const talkZ = 96.4;
+    runtimeState.player.x = talkX;
+    runtimeState.player.z = talkZ;
+    runtimeState.player.y = getWalkableHeight(talkX, talkZ).height;
+    runtimeState.player.vx = 0;
+    runtimeState.player.vz = 0;
+    runtimeState.player.speed = 0;
+    runtimeState.player.yaw = Math.atan2(-(katell.x - talkX), -(katell.z - talkZ));
+
+    const hasHistory = state.katellDialogueHistory.length > 0;
+    if (!hasHistory) {
+      let greeting = '';
+      if (state.classId === 'ombrier-yeun') {
+        greeting =
+          "Approche du feu, enfant du Yeun Elez… Je sens l'armoise et la tourbe sur ton manteau. Mes herbes ne valent peut-être pas celles des marais, mais la houle de Crozon réveille des morts bien plus anciens ce soir.";
+      } else if (state.classId === 'garde-menhir') {
+        greeting =
+          "Réchauffe tes mains près de la braise, Garde-Menhir. On dit que la grande pierre du promontoire bourdonne depuis la marée haute… et que le Sonneur Englouti remue sous les vagues.";
+      } else if (state.classId === 'passeur-ecume') {
+        greeting =
+          "Un marin d'Iroise dans nos landes ! Assieds-toi près du chaudron. Si tu descends vers la Crique de Crozon au Nord, méfie-toi du Tumulus après le pont — et du vieux Yann à la chapelle, il a la rancune salée.";
+      } else {
+        greeting =
+          "Entre dans la lueur du foyer, Barde-Tisseur. Tes cordes vibrent déjà à l'appel du Nord… Prends donc une bolée de tisane avant de franchir le pont du ruisseau vers le Tumulus et la crique.";
+      }
+
+      set({
+        mode: 'DIALOGUE',
+        activeNpc: 'katell',
+        interactPrompt: null,
+        katellDialogueHistory: [
+          {
+            id: 'katell-intro',
+            sender: 'katell',
+            text: greeting,
+          },
+        ],
+      });
+    } else {
+      set({ mode: 'DIALOGUE', activeNpc: 'katell', interactPrompt: null });
     }
   },
 
@@ -1406,6 +1637,27 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }));
   },
 
+  addKatellMessage: (msg) => {
+    set((s) => ({
+      katellDialogueHistory: [
+        ...s.katellDialogueHistory,
+        { ...msg, id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}` },
+      ],
+    }));
+  },
+
+  setKatellMood: (mood) => set({ katellMood: mood }),
+
+  healFromKatell: () => {
+    const state = get();
+    set({ hp: state.maxHp });
+    eventBus.emit('KATELL_HEALED', undefined);
+    get().pushToast(
+      "Katell vous tend une tisane brûlante de bruyère et d'armoise — vitalité entièrement restaurée !",
+      'amber'
+    );
+  },
+
   setPendingTensionChoice: (choice) => set({ pendingTensionChoice: choice }),
 
   updateYannState: (updater) => {
@@ -1416,6 +1668,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(beaconCutsceneTimeoutId);
       beaconCutsceneTimeoutId = null;
+    }
+    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(regionBannerTimeoutId);
+      regionBannerTimeoutId = null;
     }
     runtimeState.battle = {
       stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
@@ -1439,7 +1695,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       storyWeatherStage: 'drizzle',
       beaconCutsceneActive: false,
       bossDefeated: false,
+      activeNpc: 'yann',
       dialogueHistory: [],
+      katellDialogueHistory: [],
+      katellMood: 'warm',
+      discoveredRegions: [],
+      activeRegionBanner: null,
+      barrowCleared: false,
       logbookOpen: false,
       settingsOpen: false,
     });

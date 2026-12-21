@@ -3,8 +3,10 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CHARACTER_CLASSES } from '../../config/classes';
 import {
+  getCreekCenterZ,
   getTerrainHeight,
   getWalkableHeight,
+  getWorldRegion,
   LORE_STELES,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
@@ -31,28 +33,24 @@ const CHAPEL_FACING_YAW = Math.atan2(
 const CHAPEL_COS = Math.cos(CHAPEL_FACING_YAW);
 const CHAPEL_SIN = Math.sin(CHAPEL_FACING_YAW);
 
+const BARROW_PORTAL_X = -10.8;
+const BARROW_PORTAL_Z = 54.5;
+
 function isBlockedByChapelWalls(nx: number, nz: number): boolean {
   const dx = nx - WORLD_LANDMARKS.chapelCenter.x;
   const dz = nz - WORLD_LANDMARKS.chapelCenter.z;
-  // Project into chapel-local frame (local +Z points toward Yann/porch doorway)
   const lx = dx * CHAPEL_COS - dz * CHAPEL_SIN;
   const lz = dx * CHAPEL_SIN + dz * CHAPEL_COS;
 
-  // Outside the chapel masonry envelope altogether
   if (Math.abs(lx) >= 2.66 || lz <= -3.62 || lz >= 3.62) {
     return false;
   }
-
-  // Open interior nave around the candlelit altar
   if (Math.abs(lx) <= 1.72 && lz >= -2.62 && lz <= 2.75) {
     return false;
   }
-
-  // Open front arched doorway threshold facing Yann
   if (Math.abs(lx) <= 1.02 && lz > 2.75 && lz <= 3.62) {
     return false;
   }
-
   return true;
 }
 
@@ -60,64 +58,110 @@ function canWalkTo(
   curX: number,
   curZ: number,
   curH: number,
-  curOnPier: boolean,
+  curOnStructure: boolean,
   nx: number,
   nz: number
-): { ok: boolean; height: number; onPier: boolean } {
-  if (nx < -36 || nx > 36 || nz < -36 || nz > 34) {
-    return { ok: false, height: curH, onPier: curOnPier };
+): { ok: boolean; height: number; onStructure: boolean } {
+  // Expanded 170x200 Breton countryside & cove walkable bounds
+  if (nx < -68 || nx > 68 || nz < -42 || nz > 118) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
+  // --- INLAND HAMLET & COUNTRYSIDE COLLIDERS ---
+  // West Croft (-13.2, 97.5)
+  if (Math.abs(nx + 13.2) < 3.6 && Math.abs(nz - 97.5) < 4.4) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+  // East Herbalist Cottage (11.8, 95.0)
+  if (Math.abs(nx - 11.8) < 3.6 && Math.abs(nz - 95.0) < 4.4) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+  // South-West Ruined Stone Barn (-9.5, 109.0)
+  if (Math.abs(nx + 9.5) < 4.2 && Math.abs(nz - 109.0) < 3.4) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+  // Hamlet Stone Hearth firepit
+  if (
+    Math.hypot(nx - WORLD_LANDMARKS.hamletHearth.x, nz - WORLD_LANDMARKS.hamletHearth.z) < 1.25
+  ) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+  // Ancient Stone Village Well (6.8, 102.0)
+  if (Math.hypot(nx - 6.8, nz - 102.0) < 1.35) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+  // Katell body collider
+  if (Math.hypot(nx - WORLD_LANDMARKS.katellPos.x, nz - WORLD_LANDMARKS.katellPos.z) < 0.72) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+  // Barrow Tumulus Turf Mound (-16.5, 54.5) — leaves eastern portal (-10.8, 54.5) 100% open
+  if (
+    Math.hypot(nx - WORLD_LANDMARKS.barrowTumulus.x, nz - WORLD_LANDMARKS.barrowTumulus.z) < 5.1
+  ) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+
+  // --- COASTAL COVE COLLIDERS ---
   // Solid menhir stone trunk
   const dMenhir = Math.hypot(nx - WORLD_LANDMARKS.menhir.x, nz - WORLD_LANDMARKS.menhir.z);
   if (dMenhir < 1.25) {
-    return { ok: false, height: curH, onPier: curOnPier };
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
   // Enterable chapel perimeter walls (arched front doorway facing Yann is open)
   if (isBlockedByChapelWalls(nx, nz)) {
-    return { ok: false, height: curH, onPier: curOnPier };
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
-  // Solid altar stone inside the chapel nave (walkable right up to its front)
+  // Solid altar stone inside the chapel nave
   const dAltar = Math.hypot(
     nx - WORLD_LANDMARKS.chapelAltar.x,
     nz - WORLD_LANDMARKS.chapelAltar.z
   );
   if (dAltar < 0.72) {
-    return { ok: false, height: curH, onPier: curOnPier };
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
   // Yann body collider
   const dYann = Math.hypot(nx - WORLD_LANDMARKS.yannPos.x, nz - WORLD_LANDMARKS.yannPos.z);
   if (dYann < 0.72) {
-    return { ok: false, height: curH, onPier: curOnPier };
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
   const next = getWalkableHeight(nx, nz);
+  const nextOnStructure = Boolean(next.onPier || next.onBridge);
 
-  // Prevent walking into deep water unless on pier
-  if (!next.onPier && next.height < 0.15) {
-    return { ok: false, height: curH, onPier: curOnPier };
+  // Prevent walking into deep ocean water unless on pier/bridge
+  if (!nextOnStructure && nz < 30 && next.height < 0.15) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
-  // Prevent climbing sheer outer cliffs
-  if (next.height > 10.5) {
-    return { ok: false, height: curH, onPier: curOnPier };
+  // Keep player on bridge or mossy banks rather than wading waist-deep into the rushing creek
+  if (!next.onBridge && nz > 64 && nz < 82) {
+    const creekDist = Math.abs(nz - getCreekCenterZ(nx));
+    if (creekDist < 2.05 && next.height < 6.85) {
+      return { ok: false, height: curH, onStructure: curOnStructure };
+    }
   }
 
-  // Forgiving slope check (up to 1.65 so hiking up Menhir bluff & Chapel steps feels effortless)
+  // Prevent climbing sheer outer cliffs (relaxed inland where hamlet sits at y=9.2..14)
+  const maxWalkableElev = nz > 35 ? 16.5 : 10.5;
+  if (next.height > maxWalkableElev) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
+  }
+
+  // Forgiving slope check (relaxed when stepping onto/off piers & stone bridge)
   const stepDist = Math.hypot(nx - curX, nz - curZ);
-  if (!next.onPier && !curOnPier && stepDist > 0.001) {
+  if (!nextOnStructure && !curOnStructure && stepDist > 0.001) {
     const slope = (next.height - curH) / stepDist;
     if (slope > 1.65) {
-      return { ok: false, height: curH, onPier: curOnPier };
+      return { ok: false, height: curH, onStructure: curOnStructure };
     }
-  } else if (Math.abs(next.height - curH) > 1.25) {
-    return { ok: false, height: curH, onPier: curOnPier };
+  } else if (Math.abs(next.height - curH) > 1.35) {
+    return { ok: false, height: curH, onStructure: curOnStructure };
   }
 
-  return { ok: true, height: next.height, onPier: next.onPier };
+  return { ok: true, height: next.height, onStructure: nextOnStructure };
 }
 
 export function useTpsController(): void {
@@ -144,6 +188,7 @@ export function useTpsController(): void {
   const staminaRef = useRef<number>(useGameStore.getState().stamina);
   const lastClassRef = useRef<string>(useGameStore.getState().classId);
   const hudSyncAccumRef = useRef<number>(0);
+  const regionAmbienceAccumRef = useRef<number>(0);
   const dodgeDirRef = useRef({ x: 0, z: -1 });
 
   // Reusable vectors — zero allocations in useFrame
@@ -252,11 +297,12 @@ export function useTpsController(): void {
       const fwdX = -Math.sin(p.yaw);
       const fwdZ = -Math.cos(p.yaw);
       const curWalk = getWalkableHeight(p.x, p.z);
+      const curStruct = Boolean(curWalk.onPier || curWalk.onBridge);
       const pMut = p as { x: number; y: number; z: number };
       for (let step = 1; step <= 4; step++) {
         const tx = pMut.x + fwdX * 0.8;
         const tz = pMut.z + fwdZ * 0.8;
-        const check = canWalkTo(pMut.x, pMut.z, curWalk.height, curWalk.onPier, tx, tz);
+        const check = canWalkTo(pMut.x, pMut.z, curWalk.height, curStruct, tx, tz);
         if (!check.ok) break;
         pMut.x = tx;
         pMut.z = tz;
@@ -281,7 +327,13 @@ export function useTpsController(): void {
     if (!prompt) return;
 
     soundEngine.playUiClick();
-    if (prompt.id === 'menhir') {
+    if (prompt.id === 'katell') {
+      store.openDialogueWithKatell();
+    } else if (prompt.id === 'hamlet_signpost') {
+      store.fastTravelToCoveOverlook();
+    } else if (prompt.id === 'barrow_tumulus') {
+      store.startBattle('barrow');
+    } else if (prompt.id === 'menhir') {
       store.setMode('RITUAL_QTE');
     } else if (prompt.id === 'boss_replay') {
       store.startBattle('boss');
@@ -290,6 +342,8 @@ export function useTpsController(): void {
     } else if (prompt.id === 'breach') {
       store.startBattle('breach');
     } else if (
+      prompt.id === 'stele_hamlet' ||
+      prompt.id === 'stele_barrow' ||
       prompt.id === 'stele_shipwreck' ||
       prompt.id === 'stele_calvaire' ||
       prompt.id === 'stele_menhir'
@@ -523,6 +577,22 @@ export function useTpsController(): void {
       runtimeState.menhirPulseTimer = Math.max(0, runtimeState.menhirPulseTimer - dt);
     }
 
+    // Spatial biome soundscape + region discovery (~10 Hz) in FOOT/BOAT/CLASS_SELECT
+    regionAmbienceAccumRef.current += dt;
+    if (regionAmbienceAccumRef.current >= 0.1) {
+      regionAmbienceAccumRef.current = 0;
+      const sx = store.mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
+      const sz = store.mode === 'BOAT' ? runtimeState.boat.z : runtimeState.player.z;
+      soundEngine.updateSpatialAmbience(sx, sz);
+
+      if (store.mode === 'FOOT' || store.mode === 'BOAT') {
+        const region = getWorldRegion(sx, sz);
+        if (!store.discoveredRegions.includes(region)) {
+          store.discoverRegion(region);
+        }
+      }
+    }
+
     // Pause TPS movement & camera cleanly during non-FOOT modes or Beacon Ignition Cutscene
     if (store.mode !== 'FOOT' || store.beaconCutsceneActive) {
       camInitRef.current = false;
@@ -579,6 +649,7 @@ export function useTpsController(): void {
 
     // Snappy exploration movement with responsive acceleration & crisp stopping
     const curWalk = getWalkableHeight(p.x, p.z);
+    const curOnStructure = Boolean(curWalk.onPier || curWalk.onBridge);
     let targetVx = 0;
     let targetVz = 0;
     let sprinting = false;
@@ -669,7 +740,7 @@ export function useTpsController(): void {
         pPos.x,
         pPos.z,
         curWalk.height,
-        curWalk.onPier,
+        curOnStructure,
         pPos.x + stepX,
         pPos.z + stepZ
       );
@@ -682,7 +753,7 @@ export function useTpsController(): void {
           pPos.x,
           pPos.z,
           curWalk.height,
-          curWalk.onPier,
+          curOnStructure,
           pPos.x + stepX,
           pPos.z
         );
@@ -695,7 +766,7 @@ export function useTpsController(): void {
             pPos.x,
             pPos.z,
             curWalk.height,
-            curWalk.onPier,
+            curOnStructure,
             pPos.x,
             pPos.z + stepZ
           );
@@ -724,7 +795,16 @@ export function useTpsController(): void {
       staminaRef.current = Math.min(store.maxStamina, staminaRef.current + 30 * dt);
     }
 
-    // Context interaction proximity detection (Menhir/Boss, Chapel Altar, Breach, Lore Steles, Boat, Yann)
+    // Context interaction proximity detection (Hamlet -> Barrow -> Cove)
+    const distKatell = Math.hypot(
+      p.x - WORLD_LANDMARKS.katellPos.x,
+      p.z - WORLD_LANDMARKS.katellPos.z
+    );
+    const distSignpost = Math.hypot(
+      p.x - WORLD_LANDMARKS.hamletSignpost.x,
+      p.z - WORLD_LANDMARKS.hamletSignpost.z
+    );
+    const distBarrowPortal = Math.hypot(p.x - BARROW_PORTAL_X, p.z - BARROW_PORTAL_Z);
     const distMenhir = Math.hypot(
       p.x - WORLD_LANDMARKS.menhir.x,
       p.z - WORLD_LANDMARKS.menhir.z
@@ -758,7 +838,7 @@ export function useTpsController(): void {
       ) < 7.0;
     const distYann = Math.hypot(p.x - WORLD_LANDMARKS.yannPos.x, p.z - WORLD_LANDMARKS.yannPos.z);
 
-    // Check closest unread Lore Stele within 3.2m
+    // Closest unread Lore Stele within 3.2m (covers all 5 steles!)
     let nearStele: (typeof LORE_STELES)[number] | null = null;
     let bestSteleDist = 3.2;
     for (let i = 0; i < LORE_STELES.length; i++) {
@@ -771,7 +851,27 @@ export function useTpsController(): void {
       }
     }
 
-    if (distMenhir < 4.8 && !store.menhirActivated) {
+    if (distKatell < 4.2) {
+      store.setInteractPrompt({
+        id: 'katell',
+        label: '[E] Parler à Katell la Guérisseuse',
+        sublabel: 'Hameau de Ker-Ys · Soin & Rumeurs',
+      });
+    } else if (distSignpost < 3.6) {
+      store.setInteractPrompt({
+        id: 'hamlet_signpost',
+        label: '[E] Poteau : Vers la Crique de Crozon (Voyage rapide)',
+        sublabel: 'Rejoindre le Belvédère Côtier',
+      });
+    } else if (distBarrowPortal < 4.6) {
+      store.setInteractPrompt({
+        id: 'barrow_tumulus',
+        label: '[E] Sonder le Tumulus des Landes',
+        sublabel: store.barrowCleared
+          ? 'Escarmouche rejouable · Cercle mégalithique'
+          : 'Escarmouche · Relique : Torc du Tumulus',
+      });
+    } else if (distMenhir < 4.8 && !store.menhirActivated) {
       store.setInteractPrompt({
         id: 'menhir',
         label: '[E] Éveiller le Menhir Runique',
@@ -822,7 +922,6 @@ export function useTpsController(): void {
     }
 
     // Over-the-shoulder TPS camera (zero allocations)
-    // Pull camera slightly tighter inside the candlelit chapel nave so walls don't clip
     const dxC = p.x - WORLD_LANDMARKS.chapelCenter.x;
     const dzC = p.z - WORLD_LANDMARKS.chapelCenter.z;
     const lxC = dxC * CHAPEL_COS - dzC * CHAPEL_SIN;

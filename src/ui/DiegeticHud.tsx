@@ -22,19 +22,28 @@ import {
 } from 'lucide-react';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
 import {
+  BRIDGES,
+  getCreekCenterZ,
   getTerrainHeight,
   LORE_STELES,
   PIERS,
   SEA_STACKS,
   WORLD_LANDMARKS,
 } from '../config/crozonWorld';
+import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { runtimeState, useGameStore } from '../state/gameStore';
 
+// Full-world scrolling minimap parameters (covers x: -85..+85, z: -72..+128 at 2px/m)
 const MINIMAP_SIZE = 108;
-const MAP_CENTER_X = 0;
-const MAP_CENTER_Z = -6;
-const MAP_HALF_SPAN = 39;
+const WORLD_MIN_X = -85;
+const WORLD_MAX_X = 85;
+const WORLD_MIN_Z = -72;
+const WORLD_MAX_Z = 128;
+const WORLD_PX_PER_M = 2;
+const BAKED_W = (WORLD_MAX_X - WORLD_MIN_X) * WORLD_PX_PER_M; // 340px
+const BAKED_H = (WORLD_MAX_Z - WORLD_MIN_Z) * WORLD_PX_PER_M; // 400px
+const MINIMAP_VIEW_RADIUS_M = 54; // ~54m radius shown around player
 
 const COMPASS_WIDTH = 288;
 const COMPASS_HEIGHT = 28;
@@ -57,100 +66,167 @@ function wrapAngleRad(a: number): number {
   return r - Math.PI;
 }
 
-function worldToMap(wx: number, wz: number): [number, number] {
-  const half = MINIMAP_SIZE * 0.5;
-  const mx = half + ((wx - MAP_CENTER_X) / MAP_HALF_SPAN) * half;
-  const my = half + ((wz - MAP_CENTER_Z) / MAP_HALF_SPAN) * half;
-  return [mx, my];
+function worldToBaked(wx: number, wz: number): [number, number] {
+  return [(wx - WORLD_MIN_X) * WORLD_PX_PER_M, (wz - WORLD_MIN_Z) * WORLD_PX_PER_M];
 }
 
-function bakeCoveTerrainCanvas(): HTMLCanvasElement {
+function bakeFullWorldCanvas(): HTMLCanvasElement {
   const off = document.createElement('canvas');
-  off.width = MINIMAP_SIZE;
-  off.height = MINIMAP_SIZE;
+  off.width = BAKED_W;
+  off.height = BAKED_H;
   const ctx = off.getContext('2d');
   if (!ctx) return off;
 
-  const img = ctx.createImageData(MINIMAP_SIZE, MINIMAP_SIZE);
+  const img = ctx.createImageData(BAKED_W, BAKED_H);
   const data = img.data;
-  const half = MINIMAP_SIZE * 0.5;
 
-  for (let py = 0; py < MINIMAP_SIZE; py++) {
-    for (let px = 0; px < MINIMAP_SIZE; px++) {
-      const idx = (py * MINIMAP_SIZE + px) * 4;
-      const dx = px - half;
-      const dy = py - half;
-      const distNorm = Math.hypot(dx, dy) / half;
-      if (distNorm > 1.02) {
-        data[idx + 3] = 0;
-        continue;
-      }
-
-      const wx = MAP_CENTER_X + (dx / half) * MAP_HALF_SPAN;
-      const wz = MAP_CENTER_Z + (dy / half) * MAP_HALF_SPAN;
+  for (let py = 0; py < BAKED_H; py++) {
+    const wz = WORLD_MIN_Z + py / WORLD_PX_PER_M;
+    for (let px = 0; px < BAKED_W; px++) {
+      const wx = WORLD_MIN_X + px / WORLD_PX_PER_M;
+      const idx = (py * BAKED_W + px) * 4;
       const h = getTerrainHeight(wx, wz);
 
       let r = 24;
       let g = 37;
       let b = 42;
 
-      if (h <= -0.18) {
+      const isCreekWater =
+        wz > 65 && wz < 82 && Math.abs(wz - getCreekCenterZ(wx)) < 2.6 && h < 6.9;
+
+      if (wz < 28 && h <= -0.18) {
+        // Stormy Atlantic ocean cove
         const depth = Math.max(0, Math.min(1, (-h - 0.18) / 3.5));
-        r = Math.round(32 - depth * 12);
-        g = Math.round(49 - depth * 16);
+        r = Math.round(30 - depth * 12);
+        g = Math.round(48 - depth * 16);
         b = Math.round(54 - depth * 15);
-      } else if (h <= 0.18) {
+      } else if (isCreekWater) {
+        // Highland Breton creek ribbon
+        r = 34;
+        g = 62;
+        b = 68;
+      } else if (wz < 28 && h <= 0.2) {
         r = 82;
         g = 94;
         b = 93;
-      } else if (h <= 1.25) {
+      } else if (wz < 30 && h <= 1.3) {
         r = 76;
         g = 71;
         b = 60;
-      } else if (h <= 4.7) {
-        const t = (h - 1.25) / 3.45;
+      } else if (wz >= 44) {
+        // Inland Breton moorland, woodland & hamlet countryside
+        const elev = Math.max(0, Math.min(1, (h - 6.0) / 7.5));
+        r = Math.round(58 + elev * 24);
+        g = Math.round(68 + elev * 20);
+        b = Math.round(48 + elev * 14);
+      } else if (h <= 4.8) {
+        const t = Math.max(0, (h - 1.3) / 3.5);
         r = Math.round(62 + t * 24);
         g = Math.round(65 + t * 18);
         b = Math.round(47 + t * 14);
       } else {
-        const t = Math.min(1, (h - 4.7) / 8.0);
+        const t = Math.min(1, (h - 4.8) / 8.0);
         r = Math.round(66 - t * 22);
         g = Math.round(68 - t * 20);
         b = Math.round(64 - t * 16);
       }
 
-      const rimShade = distNorm > 0.78 ? 1 - (distNorm - 0.78) * 1.45 : 1;
-      data[idx] = Math.max(0, Math.round(r * rimShade));
-      data[idx + 1] = Math.max(0, Math.round(g * rimShade));
-      data[idx + 2] = Math.max(0, Math.round(b * rimShade));
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
       data[idx + 3] = 255;
     }
   }
 
   ctx.putImageData(img, 0, 0);
 
+  // Subtle beaten earth country lane connecting Hamlet -> Bridge -> Barrow -> Overlook -> Cove
+  ctx.strokeStyle = 'rgba(116, 102, 82, 0.72)';
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const trailPts: Array<[number, number]> = [
+    [-2.0, 100.5],
+    [-4.2, 89.2],
+    [-4.0, 73.2],
+    [-9.2, 56.5],
+    [-10.0, 34.5],
+    [-13.5, 22.0],
+    [-15.5, 14.2],
+    [-24.0, 6.5],
+  ];
+  for (let i = 0; i < trailPts.length; i++) {
+    const [bx, by] = worldToBaked(trailPts[i][0], trailPts[i][1]);
+    if (i === 0) ctx.moveTo(bx, by);
+    else ctx.lineTo(bx, by);
+  }
+  ctx.stroke();
+
+  // Hamlet cottages (3 mossy stone roofs)
+  const cottages: Array<[number, number, number, number]> = [
+    [-13.2, 97.5, 6.2, 7.6],
+    [11.8, 95.0, 6.2, 7.6],
+    [-9.5, 109.0, 7.2, 5.4],
+  ];
+  ctx.fillStyle = '#5a5045';
+  ctx.strokeStyle = '#141719';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < cottages.length; i++) {
+    const [cx, cz, cw, cd] = cottages[i];
+    const [bx, by] = worldToBaked(cx - cw * 0.5, cz - cd * 0.5);
+    ctx.fillRect(bx, by, cw * WORLD_PX_PER_M, cd * WORLD_PX_PER_M);
+    ctx.strokeRect(bx, by, cw * WORLD_PX_PER_M, cd * WORLD_PX_PER_M);
+  }
+
+  // Stone Arch Bridge(s)
+  ctx.fillStyle = '#8b8374';
+  ctx.strokeStyle = '#121618';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < BRIDGES.length; i++) {
+    const b = BRIDGES[i];
+    const [x1, y1] = worldToBaked(b.minX, b.minZ);
+    const [x2, y2] = worldToBaked(b.maxX, b.maxZ);
+    ctx.fillRect(x1, y1, Math.max(4, x2 - x1), Math.max(4, y2 - y1));
+    ctx.strokeRect(x1, y1, Math.max(4, x2 - x1), Math.max(4, y2 - y1));
+  }
+
+  // Barrow Stone Circle mound
+  const [tux, tuy] = worldToBaked(
+    WORLD_LANDMARKS.barrowTumulus.x,
+    WORLD_LANDMARKS.barrowTumulus.z
+  );
+  ctx.beginPath();
+  ctx.arc(tux, tuy, 6.2 * WORLD_PX_PER_M, 0, Math.PI * 2);
+  ctx.fillStyle = '#4a5241';
+  ctx.fill();
+  ctx.strokeStyle = '#1c2320';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Sea Stacks
   for (let i = 0; i < SEA_STACKS.length; i++) {
     const st = SEA_STACKS[i];
-    const [sx, sy] = worldToMap(st.x, st.z);
-    const rad = Math.max(2.2, (st.radius / MAP_HALF_SPAN) * half * 0.9);
+    const [sx, sy] = worldToBaked(st.x, st.z);
     ctx.beginPath();
-    ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+    ctx.arc(sx, sy, Math.max(3, st.radius * WORLD_PX_PER_M * 0.85), 0, Math.PI * 2);
     ctx.fillStyle = '#393e3e';
     ctx.fill();
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.4;
     ctx.strokeStyle = '#121719';
     ctx.stroke();
   }
 
+  // Wooden Piers
   ctx.fillStyle = '#6c5740';
   ctx.strokeStyle = '#111416';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1.4;
   for (let i = 0; i < PIERS.length; i++) {
     const p = PIERS[i];
-    const [x1, y1] = worldToMap(p.minX, p.minZ);
-    const [x2, y2] = worldToMap(p.maxX, p.maxZ);
-    ctx.fillRect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1));
-    ctx.strokeRect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1));
+    const [x1, y1] = worldToBaked(p.minX, p.minZ);
+    const [x2, y2] = worldToBaked(p.maxX, p.maxZ);
+    ctx.fillRect(x1, y1, Math.max(3, x2 - x1), Math.max(3, y2 - y1));
+    ctx.strokeRect(x1, y1, Math.max(3, x2 - x1), Math.max(3, y2 - y1));
   }
 
   return off;
@@ -161,7 +237,7 @@ function bakeCoveTerrainCanvas(): HTMLCanvasElement {
  */
 const BearingCompass: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [distLabel, setDistLabel] = useState<string>('Menhir · 18m');
+  const [distLabel, setDistLabel] = useState<string>('Crique · 66m');
 
   useEffect(() => {
     const draw = () => {
@@ -174,13 +250,17 @@ const BearingCompass: React.FC = () => {
       const actorX = store.mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
       const actorZ = store.mode === 'BOAT' ? runtimeState.boat.z : runtimeState.player.z;
 
-      // Active objective target coordinates & short name
-      let objX: number = WORLD_LANDMARKS.menhir.x;
-      let objZ: number = WORLD_LANDMARKS.menhir.z;
-      let objName = 'Menhir';
-      let objColor = '#5ccbc2';
+      let objX: number = WORLD_LANDMARKS.coveOverlook.x;
+      let objZ: number = WORLD_LANDMARKS.coveOverlook.z;
+      let objName = 'Crique de Crozon';
+      let objColor = '#c89b4b';
 
-      if (!store.menhirActivated) {
+      if (!store.menhirActivated && actorZ > 42) {
+        objX = WORLD_LANDMARKS.coveOverlook.x;
+        objZ = WORLD_LANDMARKS.coveOverlook.z;
+        objName = 'Crique (Nord)';
+        objColor = '#c89b4b';
+      } else if (!store.menhirActivated) {
         objX = WORLD_LANDMARKS.menhir.x;
         objZ = WORLD_LANDMARKS.menhir.z;
         objName = 'Menhir';
@@ -220,7 +300,6 @@ const BearingCompass: React.FC = () => {
         return prev === next ? prev : next;
       });
 
-      // Camera heading: fwd = (-sin(yaw), -cos(yaw)); North (-Z) = 0, East (+X) = +PI/2
       const camYaw = runtimeState.camera.yaw;
       const camHeading = Math.atan2(-Math.sin(camYaw), Math.cos(camYaw));
 
@@ -228,7 +307,6 @@ const BearingCompass: React.FC = () => {
       const cx = COMPASS_WIDTH * 0.5;
       const halfSpan = COMPASS_FOV_RAD * 0.5;
 
-      // Subtle horizon baseline
       ctx.strokeStyle = 'rgba(200, 155, 75, 0.25)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -236,7 +314,6 @@ const BearingCompass: React.FC = () => {
       ctx.lineTo(COMPASS_WIDTH - 10, COMPASS_HEIGHT - 4);
       ctx.stroke();
 
-      // Cardinal & intercardinal ticks
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (let i = 0; i < CARDINALS.length; i++) {
@@ -260,21 +337,22 @@ const BearingCompass: React.FC = () => {
         ctx.fillText(c.label, x, 10);
       }
 
-      // Unread Lore Steles subtle pins
+      // Unread Lore Steles subtle pins (within 55m)
       for (let i = 0; i < LORE_STELES.length; i++) {
         const st = LORE_STELES[i];
         if (store.readSteles.includes(st.id)) continue;
+        if (Math.hypot(st.x - actorX, st.z - actorZ) > 55) continue;
         const bearing = Math.atan2(st.x - actorX, -(st.z - actorZ));
         const rel = wrapAngleRad(bearing - camHeading);
         if (Math.abs(rel) > halfSpan) continue;
         const x = cx + (rel / halfSpan) * (cx - 16);
-        ctx.fillStyle = 'rgba(92, 203, 194, 0.55)';
+        ctx.fillStyle = 'rgba(92, 203, 194, 0.6)';
         ctx.beginPath();
         ctx.arc(x, COMPASS_HEIGHT - 8, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Active Objective glowing diamond marker (clamped to compass edges if behind)
+      // Active Objective glowing diamond marker
       const objBearing = Math.atan2(objX - actorX, -(objZ - actorZ));
       const relObj = wrapAngleRad(objBearing - camHeading);
       const clampedRel = Math.max(-halfSpan, Math.min(halfSpan, relObj));
@@ -290,7 +368,6 @@ const BearingCompass: React.FC = () => {
       ctx.strokeRect(-4, -4, 8, 8);
       ctx.restore();
 
-      // Center heading caret
       ctx.fillStyle = '#e6dcc8';
       ctx.beginPath();
       ctx.moveTo(cx, COMPASS_HEIGHT - 1);
@@ -322,24 +399,37 @@ const BearingCompass: React.FC = () => {
   );
 };
 
+/**
+ * Player-Centered Scrolling 108px Circular Minimap over the Full 170x200 World (~12 Hz).
+ */
 const CoastalMinimap: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const terrainCacheRef = useRef<HTMLCanvasElement | null>(null);
+  const worldCacheRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (!terrainCacheRef.current) {
-      terrainCacheRef.current = bakeCoveTerrainCanvas();
+    if (!worldCacheRef.current) {
+      worldCacheRef.current = bakeFullWorldCanvas();
     }
 
     const draw = () => {
       const canvas = canvasRef.current;
-      const terrain = terrainCacheRef.current;
-      if (!canvas || !terrain) return;
+      const worldMap = worldCacheRef.current;
+      if (!canvas || !worldMap) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
       const store = useGameStore.getState();
       const half = MINIMAP_SIZE * 0.5;
+      const actorX = store.mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
+      const actorZ = store.mode === 'BOAT' ? runtimeState.boat.z : runtimeState.player.z;
+      const actorYaw =
+        store.mode === 'BOAT' ? runtimeState.boat.yaw : runtimeState.player.yaw;
+
+      const scalePxPerM = half / MINIMAP_VIEW_RADIUS_M;
+      const toScreen = (wx: number, wz: number): [number, number] => [
+        half + (wx - actorX) * scalePxPerM,
+        half + (wz - actorZ) * scalePxPerM,
+      ];
 
       ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
       ctx.save();
@@ -347,10 +437,34 @@ const CoastalMinimap: React.FC = () => {
       ctx.arc(half, half, half - 1, 0, Math.PI * 2);
       ctx.clip();
 
-      ctx.drawImage(terrain, 0, 0);
+      // Base slate background outside world bounds
+      ctx.fillStyle = '#141e22';
+      ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+
+      // Blit player-centered window from pre-baked full-world terrain canvas
+      const [actorBakedX, actorBakedY] = worldToBaked(actorX, actorZ);
+      const srcRadiusPx = MINIMAP_VIEW_RADIUS_M * WORLD_PX_PER_M;
+      ctx.drawImage(
+        worldMap,
+        actorBakedX - srcRadiusPx,
+        actorBakedY - srcRadiusPx,
+        srcRadiusPx * 2,
+        srcRadiusPx * 2,
+        0,
+        0,
+        MINIMAP_SIZE,
+        MINIMAP_SIZE
+      );
+
+      // Subtle iron radial vignette inside circular frame
+      const grad = ctx.createRadialGradient(half, half, half * 0.58, half, half, half);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, 'rgba(6,9,11,0.58)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
 
       // Subtle compass crosshairs
-      ctx.strokeStyle = 'rgba(200, 190, 170, 0.10)';
+      ctx.strokeStyle = 'rgba(200, 190, 170, 0.09)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(half, 6);
@@ -359,96 +473,122 @@ const CoastalMinimap: React.FC = () => {
       ctx.lineTo(MINIMAP_SIZE - 6, half);
       ctx.stroke();
 
-      // Open Sea Gate (North)
-      const [gx, gy] = worldToMap(
-        WORLD_LANDMARKS.openSeaGate.x,
-        Math.max(-41, WORLD_LANDMARKS.openSeaGate.z)
-      );
-      ctx.fillStyle = store.openSeaUnlocked ? '#5ccbc2' : 'rgba(130, 148, 152, 0.55)';
-      ctx.beginPath();
-      ctx.arc(gx - 4, Math.max(8, gy), 2.1, 0, Math.PI * 2);
-      ctx.arc(gx + 4, Math.max(8, gy), 2.1, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Unread Lore Steles
+      // Unread Lore Steles (all 5)
       for (let i = 0; i < LORE_STELES.length; i++) {
         const st = LORE_STELES[i];
         if (store.readSteles.includes(st.id)) continue;
-        const [sx, sy] = worldToMap(st.x, st.z);
+        const [sx, sy] = toScreen(st.x, st.z);
+        if (Math.hypot(sx - half, sy - half) > half - 3) continue;
         ctx.fillStyle = '#9ce3dc';
         ctx.beginPath();
-        ctx.arc(sx, sy, 1.9, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 2.0, 0, Math.PI * 2);
         ctx.fill();
       }
 
+      // Katell / Hamlet Hearth marker
+      const [kx, ky] = toScreen(WORLD_LANDMARKS.katellPos.x, WORLD_LANDMARKS.katellPos.z);
+      if (Math.hypot(kx - half, ky - half) < half - 3) {
+        ctx.beginPath();
+        ctx.arc(kx, ky, 3.1, 0, Math.PI * 2);
+        ctx.fillStyle = '#e89c38';
+        ctx.fill();
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = '#090b0d';
+        ctx.stroke();
+      }
+
+      // Barrow Tumulus portal marker
+      const [barX, barY] = toScreen(-10.8, 54.5);
+      if (Math.hypot(barX - half, barY - half) < half - 3) {
+        ctx.beginPath();
+        ctx.arc(barX, barY, 3.4, 0, Math.PI * 2);
+        ctx.strokeStyle = store.barrowCleared ? '#c89b4b' : '#5ccbc2';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+
       // Menhir Runique marker (diamond)
-      const [mx, my] = worldToMap(WORLD_LANDMARKS.menhir.x, WORLD_LANDMARKS.menhir.z);
-      ctx.save();
-      ctx.translate(mx, my);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = store.menhirActivated ? '#c89b4b' : '#5ccbc2';
-      ctx.strokeStyle = '#080b0d';
-      ctx.lineWidth = 1.2;
-      ctx.fillRect(-3, -3, 6, 6);
-      ctx.strokeRect(-3, -3, 6, 6);
-      ctx.restore();
-
-      // Spectral Breach Dolmen marker (hollow cyan ring)
-      const [bx, by] = worldToMap(
-        WORLD_LANDMARKS.spectralBreach.x,
-        WORLD_LANDMARKS.spectralBreach.z
-      );
-      ctx.beginPath();
-      ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
-      ctx.strokeStyle = '#5ccbc2';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      // Ruined Chapel / Yann lantern marker
-      const [yx, yy] = worldToMap(WORLD_LANDMARKS.yannPos.x, WORLD_LANDMARKS.yannPos.z);
-      ctx.beginPath();
-      ctx.arc(yx, yy, 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#c89b4b';
-      ctx.fill();
-      ctx.lineWidth = 1.1;
-      ctx.strokeStyle = '#090b0d';
-      ctx.stroke();
-
-      // Boat marker (when on foot)
-      if (store.mode !== 'BOAT') {
-        const [boatX, boatY] = worldToMap(runtimeState.boat.x, runtimeState.boat.z);
+      const [mx, my] = toScreen(WORLD_LANDMARKS.menhir.x, WORLD_LANDMARKS.menhir.z);
+      if (Math.hypot(mx - half, my - half) < half - 3) {
         ctx.save();
-        ctx.translate(boatX, boatY);
-        ctx.rotate(-runtimeState.boat.yaw);
-        ctx.fillStyle = '#b48d53';
-        ctx.strokeStyle = '#090c0e';
-        ctx.lineWidth = 1;
-        ctx.fillRect(-2.2, -4, 4.4, 8);
-        ctx.strokeRect(-2.2, -4, 4.4, 8);
+        ctx.translate(mx, my);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = store.menhirActivated ? '#c89b4b' : '#5ccbc2';
+        ctx.strokeStyle = '#080b0d';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(-3, -3, 6, 6);
+        ctx.strokeRect(-3, -3, 6, 6);
         ctx.restore();
       }
 
-      // Player (or occupied boat) position & directional arrow
-      const actorX = store.mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
-      const actorZ = store.mode === 'BOAT' ? runtimeState.boat.z : runtimeState.player.z;
-      const actorYaw =
-        store.mode === 'BOAT' ? runtimeState.boat.yaw : runtimeState.player.yaw;
-      const [px, py] = worldToMap(actorX, actorZ);
+      // Spectral Breach Dolmen marker
+      const [bx, by] = toScreen(
+        WORLD_LANDMARKS.spectralBreach.x,
+        WORLD_LANDMARKS.spectralBreach.z
+      );
+      if (Math.hypot(bx - half, by - half) < half - 3) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.4, 0, Math.PI * 2);
+        ctx.strokeStyle = '#5ccbc2';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
 
+      // Yann / Chapel lantern marker
+      const [yx, yy] = toScreen(WORLD_LANDMARKS.yannPos.x, WORLD_LANDMARKS.yannPos.z);
+      if (Math.hypot(yx - half, yy - half) < half - 3) {
+        ctx.beginPath();
+        ctx.arc(yx, yy, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#c89b4b';
+        ctx.fill();
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = '#090b0d';
+        ctx.stroke();
+      }
+
+      // Open Sea Gate beacons
+      const [gx, gy] = toScreen(
+        WORLD_LANDMARKS.openSeaGate.x,
+        WORLD_LANDMARKS.openSeaGate.z
+      );
+      if (Math.hypot(gx - half, gy - half) < half - 3) {
+        ctx.fillStyle = store.openSeaUnlocked ? '#5ccbc2' : 'rgba(130, 148, 152, 0.55)';
+        ctx.beginPath();
+        ctx.arc(gx - 3.5, gy, 2.0, 0, Math.PI * 2);
+        ctx.arc(gx + 3.5, gy, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Boat marker (when on foot)
+      if (store.mode !== 'BOAT') {
+        const [boatX, boatY] = toScreen(runtimeState.boat.x, runtimeState.boat.z);
+        if (Math.hypot(boatX - half, boatY - half) < half - 3) {
+          ctx.save();
+          ctx.translate(boatX, boatY);
+          ctx.rotate(-runtimeState.boat.yaw);
+          ctx.fillStyle = '#b48d53';
+          ctx.strokeStyle = '#090c0e';
+          ctx.lineWidth = 1;
+          ctx.fillRect(-2.2, -3.8, 4.4, 7.6);
+          ctx.strokeRect(-2.2, -3.8, 4.4, 7.6);
+          ctx.restore();
+        }
+      }
+
+      // Camera view cone centered on player
       const camYaw = runtimeState.camera.yaw;
-      const camDirX = -Math.sin(camYaw);
-      const camDirY = -Math.cos(camYaw);
-      const camAngle = Math.atan2(camDirY, camDirX);
+      const camAngle = Math.atan2(-Math.cos(camYaw), -Math.sin(camYaw));
       ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.arc(px, py, 16, camAngle - 0.42, camAngle + 0.42);
+      ctx.moveTo(half, half);
+      ctx.arc(half, half, 18, camAngle - 0.42, camAngle + 0.42);
       ctx.closePath();
       ctx.fillStyle = 'rgba(224, 214, 190, 0.14)';
       ctx.fill();
 
+      // Player directional arrow at center
       const fwdAngle = Math.atan2(-Math.cos(actorYaw), -Math.sin(actorYaw));
       ctx.save();
-      ctx.translate(px, py);
+      ctx.translate(half, half);
       ctx.rotate(fwdAngle);
       ctx.beginPath();
       ctx.moveTo(5.8, 0);
@@ -467,14 +607,14 @@ const CoastalMinimap: React.FC = () => {
     };
 
     draw();
-    const timer = window.setInterval(draw, 100);
+    const timer = window.setInterval(draw, 84);
     return () => window.clearInterval(timer);
   }, []);
 
   return (
     <div
       className="relative w-[108px] h-[108px] shrink-0 rounded-full border-[3px] border-[#3d4447] ring-2 ring-[#07090b] shadow-[0_6px_18px_rgba(0,0,0,0.85),inset_0_0_12px_rgba(0,0,0,0.75)] bg-[#141c1f]"
-      title="Carte côtière de la Crique de Crozon (Nord en haut)"
+      title="Carte déroulante du Pays de Crozon (Nord en haut)"
     >
       <canvas
         ref={canvasRef}
@@ -522,6 +662,7 @@ export const DiegeticHud: React.FC = () => {
   const arrivedByBoat = useGameStore((s) => s.arrivedByBoat);
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
   const relics = useGameStore((s) => s.relics);
+  const activeRegionBanner = useGameStore((s) => s.activeRegionBanner);
 
   const boatSpeedKnots = useGameStore((s) => s.boatSpeedKnots);
   const boatWaterPct = useGameStore((s) => s.boatWaterPct);
@@ -544,16 +685,44 @@ export const DiegeticHud: React.FC = () => {
   const resetSlice = useGameStore((s) => s.resetSlice);
 
   const [controlsCollapsed, setControlsCollapsed] = useState(false);
+  const [regionBannerVisible, setRegionBannerVisible] = useState(false);
+  const [isInland, setIsInland] = useState(() => runtimeState.player.z > 42);
+
+  // Sync inland flag softly (~4 Hz) so objective updates cleanly when crossing Overlook
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const inland = runtimeState.player.z > 42;
+      setIsInland((prev) => (prev === inland ? prev : inland));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Dark Souls-style Region Discovery Banner auto-fade (~3.4s)
+  const regionSeq = activeRegionBanner?.seq ?? 0;
+  useEffect(() => {
+    if (!regionSeq) {
+      setRegionBannerVisible(false);
+      return;
+    }
+    setRegionBannerVisible(true);
+    const timer = window.setTimeout(() => {
+      setRegionBannerVisible(false);
+    }, 3400);
+    return () => window.clearTimeout(timer);
+  }, [regionSeq]);
 
   const cls = CHARACTER_CLASSES[classId];
   const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
   const stamPct = Math.max(0, Math.min(100, (stamina / Math.max(1, maxStamina)) * 100));
   const spellReady = spellReadyRatio >= 0.99;
 
-  // Dynamic Vertical Slice Objective Tracker
+  // Dynamic Countryside -> Cove Vertical Slice Objective Tracker
   let currentObjective = '';
   let objectiveSub = '';
-  if (!menhirActivated) {
+  if (!menhirActivated && isInland) {
+    currentObjective = 'Gagner la Crique de Crozon au Nord (ou parler à Katell)';
+    objectiveSub = 'Suivez le chemin de terre par le Pont du Ruisseau et le Tumulus des Landes';
+  } else if (!menhirActivated) {
     currentObjective = 'Explorer la crique & réveiller le Menhir Runique';
     objectiveSub = 'Suivez le sentier ouest jusqu’au promontoire de granit';
   } else if (wraithsSpawned && !banishedWraiths && activeWraithCount > 0) {
@@ -570,7 +739,6 @@ export const DiegeticHud: React.FC = () => {
     objectiveSub = 'Reprenez la barque et franchissez la Passe du Large vers les Flèches d’Ys';
   }
 
-  // Boat rowing target zone width scaled by class rowingTolerance (+25% with Compas des Amers relic)
   const relicRowBonus = relics.includes('compas_amers') ? 1.25 : 1.0;
   const targetHalfWidthPct = Math.min(
     32,
@@ -582,12 +750,38 @@ export const DiegeticHud: React.FC = () => {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 md:p-4">
+      {/* DARK SOULS-STYLE REGION DISCOVERY BANNER */}
+      {activeRegionBanner && (
+        <div
+          key={activeRegionBanner.seq}
+          className={`pointer-events-none fixed left-1/2 top-[26%] -translate-x-1/2 z-30 transition-all duration-700 ease-out ${
+            regionBannerVisible
+              ? 'opacity-100 translate-y-0 scale-100'
+              : 'opacity-0 -translate-y-3 scale-95'
+          }`}
+        >
+          <div className="px-10 md:px-16 py-3 bg-gradient-to-r from-transparent via-[#07090b]/82 to-transparent text-center">
+            <div className="flex items-center justify-center gap-2.5 mb-1.5">
+              <div className="h-[1px] w-16 md:w-28 bg-gradient-to-r from-transparent to-[#c89b4b]/80" />
+              <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black shadow-[0_0_8px_rgba(200,155,75,0.65)]" />
+              <div className="h-[1px] w-16 md:w-28 bg-gradient-to-l from-transparent to-[#c89b4b]/80" />
+            </div>
+            <div className="font-serif text-xl md:text-3xl font-extrabold uppercase tracking-[0.26em] text-[#e6c47c] whitespace-nowrap drop-shadow-[0_3px_10px_rgba(0,0,0,0.98)]">
+              « {activeRegionBanner.title} »
+            </div>
+            <div className="mt-1 font-body italic text-xs md:text-sm tracking-wide text-[#dfd6c3]/85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              {activeRegionBanner.subtitle}
+            </div>
+            <div className="mt-1.5 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/65 to-transparent" />
+          </div>
+        </div>
+      )}
+
       {/* TOP BAR */}
       <div className="flex items-start justify-between gap-3">
         {/* TOP-LEFT: Sleek Minimalist Soulsborne / GIF-Inspired Weathered Iron Vitals */}
         <div className="pointer-events-auto flex flex-col gap-2">
           <div className="flex items-center gap-2.5">
-            {/* Compact Engraved Dark-Iron Runic Crest Medallion */}
             <div
               className="relative w-10 h-10 shrink-0 rotate-45 bg-[#12171a]/95 border-2 border-[#4d5457] ring-2 ring-[#07090b] shadow-[0_4px_12px_rgba(0,0,0,0.85)] flex items-center justify-center"
               title={`${cls.name} — ${cls.subtitle}`}
@@ -598,7 +792,6 @@ export const DiegeticHud: React.FC = () => {
               <div className="pointer-events-none absolute inset-[2px] border border-[#c89b4b]/25" />
             </div>
 
-            {/* Slender Tapered Iron-Framed Bars */}
             <div className="flex flex-col gap-1.5">
               {/* Blood-Crimson Vitality Bar */}
               <div className="flex items-center gap-2">
@@ -689,13 +882,14 @@ export const DiegeticHud: React.FC = () => {
                   }`}
                 >
                   <Gem className="w-3 h-3 text-[#c89b4b]" />
-                  <span className="tabular-nums">{relics.length}/4</span>
+                  <span className="tabular-nums">
+                    {relics.length}/{RELIC_LIST.length}
+                  </span>
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Active Combat / Veil Status Banners */}
           {counterWindowActive && (
             <div className="bg-[#18140d]/90 border border-[#c89b4b]/70 px-3 py-1 text-[#c89b4b] text-xs font-serif font-bold uppercase tracking-wider flex items-center gap-2 animate-pulse">
               <Swords className="w-3.5 h-3.5" />
@@ -723,7 +917,7 @@ export const DiegeticHud: React.FC = () => {
           </div>
         </div>
 
-        {/* TOP-RIGHT: Understated Dark-Iron Buttons (Boss + Breach + Carnet + Audio/Settings) + Circular Coastal Minimap */}
+        {/* TOP-RIGHT: Understated Dark-Iron Buttons + Scrolling Circular Minimap */}
         <div className="pointer-events-auto flex items-start gap-2.5">
           <div className="flex flex-col items-end gap-1.5 pt-0.5">
             <div className="flex items-center gap-1">
@@ -845,7 +1039,7 @@ export const DiegeticHud: React.FC = () => {
         </div>
       </div>
 
-      {/* TOAST STACK (Top-right below circular minimap) */}
+      {/* TOAST STACK */}
       {toasts.length > 0 && (
         <div className="fixed top-[134px] right-4 z-30 flex flex-col gap-2 max-w-sm pointer-events-none">
           {toasts.map((t) => {
@@ -871,7 +1065,6 @@ export const DiegeticHud: React.FC = () => {
 
       {/* BOTTOM AREA */}
       <div className="flex items-end justify-between gap-4">
-        {/* BOTTOM-LEFT: Understated Collapsible AZERTY Controls */}
         <div className="pointer-events-auto hidden sm:flex flex-col gap-1 max-w-[258px]">
           <div className="bg-[#0b0e10]/80 backdrop-blur-[2px] border border-[#384043]/80 px-2.5 py-1.5 text-[11px] font-sans text-[#d5ccb8]/80 shadow-[0_4px_12px_rgba(0,0,0,0.75)]">
             <button
@@ -950,7 +1143,6 @@ export const DiegeticHud: React.FC = () => {
             </div>
           )}
 
-          {/* Diegetic Boat Rowing HUD */}
           {mode === 'BOAT' && (
             <div className="bd-panel px-4 py-3 w-full max-w-md space-y-2">
               <div className="flex items-center justify-between text-xs font-sans">
@@ -1035,7 +1227,6 @@ export const DiegeticHud: React.FC = () => {
           )}
         </div>
 
-        {/* Spacer to balance bottom-left on desktop */}
         <div className="hidden sm:block w-[220px]" />
       </div>
     </div>

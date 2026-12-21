@@ -1,0 +1,2752 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { useFrame } from '@react-three/fiber';
+import {
+  BRIDGES,
+  LORE_STELES,
+  WORLD_LANDMARKS,
+  getCreekCenterZ,
+  getTerrainHeight,
+  smoothNoise,
+} from '../config/crozonWorld';
+import { useGameStore } from '../state/gameStore';
+import {
+  createBdToonMaterial,
+  createCrosshatchTexture,
+  createGraniteRockTexture,
+  createInkOutlineMaterial,
+  createMistShaderMaterial,
+  createToonGradientTexture,
+} from '../engine/shaders/bdMaterials';
+import {
+  buildCleavedGraniteGeometry,
+  buildCrossedBotanicalCardGeometry,
+  buildMossBlanketGeometry,
+  buildTaperedBranchGeometry,
+  buildTreesFromSpecs,
+  createGroundFloraWindMaterial,
+  createTreeFoliageWindMaterial,
+  getFernFrondCardTexture,
+  getGnarledBarkTexture,
+  getHeatherGorseCardTexture,
+  getLoreSteleGlyphTexture,
+  getMoorGrassCardTexture,
+  getOakCanopyCardTexture,
+  getPineBoughCardTexture,
+  mergeGeometries,
+  type FloraTransform,
+  type HeroTreeSpec,
+} from './CrozonFloraAndRocks';
+
+// ============================================================================
+// DETERMINISTIC PRNG, SPATIAL CONSTANTS & COUNTRY LANE TOPOLOGY
+// ============================================================================
+
+function createRng(seedInit: number): () => number {
+  let seed = Math.floor(Math.abs(seedInit * 16807) + 911) % 2147483647;
+  if (seed <= 0) seed += 2147483646;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function distToSegment2D(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = clamp(((px - ax) * dx + (pz - az) * dz) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+}
+
+// Country lane winding North: Hameau de Ker-Ys -> Signpost -> Stone Arch Bridge -> Barrow Moor -> Coastal Overlook -> Beach
+const COUNTRY_LANE_POINTS: ReadonlyArray<[number, number]> = [
+  [-2.0, 100.5],
+  [-3.2, 94.5],
+  [-4.2, 89.2],
+  [-4.0, 81.5],
+  [-4.0, 73.2],
+  [-4.5, 65.0],
+  [-7.2, 57.5],
+  [-9.0, 47.0],
+  [-10.0, 34.5],
+  [-12.2, 26.5],
+];
+
+// Barrow battle stage clearing & hamlet landmark anchors
+const BARROW_BATTLE_STAGE = { x: -8.0, z: 56.5 } as const;
+const COTTAGE_WEST = { x: -13.2, z: 97.5 } as const;
+const COTTAGE_EAST = { x: 11.8, z: 95.0 } as const;
+const BARN_SOUTHWEST = { x: -9.5, z: 109.0 } as const;
+const VILLAGE_WELL = { x: 6.8, z: 102.0 } as const;
+const PEASANT_CART = { x: -9.0, z: 91.5 } as const;
+
+function getDistanceToCountryLane(x: number, z: number): number {
+  let minD = 999;
+  for (let i = 0; i < COUNTRY_LANE_POINTS.length - 1; i++) {
+    const [ax, az] = COUNTRY_LANE_POINTS[i];
+    const [bx, bz] = COUNTRY_LANE_POINTS[i + 1];
+    const d = distToSegment2D(x, z, ax, az, bx, bz);
+    if (d < minD) minD = d;
+  }
+  // Branch path from lane over to Barrow Tomb Portal
+  const barrowSpur = distToSegment2D(x, z, -7.2, 57.5, -10.8, 54.5);
+  return Math.min(minD, barrowSpur);
+}
+
+function getTerrainSlope(x: number, z: number): number {
+  const gx = getTerrainHeight(x + 0.5, z) - getTerrainHeight(x - 0.5, z);
+  const gz = getTerrainHeight(x, z + 0.5) - getTerrainHeight(x, z - 0.5);
+  return Math.hypot(gx, gz);
+}
+
+// Cached weathered hand-lettered Breton signpost plank CanvasTexture
+let cachedSignpostTex: THREE.Texture | null = null;
+function getSignpostPlankTexture(): THREE.Texture {
+  if (cachedSignpostTex) return cachedSignpostTex;
+  if (typeof document === 'undefined') {
+    const fb = new THREE.DataTexture(new Uint8Array([92, 74, 56, 255]), 1, 1, THREE.RGBAFormat);
+    fb.needsUpdate = true;
+    cachedSignpostTex = fb;
+    return fb;
+  }
+
+  const w = 512;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const rng = createRng(7823);
+    ctx.fillStyle = '#5e4b39';
+    ctx.fillRect(0, 0, w, h);
+
+    // Wood grain lines
+    for (let i = 0; i < 36; i++) {
+      const y = (i / 36) * h;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(20, 15, 11, 0.34)' : 'rgba(138, 116, 88, 0.16)';
+      ctx.lineWidth = 1.5 + rng() * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.quadraticCurveTo(w * 0.5, y + (rng() - 0.5) * 10, w, y + (rng() - 0.5) * 6);
+      ctx.stroke();
+    }
+
+    // Dark plank border & moss corners
+    ctx.strokeStyle = 'rgba(14, 16, 16, 0.85)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // Carved pale-parchment directional lettering
+    ctx.font = 'bold 34px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(14, 12, 10, 0.88)';
+    ctx.fillText('CRIQUE DE CROZON  →', w * 0.5 + 2, h * 0.5 + 3);
+    ctx.fillStyle = '#d8ccb0';
+    ctx.fillText('CRIQUE DE CROZON  →', w * 0.5, h * 0.5);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedSignpostTex = tex;
+  return tex;
+}
+
+// ============================================================================
+// 1. 14 INLAND GNARLED BRETON OAKS & PINES (Hamlet, Creek Hollow, Barrow & Overlook)
+// ============================================================================
+
+const INLAND_TREE_SPECS: ReadonlyArray<HeroTreeSpec> = [
+  // 5 Ancient Breton Oaks sheltering the edges of Hameau de Ker-Ys (z: 86..113)
+  { x: -19.5, z: 103.5, species: 'oak', scale: 1.32, windYaw: 0.35, seed: 301 }, // Behind West Croft
+  { x: 18.8, z: 102.0, species: 'oak', scale: 1.24, windYaw: 0.42, seed: 313 }, // East hamlet boundary oak
+  { x: 14.5, z: 87.0, species: 'oak', scale: 1.18, windYaw: 0.48, seed: 327 }, // NE hamlet edge above creek
+  { x: -16.8, z: 89.0, species: 'oak', scale: 1.26, windYaw: 0.38, seed: 339 }, // NW hamlet lane sentinel
+  { x: 3.5, z: 112.5, species: 'oak', scale: 1.34, windYaw: 0.44, seed: 353 }, // Southern hamlet ridge backdrop
+
+  // 5 Sheltered Wooded Creek Valley Oaks & Pines flanking Ruisseau de Ker-Ys (z: 64..83)
+  { x: -14.8, z: 79.8, species: 'oak', scale: 1.28, windYaw: 0.40, seed: 367 }, // South-west creek bank oak
+  { x: 7.2, z: 79.2, species: 'oak', scale: 1.22, windYaw: 0.45, seed: 379 }, // South-east creek hollow oak
+  { x: -15.5, z: 64.5, species: 'pine', scale: 1.24, windYaw: 0.42, seed: 391 }, // North-west creek bank pine
+  { x: 8.8, z: 66.8, species: 'oak', scale: 1.16, windYaw: 0.50, seed: 403 }, // North-east creek bluff oak
+  { x: 20.5, z: 82.0, species: 'pine', scale: 1.36, windYaw: 0.46, seed: 419 }, // Eastern creek bluff crown pine
+
+  // 4 Wind-Bent Moorland Pines & Oaks framing the Barrow Ridge & Coastal Overlook Pass (z: 34..62)
+  { x: -29.5, z: 55.0, species: 'pine', scale: 1.38, windYaw: 0.42, seed: 433 }, // Western Barrow ridge pine
+  { x: 5.5, z: 53.5, species: 'oak', scale: 1.14, windYaw: 0.46, seed: 449 }, // Eastern moorland twisted oak
+  { x: -21.8, z: 39.5, species: 'pine', scale: 1.30, windYaw: 0.40, seed: 461 }, // West Coastal Overlook sentinel pine
+  { x: 3.2, z: 38.0, species: 'pine', scale: 1.26, windYaw: 0.48, seed: 479 }, // East Coastal Overlook wind-bent pine
+];
+
+// ============================================================================
+// 2. HAMEAU DE KER-YS (3 Mossy Cottages, Hearth, Well, Cart, Signpost & Murets)
+// ============================================================================
+
+interface BretonCottageProps {
+  position: [number, number, number];
+  rotationY: number;
+  width: number;
+  depth: number;
+  wallHeight: number;
+  ruined?: boolean;
+  hasLogShed?: boolean;
+  hasHerbalPorch?: boolean;
+  smokePhase: number;
+  mats: {
+    masonry: THREE.MeshToonMaterial;
+    darkMasonry: THREE.MeshToonMaterial;
+    slateRoof: THREE.MeshToonMaterial;
+    timber: THREE.MeshToonMaterial;
+    darkTimber: THREE.MeshToonMaterial;
+    windowGlow: THREE.MeshToonMaterial;
+    iron: THREE.MeshToonMaterial;
+    moss: THREE.MeshToonMaterial;
+    herbBundle: THREE.MeshToonMaterial;
+    smokeMat: THREE.ShaderMaterial;
+    outlineMat: THREE.MeshBasicMaterial;
+  };
+}
+
+const BretonCottage: React.FC<BretonCottageProps> = ({
+  position,
+  rotationY,
+  width,
+  depth,
+  wallHeight,
+  ruined = false,
+  hasLogShed = false,
+  hasHerbalPorch = false,
+  smokePhase,
+  mats,
+}) => {
+  const smokeRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  const { gableGeom, roofMossGeom } = useMemo(() => {
+    const hw = width * 0.5;
+    const roofRise = hw * 0.92;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, 0);
+    shape.lineTo(hw, 0);
+    shape.lineTo(0, roofRise);
+    shape.closePath();
+
+    const gGeom = new THREE.ExtrudeGeometry(shape, { depth: 0.42, bevelEnabled: false });
+    gGeom.translate(0, 0, -0.21);
+
+    const mGeom = buildMossBlanketGeometry(
+      hw * 1.12,
+      depth * 0.72,
+      0.14,
+      0.16,
+      smokePhase * 17.3 + 5.1
+    );
+    return { gableGeom: gGeom, roofMossGeom: mGeom };
+  }, [width, depth, smokePhase]);
+
+  useEffect(() => {
+    return () => {
+      gableGeom.dispose();
+      roofMossGeom.dispose();
+    };
+  }, [gableGeom, roofMossGeom]);
+
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const roofRise = hw * 0.92;
+  const slopeLen = Math.hypot(hw + 0.36, roofRise + 0.16);
+  const roofAngle = Math.atan2(roofRise, hw);
+  const chimneyY = wallHeight + roofRise + 0.85;
+
+  useFrame(({ clock }) => {
+    if (ruined) return;
+    const t = clock.elapsedTime;
+    for (let i = 0; i < 3; i++) {
+      const m = smokeRefs.current[i];
+      if (!m) continue;
+      const cycle = (t * 0.24 + smokePhase + i * 0.333) % 1.0;
+      m.position.set(
+        cycle * 1.65 + Math.sin(t * 1.4 + i * 2.0) * 0.18,
+        chimneyY + 0.95 + cycle * 3.2,
+        -hd + 0.55 + cycle * 0.55
+      );
+      const sc = 0.85 + cycle * 1.85;
+      m.scale.set(sc * 1.15, sc * 1.05, 1);
+    }
+  });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {/* Deep stone foundation plinth so cottage never floats on uneven turf */}
+      <mesh position={[0, -0.38, 0]} material={mats.darkMasonry} receiveShadow>
+        <boxGeometry args={[width + 0.45, 1.25, depth + 0.45]} />
+      </mesh>
+
+      {/* Main coursed granite masonry walls */}
+      <mesh position={[0, wallHeight * 0.5, 0]} material={mats.masonry} castShadow receiveShadow>
+        <boxGeometry args={[width, wallHeight, depth]} />
+      </mesh>
+      <mesh
+        position={[0, wallHeight * 0.5, 0]}
+        material={mats.outlineMat}
+        scale={[1.012, 1.01, 1.012]}
+      >
+        <boxGeometry args={[width, wallHeight, depth]} />
+      </mesh>
+
+      {/* Heavy dark corner quoin stones */}
+      {[-1, 1].map((sx) =>
+        [-1, 1].map((sz) => (
+          <mesh
+            key={`${sx}_${sz}`}
+            position={[sx * (hw + 0.04), wallHeight * 0.5, sz * (hd + 0.04)]}
+            material={mats.darkMasonry}
+            castShadow
+          >
+            <boxGeometry args={[0.32, wallHeight + 0.06, 0.32]} />
+          </mesh>
+        ))
+      )}
+
+      {/* Front & back triangular stone gables */}
+      <mesh position={[0, wallHeight, hd - 0.18]} geometry={gableGeom} material={mats.masonry} castShadow />
+      <mesh position={[0, wallHeight, -hd + 0.18]} geometry={gableGeom} material={mats.masonry} castShadow />
+
+      {/* Pitched dark weathered Breton slate roof slopes (partially collapsed rafters if ruined barn) */}
+      <group
+        position={[-hw * 0.5 - 0.06, wallHeight + roofRise * 0.5 + 0.04, 0]}
+        rotation={[0, 0, roofAngle]}
+      >
+        <mesh material={mats.slateRoof} castShadow receiveShadow>
+          <boxGeometry args={[slopeLen, 0.22, ruined ? depth * 0.62 : depth + 0.55]} />
+        </mesh>
+        <mesh position={[0, 0.14, 0]} geometry={roofMossGeom} material={mats.moss} receiveShadow />
+      </group>
+
+      {!ruined ? (
+        <group
+          position={[hw * 0.5 + 0.06, wallHeight + roofRise * 0.5 + 0.04, 0]}
+          rotation={[0, 0, -roofAngle]}
+        >
+          <mesh material={mats.slateRoof} castShadow receiveShadow>
+            <boxGeometry args={[slopeLen, 0.22, depth + 0.55]} />
+          </mesh>
+        </group>
+      ) : (
+        /* Ruined barn exposed weathered oak roof rafters on open side */
+        [-hd * 0.62, -hd * 0.22, hd * 0.18, hd * 0.56].map((rz, ri) => (
+          <mesh
+            key={ri}
+            position={[hw * 0.48, wallHeight + roofRise * 0.48, rz]}
+            rotation={[0, 0, -roofAngle]}
+            material={mats.darkTimber}
+            castShadow
+          >
+            <boxGeometry args={[ri === 2 ? slopeLen * 0.65 : slopeLen * 0.94, 0.14, 0.15]} />
+          </mesh>
+        ))
+      )}
+
+      {/* Heavy oak ridge beam */}
+      <mesh position={[0, wallHeight + roofRise + 0.14, 0]} material={mats.darkTimber} castShadow>
+        <boxGeometry args={[0.24, 0.24, depth + 0.62]} />
+      </mesh>
+
+      {/* Front facade: heavy oak plank door (or wide barn arch) + recessed glowing leaded windows */}
+      {!ruined ? (
+        <>
+          {/* Front entrance on +Z face */}
+          <group position={[0, 0, hd + 0.04]}>
+            <mesh position={[0, 1.05, 0]} material={mats.darkMasonry}>
+              <boxGeometry args={[1.38, 2.15, 0.18]} />
+            </mesh>
+            <mesh position={[0, 1.02, 0.06]} material={mats.timber} castShadow>
+              <boxGeometry args={[1.06, 1.98, 0.1]} />
+            </mesh>
+            {/* Iron strap hinges */}
+            <mesh position={[-0.24, 1.52, 0.12]} material={mats.iron}>
+              <boxGeometry args={[0.52, 0.06, 0.03]} />
+            </mesh>
+            <mesh position={[-0.24, 0.62, 0.12]} material={mats.iron}>
+              <boxGeometry args={[0.52, 0.06, 0.03]} />
+            </mesh>
+
+            {/* Overhanging timber porch awning & hanging dried herb bundles on Katell's cottage */}
+            {hasHerbalPorch && (
+              <group position={[0, 2.28, 0.62]}>
+                <mesh rotation={[0.28, 0, 0]} material={mats.slateRoof} castShadow>
+                  <boxGeometry args={[2.35, 0.14, 1.48]} />
+                </mesh>
+                {[-0.95, 0.95].map((px, pi) => (
+                  <mesh key={pi} position={[px, -1.16, 0.45]} material={mats.darkTimber} castShadow>
+                    <boxGeometry args={[0.14, 2.22, 0.14]} />
+                  </mesh>
+                ))}
+                {/* Hanging dried heather/herb bundles under porch eaves */}
+                {[-0.64, -0.34, 0.34, 0.64].map((hx, hi) => (
+                  <mesh key={hi} position={[hx, -0.28, 0.56]} rotation={[0.08, 0, (hi - 1.5) * 0.08]} material={mats.herbBundle}>
+                    <coneGeometry args={[0.09, 0.38, 6]} />
+                  </mesh>
+                ))}
+              </group>
+            )}
+          </group>
+
+          {/* Warm recessed glowing leaded mullioned windows */}
+          {[-hw * 0.56, hw * 0.56].map((wx, wi) => (
+            <group key={wi} position={[wx, wallHeight * 0.56, hd + 0.03]}>
+              <mesh material={mats.darkMasonry}>
+                <boxGeometry args={[0.92, 1.06, 0.16]} />
+              </mesh>
+              <mesh position={[0, -0.54, 0.06]} material={mats.darkMasonry}>
+                <boxGeometry args={[1.04, 0.14, 0.24]} />
+              </mesh>
+              <mesh position={[0, 0, 0.07]} material={mats.windowGlow}>
+                <boxGeometry args={[0.66, 0.82, 0.06]} />
+              </mesh>
+              <mesh position={[0, 0, 0.11]} material={mats.iron}>
+                <boxGeometry args={[0.045, 0.84, 0.03]} />
+              </mesh>
+              <mesh position={[0, 0.05, 0.11]} material={mats.iron}>
+                <boxGeometry args={[0.68, 0.045, 0.03]} />
+              </mesh>
+            </group>
+          ))}
+
+          {/* Side glowing window */}
+          <group position={[hw + 0.03, wallHeight * 0.56, 0]} rotation={[0, Math.PI / 2, 0]}>
+            <mesh material={mats.darkMasonry}>
+              <boxGeometry args={[0.92, 1.02, 0.16]} />
+            </mesh>
+            <mesh position={[0, 0, 0.07]} material={mats.windowGlow}>
+              <boxGeometry args={[0.64, 0.78, 0.06]} />
+            </mesh>
+            <mesh position={[0, 0, 0.11]} material={mats.iron}>
+              <boxGeometry args={[0.045, 0.80, 0.03]} />
+            </mesh>
+            <mesh position={[0, 0.04, 0.11]} material={mats.iron}>
+              <boxGeometry args={[0.66, 0.045, 0.03]} />
+            </mesh>
+          </group>
+
+          {/* Rugged tapered stone chimney stack + animated curling smoke wisps */}
+          <group position={[0, 0, 0]}>
+            <mesh
+              position={[0, wallHeight + roofRise * 0.65, -hd + 0.45]}
+              material={mats.darkMasonry}
+              castShadow
+            >
+              <boxGeometry args={[0.96, roofRise + 1.45, 0.92]} />
+            </mesh>
+            <mesh
+              position={[0, chimneyY, -hd + 0.45]}
+              material={mats.masonry}
+              castShadow
+            >
+              <boxGeometry args={[1.14, 0.24, 1.1]} />
+            </mesh>
+            {[0, 1, 2].map((si) => (
+              <mesh
+                key={si}
+                ref={(el) => {
+                  smokeRefs.current[si] = el;
+                }}
+                position={[0, chimneyY + 1.2 + si, -hd + 0.55]}
+                material={mats.smokeMat}
+                renderOrder={4}
+              >
+                <planeGeometry args={[1.4, 1.4]} />
+              </mesh>
+            ))}
+          </group>
+        </>
+      ) : (
+        /* Ruined stone barn wide timber doorway opening */
+        <group position={[0, 0, hd + 0.04]}>
+          <mesh position={[0, 1.25, 0]} material={mats.darkTimber}>
+            <boxGeometry args={[2.15, 2.35, 0.18]} />
+          </mesh>
+          <mesh position={[0, 2.42, 0.06]} material={mats.darkTimber} castShadow>
+            <boxGeometry args={[2.55, 0.24, 0.28]} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Attached timber lean-to log-shed & chopped oak firewood stack */}
+      {hasLogShed && (
+        <group position={[-hw - 0.85, 0, 0.4]}>
+          <mesh position={[0, 1.88, 0]} rotation={[0, 0, 0.36]} material={mats.slateRoof} castShadow>
+            <boxGeometry args={[1.85, 0.14, 3.1]} />
+          </mesh>
+          {[-1.3, 1.3].map((lz, li) => (
+            <mesh key={li} position={[-0.78, 0.82, lz]} material={mats.darkTimber} castShadow>
+              <boxGeometry args={[0.14, 1.65, 0.14]} />
+            </mesh>
+          ))}
+          {/* Stacked chopped firewood logs */}
+          {[0, 1, 2, 3, 4].map((row) =>
+            [0, 1, 2].map((col) => (
+              <mesh
+                key={`${row}_${col}`}
+                position={[-0.22 + (col - 1) * 0.22, 0.16 + row * 0.17, (row % 2) * 0.08]}
+                rotation={[Math.PI / 2, 0, 0]}
+                material={row % 2 === 0 ? mats.timber : mats.darkTimber}
+                castShadow
+              >
+                <cylinderGeometry args={[0.085, 0.095, 2.15, 6]} />
+              </mesh>
+            ))
+          )}
+        </group>
+      )}
+    </group>
+  );
+};
+
+/**
+ * Full Hameau de Ker-Ys Settlement:
+ * 3 mossy Breton cottages, crackling hearth & cauldron, stone village well,
+ * wooden peasant cart & peat stacks, weathered crossroads signpost, flagstones & murets.
+ */
+const HameauDeKerYs: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outlineMat }) => {
+  const hearthLightRef = useRef<THREE.PointLight>(null);
+  const signpostLightRef = useRef<THREE.PointLight>(null);
+  const flameRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const sparkRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const steamRef = useRef<THREE.Mesh | null>(null);
+
+  const westY = useMemo(() => getTerrainHeight(COTTAGE_WEST.x, COTTAGE_WEST.z), []);
+  const eastY = useMemo(() => getTerrainHeight(COTTAGE_EAST.x, COTTAGE_EAST.z), []);
+  const barnY = useMemo(() => getTerrainHeight(BARN_SOUTHWEST.x, BARN_SOUTHWEST.z), []);
+  const hearthY = useMemo(
+    () => getTerrainHeight(WORLD_LANDMARKS.hamletHearth.x, WORLD_LANDMARKS.hamletHearth.z),
+    []
+  );
+  const wellY = useMemo(() => getTerrainHeight(VILLAGE_WELL.x, VILLAGE_WELL.z), []);
+  const cartY = useMemo(() => getTerrainHeight(PEASANT_CART.x, PEASANT_CART.z), []);
+  const signY = useMemo(
+    () => getTerrainHeight(WORLD_LANDMARKS.hamletSignpost.x, WORLD_LANDMARKS.hamletSignpost.z),
+    []
+  );
+
+  const {
+    cottageMats,
+    hearthRingGeom,
+    hamletMuretStoneGeom,
+    hamletMuretMossGeom,
+    hamletFlagstoneGeom,
+    signpostPostGeom,
+    signpostBaseGeom,
+    signpostPlankMat,
+    graniteMat,
+    flameMat,
+    emberMat,
+    sparkMat,
+    steamMat,
+    sparks,
+  } = useMemo(() => {
+    const rng = createRng(9412);
+
+    const masonry = createBdToonMaterial('#7e8582', {
+      textureKind: 'masonry',
+      textureRepeat: [3, 2],
+      rimColor: '#96a09e',
+      rimStrength: 0.14,
+    });
+    const darkMasonry = createBdToonMaterial('#565e60', {
+      textureKind: 'masonry',
+      textureRepeat: [2, 2],
+    });
+    const slateRoof = createBdToonMaterial('#353f46', {
+      textureKind: 'granite',
+      textureRepeat: [4, 2],
+      rimColor: '#7b8a90',
+      rimStrength: 0.15,
+    });
+    const timber = createBdToonMaterial('#5a4838', {
+      textureKind: 'wood',
+      textureRepeat: [1, 2],
+    });
+    const darkTimber = createBdToonMaterial('#3d3025', {
+      textureKind: 'wood',
+      textureRepeat: [2, 1],
+    });
+    const windowGlow = createBdToonMaterial('#f5b454', {
+      emissive: '#e89635',
+      emissiveIntensity: 2.15,
+    });
+    const iron = createBdToonMaterial('#1e2428', {
+      rimColor: '#6f7e84',
+      rimStrength: 0.16,
+    });
+    const moss = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: createCrosshatchTexture(2),
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+    const herbBundle = createBdToonMaterial('#584852', { textureKind: 'hatch', textureRepeat: 2 });
+    const smokeMat = createMistShaderMaterial(14.7, 0.28, '#8a9598');
+
+    // Circular cleaved granite hearthstone ring (10 wedged stones)
+    const hParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const g = buildCleavedGraniteGeometry({
+        rx: 0.28,
+        ry: 0.18,
+        rz: 0.22,
+        detail: 2,
+        seed: 700 + i * 13,
+        flatBottom: -0.15,
+        autoPlaneCount: 7,
+        mossThresholdY: 0.08,
+        mossStrength: 0.35,
+        uvScale: 1.1,
+      });
+      g.rotateY(-a + (rng() - 0.5) * 0.2);
+      g.translate(Math.cos(a) * 0.88, 0.12, Math.sin(a) * 0.88);
+      hParts.push(g);
+    }
+    const hRingGeom = mergeGeometries(hParts, false);
+    hParts.forEach((p) => p.dispose());
+
+    // Winding irregular dry-stone hamlet & country lane murets (cleaved fieldstones + joint moss)
+    const wallProtos = [0, 1, 2].map((idx) =>
+      buildCleavedGraniteGeometry({
+        rx: 0.38 + idx * 0.04,
+        ry: 0.16 + (idx % 2) * 0.03,
+        rz: 0.26,
+        detail: 2,
+        seed: 910 + idx * 19,
+        flatBottom: -0.14,
+        flatTop: 0.14,
+        autoPlaneCount: 8,
+        mossThresholdY: 0.05,
+        mossStrength: 0.52,
+        uvScale: 0.9,
+      })
+    );
+    const muretStoneParts: THREE.BufferGeometry[] = [];
+    const muretMossParts: THREE.BufferGeometry[] = [];
+
+    const addMuretRun = (pts: ReadonlyArray<[number, number]>, spacing = 0.66) => {
+      for (let s = 0; s < pts.length - 1; s++) {
+        const [x0, z0] = pts[s];
+        const [x1, z1] = pts[s + 1];
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const count = Math.max(3, Math.round(len / spacing));
+        const yaw = Math.atan2(x1 - x0, z1 - z0);
+
+        for (let i = 0; i < count; i++) {
+          const u = i / Math.max(1, count - 1);
+          const bx = x0 + (x1 - x0) * u;
+          const bz = z0 + (z1 - z0) * u;
+          const by = getTerrainHeight(bx, bz);
+          const courses = i === 0 || i === count - 1 ? 2 : 2 + (rng() > 0.35 ? 1 : 0);
+
+          let curY = by - 0.05;
+          for (let c = 0; c < courses; c++) {
+            const sx = bx + (rng() - 0.5) * 0.1;
+            const sz = bz + (rng() - 0.5) * 0.1;
+            const cy = Math.max(curY, getTerrainHeight(sx, sz) - 0.04) + 0.14;
+            curY = cy + 0.1;
+
+            const st = wallProtos[Math.floor(rng() * wallProtos.length)].clone();
+            const scX = 0.8 + rng() * 0.45;
+            const scY = 0.78 + rng() * 0.4;
+            const scZ = 0.85 + rng() * 0.42;
+            st.scale(scX, scY, scZ);
+            st.rotateX((rng() - 0.5) * 0.14);
+            st.rotateY(yaw + Math.PI * 0.5 + (rng() - 0.5) * 0.25);
+            st.rotateZ((rng() - 0.5) * 0.12);
+            st.translate(sx, cy, sz);
+            muretStoneParts.push(st);
+
+            if (c === courses - 1 && rng() > 0.42) {
+              const mp = buildMossBlanketGeometry(
+                0.4 + rng() * 0.2,
+                0.28 + rng() * 0.14,
+                0.08,
+                0.08,
+                i * 11 + c * 7 + s * 29
+              );
+              mp.rotateY(yaw);
+              mp.translate(sx, cy + 0.12 * scY, sz);
+              muretMossParts.push(mp);
+            }
+          }
+        }
+      }
+    };
+
+    // Dry-stone walls enclosing hamlet green & framing the country lane north toward the bridge
+    addMuretRun([
+      [-12.2, 89.2],
+      [-9.2, 87.8],
+      [-7.6, 82.8],
+      [-7.4, 78.6],
+    ]);
+    addMuretRun([
+      [8.4, 89.4],
+      [2.6, 87.6],
+      [-0.4, 83.2],
+      [-0.8, 78.6],
+    ]);
+    addMuretRun([
+      [-3.5, 108.8],
+      [2.2, 108.2],
+      [8.5, 106.4],
+    ]);
+
+    const mergedMuretStone = mergeGeometries(muretStoneParts, false);
+    const mergedMuretMoss = mergeGeometries(muretMossParts, false);
+    wallProtos.forEach((p) => p.dispose());
+    muretStoneParts.forEach((p) => p.dispose());
+    muretMossParts.forEach((p) => p.dispose());
+
+    // Grounded mossy hamlet flagstones circling the hearth, Katell's spot & village well
+    const flagParts: THREE.BufferGeometry[] = [];
+    const flagSpots: Array<[number, number, number]> = [
+      [2.2, 95.8, 1.5],
+      [3.6, 95.3, 0.95],
+      [4.5, 94.8, 1.05],
+      [0.6, 96.4, 0.9],
+      [1.2, 97.9, 0.85],
+      [3.4, 97.6, 0.82],
+      [-0.8, 99.6, 0.95],
+      [-2.0, 100.5, 1.1],
+      [-2.8, 97.4, 0.88],
+      [-3.5, 93.2, 0.84],
+      [5.4, 100.4, 0.86],
+      [6.8, 102.0, 1.45],
+      [-4.2, 89.2, 1.05],
+    ];
+    flagSpots.forEach(([fx, fz, rad], fi) => {
+      const fg = buildCleavedGraniteGeometry({
+        rx: rad,
+        ry: 0.08,
+        rz: rad * 0.86,
+        detail: 2,
+        seed: 960 + fi * 13,
+        planes: [
+          { nx: 0, ny: 1, nz: 0, d: 0.055 },
+          { nx: 0, ny: -1, nz: 0, d: 0.06 },
+          { nx: 0.92, ny: 0.35, nz: 0.14, d: rad * 0.84 },
+          { nx: -0.92, ny: 0.35, nz: -0.14, d: rad * 0.84 },
+          { nx: 0.14, ny: 0.35, nz: 0.92, d: rad * 0.74 },
+          { nx: -0.14, ny: 0.35, nz: -0.92, d: rad * 0.74 },
+        ],
+        mossThresholdY: 0.02,
+        mossStrength: 0.35,
+        uvScale: 0.75,
+      });
+      fg.rotateY(fi * 0.85);
+      fg.translate(fx, getTerrainHeight(fx, fz) - 0.02, fz);
+      flagParts.push(fg);
+    });
+    const mergedFlags = mergeGeometries(flagParts, false);
+    flagParts.forEach((p) => p.dispose());
+
+    // Crooked carved oak crossroads signpost + mossy milestone base
+    const sCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.25, 0),
+      new THREE.Vector3(0.05, 0.95, -0.04),
+      new THREE.Vector3(-0.04, 1.95, 0.03),
+      new THREE.Vector3(0.02, 2.75, -0.02),
+    ]);
+    const sPostGeom = buildTaperedBranchGeometry(sCurve, 10, 0.125, 0.095, 7, {
+      gnarlAmp: 0.08,
+      seed: 71.2,
+      baseMoss: 0.45,
+    });
+    const sBaseGeom = buildCleavedGraniteGeometry({
+      rx: 0.48,
+      ry: 0.24,
+      rz: 0.44,
+      detail: 2,
+      seed: 742,
+      flatBottom: -0.22,
+      autoPlaneCount: 8,
+      mossThresholdY: 0.06,
+      mossStrength: 0.72,
+      uvScale: 0.95,
+    });
+
+    const graniteTex = createGraniteRockTexture(2);
+    const gMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: graniteTex,
+      bumpMap: graniteTex,
+      bumpScale: 0.06,
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+
+    const sPlankMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: getSignpostPlankTexture(),
+      gradientMap: createToonGradientTexture(),
+      fog: true,
+    });
+
+    const sparkList = Array.from({ length: 8 }, (_, idx) => ({
+      angle: (idx / 8) * Math.PI * 2,
+      radius: 0.12 + rng() * 0.28,
+      speed: 0.65 + rng() * 0.55,
+      phase: rng() * Math.PI * 2,
+    }));
+
+    return {
+      cottageMats: {
+        masonry,
+        darkMasonry,
+        slateRoof,
+        timber,
+        darkTimber,
+        windowGlow,
+        iron,
+        moss,
+        herbBundle,
+        smokeMat,
+        outlineMat,
+      },
+      hearthRingGeom: hRingGeom,
+      hamletMuretStoneGeom: mergedMuretStone,
+      hamletMuretMossGeom: mergedMuretMoss,
+      hamletFlagstoneGeom: mergedFlags,
+      signpostPostGeom: sPostGeom,
+      signpostBaseGeom: sBaseGeom,
+      signpostPlankMat: sPlankMat,
+      graniteMat: gMat,
+      flameMat: createBdToonMaterial('#ffbe52', {
+        emissive: '#f28c24',
+        emissiveIntensity: 3.1,
+      }),
+      emberMat: createBdToonMaterial('#d9581a', {
+        emissive: '#e65a19',
+        emissiveIntensity: 2.2,
+      }),
+      sparkMat: new THREE.MeshBasicMaterial({
+        color: '#ffcf6b',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+      steamMat: createMistShaderMaterial(4.9, 0.26, '#9cb89f'),
+      sparks: sparkList,
+    };
+  }, [outlineMat]);
+
+  useEffect(() => {
+    return () => {
+      cottageMats.masonry.dispose();
+      cottageMats.darkMasonry.dispose();
+      cottageMats.slateRoof.dispose();
+      cottageMats.timber.dispose();
+      cottageMats.darkTimber.dispose();
+      cottageMats.windowGlow.dispose();
+      cottageMats.iron.dispose();
+      cottageMats.moss.dispose();
+      cottageMats.herbBundle.dispose();
+      cottageMats.smokeMat.dispose();
+      hearthRingGeom.dispose();
+      hamletMuretStoneGeom.dispose();
+      hamletMuretMossGeom.dispose();
+      hamletFlagstoneGeom.dispose();
+      signpostPostGeom.dispose();
+      signpostBaseGeom.dispose();
+      signpostPlankMat.dispose();
+      graniteMat.dispose();
+      flameMat.dispose();
+      emberMat.dispose();
+      sparkMat.dispose();
+      steamMat.dispose();
+    };
+  }, [
+    cottageMats,
+    hearthRingGeom,
+    hamletMuretStoneGeom,
+    hamletMuretMossGeom,
+    hamletFlagstoneGeom,
+    signpostPostGeom,
+    signpostBaseGeom,
+    signpostPlankMat,
+    graniteMat,
+    flameMat,
+    emberMat,
+    sparkMat,
+    steamMat,
+  ]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    cottageMats.smokeMat.uniforms.uTime.value = t * 0.7;
+    steamMat.uniforms.uTime.value = t * 1.1;
+
+    if (hearthLightRef.current) {
+      hearthLightRef.current.intensity =
+        3.4 + Math.sin(t * 7.8) * 0.45 + Math.cos(t * 14.3) * 0.22;
+    }
+    if (signpostLightRef.current) {
+      signpostLightRef.current.intensity = 2.2 + Math.sin(t * 6.2 + 1.4) * 0.25;
+    }
+
+    for (let i = 0; i < 3; i++) {
+      const fl = flameRefs.current[i];
+      if (!fl) continue;
+      const flicker = 0.85 + Math.sin(t * (9.5 + i * 2.1) + i * 1.7) * 0.22;
+      fl.scale.set(0.88 + i * 0.08, flicker * (1.0 + i * 0.14), 0.88 + i * 0.08);
+      fl.rotation.y = t * (1.8 + i * 0.7);
+    }
+
+    for (let i = 0; i < sparks.length; i++) {
+      const spMesh = sparkRefs.current[i];
+      if (!spMesh) continue;
+      const s = sparks[i];
+      const life = (t * s.speed + s.phase) % 1.0;
+      const r = s.radius * (1 + life * 1.35);
+      const a = s.angle + t * 1.4 + life * 1.8;
+      spMesh.position.set(
+        Math.cos(a) * r + life * 0.25,
+        0.38 + life * 1.95,
+        Math.sin(a) * r
+      );
+      const sc = Math.max(0.008, (1 - life) * 0.032);
+      spMesh.scale.setScalar(sc);
+    }
+
+    if (steamRef.current) {
+      steamRef.current.position.y = 1.24 + Math.sin(t * 1.3) * 0.06;
+    }
+  });
+
+  return (
+    <group>
+      {/* 1. Three Mossy Coursed-Granite Breton Cottages enclosing Hameau de Ker-Ys */}
+      <BretonCottage
+        position={[COTTAGE_WEST.x, westY, COTTAGE_WEST.z]}
+        rotationY={Math.PI * 0.5 - 0.14}
+        width={5.4}
+        depth={7.4}
+        wallHeight={3.1}
+        hasLogShed
+        smokePhase={0.1}
+        mats={cottageMats}
+      />
+      <BretonCottage
+        position={[COTTAGE_EAST.x, eastY, COTTAGE_EAST.z]}
+        rotationY={-Math.PI * 0.5 - 0.16}
+        width={5.8}
+        depth={7.8}
+        wallHeight={3.25}
+        hasHerbalPorch
+        smokePhase={0.55}
+        mats={cottageMats}
+      />
+      <BretonCottage
+        position={[BARN_SOUTHWEST.x, barnY, BARN_SOUTHWEST.z]}
+        rotationY={0.44}
+        width={5.2}
+        depth={6.8}
+        wallHeight={2.95}
+        ruined
+        smokePhase={0.8}
+        mats={cottageMats}
+      />
+
+      {/* 2. Crackling Wayside Stone Hearth & Hanging Iron Cauldron at WORLD_LANDMARKS.hamletHearth */}
+      <group position={[WORLD_LANDMARKS.hamletHearth.x, hearthY, WORLD_LANDMARKS.hamletHearth.z]}>
+        <mesh geometry={hearthRingGeom} material={graniteMat} castShadow receiveShadow />
+        {/* Glowing ember ash bed & crossed charred oak logs */}
+        <mesh position={[0, 0.09, 0]} material={emberMat}>
+          <cylinderGeometry args={[0.58, 0.64, 0.12, 10]} />
+        </mesh>
+        {[0.25, 1.35, 2.35].map((ang, li) => (
+          <mesh
+            key={li}
+            position={[Math.cos(ang) * 0.12, 0.19, Math.sin(ang) * 0.12]}
+            rotation={[0.25, ang, Math.PI / 2 - 0.25]}
+            material={cottageMats.darkTimber}
+            castShadow
+          >
+            <cylinderGeometry args={[0.075, 0.085, 0.88, 6]} />
+          </mesh>
+        ))}
+
+        {/* Wrought-iron tripod & hanging cauldron */}
+        {[0, 1, 2].map((ti) => {
+          const a = (ti / 3) * Math.PI * 2 + 0.4;
+          return (
+            <mesh
+              key={ti}
+              position={[Math.cos(a) * 0.46, 0.86, Math.sin(a) * 0.46]}
+              rotation={[Math.sin(a) * 0.26, 0, -Math.cos(a) * 0.26]}
+              material={cottageMats.iron}
+              castShadow
+            >
+              <cylinderGeometry args={[0.032, 0.042, 1.84, 5]} />
+            </mesh>
+          );
+        })}
+        <mesh position={[0, 1.32, 0]} material={cottageMats.iron}>
+          <cylinderGeometry args={[0.018, 0.018, 0.72, 5]} />
+        </mesh>
+        <mesh position={[0, 0.82, 0]} material={cottageMats.iron} castShadow>
+          <sphereGeometry args={[0.32, 10, 8, 0, Math.PI * 2, 0.35, Math.PI - 0.35]} />
+        </mesh>
+        <mesh position={[0, 0.96, 0]} rotation={[Math.PI / 2, 0, 0]} material={cottageMats.iron}>
+          <torusGeometry args={[0.29, 0.028, 6, 14]} />
+        </mesh>
+
+        {/* Animated flickering flames, rising ember sparks & subtle herbal cauldron steam */}
+        {[
+          [0, 0.36, 0, 0.24, 0.56],
+          [-0.14, 0.32, 0.1, 0.16, 0.44],
+          [0.14, 0.30, -0.1, 0.17, 0.42],
+        ].map(([fx, fy, fz, r, h], fi) => (
+          <mesh
+            key={fi}
+            ref={(el) => {
+              flameRefs.current[fi] = el;
+            }}
+            position={[fx, fy, fz]}
+            material={flameMat}
+          >
+            <coneGeometry args={[r, h, 6]} />
+          </mesh>
+        ))}
+
+        {sparks.map((_, si) => (
+          <mesh
+            key={si}
+            ref={(el) => {
+              sparkRefs.current[si] = el;
+            }}
+            material={sparkMat}
+          >
+            <octahedronGeometry args={[1, 0]} />
+          </mesh>
+        ))}
+
+        <mesh ref={steamRef} position={[0, 1.24, 0]} material={steamMat} renderOrder={4}>
+          <planeGeometry args={[1.1, 1.0]} />
+        </mesh>
+
+        <pointLight
+          ref={hearthLightRef}
+          position={[0, 1.05, 0]}
+          color="#eb9c38"
+          intensity={3.4}
+          distance={14}
+          decay={1.6}
+        />
+      </group>
+
+      {/* 3. Ancient Mossy Stone Village Well at (6.8, 9.2, 102.0) */}
+      <group position={[VILLAGE_WELL.x, wellY, VILLAGE_WELL.z]} rotation={[0, -0.45, 0]}>
+        <mesh position={[0, 0.42, 0]} material={cottageMats.masonry} castShadow receiveShadow>
+          <cylinderGeometry args={[0.88, 0.96, 1.05, 10]} />
+        </mesh>
+        <mesh position={[0, 0.94, 0]} rotation={[Math.PI / 2, 0, 0]} material={cottageMats.darkMasonry} castShadow>
+          <torusGeometry args={[0.82, 0.12, 6, 12]} />
+        </mesh>
+        {/* Dark well shaft interior */}
+        <mesh position={[0, 0.91, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.72, 10]} />
+          <meshBasicMaterial color="#0d1316" />
+        </mesh>
+        {/* Twin oak roof posts & pitched slate well-roof */}
+        {[-0.84, 0.84].map((wx, wi) => (
+          <mesh key={wi} position={[wx, 1.56, 0]} material={cottageMats.darkTimber} castShadow>
+            <boxGeometry args={[0.14, 1.65, 0.14]} />
+          </mesh>
+        ))}
+        <mesh position={[0, 2.52, -0.42]} rotation={[0.62, 0, 0]} material={cottageMats.slateRoof} castShadow>
+          <boxGeometry args={[2.1, 0.12, 1.15]} />
+        </mesh>
+        <mesh position={[0, 2.52, 0.42]} rotation={[-0.62, 0, 0]} material={cottageMats.slateRoof} castShadow>
+          <boxGeometry args={[2.1, 0.12, 1.15]} />
+        </mesh>
+        {/* Windlass roller & hanging oak bucket */}
+        <mesh position={[0, 1.88, 0]} rotation={[0, 0, Math.PI / 2]} material={cottageMats.timber}>
+          <cylinderGeometry args={[0.08, 0.08, 1.68, 7]} />
+        </mesh>
+        <mesh position={[0, 1.38, 0]} material={cottageMats.timber} castShadow>
+          <cylinderGeometry args={[0.2, 0.16, 0.34, 8]} />
+        </mesh>
+      </group>
+
+      {/* 4. Weathered Wooden Peasant Cart & Cut Peat Stacks at (-9.0, 91.5) */}
+      <group position={[PEASANT_CART.x, cartY, PEASANT_CART.z]} rotation={[0, 0.58, 0]}>
+        {/* Planked cart bed & side rails */}
+        <mesh position={[0, 0.66, 0]} rotation={[-0.14, 0, 0]} material={cottageMats.timber} castShadow receiveShadow>
+          <boxGeometry args={[1.42, 0.14, 2.25]} />
+        </mesh>
+        {[-0.68, 0.68].map((sx, si) => (
+          <group key={si} position={[sx, 0.94, 0]} rotation={[-0.14, 0, 0]}>
+            <mesh material={cottageMats.darkTimber} castShadow>
+              <boxGeometry args={[0.08, 0.52, 2.22]} />
+            </mesh>
+          </group>
+        ))}
+        {/* Resting front shafts */}
+        {[-0.44, 0.44].map((sx, si) => (
+          <mesh
+            key={si}
+            position={[sx, 0.38, 1.62]}
+            rotation={[0.24, 0, 0]}
+            material={cottageMats.darkTimber}
+            castShadow
+          >
+            <boxGeometry args={[0.08, 0.09, 1.48]} />
+          </mesh>
+        ))}
+        {/* Spoked iron-rimmed wooden cart wheels */}
+        {[-0.82, 0.82].map((wx, wi) => (
+          <group key={wi} position={[wx, 0.58, -0.15]} rotation={[0, Math.PI / 2, 0]}>
+            <mesh material={cottageMats.darkTimber} castShadow>
+              <torusGeometry args={[0.56, 0.065, 6, 14]} />
+            </mesh>
+            <mesh material={cottageMats.iron}>
+              <torusGeometry args={[0.61, 0.022, 5, 14]} />
+            </mesh>
+            {[0, 1, 2, 3].map((sp) => (
+              <mesh key={sp} rotation={[0, 0, (sp / 4) * Math.PI]} material={cottageMats.timber}>
+                <boxGeometry args={[0.06, 1.08, 0.05]} />
+              </mesh>
+            ))}
+          </group>
+        ))}
+        {/* Stacked peat bricks inside cart & beside it */}
+        {[
+          [0, 0.88, -0.35, 0.95, 0.34, 0.85],
+          [0.1, 1.12, -0.25, 0.72, 0.28, 0.68],
+          [1.45, 0.22, -0.5, 0.92, 0.42, 0.84],
+          [1.42, 0.54, -0.52, 0.66, 0.28, 0.62],
+        ].map(([px, py, pz, sx, sy, sz], pi) => (
+          <mesh key={pi} position={[px, py, pz]} material={cottageMats.darkTimber} castShadow receiveShadow>
+            <boxGeometry args={[sx, sy, sz]} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* 5. Weathered Wooden Crossroads Signpost at WORLD_LANDMARKS.hamletSignpost (-4.2, 9.2, 89.2) */}
+      <group
+        position={[WORLD_LANDMARKS.hamletSignpost.x, signY, WORLD_LANDMARKS.hamletSignpost.z]}
+        rotation={[0, 0.18, 0]}
+      >
+        <mesh position={[0, 0.08, 0]} geometry={signpostBaseGeom} material={graniteMat} castShadow receiveShadow />
+        <mesh geometry={signpostPostGeom} material={cottageMats.darkTimber} castShadow receiveShadow />
+        {/* Pointing directional arrow plank pointing North (-Z) toward Crique de Crozon */}
+        <mesh
+          position={[0.02, 2.28, -0.32]}
+          rotation={[0, Math.PI * 0.5, 0.04]}
+          material={signpostPlankMat}
+          castShadow
+        >
+          <boxGeometry args={[1.38, 0.32, 0.07]} />
+        </mesh>
+        {/* Lower secondary village arrow plank */}
+        <mesh
+          position={[0.38, 1.82, 0.06]}
+          rotation={[0, -0.24, -0.05]}
+          material={cottageMats.timber}
+          castShadow
+        >
+          <boxGeometry args={[0.92, 0.24, 0.065]} />
+        </mesh>
+        {/* Forged iron arm & warm glowing trail lantern */}
+        <mesh position={[0.28, 2.58, 0]} rotation={[0, 0, 0.1]} material={cottageMats.iron}>
+          <boxGeometry args={[0.56, 0.06, 0.06]} />
+        </mesh>
+        <group position={[0.52, 2.34, 0]}>
+          <mesh position={[0, 0.14, 0]} material={cottageMats.iron}>
+            <coneGeometry args={[0.15, 0.13, 6]} />
+          </mesh>
+          <mesh position={[0, -0.02, 0]} material={cottageMats.windowGlow}>
+            <cylinderGeometry args={[0.095, 0.08, 0.2, 6]} />
+          </mesh>
+          <mesh position={[0, -0.14, 0]} material={cottageMats.iron}>
+            <cylinderGeometry args={[0.11, 0.09, 0.05, 6]} />
+          </mesh>
+          <pointLight
+            ref={signpostLightRef}
+            position={[0, -0.02, 0]}
+            color="#e89635"
+            intensity={2.2}
+            distance={9}
+            decay={1.7}
+          />
+        </group>
+      </group>
+
+      {/* 6. Hamlet Flagstones & Winding Irregular Dry-Stone Murets */}
+      <mesh geometry={hamletFlagstoneGeom} material={graniteMat} receiveShadow />
+      <mesh geometry={hamletMuretStoneGeom} material={graniteMat} castShadow receiveShadow />
+      <mesh geometry={hamletMuretMossGeom} material={cottageMats.moss} receiveShadow />
+    </group>
+  );
+};
+
+// ============================================================================
+// 3. MOSSY BRETON STONE ARCH BRIDGE OVER RUISSEAU DE KER-YS
+// ============================================================================
+
+const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outlineMat }) => {
+  const bridgeLanternRef = useRef<THREE.PointLight>(null);
+
+  const bridgeDef = BRIDGES[0] ?? {
+    id: 'creek_bridge',
+    minX: -6.8,
+    maxX: -1.2,
+    minZ: 69.0,
+    maxZ: 77.4,
+    deckY: 8.2,
+  };
+
+  const centerX = (bridgeDef.minX + bridgeDef.maxX) * 0.5;
+  const centerZ = (bridgeDef.minZ + bridgeDef.maxZ) * 0.5;
+  const widthX = bridgeDef.maxX - bridgeDef.minX; // ~5.6m
+  const lengthZ = bridgeDef.maxZ - bridgeDef.minZ; // ~8.4m
+  const deckY = bridgeDef.deckY; // 8.2m
+
+  const {
+    archBodyGeom,
+    parapetMossGeom,
+    creekBouldersGeom,
+    masonryMat,
+    darkStoneMat,
+    graniteMat,
+    mossMat,
+    ironMat,
+    lanternGlowMat,
+  } = useMemo(() => {
+    const halfLen = lengthZ * 0.5;
+    const baseDepth = 3.6; // Plunges 3.6m below deckY (down to y=4.6) into creek banks
+    const archR = 2.45;
+    const archCenterY = -2.45; // Arch crown reaches -0.42m below deck surface cleanly
+
+    // Extruded granite masonry bridge vault spanning along local X (= world Z after rotation!)
+    const shape = new THREE.Shape();
+    shape.moveTo(-halfLen, -baseDepth);
+    shape.lineTo(-halfLen, 0);
+    shape.lineTo(halfLen, 0);
+    shape.lineTo(halfLen, -baseDepth);
+    shape.lineTo(archR, -baseDepth);
+    shape.lineTo(archR, archCenterY);
+    shape.absarc(0, archCenterY, archR, 0, Math.PI, false);
+    shape.lineTo(-archR, -baseDepth);
+    shape.closePath();
+
+    const bodyGeom = new THREE.ExtrudeGeometry(shape, {
+      depth: widthX,
+      bevelEnabled: false,
+      curveSegments: 16,
+    });
+    // Center extrusion & rotate so arch spans along Z (river flows along X!)
+    bodyGeom.translate(0, 0, -widthX * 0.5);
+    bodyGeom.rotateY(Math.PI * 0.5);
+
+    // Sculpted moss blankets clinging along both bridge parapets
+    const mParts: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const mp = buildMossBlanketGeometry(0.58, 2.2, 0.09, 0.14, 150 + side * 13 + i * 19);
+        mp.translate(side * (widthX * 0.5 - 0.28), 0.88, (i - 1) * 2.55);
+        mParts.push(mp);
+      }
+    }
+    const mergedMoss = mergeGeometries(mParts, false);
+    mParts.forEach((p) => p.dispose());
+
+    // Wet mossy cascade boulders protruding from the rushing creek bed upstream & downstream
+    const rng = createRng(6041);
+    const bParts: THREE.BufferGeometry[] = [];
+    const boulderXs = [-24, -19.5, -15.5, -12.2, -9.2, 1.4, 4.6, 8.8, 13.5, 18.2, 24.0];
+    boulderXs.forEach((bx, bi) => {
+      const cz = getCreekCenterZ(bx) + (rng() - 0.5) * 2.4;
+      const rx = 0.55 + rng() * 0.65;
+      const ry = 0.42 + rng() * 0.36;
+      const rz = 0.5 + rng() * 0.55;
+      const bg = buildCleavedGraniteGeometry({
+        rx,
+        ry,
+        rz,
+        detail: 2,
+        seed: 640 + bi * 17,
+        flatBottom: -ry * 0.8,
+        autoPlaneCount: 8,
+        mossThresholdY: ry * 0.25,
+        mossStrength: 0.78,
+        wetBaseY: 0.08,
+        uvScale: 0.72,
+      });
+      bg.rotateY(rng() * Math.PI * 2);
+      bg.translate(bx, 6.55 + (rng() - 0.3) * 0.28, cz);
+      bParts.push(bg);
+    });
+    const mergedCreekBoulders = mergeGeometries(bParts, false);
+    bParts.forEach((p) => p.dispose());
+
+    const graniteTex = createGraniteRockTexture(2);
+    return {
+      archBodyGeom: bodyGeom,
+      parapetMossGeom: mergedMoss,
+      creekBouldersGeom: mergedCreekBoulders,
+      masonryMat: createBdToonMaterial('#747c7a', {
+        textureKind: 'masonry',
+        textureRepeat: [3, 2],
+        rimColor: '#8d9b9d',
+        rimStrength: 0.15,
+      }),
+      darkStoneMat: createBdToonMaterial('#50585a', {
+        textureKind: 'granite',
+        textureRepeat: [2, 2],
+      }),
+      graniteMat: new THREE.MeshToonMaterial({
+        color: new THREE.Color('#ffffff'),
+        map: graniteTex,
+        bumpMap: graniteTex,
+        bumpScale: 0.06,
+        gradientMap: createToonGradientTexture(),
+        vertexColors: true,
+        fog: true,
+      }),
+      mossMat: new THREE.MeshToonMaterial({
+        color: new THREE.Color('#ffffff'),
+        map: createCrosshatchTexture(2),
+        gradientMap: createToonGradientTexture(),
+        vertexColors: true,
+        fog: true,
+      }),
+      ironMat: createBdToonMaterial('#1e2428', { rimColor: '#728288', rimStrength: 0.16 }),
+      lanternGlowMat: createBdToonMaterial('#f7be5e', {
+        emissive: '#e89635',
+        emissiveIntensity: 2.5,
+      }),
+    };
+  }, [widthX, lengthZ]);
+
+  useEffect(() => {
+    return () => {
+      archBodyGeom.dispose();
+      parapetMossGeom.dispose();
+      creekBouldersGeom.dispose();
+      masonryMat.dispose();
+      darkStoneMat.dispose();
+      graniteMat.dispose();
+      mossMat.dispose();
+      ironMat.dispose();
+      lanternGlowMat.dispose();
+    };
+  }, [
+    archBodyGeom,
+    parapetMossGeom,
+    creekBouldersGeom,
+    masonryMat,
+    darkStoneMat,
+    graniteMat,
+    mossMat,
+    ironMat,
+    lanternGlowMat,
+  ]);
+
+  useFrame(({ clock }) => {
+    if (bridgeLanternRef.current) {
+      const t = clock.elapsedTime;
+      bridgeLanternRef.current.intensity = 3.0 + Math.sin(t * 6.8 + 0.9) * 0.38;
+    }
+  });
+
+  // 11 radial granite voussoir stones tracing both East & West faces of the stone arch
+  const voussoirAngles = useMemo(
+    () => Array.from({ length: 11 }, (_, i) => 0.15 + (i / 10) * (Math.PI - 0.3)),
+    []
+  );
+
+  const halfW = widthX * 0.5;
+  const halfL = lengthZ * 0.5;
+
+  return (
+    <group>
+      {/* Stone Arch Bridge centered cleanly at BRIDGES[0] with walkable top flush at deckY = 8.2m */}
+      <group position={[centerX, deckY, centerZ]}>
+        {/* Main extruded masonry vault body */}
+        <mesh geometry={archBodyGeom} material={masonryMat} castShadow receiveShadow />
+        <mesh geometry={archBodyGeom} material={outlineMat} scale={[1.008, 1.008, 1.005]} />
+
+        {/* Flat flagstone bridge carriageway top slab (flush at local y = 0 -> world y = 8.2m!) */}
+        <mesh position={[0, -0.06, 0]} material={darkStoneMat} receiveShadow>
+          <boxGeometry args={[widthX - 0.18, 0.12, lengthZ + 0.14]} />
+        </mesh>
+
+        {/* Radial arch voussoirs + projecting central keystone on West & East bridge faces */}
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * (halfW + 0.04), -2.45, 0]}>
+            {voussoirAngles.map((ang, vi) => {
+              const isKeystone = vi === 5;
+              return (
+                <mesh
+                  key={vi}
+                  position={[0, Math.sin(ang) * 2.52, Math.cos(ang) * 2.52]}
+                  rotation={[ang - Math.PI * 0.5, 0, 0]}
+                  material={isKeystone ? masonryMat : darkStoneMat}
+                  castShadow
+                >
+                  <boxGeometry
+                    args={[isKeystone ? 0.28 : 0.18, isKeystone ? 0.58 : 0.44, isKeystone ? 0.48 : 0.36]}
+                  />
+                </mesh>
+              );
+            })}
+          </group>
+        ))}
+
+        {/* Low weathered stone parapets & beveled coping stones on Left & Right edges */}
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * (halfW - 0.28), 0, 0]}>
+            <mesh position={[0, 0.42, 0]} material={masonryMat} castShadow receiveShadow>
+              <boxGeometry args={[0.52, 0.84, lengthZ]} />
+            </mesh>
+            <mesh position={[0, 0.88, 0]} material={darkStoneMat} castShadow receiveShadow>
+              <boxGeometry args={[0.62, 0.14, lengthZ + 0.18]} />
+            </mesh>
+            {/* Flared stone entry end-piers at North & South ends */}
+            {[-halfL + 0.24, halfL - 0.24].map((pz, pi) => (
+              <group key={pi} position={[0, 0, pz]}>
+                <mesh position={[0, 0.56, 0]} material={darkStoneMat} castShadow receiveShadow>
+                  <boxGeometry args={[0.74, 1.12, 0.74]} />
+                </mesh>
+                <mesh position={[0, 1.18, 0]} material={masonryMat} castShadow>
+                  <boxGeometry args={[0.84, 0.16, 0.84]} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        ))}
+
+        {/* Draped moss cushions along parapet coping */}
+        <mesh geometry={parapetMossGeom} material={mossMat} receiveShadow />
+
+        {/* Wrought-iron bridge lantern post on the north-east pier */}
+        <group position={[halfW - 0.28, 1.26, -halfL + 0.24]}>
+          <mesh position={[0, 0.88, 0]} material={ironMat} castShadow>
+            <cylinderGeometry args={[0.045, 0.065, 1.76, 6]} />
+          </mesh>
+          <mesh position={[-0.26, 1.66, 0]} rotation={[0, 0, -0.14]} material={ironMat}>
+            <boxGeometry args={[0.56, 0.055, 0.055]} />
+          </mesh>
+          <group position={[-0.5, 1.44, 0]}>
+            <mesh position={[0, 0.14, 0]} material={ironMat}>
+              <coneGeometry args={[0.16, 0.14, 6]} />
+            </mesh>
+            <mesh position={[0, -0.02, 0]} material={lanternGlowMat}>
+              <cylinderGeometry args={[0.1, 0.085, 0.22, 6]} />
+            </mesh>
+            <mesh position={[0, -0.15, 0]} material={ironMat}>
+              <cylinderGeometry args={[0.12, 0.095, 0.055, 6]} />
+            </mesh>
+            <pointLight
+              ref={bridgeLanternRef}
+              position={[0, -0.04, 0]}
+              color="#eb9c38"
+              intensity={3.0}
+              distance={12}
+              decay={1.65}
+            />
+          </group>
+        </group>
+      </group>
+
+      {/* Wet mossy cascade boulders protruding from the rushing highland creek bed */}
+      <mesh geometry={creekBouldersGeom} material={graniteMat} castShadow receiveShadow />
+    </group>
+  );
+};
+
+// ============================================================================
+// 4. TUMULUS DES LANDES & MEGALITHIC STONE CIRCLE (modeled after ritual-menhir.jpeg!)
+// ============================================================================
+
+const BarrowTumulusAndCircle: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({
+  outlineMat,
+}) => {
+  const barrow = WORLD_LANDMARKS.barrowTumulus;
+  const barrowY = useMemo(() => getTerrainHeight(barrow.x, barrow.z), [barrow.x, barrow.z]);
+
+  const mistRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const fireflyRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const portalLightRef = useRef<THREE.PointLight>(null);
+
+  const {
+    moundGeom,
+    portalStoneGeom,
+    portalMossGeom,
+    stoneCircleGeoms,
+    trilithonGeom,
+    moundMat,
+    stoneMat,
+    mossMat,
+    mistMats,
+    fireflyMat,
+    fireflies,
+  } = useMemo(() => {
+    const rng = createRng(4419);
+
+    // 1. Broad rounded turf-and-heather covered Celtic Barrow Mound (radius ~5.9m, height ~3.35m)
+    const mGeom = new THREE.SphereGeometry(1.0, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    const pos = mGeom.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    const cEarth = new THREE.Color('#323927');
+    const cTurf = new THREE.Color('#424e33');
+    const cCrown = new THREE.Color('#56653f');
+    const cHeather = new THREE.Color('#644b59');
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      let vx = pos.getX(i) * 5.95;
+      let vy = pos.getY(i) * 3.35;
+      let vz = pos.getZ(i) * 5.55;
+
+      const ang = Math.atan2(vz, vx);
+      const undul =
+        Math.sin(ang * 3 + 0.6) * 0.22 +
+        Math.cos(ang * 5 - 1.1) * 0.12 +
+        Math.sin(vx * 0.65 + vz * 0.55) * 0.12;
+      vx *= 1 + undul * 0.08;
+      vz *= 1 + undul * 0.08;
+      vy += undul * 0.26 * clamp(vy / 2.8, 0, 1);
+
+      // Indent East entrance notch (+X, |z| < 2.2) cleanly so the stone tomb portal nestles inside!
+      if (vx > 3.6 && Math.abs(vz) < 2.4 && vy < 2.35) {
+        const notch = clamp((vx - 3.6) / 2.35, 0, 1) * (1 - clamp(Math.abs(vz) / 2.4, 0, 1));
+        vx -= notch * 1.18;
+      }
+
+      pos.setXYZ(i, vx, vy - 0.45, vz);
+
+      const hNorm = clamp(vy / 3.35, 0, 1);
+      tmp.copy(cEarth).lerp(cTurf, clamp(hNorm * 1.6, 0, 1));
+      if (hNorm > 0.58) tmp.lerp(cCrown, (hNorm - 0.58) * 1.45);
+      const heath = smoothNoise(vx * 0.35 + 2.1, vz * 0.35 - 4.3);
+      if (heath > 0.56 && hNorm > 0.22 && hNorm < 0.82) {
+        tmp.lerp(cHeather, clamp((heath - 0.56) * 2.2, 0, 0.68));
+      }
+      cols[i * 3 + 0] = tmp.r;
+      cols[i * 3 + 1] = tmp.g;
+      cols[i * 3 + 2] = tmp.b;
+    }
+    mGeom.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    mGeom.computeVertexNormals();
+
+    // 2. East-Facing Planar-Cleaved Granite Trilithon Tomb Portal & Retaining Curb Stones
+    const portalParts: THREE.BufferGeometry[] = [];
+    // Left & right portal orthostats
+    for (const side of [-1, 1]) {
+      const p = buildCleavedGraniteGeometry({
+        rx: 0.58,
+        ry: 1.05,
+        rz: 0.56,
+        detail: 2,
+        seed: side < 0 ? 111 : 129,
+        flatBottom: -1.0,
+        planes: [
+          { nx: 0, ny: 0, nz: -side, d: 0.36 },
+          { nx: 1, ny: 0.08, nz: 0, d: 0.48 },
+          { nx: -1, ny: 0.08, nz: 0, d: 0.48 },
+          { nx: 0, ny: 1, nz: 0, d: 0.92 },
+        ],
+        mossThresholdY: 0.4,
+        mossStrength: 0.72,
+        uvScale: 0.65,
+      });
+      p.translate(5.15, 0.88, side * 1.08);
+      portalParts.push(p);
+    }
+
+    // Massive horizontal cleaved granite portal lintel
+    const lintel = buildCleavedGraniteGeometry({
+      rx: 0.76,
+      ry: 0.44,
+      rz: 1.72,
+      detail: 2,
+      seed: 147,
+      planes: [
+        { nx: 0, ny: -1, nz: 0, d: 0.28 },
+        { nx: 0, ny: 1, nz: 0.08, d: 0.34 },
+        { nx: 1, ny: 0.14, nz: 0, d: 0.62 },
+        { nx: -1, ny: 0.12, nz: 0, d: 0.62 },
+        { nx: 0, ny: 0.2, nz: 1, d: 1.56 },
+        { nx: 0, ny: 0.2, nz: -1, d: 1.56 },
+      ],
+      mossThresholdY: 0.12,
+      mossStrength: 0.84,
+      uvScale: 0.55,
+    });
+    lintel.translate(5.2, 2.02, 0);
+    portalParts.push(lintel);
+
+    // Retaining stone curb boulders flanking the tumulus entrance (exact ritual-menhir.jpeg detail!)
+    for (let k = 0; k < 10; k++) {
+      const a = -1.2 + (k / 9) * 2.4;
+      if (Math.abs(a) < 0.26) continue;
+      const curb = buildCleavedGraniteGeometry({
+        rx: 0.48 + rng() * 0.24,
+        ry: 0.34 + rng() * 0.18,
+        rz: 0.46 + rng() * 0.22,
+        detail: 2,
+        seed: 165 + k * 11,
+        flatBottom: -0.32,
+        autoPlaneCount: 7,
+        mossThresholdY: 0.1,
+        mossStrength: 0.76,
+        uvScale: 0.85,
+      });
+      curb.rotateY(a);
+      curb.translate(Math.cos(a) * 5.65, 0.22, Math.sin(a) * 5.25);
+      portalParts.push(curb);
+    }
+    const mergedPortal = mergeGeometries(portalParts, false);
+    portalParts.forEach((p) => p.dispose());
+
+    const pMoss = buildMossBlanketGeometry(1.18, 3.1, 0.16, 0.24, 198.4);
+    pMoss.translate(5.16, 2.34, 0);
+
+    // 3. 8 Tall Planar-Cleaved Standing Stones (`cromlech`) encircling the Barrow Mound
+    // Positioned in world coords relative to barrow center, keeping Barrow Battle Stage (-8.0, 56.5) 100% open!
+    const standingSpecs: Array<{ dx: number; dz: number; h: number; rx: number; rz: number; ry: number; seed: number }> = [
+      { dx: 3.4, dz: -9.8, h: 3.25, rx: 0.62, rz: 0.46, ry: 0.42, seed: 201 },   // NNE guard stone
+      { dx: -2.8, dz: -10.8, h: 3.65, rx: 0.68, rz: 0.50, ry: -0.18, seed: 211 }, // North monolith
+      { dx: -6.8, dz: -8.6, h: 2.95, rx: 0.58, rz: 0.48, ry: 0.75, seed: 223 },   // NW sentinel
+      { dx: -10.6, dz: 2.8, h: 3.45, rx: 0.66, rz: 0.52, ry: 1.48, seed: 233 },   // West-SW ridge stone
+      { dx: -9.2, dz: 7.4, h: 3.10, rx: 0.60, rz: 0.48, ry: -0.64, seed: 241 },   // SW standing stone
+      { dx: -2.4, dz: 10.6, h: 3.55, rx: 0.66, rz: 0.50, ry: 0.15, seed: 251 },   // South monolith
+      { dx: 4.2, dz: 9.8, h: 2.85, rx: 0.56, rz: 0.46, ry: -0.45, seed: 263 },    // SSE approach stone
+      { dx: 11.4, dz: -4.2, h: 3.35, rx: 0.62, rz: 0.48, ry: 1.18, seed: 271 },   // East outer frame stone (6.8m from battle stage!)
+    ];
+
+    const scGeoms = standingSpecs.map((st) => {
+      const wx = barrow.x + st.dx;
+      const wz = barrow.z + st.dz;
+      const wy = getTerrainHeight(wx, wz) - barrowY;
+      const halfH = st.h * 0.5;
+      const g = buildCleavedGraniteGeometry({
+        rx: st.rx,
+        ry: halfH + 0.3,
+        rz: st.rz,
+        detail: 2,
+        seed: st.seed,
+        wedgeSlopeX: (rng() - 0.5) * 0.2,
+        planes: [
+          { nx: 0.94, ny: 0.24, nz: 0.12, d: st.rx * 0.78 },
+          { nx: -0.94, ny: 0.26, nz: -0.1, d: st.rx * 0.78 },
+          { nx: 0.1, ny: 0.22, nz: 0.95, d: st.rz * 0.76 },
+          { nx: -0.12, ny: 0.24, nz: -0.94, d: st.rz * 0.76 },
+          { nx: 0.35, ny: 0.92, nz: 0.12, d: halfH * 0.92 },
+        ],
+        mossThresholdY: halfH * 0.38,
+        mossStrength: 0.78,
+        uvScale: 0.48,
+      });
+      g.rotateY(st.ry);
+      g.rotateZ((rng() - 0.5) * 0.08);
+      g.translate(st.dx, wy + halfH - 0.18, st.dz);
+      return g;
+    });
+
+    // 4. Dramatic Western Granite Trilithon Arch (modeled straight after left background arch in ritual-menhir.jpeg!)
+    const triX = -10.2;
+    const triZ = -4.4;
+    const triBaseY = getTerrainHeight(barrow.x + triX, barrow.z + triZ) - barrowY;
+    const triParts: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      const col = buildCleavedGraniteGeometry({
+        rx: 0.56,
+        ry: 1.75,
+        rz: 0.52,
+        detail: 2,
+        seed: side < 0 ? 283 : 293,
+        flatBottom: -1.7,
+        planes: [
+          { nx: 1, ny: 0.14, nz: 0, d: 0.46 },
+          { nx: -1, ny: 0.14, nz: 0, d: 0.46 },
+          { nx: 0, ny: 0.14, nz: 1, d: 0.42 },
+          { nx: 0, ny: 0.14, nz: -1, d: 0.42 },
+          { nx: 0, ny: 1, nz: 0, d: 1.56 },
+        ],
+        mossThresholdY: 0.7,
+        mossStrength: 0.72,
+        uvScale: 0.5,
+      });
+      col.translate(side * 1.18, 1.55, 0);
+      triParts.push(col);
+    }
+    const triCap = buildCleavedGraniteGeometry({
+      rx: 1.98,
+      ry: 0.44,
+      rz: 0.68,
+      detail: 2,
+      seed: 307,
+      planes: [
+        { nx: 0, ny: -1, nz: 0, d: 0.3 },
+        { nx: 0, ny: 1, nz: 0.08, d: 0.34 },
+        { nx: 1, ny: 0.2, nz: 0, d: 1.82 },
+        { nx: -1, ny: 0.2, nz: 0, d: 1.82 },
+        { nx: 0, ny: 0.1, nz: 1, d: 0.56 },
+        { nx: 0, ny: 0.1, nz: -1, d: 0.56 },
+      ],
+      mossThresholdY: 0.12,
+      mossStrength: 0.85,
+      uvScale: 0.48,
+    });
+    triCap.translate(0, 3.24, 0);
+    triParts.push(triCap);
+    const mergedTri = mergeGeometries(triParts, false);
+    mergedTri.rotateY(0.68);
+    mergedTri.translate(triX, triBaseY - 0.12, triZ);
+    triParts.forEach((p) => p.dispose());
+
+    const graniteTex = createGraniteRockTexture(2);
+    const sMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: graniteTex,
+      bumpMap: graniteTex,
+      bumpScale: 0.06,
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+
+    const mMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: createCrosshatchTexture(5),
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+
+    const msMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: createCrosshatchTexture(2),
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+
+    const gMistMats = [
+      createMistShaderMaterial(3.2, 0.36, '#62c4ba'),
+      createMistShaderMaterial(6.8, 0.28, '#55a2a0'),
+      createMistShaderMaterial(11.4, 0.24, '#70bab4'),
+    ];
+
+    const fList = Array.from({ length: 12 }, (_, idx) => ({
+      angle: (idx / 12) * Math.PI * 2,
+      radius: 1.6 + rng() * 5.2,
+      baseY: 0.7 + rng() * 2.8,
+      speed: 0.35 + rng() * 0.42,
+      phase: rng() * Math.PI * 2,
+    }));
+
+    return {
+      moundGeom: mGeom,
+      portalStoneGeom: mergedPortal,
+      portalMossGeom: pMoss,
+      stoneCircleGeoms: scGeoms,
+      trilithonGeom: mergedTri,
+      moundMat: mMat,
+      stoneMat: sMat,
+      mossMat: msMat,
+      mistMats: gMistMats,
+      fireflyMat: new THREE.MeshBasicMaterial({
+        color: '#78f2e4',
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+      fireflies: fList,
+    };
+  }, [barrow.x, barrow.z, barrowY]);
+
+  useEffect(() => {
+    return () => {
+      moundGeom.dispose();
+      portalStoneGeom.dispose();
+      portalMossGeom.dispose();
+      stoneCircleGeoms.forEach((g) => g.dispose());
+      trilithonGeom.dispose();
+      moundMat.dispose();
+      stoneMat.dispose();
+      mossMat.dispose();
+      mistMats.forEach((m) => m.dispose());
+      fireflyMat.dispose();
+    };
+  }, [
+    moundGeom,
+    portalStoneGeom,
+    portalMossGeom,
+    stoneCircleGeoms,
+    trilithonGeom,
+    moundMat,
+    stoneMat,
+    mossMat,
+    mistMats,
+    fireflyMat,
+  ]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    for (let i = 0; i < mistMats.length; i++) {
+      mistMats[i].uniforms.uTime.value = t * (0.85 + i * 0.22);
+      const mesh = mistRefs.current[i];
+      if (mesh) {
+        mesh.position.y = (i === 0 ? 1.15 : i === 1 ? 3.55 : 2.35) + Math.sin(t * 0.7 + i * 1.9) * 0.22;
+      }
+    }
+
+    if (portalLightRef.current) {
+      portalLightRef.current.intensity = 3.2 + Math.sin(t * 2.2) * 0.65;
+    }
+
+    for (let i = 0; i < fireflies.length; i++) {
+      const fMesh = fireflyRefs.current[i];
+      if (!fMesh) continue;
+      const f = fireflies[i];
+      const a = f.angle + t * f.speed;
+      const y = f.baseY + Math.sin(t * 1.6 + f.phase) * 0.42;
+      fMesh.position.set(2.4 + Math.cos(a) * f.radius, y, Math.sin(a) * f.radius);
+      const sc = 0.032 + Math.sin(t * 3.4 + f.phase) * 0.012;
+      fMesh.scale.setScalar(Math.max(0.014, sc));
+    }
+  });
+
+  return (
+    <group position={[barrow.x, barrowY, barrow.z]}>
+      {/* Broad rounded turf-and-heather covered Celtic Barrow Mound */}
+      <mesh geometry={moundGeom} material={moundMat} castShadow receiveShadow />
+
+      {/* Deep dark burial chamber cavity recessed behind east portal */}
+      <mesh position={[4.75, 0.92, 0]} rotation={[0, Math.PI * 0.5, 0]}>
+        <planeGeometry args={[1.65, 1.85]} />
+        <meshBasicMaterial color="#091316" />
+      </mesh>
+
+      {/* East-facing cleaved granite Trilithon Tomb Portal & retaining curb boulders */}
+      <mesh geometry={portalStoneGeom} material={stoneMat} castShadow receiveShadow />
+      <mesh geometry={portalStoneGeom} material={outlineMat} scale={[1.008, 1.01, 1.008]} />
+      <mesh geometry={portalMossGeom} material={mossMat} receiveShadow />
+
+      {/* 8 Tall Planar-Cleaved Standing Stones (`cromlech`) */}
+      {stoneCircleGeoms.map((g, idx) => (
+        <group key={idx}>
+          <mesh geometry={g} material={stoneMat} castShadow receiveShadow />
+          <mesh geometry={g} material={outlineMat} scale={[1.012, 1.006, 1.012]} />
+        </group>
+      ))}
+
+      {/* Dramatic Western Granite Trilithon Arch */}
+      <mesh geometry={trilithonGeom} material={stoneMat} castShadow receiveShadow />
+      <mesh geometry={trilithonGeom} material={outlineMat} scale={[1.008, 1.006, 1.008]} />
+
+      {/* Curling Pale-Cyan Annwn Mist Plumes escaping portal & cresting the barrow mound */}
+      <mesh
+        ref={(el) => {
+          mistRefs.current[0] = el;
+        }}
+        position={[5.55, 1.15, 0]}
+        rotation={[0, Math.PI * 0.5, 0]}
+        material={mistMats[0]}
+        renderOrder={4}
+      >
+        <planeGeometry args={[3.4, 2.2]} />
+      </mesh>
+      <mesh
+        ref={(el) => {
+          mistRefs.current[1] = el;
+        }}
+        position={[0.6, 3.55, 0.2]}
+        rotation={[0, 0.42, 0]}
+        material={mistMats[1]}
+        renderOrder={4}
+      >
+        <planeGeometry args={[8.5, 4.4]} />
+      </mesh>
+      <mesh
+        ref={(el) => {
+          mistRefs.current[2] = el;
+        }}
+        position={[3.4, 2.35, -0.4]}
+        rotation={[0, -0.58, 0]}
+        material={mistMats[2]}
+        renderOrder={4}
+      >
+        <planeGeometry args={[6.2, 3.4]} />
+      </mesh>
+
+      {/* Subtle ghostly cyan Annwn fireflies drifting around the stone circle */}
+      {fireflies.map((_, idx) => (
+        <mesh
+          key={idx}
+          ref={(el) => {
+            fireflyRefs.current[idx] = el;
+          }}
+          material={fireflyMat}
+        >
+          <octahedronGeometry args={[1, 0]} />
+        </mesh>
+      ))}
+
+      <pointLight
+        ref={portalLightRef}
+        position={[5.85, 1.15, 0]}
+        color="#52d2c6"
+        intensity={3.2}
+        distance={13}
+        decay={1.8}
+      />
+    </group>
+  );
+};
+
+// ============================================================================
+// 5. 2 NEW COUNTRYSIDE LORE STELES (`stele_hamlet` & `stele_barrow`)
+// ============================================================================
+
+const CountrysideLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({
+  outlineMat,
+}) => {
+  const readSteles = useGameStore((s) => s.readSteles);
+
+  const glyphMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+  const moteRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const haloMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+
+  const countrysideSteles = useMemo(
+    () =>
+      LORE_STELES.filter((st) => st.id === 'stele_hamlet' || st.id === 'stele_barrow'),
+    []
+  );
+
+  const { steleItems, stoneMat, mossMat, glyphTex, moteMats } = useMemo(() => {
+    const items = countrysideSteles.map((st, idx) => {
+      const groundY = getTerrainHeight(st.x, st.z);
+      const isHamlet = st.id === 'stele_hamlet';
+
+      const slabGeom = buildCleavedGraniteGeometry({
+        rx: isHamlet ? 0.44 : 0.48,
+        ry: isHamlet ? 0.68 : 0.64,
+        rz: 0.24,
+        detail: 2,
+        seed: isHamlet ? 1123 : 1151,
+        flatBottom: -0.62,
+        planes: [
+          { nx: 0, ny: 0.1, nz: 1, d: 0.16 },
+          { nx: 0, ny: 0.1, nz: -1, d: 0.2 },
+          { nx: 0.96, ny: 0.24, nz: 0.08, d: 0.38 },
+          { nx: -0.96, ny: 0.24, nz: -0.06, d: 0.38 },
+          { nx: 0.14, ny: 0.98, nz: 0.08, d: 0.58 },
+        ],
+        mossThresholdY: 0.2,
+        mossStrength: 0.8,
+        uvScale: 0.92,
+      });
+
+      const baseParts: THREE.BufferGeometry[] = [];
+      [
+        [-0.36, 0.04, 0.16, 0.28, 0.16, 0.24],
+        [0.36, 0.05, 0.14, 0.28, 0.17, 0.24],
+        [0, 0.04, -0.22, 0.38, 0.18, 0.26],
+      ].forEach(([bx, by, bz, rx, ry, rz], ci) => {
+        const bg = buildCleavedGraniteGeometry({
+          rx,
+          ry,
+          rz,
+          detail: 2,
+          seed: 1200 + idx * 29 + ci * 11,
+          flatBottom: -ry * 0.8,
+          autoPlaneCount: 7,
+          mossThresholdY: ry * 0.15,
+          mossStrength: 0.72,
+          uvScale: 1.0,
+        });
+        bg.rotateY(ci * 1.1);
+        bg.translate(bx, by, bz);
+        baseParts.push(bg);
+      });
+      const baseGeom = mergeGeometries(baseParts, false);
+      baseParts.forEach((p) => p.dispose());
+
+      const mossCapGeom = buildMossBlanketGeometry(0.72, 0.42, 0.09, 0.15, 1270 + idx * 19);
+
+      // Face naturally toward player spawn / country trail
+      const facingYaw = isHamlet ? 1.12 : 0.88;
+
+      return {
+        def: st,
+        isHamlet,
+        y: groundY - 0.1,
+        yaw: facingYaw,
+        slabGeom,
+        baseGeom,
+        mossCapGeom,
+        phase: idx * 2.4 + 0.9,
+      };
+    });
+
+    const sMat = createBdToonMaterial('#ffffff', {
+      vertexColors: true,
+      textureKind: 'granite',
+      textureRepeat: 2,
+      rimColor: '#92b0a8',
+      rimStrength: 0.2,
+    });
+    const mMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: createCrosshatchTexture(2),
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+    const mMats = items.map(
+      () =>
+        new THREE.MeshBasicMaterial({
+          color: '#f2d98c',
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+    );
+
+    return {
+      steleItems: items,
+      stoneMat: sMat,
+      mossMat: mMat,
+      glyphTex: getLoreSteleGlyphTexture(),
+      moteMats: mMats,
+    };
+  }, [countrysideSteles]);
+
+  useEffect(() => {
+    return () => {
+      steleItems.forEach((it) => {
+        it.slabGeom.dispose();
+        it.baseGeom.dispose();
+        it.mossCapGeom.dispose();
+      });
+      stoneMat.dispose();
+      mossMat.dispose();
+      moteMats.forEach((m) => m.dispose());
+    };
+  }, [steleItems, stoneMat, mossMat, moteMats]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    for (let i = 0; i < steleItems.length; i++) {
+      const it = steleItems[i];
+      const isRead = readSteles.includes(it.def.id);
+      const pulse = 0.5 + 0.5 * Math.sin(t * 2.35 + it.phase);
+
+      const gMat = glyphMatRefs.current[i];
+      if (gMat) {
+        gMat.emissiveIntensity = isRead ? 0.24 + pulse * 0.08 : 1.08 + pulse * 0.52;
+        gMat.opacity = isRead ? 0.6 : 0.96;
+      }
+
+      const mote = moteRefs.current[i];
+      if (mote) {
+        const mScale = isRead ? 0.022 : 0.056 + pulse * 0.018;
+        mote.position.set(
+          Math.sin(t * 1.2 + it.phase) * 0.12,
+          1.48 + Math.sin(t * 2.0 + it.phase) * 0.1,
+          0.16 + Math.cos(t * 1.15 + it.phase) * 0.08
+        );
+        mote.rotation.y = t * 1.5 + it.phase;
+        mote.rotation.x = t * 0.8;
+        mote.scale.setScalar(mScale);
+        moteMats[i].opacity = isRead ? 0.2 : 0.74 + pulse * 0.22;
+      }
+
+      const hMat = haloMatRefs.current[i];
+      if (hMat) {
+        hMat.opacity = isRead ? 0.07 : 0.26 + pulse * 0.14;
+      }
+    }
+  });
+
+  return (
+    <group>
+      {steleItems.map((it, idx) => (
+        <group key={it.def.id} position={[it.def.x, it.y, it.def.z]} rotation={[0, it.yaw, 0]}>
+          <mesh geometry={it.baseGeom} material={stoneMat} castShadow receiveShadow />
+          <group position={[0, 0.62, 0]}>
+            <mesh geometry={it.slabGeom} material={stoneMat} castShadow receiveShadow />
+            <mesh geometry={it.slabGeom} material={outlineMat} scale={[1.028, 1.016, 1.028]} />
+            <mesh position={[0, 0.54, -0.02]} geometry={it.mossCapGeom} material={mossMat} receiveShadow />
+            <mesh position={[0, 0.02, 0.175]} rotation={[-0.08, 0, 0]}>
+              <planeGeometry args={[0.46, 0.82]} />
+              <meshStandardMaterial
+                ref={(el) => {
+                  glyphMatRefs.current[idx] = el;
+                }}
+                map={glyphTex}
+                emissiveMap={glyphTex}
+                color="#ecd38d"
+                emissive="#c9a85c"
+                emissiveIntensity={1.3}
+                transparent
+                opacity={0.96}
+                alphaTest={0.08}
+                depthWrite={false}
+                roughness={0.46}
+              />
+            </mesh>
+          </group>
+          <mesh
+            ref={(el) => {
+              moteRefs.current[idx] = el;
+            }}
+            position={[0, 1.48, 0.16]}
+            material={moteMats[idx]}
+          >
+            <octahedronGeometry args={[1, 0]} />
+          </mesh>
+          <mesh position={[0, 0.16, 0.12]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.52, 0.72, 24]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                haloMatRefs.current[idx] = el;
+              }}
+              color="#9be0d4"
+              transparent
+              opacity={0.3}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+            />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+};
+
+// ============================================================================
+// 6. MAIN EXPORTED COMPONENT: CrozonCountryside
+// ============================================================================
+
+export const CrozonCountryside: React.FC = () => {
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
+  const windTimeUniformRef = useRef<{ value: number }>({ value: 0 });
+
+  const grassInstRef = useRef<THREE.InstancedMesh>(null);
+  const fernInstRef = useRef<THREE.InstancedMesh>(null);
+  const heatherInstRef = useRef<THREE.InstancedMesh>(null);
+  const boulderInstRef = useRef<THREE.InstancedMesh>(null);
+  const laneFlagInstRef = useRef<THREE.InstancedMesh>(null);
+
+  const {
+    outlineMat,
+    // 14 Inland gnarled trees
+    treeWoodGeom,
+    oakFoliageGeom,
+    pineFoliageGeom,
+    treeBarkMat,
+    oakFoliageMat,
+    pineFoliageMat,
+    // 1,200 GPU wind-animated countryside grass, ferns & heather/gorse
+    grassGeom,
+    fernGeom,
+    heatherGeom,
+    grassMat,
+    fernMat,
+    heatherMat,
+    grassList,
+    fernList,
+    heatherList,
+    // Scattered cleaved inland outcrops & country lane flagstones
+    boulderGeom,
+    flagstoneGeom,
+    boulderMat,
+    flagstoneMat,
+    boulderList,
+    laneFlagList,
+  } = useMemo(() => {
+    const outline = createInkOutlineMaterial('#0b0f11');
+    const barkTex = getGnarledBarkTexture();
+
+    // 1. Build 14 wind-bent gnarled Breton oaks & pines across Hamlet, Creek Hollow & Overlook
+    const { woodGeom, oakFoliageGeom: oakG, pineFoliageGeom: pineG } =
+      buildTreesFromSpecs(INLAND_TREE_SPECS);
+
+    const tBarkMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#c8c1b4'),
+      map: barkTex,
+      bumpMap: barkTex,
+      bumpScale: 0.085,
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+    const oakMat = createTreeFoliageWindMaterial(
+      getOakCanopyCardTexture(),
+      windTimeUniformRef.current,
+      0.13,
+      '#182215',
+      'bd-inland-oak-foliage-v8'
+    );
+    const pineMat = createTreeFoliageWindMaterial(
+      getPineBoughCardTexture(),
+      windTimeUniformRef.current,
+      0.15,
+      '#141f16',
+      'bd-inland-pine-foliage-v8'
+    );
+
+    // 2. Crossed-card botanical geometries & GPU traveling-wave wind shaders
+    const gGeom = buildCrossedBotanicalCardGeometry(3, 0.88, 0.64, 0.08, 0.14);
+    const fGeom = buildCrossedBotanicalCardGeometry(4, 0.98, 0.74, 0.24, 0.26);
+    const hGeom = buildCrossedBotanicalCardGeometry(3, 1.04, 0.58, 0.18, 0.16);
+
+    const gMat = createGroundFloraWindMaterial(
+      getMoorGrassCardTexture(),
+      windTimeUniformRef.current,
+      0.22,
+      0.64,
+      '#182012',
+      'bd-inland-grass-v8'
+    );
+    const fMat = createGroundFloraWindMaterial(
+      getFernFrondCardTexture(),
+      windTimeUniformRef.current,
+      0.17,
+      0.74,
+      '#151e13',
+      'bd-inland-fern-v8'
+    );
+    const hMat = createGroundFloraWindMaterial(
+      getHeatherGorseCardTexture(),
+      windTimeUniformRef.current,
+      0.11,
+      0.58,
+      '#1c181a',
+      'bd-inland-heather-v8'
+    );
+
+    // 3. Scatter 1,200 GPU wind-animated countryside flora tufts (620 grass, 260 ferns, 320 heather/gorse)
+    const rng = createRng(82026);
+    const grassArr: FloraTransform[] = [];
+    const fernArr: FloraTransform[] = [];
+    const heatherArr: FloraTransform[] = [];
+
+    const bridgeDef = BRIDGES[0] ?? {
+      id: 'creek_bridge',
+      minX: -6.8,
+      maxX: -1.2,
+      minZ: 69.0,
+      maxZ: 77.4,
+      deckY: 8.2,
+    };
+
+    const isInlandBlocked = (x: number, z: number, pad = 0) => {
+      // Stay cleanly in inland countryside zone (z: 28..116) so zero overlap with coastal flora
+      if (z < 28.0 || z > 116.5 || x < -52 || x > 52) return true;
+      // Creek water channel exclusion
+      if (Math.abs(z - getCreekCenterZ(x)) < 3.1 + pad) return true;
+      // Bridge & immediate approaches
+      if (
+        x >= bridgeDef.minX - 1.4 - pad &&
+        x <= bridgeDef.maxX + 1.4 + pad &&
+        z >= bridgeDef.minZ - 1.4 - pad &&
+        z <= bridgeDef.maxZ + 1.4 + pad
+      ) {
+        return true;
+      }
+      // Hamlet central square, hearth, Katell, cottages, well, cart & signpost
+      if (Math.hypot(x - WORLD_LANDMARKS.playerSpawn.x, z - WORLD_LANDMARKS.playerSpawn.z) < 4.5 + pad)
+        return true;
+      if (Math.hypot(x - WORLD_LANDMARKS.hamletHearth.x, z - WORLD_LANDMARKS.hamletHearth.z) < 4.4 + pad)
+        return true;
+      if (Math.hypot(x - WORLD_LANDMARKS.katellPos.x, z - WORLD_LANDMARKS.katellPos.z) < 3.4 + pad)
+        return true;
+      if (Math.hypot(x - WORLD_LANDMARKS.hamletSignpost.x, z - WORLD_LANDMARKS.hamletSignpost.z) < 2.2 + pad)
+        return true;
+      if (Math.hypot(x - COTTAGE_WEST.x, z - COTTAGE_WEST.z) < 5.6 + pad) return true;
+      if (Math.hypot(x - COTTAGE_EAST.x, z - COTTAGE_EAST.z) < 5.8 + pad) return true;
+      if (Math.hypot(x - BARN_SOUTHWEST.x, z - BARN_SOUTHWEST.z) < 5.2 + pad) return true;
+      if (Math.hypot(x - VILLAGE_WELL.x, z - VILLAGE_WELL.z) < 2.6 + pad) return true;
+      if (Math.hypot(x - PEASANT_CART.x, z - PEASANT_CART.z) < 2.8 + pad) return true;
+      // Barrow Tumulus mound & open Barrow battle clearing (-8.0, 56.5)
+      if (Math.hypot(x - WORLD_LANDMARKS.barrowTumulus.x, z - WORLD_LANDMARKS.barrowTumulus.z) < 6.4 + pad)
+        return true;
+      if (Math.hypot(x - BARROW_BATTLE_STAGE.x, z - BARROW_BATTLE_STAGE.z) < 4.5 + pad) return true;
+      // Country lane centerline
+      if (getDistanceToCountryLane(x, z) < 1.55 + pad * 0.5) return true;
+      // All Lore Steles
+      for (let i = 0; i < LORE_STELES.length; i++) {
+        const st = LORE_STELES[i];
+        if (Math.hypot(x - st.x, z - st.z) < 1.55 + pad) return true;
+      }
+      return false;
+    };
+
+    const makeItem = (
+      x: number,
+      y: number,
+      z: number,
+      scale: number,
+      hMult: number,
+      tint: THREE.Color
+    ): FloraTransform => {
+      const gx = getTerrainHeight(x + 0.35, z) - getTerrainHeight(x - 0.35, z);
+      const gz = getTerrainHeight(x, z + 0.35) - getTerrainHeight(x, z - 0.35);
+      return {
+        x,
+        y: y - 0.07,
+        z,
+        sx: scale * (0.9 + rng() * 0.32),
+        sy: scale * hMult * (0.82 + rng() * 0.38),
+        sz: scale * (0.9 + rng() * 0.32),
+        rx: clamp(Math.atan2(gz, 0.7) * 0.45, -0.32, 0.32),
+        ry: rng() * Math.PI * 2,
+        rz: clamp(-Math.atan2(gx, 0.7) * 0.45, -0.32, 0.32),
+        tint,
+      };
+    };
+
+    // 3A. Focused lush woodland bracken ferns along creek banks, hamlet tree roots & cottages (~115 ferns)
+    for (let attempt = 0; attempt < 950 && fernArr.length < 115; attempt++) {
+      const nearCreek = rng() < 0.62;
+      let x: number;
+      let z: number;
+      if (nearCreek) {
+        x = -28 + rng() * 54;
+        const side = rng() > 0.5 ? 1 : -1;
+        z = getCreekCenterZ(x) + side * (3.35 + rng() * 5.2);
+      } else {
+        const tr = INLAND_TREE_SPECS[Math.floor(rng() * INLAND_TREE_SPECS.length)];
+        const a = rng() * Math.PI * 2;
+        const r = 1.2 + Math.sqrt(rng()) * 3.8;
+        x = tr.x + Math.cos(a) * r;
+        z = tr.z + Math.sin(a) * r;
+      }
+      if (isInlandBlocked(x, z, 0)) continue;
+      const y = getTerrainHeight(x, z);
+      if (y < 2.2 || getTerrainSlope(x, z) > 1.2) continue;
+      const tint = new THREE.Color().setRGB(
+        0.86 + rng() * 0.2,
+        0.92 + rng() * 0.18,
+        0.84 + rng() * 0.18
+      );
+      fernArr.push(makeItem(x, y, z, 0.76 + rng() * 0.54, 0.94, tint));
+    }
+
+    // 3B. Lush grass fringes bordering the country lane (~200 grass tufts)
+    for (let attempt = 0; attempt < 950 && grassArr.length < 200; attempt++) {
+      const seg = Math.floor(rng() * (COUNTRY_LANE_POINTS.length - 1));
+      const [ax, az] = COUNTRY_LANE_POINTS[seg];
+      const [bx, bz] = COUNTRY_LANE_POINTS[seg + 1];
+      const u = rng();
+      const len = Math.hypot(bx - ax, bz - az) || 1;
+      const px = -(bz - az) / len;
+      const pz = (bx - ax) / len;
+      const side = rng() > 0.5 ? 1 : -1;
+      const dist = 1.7 + rng() * 4.4;
+      const x = ax + (bx - ax) * u + px * side * dist + (rng() - 0.5) * 1.1;
+      const z = az + (bz - az) * u + pz * side * dist + (rng() - 0.5) * 1.1;
+      if (isInlandBlocked(x, z, 0)) continue;
+      const y = getTerrainHeight(x, z);
+      if (y < 2.2 || getTerrainSlope(x, z) > 1.2) continue;
+      const tint = new THREE.Color().setRGB(
+        0.86 + rng() * 0.24,
+        0.90 + rng() * 0.2,
+        0.82 + rng() * 0.2
+      );
+      grassArr.push(makeItem(x, y, z, 0.74 + rng() * 0.58, 0.94, tint));
+    }
+
+    // 3C. Broad countryside scatter: 620 grass + 260 ferns + 320 heather/gorse = 1,200 total tufts!
+    const targetGrass = 620;
+    const targetFerns = 260;
+    const targetHeather = 320;
+
+    for (
+      let attempt = 0;
+      attempt < 11000 &&
+      (grassArr.length < targetGrass ||
+        fernArr.length < targetFerns ||
+        heatherArr.length < targetHeather);
+      attempt++
+    ) {
+      // Bias slightly toward visible corridor x ∈ [-38, +32], z ∈ [29, 114]
+      const x = -40 + rng() * 76;
+      const z = 29 + rng() * 86;
+      if (isInlandBlocked(x, z, 0)) continue;
+      const y = getTerrainHeight(x, z);
+      if (y < 2.2 || y > 17.0) continue;
+      if (getTerrainSlope(x, z) > 1.24) continue;
+
+      const isMoorland = z < 68; // Barrow Tumulus & Coastal Overlook rich in mauve heather & gorse!
+      const heathField = smoothNoise(x * 0.11 - 3.4, z * 0.11 + 8.1);
+      const fernField = smoothNoise(x * 0.13 + 7.2, z * 0.13 - 1.9);
+
+      if (
+        heatherArr.length < targetHeather &&
+        ((isMoorland && heathField > 0.44 && rng() < 0.65) ||
+          (!isMoorland && heathField > 0.58 && rng() < 0.32))
+      ) {
+        const warmGorse = smoothNoise(x * 0.2, z * 0.2) > 0.52;
+        const tint = warmGorse
+          ? new THREE.Color().setRGB(1.04 + rng() * 0.1, 0.98 + rng() * 0.08, 0.86 + rng() * 0.08)
+          : new THREE.Color().setRGB(0.96 + rng() * 0.1, 0.90 + rng() * 0.08, 0.98 + rng() * 0.1);
+        heatherArr.push(makeItem(x, y, z, 0.78 + rng() * 0.6, 0.92, tint));
+      } else if (
+        fernArr.length < targetFerns &&
+        fernField < 0.46 &&
+        rng() < 0.46
+      ) {
+        const tint = new THREE.Color().setRGB(
+          0.86 + rng() * 0.2,
+          0.92 + rng() * 0.18,
+          0.84 + rng() * 0.18
+        );
+        fernArr.push(makeItem(x, y, z, 0.72 + rng() * 0.54, 0.95, tint));
+      } else if (grassArr.length < targetGrass) {
+        const tint = new THREE.Color().setRGB(
+          0.86 + rng() * 0.24,
+          0.90 + rng() * 0.2,
+          0.82 + rng() * 0.2
+        );
+        grassArr.push(makeItem(x, y, z, 0.74 + rng() * 0.62, 0.94, tint));
+      }
+    }
+
+    // Deterministic Fisher-Yates shuffle for spatially uniform graphicsQuality InstancedMesh.count scaling
+    const shuffleInPlace = (arr: FloraTransform[]) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+    };
+    shuffleInPlace(grassArr);
+    shuffleInPlace(fernArr);
+    shuffleInPlace(heatherArr);
+
+    // 4. Scattered cleaved inland granite outcrops & weathered country lane flagstones
+    const bGeom = buildCleavedGraniteGeometry({
+      rx: 0.82,
+      ry: 0.54,
+      rz: 0.68,
+      detail: 2,
+      seed: 1409,
+      flatBottom: -0.36,
+      autoPlaneCount: 9,
+      mossThresholdY: 0.14,
+      mossStrength: 0.78,
+      uvScale: 0.65,
+    });
+
+    const flagGeom = buildCleavedGraniteGeometry({
+      rx: 0.66,
+      ry: 0.11,
+      rz: 0.54,
+      detail: 2,
+      seed: 1453,
+      planes: [
+        { nx: 0, ny: 1, nz: 0, d: 0.075 },
+        { nx: 0, ny: -1, nz: 0, d: 0.08 },
+        { nx: 0.92, ny: 0.35, nz: 0.14, d: 0.54 },
+        { nx: -0.94, ny: 0.32, nz: -0.1, d: 0.52 },
+        { nx: 0.14, ny: 0.34, nz: 0.93, d: 0.46 },
+        { nx: -0.22, ny: 0.36, nz: -0.91, d: 0.44 },
+      ],
+      mossThresholdY: 0.03,
+      mossStrength: 0.38,
+      uvScale: 0.85,
+    });
+
+    const bArr: FloraTransform[] = [];
+    for (let i = 0; i < 420 && bArr.length < 85; i++) {
+      const x = -42 + rng() * 82;
+      const z = 30 + rng() * 84;
+      if (isInlandBlocked(x, z, 1.4)) continue;
+      const y = getTerrainHeight(x, z);
+      if (y < 2.5 || y > 15.5) continue;
+      const s = 0.55 + rng() * 1.05;
+      bArr.push({
+        x,
+        y: y + s * 0.05,
+        z,
+        sx: s * (1.05 + rng() * 0.55),
+        sy: s * (0.58 + rng() * 0.42),
+        sz: s * (0.95 + rng() * 0.48),
+        rx: (rng() - 0.5) * 0.24,
+        ry: rng() * Math.PI * 2,
+        rz: (rng() - 0.5) * 0.24,
+        tint: new THREE.Color().setRGB(
+          0.9 + rng() * 0.18,
+          0.9 + rng() * 0.18,
+          0.9 + rng() * 0.18
+        ),
+      });
+    }
+
+    const lfArr: FloraTransform[] = [];
+    for (let seg = 0; seg < COUNTRY_LANE_POINTS.length - 1; seg++) {
+      const [ax, az] = COUNTRY_LANE_POINTS[seg];
+      const [bx, bz] = COUNTRY_LANE_POINTS[seg + 1];
+      const segLen = Math.hypot(bx - ax, bz - az);
+      const steps = Math.max(3, Math.round(segLen / 1.45));
+      for (let k = 0; k < steps; k++) {
+        const u = (k + 0.3 + rng() * 0.4) / steps;
+        const fx = ax + (bx - ax) * u + (rng() - 0.5) * 0.85;
+        const fz = az + (bz - az) * u + (rng() - 0.5) * 0.85;
+        // Skip bridge span & creek gorge
+        if (
+          fx >= bridgeDef.minX - 0.8 &&
+          fx <= bridgeDef.maxX + 0.8 &&
+          fz >= bridgeDef.minZ - 0.8 &&
+          fz <= bridgeDef.maxZ + 0.8
+        ) {
+          continue;
+        }
+        if (Math.abs(fz - getCreekCenterZ(fx)) < 3.4) continue;
+        const fy = getTerrainHeight(fx, fz);
+        if (fy < 2.2) continue;
+        const hx = getTerrainHeight(fx + 0.4, fz) - getTerrainHeight(fx - 0.4, fz);
+        const hz = getTerrainHeight(fx, fz + 0.4) - getTerrainHeight(fx, fz - 0.4);
+        lfArr.push({
+          x: fx,
+          y: fy + 0.015,
+          z: fz,
+          sx: 0.72 + rng() * 0.55,
+          sy: 0.85 + rng() * 0.3,
+          sz: 0.68 + rng() * 0.48,
+          rx: Math.atan2(hz, 0.8),
+          ry: rng() * Math.PI * 2,
+          rz: -Math.atan2(hx, 0.8),
+          tint: new THREE.Color().setRGB(
+            0.92 + rng() * 0.14,
+            0.93 + rng() * 0.14,
+            0.9 + rng() * 0.14
+          ),
+        });
+      }
+    }
+
+    const graniteTex = createGraniteRockTexture(2);
+    const bMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: graniteTex,
+      bumpMap: graniteTex,
+      bumpScale: 0.06,
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+    const flMat = createBdToonMaterial('#ffffff', {
+      vertexColors: true,
+      textureKind: 'granite',
+      textureRepeat: 1,
+    });
+
+    return {
+      outlineMat: outline,
+      treeWoodGeom: woodGeom,
+      oakFoliageGeom: oakG,
+      pineFoliageGeom: pineG,
+      treeBarkMat: tBarkMat,
+      oakFoliageMat: oakMat,
+      pineFoliageMat: pineMat,
+      grassGeom: gGeom,
+      fernGeom: fGeom,
+      heatherGeom: hGeom,
+      grassMat: gMat,
+      fernMat: fMat,
+      heatherMat: hMat,
+      grassList: grassArr,
+      fernList: fernArr,
+      heatherList: heatherArr,
+      boulderGeom: bGeom,
+      flagstoneGeom: flagGeom,
+      boulderMat: bMat,
+      flagstoneMat: flMat,
+      boulderList: bArr,
+      laneFlagList: lfArr,
+    };
+  }, []);
+
+  // Populate InstancedMesh transforms & tints once on mount
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    const populate = (mesh: THREE.InstancedMesh | null, list: FloraTransform[]) => {
+      if (!mesh) return;
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        dummy.position.set(it.x, it.y, it.z);
+        dummy.rotation.set(it.rx, it.ry, it.rz);
+        dummy.scale.set(it.sx, it.sy, it.sz);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setColorAt(i, it.tint);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    };
+
+    populate(grassInstRef.current, grassList);
+    populate(fernInstRef.current, fernList);
+    populate(heatherInstRef.current, heatherList);
+    populate(boulderInstRef.current, boulderList);
+    populate(laneFlagInstRef.current, laneFlagList);
+  }, [grassList, fernList, heatherList, boulderList, laneFlagList]);
+
+  // Smooth graphicsQuality preset scaling (low: 35%, medium: 68%, high: 100%) — zero rebuilds!
+  useEffect(() => {
+    const ratio = graphicsQuality === 'low' ? 0.35 : graphicsQuality === 'medium' ? 0.68 : 1.0;
+    if (grassInstRef.current) {
+      grassInstRef.current.count = Math.max(1, Math.round(grassList.length * ratio));
+    }
+    if (fernInstRef.current) {
+      fernInstRef.current.count = Math.max(1, Math.round(fernList.length * ratio));
+    }
+    if (heatherInstRef.current) {
+      heatherInstRef.current.count = Math.max(1, Math.round(heatherList.length * ratio));
+    }
+  }, [graphicsQuality, grassList.length, fernList.length, heatherList.length]);
+
+  // Full GPU disposal on unmount
+  useEffect(() => {
+    return () => {
+      treeWoodGeom.dispose();
+      oakFoliageGeom.dispose();
+      pineFoliageGeom.dispose();
+      treeBarkMat.dispose();
+      oakFoliageMat.dispose();
+      pineFoliageMat.dispose();
+      grassGeom.dispose();
+      fernGeom.dispose();
+      heatherGeom.dispose();
+      grassMat.dispose();
+      fernMat.dispose();
+      heatherMat.dispose();
+      boulderGeom.dispose();
+      flagstoneGeom.dispose();
+      boulderMat.dispose();
+      flagstoneMat.dispose();
+    };
+  }, [
+    treeWoodGeom,
+    oakFoliageGeom,
+    pineFoliageGeom,
+    treeBarkMat,
+    oakFoliageMat,
+    pineFoliageMat,
+    grassGeom,
+    fernGeom,
+    heatherGeom,
+    grassMat,
+    fernMat,
+    heatherMat,
+    boulderGeom,
+    flagstoneGeom,
+    boulderMat,
+    flagstoneMat,
+  ]);
+
+  // Zero-allocation shared wind-wave clock tick
+  useFrame(({ clock }) => {
+    windTimeUniformRef.current.value = clock.elapsedTime;
+  });
+
+  return (
+    <group>
+      {/* 1. 14 Wind-Bent Gnarled Inland Breton Oaks & Pines */}
+      <mesh geometry={treeWoodGeom} material={treeBarkMat} castShadow receiveShadow />
+      <mesh geometry={oakFoliageGeom} material={oakFoliageMat} castShadow receiveShadow />
+      <mesh geometry={pineFoliageGeom} material={pineFoliageMat} castShadow receiveShadow />
+
+      {/* 2. 1,200 GPU Wind-Rippling Countryside Botanical Tufts (Grass, Woodland Ferns, Moorland Heather/Gorse) */}
+      {grassList.length > 0 && (
+        <instancedMesh
+          ref={grassInstRef}
+          args={[grassGeom, grassMat, grassList.length]}
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+      {fernList.length > 0 && (
+        <instancedMesh
+          ref={fernInstRef}
+          args={[fernGeom, fernMat, fernList.length]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+      {heatherList.length > 0 && (
+        <instancedMesh
+          ref={heatherInstRef}
+          args={[heatherGeom, heatherMat, heatherList.length]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+
+      {/* 3. Cleaved Countryside Outcrops & Country Lane Flagstones */}
+      {boulderList.length > 0 && (
+        <instancedMesh
+          ref={boulderInstRef}
+          args={[boulderGeom, boulderMat, boulderList.length]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+      {laneFlagList.length > 0 && (
+        <instancedMesh
+          ref={laneFlagInstRef}
+          args={[flagstoneGeom, flagstoneMat, laneFlagList.length]}
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+
+      {/* 4. Hameau de Ker-Ys Settlement (3 Cottages, Hearth, Village Well, Cart, Signpost & Murets) */}
+      <HameauDeKerYs outlineMat={outlineMat} />
+
+      {/* 5. Mossy Breton Stone Arch Bridge over Ruisseau de Ker-Ys + Cascade Boulders */}
+      <MossyStoneArchBridge outlineMat={outlineMat} />
+
+      {/* 6. Tumulus des Landes Turf Barrow, Trilithon Tomb Portal & Megalithic Stone Circle */}
+      <BarrowTumulusAndCircle outlineMat={outlineMat} />
+
+      {/* 7. 2 Countryside Lore Steles (stele_hamlet & stele_barrow) */}
+      <CountrysideLoreSteles outlineMat={outlineMat} />
+    </group>
+  );
+};
+
+export default CrozonCountryside;

@@ -24,6 +24,8 @@ export type GameEventMap = {
   LORE_STELE_READ: { steleId: string; title: string };
   BEACON_CUTSCENE_STARTED: undefined;
   FOOTSTEP: { surface: 'mud' | 'stone' | 'wood'; sprint: boolean };
+  REGION_DISCOVERED: { regionId: string; title: string; subtitle: string };
+  KATELL_HEALED: undefined;
 };
 
 type Listener<T> = (payload: T) => void;

@@ -8,7 +8,8 @@ export type CharacterModelId =
   | 'hero_passeur_ecume'
   | 'hero_barde_tisseur'
   | 'hero_ombrier_yeun'
-  | 'npc_yann';
+  | 'npc_yann'
+  | 'npc_katell';
 
 export function classIdToModelId(classId: ClassId): CharacterModelId {
   switch (classId) {
@@ -334,6 +335,7 @@ export function preloadAllCharacterModels(): void {
     'hero_barde_tisseur',
     'hero_ombrier_yeun',
     'npc_yann',
+    'npc_katell',
   ];
   for (let i = 0; i < ids.length; i++) {
     loadBaseGltf(getModelUrl(ids[i])).catch(() => {
