@@ -324,55 +324,63 @@ export const YannNpc: React.FC = () => {
     const delta = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
     const store = useGameStore.getState();
-    const isDialogue = store.mode === 'DIALOGUE';
+    const anyDialogue = store.mode === 'DIALOGUE';
+    const isYannDialogue = anyDialogue && store.activeNpc !== 'katell';
     const mood = store.yann.mood;
 
     // 1. Track player in exploration, or smoothly meet the cinematic RPG dialogue camera
-    const targetX = isDialogue
+    const targetX = isYannDialogue
       ? runtimeState.player.x * 0.45 + camera.position.x * 0.55
       : runtimeState.player.x;
-    const targetZ = isDialogue
+    const targetZ = isYannDialogue
       ? runtimeState.player.z * 0.45 + camera.position.z * 0.55
       : runtimeState.player.z;
 
     const dx = targetX - WORLD_LANDMARKS.yannPos.x;
     const dz = targetZ - WORLD_LANDMARKS.yannPos.z;
     const distSq = dx * dx + dz * dz;
-    const isNear = isDialogue || distSq < 12.0 * 12.0;
+    const isNear = isYannDialogue || distSq < 12.0 * 12.0;
 
     const lookAngle = Math.atan2(dx, dz);
     const targetBodyYaw = isNear ? lookAngle : defaultYaw;
     const bodyDiff = shortestAngleDelta(currentYawRef.current, targetBodyYaw);
-    currentYawRef.current += bodyDiff * Math.min(1, delta * (isDialogue ? 4.8 : 3.2));
+    currentYawRef.current += bodyDiff * Math.min(1, delta * (isYannDialogue ? 4.8 : 3.2));
 
     if (figureRef.current) {
       figureRef.current.rotation.y = currentYawRef.current;
     }
 
-    // 2. Drive THREE.AnimationMixer mood-reactive skeletal clips (`IdleWary` / `IdleTrusting` / `IdleHostile`)
+    // 2. Drive THREE.AnimationMixer dialogue & mood clips (`TalkGesture` / `IdleWary` / `IdleTrusting` / `IdleHostile`)
     if (yannModel) {
       // Restore base pose BEFORE mixer.update so unkeyed idle bones NEVER accumulate!
       restoreBoneOverlay(neckSlotRef.current);
       restoreBoneOverlay(headSlotRef.current);
 
-      const desiredClip =
+      const desiredMoodClip =
         mood === 'hostile'
           ? 'IdleHostile'
           : mood === 'intrigued' || mood === 'trusting'
           ? 'IdleTrusting'
           : 'IdleWary';
+      const desiredClip = isYannDialogue ? 'TalkGesture' : desiredMoodClip;
 
       if (desiredClip !== activeClipRef.current) {
-        const nextAction = getCharacterAction(yannModel, desiredClip, 'IdleWary', 'Idle');
-        if (nextAction && nextAction !== activeActionRef.current) {
-          nextAction.reset();
-          nextAction.setEffectiveTimeScale(1);
-          nextAction.setEffectiveWeight(1);
-          nextAction.play();
-          if (activeActionRef.current) {
-            activeActionRef.current.crossFadeTo(nextAction, 0.35, true);
+        const nextAction = isYannDialogue
+          ? getCharacterAction(yannModel, 'TalkGesture', desiredMoodClip, 'IdleWary', 'Idle')
+          : getCharacterAction(yannModel, desiredMoodClip, 'IdleWary', 'Idle');
+        if (nextAction) {
+          if (nextAction !== activeActionRef.current) {
+            nextAction.stopFading();
+            nextAction.setLoop(THREE.LoopRepeat, Infinity);
+            nextAction.reset();
+            nextAction.setEffectiveTimeScale(1);
+            nextAction.setEffectiveWeight(1);
+            nextAction.play();
+            if (activeActionRef.current) {
+              activeActionRef.current.crossFadeTo(nextAction, 0.32, true);
+            }
+            activeActionRef.current = nextAction;
           }
-          activeActionRef.current = nextAction;
           activeClipRef.current = desiredClip;
         }
       }
@@ -412,7 +420,7 @@ export const YannNpc: React.FC = () => {
     }
 
     if (beaconGroupRef.current) {
-      const showBeacon = !openSeaUnlocked && !isDialogue;
+      const showBeacon = !openSeaUnlocked && !anyDialogue;
       beaconGroupRef.current.visible = showBeacon;
       if (showBeacon) {
         beaconGroupRef.current.position.y = 2.4 + Math.sin(t * 2.6) * 0.09;

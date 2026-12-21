@@ -225,7 +225,17 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  * Shared between terrain carving and the animated 3D creek ribbon shader.
  */
 export function getCreekCenterZ(x: number): number {
-  return 73.2 + Math.sin(x * 0.085) * 3.2;
+  return 73.2 + Math.sin((x + 4.0) * 0.085) * 3.2;
+}
+
+/**
+ * Returns the arched stone bridge carriageway surface elevation at world z.
+ * Flush with bridge.deckY (8.20m) at both entry ends, cresting gracefully at +0.28m (8.48m) at mid-span.
+ */
+export function getBridgeDeckY(bridge: PierBox, z: number): number {
+  const span = Math.max(0.001, bridge.maxZ - bridge.minZ);
+  const u = Math.max(0, Math.min(1, (z - bridge.minZ) / span));
+  return bridge.deckY + Math.sin(u * Math.PI) * 0.28;
 }
 
 /**
@@ -371,18 +381,33 @@ export function getTerrainHeight(x: number, z: number): number {
     hInland = hInland * (1 - b) + 8.1 * b;
   }
 
-  // Carve graceful east-west sunken Wooded Creek Valley (z ~ getCreekCenterZ(x)) down to ~6.0m
+  // Smoothly grade North (z: 66.0..69.2) and South (z: 77.2..81.5) bridge approaches flush to deckY = 8.20m
+  const approachX = 1 - smoothstep(2.6, 5.4, Math.abs(x + 4.0));
+  const northGrade = smoothstep(66.0, 68.7, z) * (1 - smoothstep(69.05, 69.8, z));
+  const southGrade = smoothstep(76.6, 77.35, z) * (1 - smoothstep(77.7, 81.5, z));
+  const gradeW = Math.max(0, Math.min(1, approachX * Math.max(northGrade, southGrade)));
+  hInland = hInland * (1 - gradeW) + 8.2 * gradeW;
+
+  // Carve graceful east-west sunken Wooded Creek Valley (z ~ getCreekCenterZ(x)) down to <= 5.95m
   const creekDz = Math.abs(z - getCreekCenterZ(x));
   const nearBridgeX = Math.exp(-((x + 4.0) * (x + 4.0)) / (5.5 * 5.5));
-  const gorgeOuter = 3.8 - nearBridgeX * 0.9; // tighter arch span under creekBridge
-  const creekProfile = 1 - smoothstep(0.6, gorgeOuter, creekDz);
-  hInland -= 2.35 * creekProfile;
+  const gorgeOuter = 3.8 + nearBridgeX * 0.65; // widen cleanly under creekBridge full arch span
+  const creekProfile = 1 - smoothstep(0.85, gorgeOuter, creekDz);
+  hInland -= 2.45 * creekProfile;
 
-  // Pin Stone Arch Bridge north & south road abutments flush to deckY = 8.2m
-  const northAbut = gaussian(x + 4.0, z - 68.7, 3.2, 1.5);
-  const southAbut = gaussian(x + 4.0, z - 77.7, 3.2, 1.5);
-  const abutBlend = Math.min(1, northAbut + southAbut);
-  hInland = hInland * (1 - abutBlend * 0.92) + 8.18 * (abutBlend * 0.92);
+  // Guarantee full arch-span clearance beneath BRIDGES[0] so no terrain mesh triangle ever pokes
+  // above the deck slab: <= 5.85m under crown (|z-73.2| <= 2.65) and <= 7.70m across x∈[-7.6,-0.4], z∈[69.5,76.9]
+  const bridgeXMask = 1 - smoothstep(3.65, 6.2, Math.abs(x + 4.0));
+  const bridgeDz = Math.abs(z - 73.2);
+  const underBridgeCarve = bridgeXMask * (1 - smoothstep(3.72, 4.22, bridgeDz));
+  if (underBridgeCarve > 0.001) {
+    const maxArchY =
+      5.85 +
+      1.8 * smoothstep(2.65, 3.6, bridgeDz) +
+      0.55 * smoothstep(3.6, 4.22, bridgeDz);
+    const targetCap = Math.min(hInland, maxArchY);
+    hInland = hInland * (1 - underBridgeCarve) + targetCap * underBridgeCarve;
+  }
 
   // Rising outer misty Breton hills enclosing South (z > 116), West (x < -42), East (x > 38)
   const farSouthHill = smoothstep(115.0, 132.0, z) * 15.5;
@@ -410,7 +435,12 @@ export function getWalkableHeight(x: number, z: number): {
       z >= bridge.minZ &&
       z <= bridge.maxZ
     ) {
-      return { height: bridge.deckY, onPier: false, onBridge: true, pierId: null };
+      return {
+        height: getBridgeDeckY(bridge, z),
+        onPier: false,
+        onBridge: true,
+        pierId: null,
+      };
     }
   }
   for (const pier of PIERS) {

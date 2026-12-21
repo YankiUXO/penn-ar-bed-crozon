@@ -92,20 +92,27 @@ def warp_array(arr: np.ndarray, dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
     return (c00 * (1 - fx) + c10 * fx) * (1 - fy) + (c01 * (1 - fx) + c11 * fx) * fy
 
 
-def height_to_normal(height: np.ndarray, strength: float = 6.0) -> np.ndarray:
+def height_to_normal(height: np.ndarray, strength: float = 6.0, wrap: bool = True) -> np.ndarray:
     """
-    Converts a tileable float32 heightfield [0, 1] into an OpenGL/Blender/glTF
-    tangent-space normal map (+X right, +Y up, +Z out) using wrapped Scharr derivatives.
+    Converts a float32 heightfield [0, 1] into an OpenGL/Blender/glTF
+    tangent-space normal map (+X right, +Y up, +Z out) using Scharr derivatives.
+    Uses wrapped sampling for tileable materials and edge clamping for portraits/medallions.
     """
     h = height.astype(np.float32)
-    tl = np.roll(np.roll(h, 1, axis=0), 1, axis=1)
-    tc = np.roll(h, 1, axis=0)
-    tr = np.roll(np.roll(h, 1, axis=0), -1, axis=1)
-    ml = np.roll(h, 1, axis=1)
-    mr = np.roll(h, -1, axis=1)
-    bl = np.roll(np.roll(h, -1, axis=0), 1, axis=1)
-    bc = np.roll(h, -1, axis=0)
-    br = np.roll(np.roll(h, -1, axis=0), -1, axis=1)
+    if wrap:
+        tl = np.roll(np.roll(h, 1, axis=0), 1, axis=1)
+        tc = np.roll(h, 1, axis=0)
+        tr = np.roll(np.roll(h, 1, axis=0), -1, axis=1)
+        ml = np.roll(h, 1, axis=1)
+        mr = np.roll(h, -1, axis=1)
+        bl = np.roll(np.roll(h, -1, axis=0), 1, axis=1)
+        bc = np.roll(h, -1, axis=0)
+        br = np.roll(np.roll(h, -1, axis=0), -1, axis=1)
+    else:
+        p = np.pad(h, 1, mode="edge")
+        tl, tc, tr = p[:-2, :-2], p[:-2, 1:-1], p[:-2, 2:]
+        ml, mr = p[1:-1, :-2], p[1:-1, 2:]
+        bl, bc, br = p[2:, :-2], p[2:, 1:-1], p[2:, 2:]
 
     dx = (3.0 * tr + 10.0 * mr + 3.0 * br - 3.0 * tl - 10.0 * ml - 3.0 * bl) / 32.0
     dy = (3.0 * bl + 10.0 * bc + 3.0 * br - 3.0 * tl - 10.0 * tc - 3.0 * tr) / 32.0
@@ -160,6 +167,8 @@ def add_bd_pen_hatching(
     min_len: int = 24,
     max_len: int = 62,
     mask: Optional[np.ndarray] = None,
+    wrap: bool = True,
+    ink_rgb_tuple: Tuple[float, float, float] = (15.0, 17.0, 20.0),
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Draws fine diagonal Franco-Belgian dip-pen cross-hatching lines, optionally masked to creases."""
     rng = np.random.default_rng(seed)
@@ -186,6 +195,8 @@ def add_bd_pen_hatching(
                     fill=int(rng.integers(140, 235)),
                     width=1 if rng.random() > 0.25 else 2,
                 ),
+                wrap_x=wrap,
+                wrap_y=wrap,
             )
     hatch = np.asarray(overlay, dtype=np.float32) / 255.0
     if mask is not None:
@@ -194,7 +205,7 @@ def add_bd_pen_hatching(
     alb = np.asarray(albedo_img, dtype=np.float32)
     hgt = np.asarray(height_img, dtype=np.float32) / 255.0
 
-    ink_rgb = np.array([15.0, 17.0, 20.0], dtype=np.float32)[None, None, :]
+    ink_rgb = np.array(ink_rgb_tuple, dtype=np.float32)[None, None, :]
     w = (hatch * alpha)[..., None]
     alb = alb * (1.0 - w) + ink_rgb * w
     hgt = np.clip(hgt - hatch * 0.06, 0.0, 1.0)
@@ -209,10 +220,15 @@ def save_material(
     normal_strength: float = 7.0,
     metallic: Optional[np.ndarray] = None,
     emissive: Optional[np.ndarray] = None,
+    wrap_normal: bool = True,
+    sharpen_albedo: float = 0.35,
 ) -> dict:
     """Saves a complete PBR texture pack into OUT_DIR and returns paths."""
     alb_img = to_rgb_img(albedo)
-    norm_arr = height_to_normal(height, strength=normal_strength)
+    if sharpen_albedo > 0.0:
+        pct = int(round(sharpen_albedo * 100.0))
+        alb_img = alb_img.filter(ImageFilter.UnsharpMask(radius=1.15, percent=pct, threshold=3))
+    norm_arr = height_to_normal(height, strength=normal_strength, wrap=wrap_normal)
     norm_img = Image.fromarray(norm_arr, mode="RGB")
     rough_img = to_gray_img(np.clip(roughness, 0.0, 1.0))
 
@@ -1164,7 +1180,7 @@ def _gen_hair_texture(
     alb_arr = np.asarray(alb_img, dtype=np.float32)
     h_arr = np.asarray(h_img, dtype=np.float32) / 255.0
 
-    return save_material(name, alb_arr, h_arr, rough, normal_strength=7.5)
+    return save_material(name, alb_arr, h_arr, rough, normal_strength=8.2, sharpen_albedo=0.42)
 
 
 def gen_hair_braid() -> dict:
@@ -1178,11 +1194,1172 @@ def gen_yann_silver_beard() -> dict:
 
 
 # =============================================================================
+# 11. UV-ALIGNED FRANCO-BELGIAN PORTRAIT FACE MAPS (face_garde/passeur/barde/yann/katell)
+# =============================================================================
+# Shared canonical UV coordinate guide (OpenGL/Blender UV: u=0 left -> 1 right, v=0 bottom -> 1 top):
+#   Face centerline (nose bridge / philtrum / lips / chin): u = 0.500
+#   Forehead / upper brow skin:                            v = 0.680 .. 0.940
+#   Eyebrow arch span (viewer-left / viewer-right):        u = [0.300, 0.455] / [0.545, 0.700], arch peak v = 0.635
+#   Glabella (frown furrow between brows):                 u = [0.475, 0.525], v = [0.585, 0.635]
+#   Eye centers (deep-set dark-fantasy shadowed eyes):     (u = 0.375, v = 0.568) & (u = 0.625, v = 0.568)
+#     - Eye aperture each eye:                             u_half = 0.056, v_half = 0.022
+#       viewer-left eye bbox:  u in [0.319, 0.431], v in [0.546, 0.590]
+#       viewer-right eye bbox: u in [0.569, 0.681], v in [0.546, 0.590]
+#   Nose bridge highlight ridge:                           u in [0.478, 0.522], v in [0.425, 0.595]
+#   Nose tip center:                                       (u = 0.500, v = 0.415)
+#   Nostril wings outer span:                              u in [0.432, 0.568], v in [0.388, 0.430]
+#   Nostril openings:                                      (u = 0.470, v = 0.398) & (u = 0.530, v = 0.398)
+#   Cheekbone ruddy plane centers:                         (u = 0.280, v = 0.440) & (u = 0.720, v = 0.440)
+#   Mouth centerline / lips:                               u in [0.408, 0.592], center (u = 0.500, v = 0.305)
+#     - Upper lip: v in [0.305, 0.332]; lower lip: v in [0.274, 0.305]
+#   Chin highlight mound:                                  (u = 0.500, v = 0.195)
+#   Beard/stubble fade zone (male portraits):              v < 0.355 (dense below v = 0.240)
+#   Under-chin / neck AO shadow:                           v < 0.120
+
+FACE_UV_GUIDE = {
+    "center_u": 0.500,
+    "left_brow": {"u": (0.300, 0.455), "peak": (0.365, 0.635)},
+    "right_brow": {"u": (0.545, 0.700), "peak": (0.635, 0.635)},
+    "left_eye_center": (0.375, 0.568),
+    "right_eye_center": (0.625, 0.568),
+    "eye_half_size": (0.056, 0.022),
+    "nose_bridge_v": (0.425, 0.595),
+    "nose_tip": (0.500, 0.415),
+    "nostrils": ((0.470, 0.398), (0.530, 0.398)),
+    "mouth_center": (0.500, 0.305),
+    "mouth_u": (0.408, 0.592),
+    "chin": (0.500, 0.195),
+}
+
+
+def _uv_to_px(u: float, v: float) -> Tuple[float, float]:
+    return (u * SIZE, (1.0 - v) * SIZE)
+
+
+def _gauss_2d(xx: np.ndarray, yy: np.ndarray, u: float, v: float, su: float, sv: float, angle: float = 0.0) -> np.ndarray:
+    cx, cy = _uv_to_px(u, v)
+    dx = (xx - cx) / (su * SIZE)
+    dy = (yy - cy) / (sv * SIZE)
+    if angle != 0.0:
+        ca, sa = math.cos(angle), math.sin(angle)
+        dx, dy = dx * ca + dy * sa, -dx * sa + dy * ca
+    return np.exp(-0.5 * (dx * dx + dy * dy)).astype(np.float32)
+
+
+def _sample_catmull(pts: list, samples_per_seg: int = 10) -> list:
+    """Smooth Catmull-Rom spline interpolation through control points."""
+    if len(pts) < 2:
+        return list(pts)
+    ext = [pts[0]] + list(pts) + [pts[-1]]
+    out = []
+    for i in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        for s in range(samples_per_seg):
+            t = s / float(samples_per_seg)
+            t2 = t * t
+            t3 = t2 * t
+            x = 0.5 * (
+                (2.0 * p1[0])
+                + (-p0[0] + p2[0]) * t
+                + (2.0 * p0[0] - 5.0 * p1[0] + 4.0 * p2[0] - p3[0]) * t2
+                + (-p0[0] + 3.0 * p1[0] - 3.0 * p2[0] + p3[0]) * t3
+            )
+            y = 0.5 * (
+                (2.0 * p1[1])
+                + (-p0[1] + p2[1]) * t
+                + (2.0 * p0[1] - 5.0 * p1[1] + 4.0 * p2[1] - p3[1]) * t2
+                + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3
+            )
+            out.append((x, y))
+    out.append(pts[-1])
+    return out
+
+
+def _draw_tapered_stroke(
+    rgba_draw: ImageDraw.ImageDraw,
+    h_draw: Optional[ImageDraw.ImageDraw],
+    ctrl_pts: list,
+    rgb: Tuple[int, int, int],
+    max_width: float,
+    alpha: float = 0.85,
+    taper_pow: float = 0.72,
+    h_val: Optional[int] = None,
+    wobble: float = 0.0,
+    rng: Optional[np.random.Generator] = None,
+    samples_per_seg: int = 14,
+) -> None:
+    """Draws an unbroken Franco-Belgian variable-width tapered dip-pen/brush ribbon polygon."""
+    pts = _sample_catmull(ctrl_pts, samples_per_seg=samples_per_seg)
+    n = len(pts)
+    if n < 2:
+        return
+    a_u8 = int(np.clip(alpha * 255.0, 0, 255))
+    col = (int(rgb[0]), int(rgb[1]), int(rgb[2]), a_u8)
+
+    if wobble > 0.0 and rng is not None and n > 2:
+        wpts = [pts[0]]
+        for i in range(1, n - 1):
+            wpts.append((pts[i][0] + float(rng.uniform(-wobble, wobble)), pts[i][1] + float(rng.uniform(-wobble, wobble))))
+        wpts.append(pts[-1])
+        pts = wpts
+
+    # Build left and right edge offsets along smooth local unit normals for a zero-gap ribbon
+    left_side = []
+    right_side = []
+    for i in range(n):
+        t = i / float(n - 1)
+        half_w = max(0.45, 0.5 * max_width * (math.sin(t * math.pi) ** taper_pow))
+        p_prev = pts[max(0, i - 1)]
+        p_next = pts[min(n - 1, i + 1)]
+        tx = p_next[0] - p_prev[0]
+        ty = p_next[1] - p_prev[1]
+        tlen = math.hypot(tx, ty)
+        if tlen < 1e-5:
+            nx, ny = 0.0, 1.0
+        else:
+            nx, ny = -ty / tlen, tx / tlen
+        px, py = pts[i]
+        left_side.append((px + nx * half_w, py + ny * half_w))
+        right_side.append((px - nx * half_w, py - ny * half_w))
+
+    ribbon_poly = left_side + right_side[::-1]
+    rgba_draw.polygon(ribbon_poly, fill=col)
+    if max_width <= 2.4:
+        rgba_draw.line(pts, fill=col, width=1)
+    if h_draw is not None and h_val is not None:
+        h_draw.polygon(ribbon_poly, fill=h_val)
+        if max_width <= 2.4:
+            h_draw.line(pts, fill=h_val, width=1)
+
+
+def _paint_wash_ell(
+    arr: np.ndarray,
+    xx: np.ndarray,
+    yy: np.ndarray,
+    u: float,
+    v: float,
+    su: float,
+    sv: float,
+    rgb_hex: str,
+    strength: float,
+    angle: float = 0.0,
+) -> np.ndarray:
+    g = _gauss_2d(xx, yy, u, v, su, sv, angle=angle) * strength
+    col = hex_to_rgb(rgb_hex)[None, None, :]
+    return arr * (1.0 - g[..., None]) + col * g[..., None]
+
+
+def _gen_bd_face_portrait(
+    name: str,
+    seed: int,
+    shadow_hex: str,
+    mid_hex: str,
+    hi_hex: str,
+    ruddy_hex: str,
+    sclera_hex: str,
+    iris_hex: str,
+    iris_rim_hex: str,
+    brow_dark_hex: str,
+    brow_hi_hex: str,
+    lip_upper_hex: str,
+    lip_lower_hex: str,
+    ink_hex: str,
+    age_lines: float = 0.5,
+    brow_thickness: float = 1.0,
+    brow_tilt: float = 0.0,
+    hood_shadow: float = 0.0,
+    stubble_strength: float = 0.0,
+    beard_fade_hex: str = "#2f2219",
+    beard_hi_hex: str = "#524032",
+    temple_fade_hex: Optional[str] = None,
+    temple_fade_strength: float = 0.0,
+    mustache_strength: float = 0.0,
+    scars: Optional[list] = None,
+    gentle_smile: bool = False,
+    cheek_hollow: float = 0.25,
+    hatch_alpha: float = 0.14,
+) -> dict:
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+    uu = xx / SIZE
+    vv = 1.0 - (yy / SIZE)
+
+    macro = tileable_fbm(SIZE, 4, 4, 4, seed=seed + 1)
+    pores = tileable_fbm(SIZE, 96, 96, 3, seed=seed + 2)
+    mottle = tileable_fbm(SIZE, 10, 10, 4, seed=seed + 3)
+
+    # Broad anatomical gouache chiaroscuro planes (strong BD sculpting: brow overhang, nose flanks, hollow cheeks)
+    plane_lift = (
+        0.50
+        + 0.19 * _gauss_2d(xx, yy, 0.500, 0.770, 0.22, 0.105)   # forehead dome
+        + 0.15 * _gauss_2d(xx, yy, 0.365, 0.642, 0.105, 0.028, angle=0.06)   # left brow ridge
+        + 0.15 * _gauss_2d(xx, yy, 0.635, 0.642, 0.105, 0.028, angle=-0.06)  # right brow ridge
+        + 0.18 * _gauss_2d(xx, yy, 0.500, 0.505, 0.028, 0.105)  # nose bridge plane
+        + 0.22 * _gauss_2d(xx, yy, 0.500, 0.420, 0.036, 0.028)  # rounded nose tip highlight
+        + 0.10 * _gauss_2d(xx, yy, 0.450, 0.405, 0.024, 0.022)  # left nostril wing
+        + 0.10 * _gauss_2d(xx, yy, 0.550, 0.405, 0.024, 0.022)  # right nostril wing
+        + 0.18 * _gauss_2d(xx, yy, 0.305, 0.460, 0.105, 0.058, angle=-0.22)  # left zygomatic cheekbone
+        + 0.18 * _gauss_2d(xx, yy, 0.695, 0.460, 0.105, 0.058, angle=0.22)   # right zygomatic cheekbone
+        + 0.12 * _gauss_2d(xx, yy, 0.500, 0.285, 0.060, 0.020)  # lower lip pillow
+        + 0.15 * _gauss_2d(xx, yy, 0.500, 0.195, 0.088, 0.052)  # chin boss
+        - 0.28 * _gauss_2d(xx, yy, 0.375, 0.578, 0.088, 0.048)  # deep left eye socket
+        - 0.28 * _gauss_2d(xx, yy, 0.625, 0.578, 0.088, 0.048)  # deep right eye socket
+        - 0.16 * _gauss_2d(xx, yy, 0.436, 0.492, 0.032, 0.072, angle=-0.10)  # left nose flank shadow
+        - 0.16 * _gauss_2d(xx, yy, 0.564, 0.492, 0.032, 0.072, angle=0.10)   # right nose flank shadow
+        - 0.12 * _gauss_2d(xx, yy, 0.500, 0.362, 0.018, 0.028)  # philtrum trough
+        - cheek_hollow * 0.46 * _gauss_2d(xx, yy, 0.260, 0.338, 0.095, 0.088, angle=0.28)
+        - cheek_hollow * 0.46 * _gauss_2d(xx, yy, 0.740, 0.338, 0.095, 0.088, angle=-0.28)
+        - 0.24 * _gauss_2d(xx, yy, 0.500, 0.025, 0.44, 0.095)   # under-chin / neck AO
+    )
+    plane_lift = np.clip(plane_lift + (macro - 0.5) * 0.11 + (mottle - 0.5) * 0.07, 0.0, 1.0)
+
+    alb = lerp_rgb(shadow_hex, mid_hex, np.clip(plane_lift * 1.18, 0.0, 1.0))
+    hi_mask = np.clip((plane_lift - 0.56) * 2.25, 0.0, 1.0)
+    alb = alb * (1.0 - hi_mask[..., None] * 0.68) + hex_to_rgb(hi_hex)[None, None, :] * (hi_mask[..., None] * 0.68)
+
+    # Soft painterly gouache color washes (wind-chapped ruddy cheekbones, nose tip, brow tint, cool jaw shadow)
+    alb = _paint_wash_ell(alb, xx, yy, 0.295, 0.445, 0.105, 0.058, ruddy_hex, 0.30, angle=-0.18)
+    alb = _paint_wash_ell(alb, xx, yy, 0.705, 0.445, 0.105, 0.058, ruddy_hex, 0.30, angle=0.18)
+    alb = _paint_wash_ell(alb, xx, yy, 0.500, 0.415, 0.048, 0.032, ruddy_hex, 0.34)
+    # Soft cool umber shadow beneath cheekbones, brow overhang, nose base & jaw
+    alb = _paint_wash_ell(alb, xx, yy, 0.375, 0.592, 0.082, 0.036, shadow_hex, 0.42)
+    alb = _paint_wash_ell(alb, xx, yy, 0.625, 0.592, 0.082, 0.036, shadow_hex, 0.42)
+    alb = _paint_wash_ell(alb, xx, yy, 0.500, 0.388, 0.058, 0.018, shadow_hex, 0.46)
+    alb = _paint_wash_ell(alb, xx, yy, 0.500, 0.258, 0.054, 0.015, shadow_hex, 0.48)
+    alb = _paint_wash_ell(alb, xx, yy, 0.436, 0.495, 0.024, 0.068, shadow_hex, 0.34, angle=-0.12)
+    alb = _paint_wash_ell(alb, xx, yy, 0.564, 0.495, 0.024, 0.068, shadow_hex, 0.34, angle=0.12)
+    # Soft highlight dabs on nose tip & bridge (NO ruler-straight vertical line!)
+    alb = _paint_wash_ell(alb, xx, yy, 0.500, 0.422, 0.018, 0.016, hi_hex, 0.45)
+    alb = _paint_wash_ell(alb, xx, yy, 0.500, 0.508, 0.014, 0.048, hi_hex, 0.30)
+
+    # Organic watercolor skin mottling
+    mottle_w = np.clip((mottle - 0.50) * 1.9, 0.0, 1.0) * 0.14
+    alb = alb * (1.0 - mottle_w[..., None]) + hex_to_rgb(ruddy_hex)[None, None, :] * mottle_w[..., None]
+
+    socket_ao = np.clip(
+        _gauss_2d(xx, yy, 0.375, 0.580, 0.088, 0.048) + _gauss_2d(xx, yy, 0.625, 0.580, 0.088, 0.048),
+        0.0,
+        1.0,
+    )
+
+    if hood_shadow > 0.0:
+        cowl = np.clip((vv - 0.68) / 0.28, 0.0, 1.0)
+        side_cowl = np.clip((np.abs(uu - 0.5) - 0.28) / 0.22, 0.0, 1.0) * 0.65
+        cowl_m = np.clip(cowl + side_cowl * np.clip((vv - 0.38) / 0.45, 0.0, 1.0), 0.0, 1.0) * hood_shadow
+        alb *= (1.0 - cowl_m * 0.52)[..., None]
+
+    edge_ao = np.clip((np.abs(uu - 0.5) - 0.35) / 0.15, 0.0, 1.0) * 0.30
+    neck_ao = np.clip((0.15 - vv) / 0.15, 0.0, 1.0) * 0.44
+    alb *= (1.0 - np.clip(edge_ao + neck_ao, 0.0, 0.56))[..., None]
+
+    # Buzzed temple / undercut hairline fade (e.g., Garde-Menhir)
+    if temple_fade_hex and temple_fade_strength > 0.0:
+        tf_side = np.clip((np.abs(uu - 0.5) - 0.30) / 0.12, 0.0, 1.0)
+        tf_top = np.clip((vv - 0.56) / 0.16, 0.0, 1.0)
+        tf_crown = np.clip((vv - 0.84) / 0.11, 0.0, 1.0) * 0.82
+        tf_noise = tileable_fbm(SIZE, 48, 48, 3, seed=seed + 19)
+        tf_m = np.clip((tf_side * tf_top + tf_crown) * (0.62 + 0.52 * tf_noise), 0.0, 1.0) * temple_fade_strength
+        alb = alb * (1.0 - tf_m[..., None]) + hex_to_rgb(temple_fade_hex)[None, None, :] * tf_m[..., None]
+
+    # Cohesive horseshoe beard + jaw + connected sideburn base wash (no floating cheek clouds!)
+    beard_env = np.zeros((SIZE, SIZE), dtype=np.float32)
+    if stubble_strength > 0.0:
+        # Smooth continuous horseshoe from upper-temple sideburns curving down along jaw into chin
+        jaw_curve = 0.255 + ((np.abs(uu - 0.5) / 0.28) ** 2.2) * 0.34
+        lower_jaw = np.clip((jaw_curve + 0.095 - vv) / 0.11, 0.0, 1.0) * np.clip(1.30 - np.abs(uu - 0.5) / 0.37, 0.0, 1.0)
+        # Carve clean cheekbones inside the horseshoe (so sideburns connect seamlessly around jaw edge!)
+        mid_face_clear = (
+            _gauss_2d(xx, yy, 0.500, 0.455, 0.205, 0.145)
+            + 0.90 * _gauss_2d(xx, yy, 0.500, 0.300, 0.082, 0.032)
+        )
+        beard_env = np.clip(lower_jaw * (1.0 - np.clip(mid_face_clear, 0.0, 1.0)), 0.0, 1.0)
+        # Flow-oriented beard fiber noise
+        fine_hair = tileable_fbm(SIZE, 120, 24, 3, seed=seed + 4)
+        base_fill = np.clip(beard_env * (0.48 + 0.52 * fine_hair) * stubble_strength, 0.0, 0.88)
+        b_col = lerp_rgb(beard_fade_hex, beard_hi_hex, fine_hair * 0.85)
+        alb = alb * (1.0 - base_fill[..., None]) + b_col * base_fill[..., None]
+
+    # Painted lips (muted desaturated dark-fantasy tones)
+    up_lip = _gauss_2d(xx, yy, 0.500, 0.319, 0.066, 0.015) * np.clip((vv - 0.302) / 0.010, 0.0, 1.0)
+    cupid = 1.0 - 0.38 * _gauss_2d(xx, yy, 0.500, 0.333, 0.015, 0.008)
+    up_lip = np.clip(up_lip * cupid, 0.0, 1.0)
+    lo_lip = _gauss_2d(xx, yy, 0.500, 0.289, 0.058, 0.015) * np.clip((0.306 - vv) / 0.010, 0.0, 1.0)
+    alb = alb * (1.0 - up_lip[..., None] * 0.72) + hex_to_rgb(lip_upper_hex)[None, None, :] * (up_lip[..., None] * 0.72)
+    alb = alb * (1.0 - lo_lip[..., None] * 0.70) + hex_to_rgb(lip_lower_hex)[None, None, :] * (lo_lip[..., None] * 0.70)
+    # Soft natural highlight dab in center of lower lip
+    alb = _paint_wash_ell(alb, xx, yy, 0.500, 0.288, 0.026, 0.007, hi_hex, 0.28)
+
+    # Height & roughness sculpted base
+    height = np.clip(0.30 + plane_lift * 0.58 + (pores - 0.5) * 0.06, 0.0, 1.0)
+    rough = np.clip(0.64 + (1.0 - plane_lift) * 0.14 + (pores - 0.5) * 0.05, 0.54, 0.86)
+    rough -= 0.08 * _gauss_2d(xx, yy, 0.500, 0.418, 0.032, 0.024)
+    rough -= 0.07 * lo_lip
+    rough = np.clip(rough, 0.48, 0.88)
+
+    alb_img = to_rgb_img(alb).convert("RGBA")
+    h_img = to_gray_img(height)
+    r_img = to_gray_img(rough)
+    # Paint organic tapered dip-pen ink on a dedicated RGBA overlay for clean alpha blending
+    ink_layer = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    idraw = ImageDraw.Draw(ink_layer)
+    hd = ImageDraw.Draw(h_img)
+    rd = ImageDraw.Draw(r_img)
+
+    ink_rgb = tuple(int(c) for c in hex_to_rgb(ink_hex))
+    soft_ink_rgb = tuple(int(c * 0.58 + s * 0.42) for c, s in zip(ink_rgb, hex_to_rgb(shadow_hex)))
+    sclera_rgb = tuple(int(c) for c in hex_to_rgb(sclera_hex))
+    iris_rgb = tuple(int(c) for c in hex_to_rgb(iris_hex))
+    iris_rim_rgb = tuple(int(c) for c in hex_to_rgb(iris_rim_hex))
+    brow_dk_rgb = tuple(int(c) for c in hex_to_rgb(brow_dark_hex))
+    brow_hi_rgb = tuple(int(c) for c in hex_to_rgb(brow_hi_hex))
+    beard_dk_rgb = tuple(int(c) for c in hex_to_rgb(beard_fade_hex))
+    beard_hi_rgb = tuple(int(c) for c in hex_to_rgb(beard_hi_hex))
+    hi_rgb = tuple(int(c) for c in hex_to_rgb(hi_hex))
+
+    # --- HEAVY-LIDDED DARK-FANTASY EYES (NO cartoon whites, NO wide stare, NO mechanical spokes!) ---
+    for side in (-1, 1):
+        eu = 0.500 + side * 0.125  # 0.375 & 0.625
+        ev = 0.568
+        ecx, ecy = _uv_to_px(eu, ev)
+        half_w = 0.056 * SIZE  # ~57 px half-width
+        half_h = 0.019 * SIZE  # hooded ~39 px tall aperture (more stoic dark-fantasy proportion!)
+
+        outer_x = ecx + side * half_w
+        inner_x = ecx - side * (half_w * 0.94)
+        inner_y = ecy + 4.5
+        outer_y = ecy - (3.0 if gentle_smile else 0.5)
+
+        upper_ctrl = [
+            (inner_x, inner_y),
+            (ecx - side * half_w * 0.42, ecy - half_h * 0.95),
+            (ecx + side * half_w * 0.10, ecy - half_h * 0.98),
+            (outer_x, outer_y),
+        ]
+        lower_ctrl = [
+            (outer_x, outer_y),
+            (ecx + side * half_w * 0.46, ecy + half_h * 0.86),
+            (ecx - side * half_w * 0.04, ecy + half_h * 0.94),
+            (ecx - side * half_w * 0.56, ecy + half_h * 0.72),
+            (inner_x, inner_y),
+        ]
+        upper_pts = _sample_catmull(upper_ctrl, 12)
+        lower_pts = _sample_catmull(lower_ctrl, 12)
+        eye_poly = upper_pts + lower_pts[1:-1]
+
+        eye_layer = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+        el_draw = ImageDraw.Draw(eye_layer)
+        el_draw.polygon(eye_poly, fill=sclera_rgb + (255,))
+
+        # Soft mottled dark-fantasy iris (partially tucked behind upper lid!)
+        iris_r = 22
+        iris_cy = ecy - 4  # tucked naturally under heavy upper lid
+        el_draw.ellipse([ecx - iris_r, iris_cy - iris_r, ecx + iris_r, iris_cy + iris_r], fill=iris_rim_rgb + (255,))
+        el_draw.ellipse([ecx - iris_r + 3, iris_cy - iris_r + 3, ecx + iris_r - 3, iris_cy + iris_r - 3], fill=iris_rgb + (255,))
+        # Soft blurred inner iris ring (NO sharp wheel spokes!)
+        ring_layer = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+        rld = ImageDraw.Draw(ring_layer)
+        rld.ellipse([ecx - 13, iris_cy - 13, ecx + 13, iris_cy + 13], fill=(min(255, iris_rgb[0] + 22), min(255, iris_rgb[1] + 20), min(255, iris_rgb[2] + 16), 115))
+        ring_layer = ring_layer.filter(ImageFilter.GaussianBlur(radius=3.5))
+        eye_layer.alpha_composite(ring_layer)
+        el_draw = ImageDraw.Draw(eye_layer)
+        el_draw.ellipse([ecx - 9, iris_cy - 9, ecx + 9, iris_cy + 9], fill=(14, 13, 14, 255))
+        # Restrained muted pinprick glint
+        el_draw.ellipse([ecx - 8, iris_cy - 9, ecx - 3, iris_cy - 4], fill=(172, 166, 154, 165))
+
+        # Deep cast shadow from upper eyelid & dark outer corners
+        corner_sh = Image.new("L", (SIZE, SIZE), 0)
+        cs_d = ImageDraw.Draw(corner_sh)
+        cs_d.ellipse([outer_x - 28, ecy - 28, outer_x + 28, ecy + 28], fill=165)
+        cs_d.ellipse([inner_x - 22, ecy - 24, inner_x + 22, ecy + 24], fill=135)
+        cs_d.rectangle([ecx - 72, ecy - 34, ecx + 72, ecy - 4], fill=190)
+        cs_arr = np.asarray(corner_sh.filter(ImageFilter.GaussianBlur(radius=8.0)), dtype=np.float32) / 255.0
+
+        mask_img = Image.new("L", (SIZE, SIZE), 0)
+        ImageDraw.Draw(mask_img).polygon(eye_poly, fill=255)
+        mask_soft = mask_img.filter(ImageFilter.GaussianBlur(radius=1.0))
+        eye_np = np.asarray(eye_layer, dtype=np.float32)
+        eye_np[..., :3] = eye_np[..., :3] * (1.0 - cs_arr[..., None] * 0.66) + np.array(ink_rgb)[None, None, :] * (cs_arr[..., None] * 0.42)
+        eye_comp = Image.fromarray(np.clip(eye_np, 0, 255).astype(np.uint8), mode="RGBA")
+        alb_img.paste(eye_comp, (0, 0), mask_soft)
+        rd.polygon(eye_poly, fill=int(0.28 * 255))
+        hd.polygon(eye_poly, fill=104)
+
+        # Tapered organic upper lash line, lower waterline & hooded eyelid fold
+        _draw_tapered_stroke(idraw, hd, upper_ctrl, ink_rgb, max_width=7.2, alpha=0.95, h_val=42)
+        _draw_tapered_stroke(idraw, None, lower_ctrl, soft_ink_rgb, max_width=2.6, alpha=0.68)
+        lid_ctrl = [(px, py - 14 - (3 if idx in (1, 2) else 0)) for idx, (px, py) in enumerate(upper_ctrl)]
+        _draw_tapered_stroke(idraw, hd, lid_ctrl, soft_ink_rgb, max_width=3.6, alpha=0.72, h_val=64)
+
+        # Under-eye pouch / weathered tear-trough
+        bag_ctrl = [
+            (ecx - side * half_w * 0.72, ecy + half_h + 11),
+            (ecx, ecy + half_h + 17),
+            (ecx + side * half_w * 0.58, ecy + half_h + 11),
+        ]
+        _draw_tapered_stroke(idraw, hd, bag_ctrl, soft_ink_rgb, max_width=1.8 + age_lines * 1.9, alpha=0.58, h_val=82)
+
+        # Organic curved crow's feet (gentle upward for Katell, deeper curved lines for Yann)
+        n_crows = int(2 + age_lines * 3.5)
+        for ci in range(n_crows):
+            ang = (-0.34 + ci * 0.24) if not gentle_smile else (-0.48 + ci * 0.22)
+            clen = 20.0 + age_lines * 32.0 + (ci % 2) * 8.0
+            cx0 = outer_x + side * 6.0
+            cy0 = outer_y + (ci - 1) * 5.0
+            cmid = (cx0 + side * math.cos(ang) * clen * 0.52, cy0 + math.sin(ang) * clen * 0.42 + (2.0 if not gentle_smile else -2.0))
+            cx1 = cx0 + side * math.cos(ang) * clen
+            cy1 = cy0 + math.sin(ang) * clen
+            _draw_tapered_stroke(idraw, hd, [(cx0, cy0), cmid, (cx1, cy1)], soft_ink_rgb, max_width=1.8 + age_lines * 1.4, alpha=0.56 + age_lines * 0.18, h_val=76)
+
+        # --- EYEBROWS (lush painterly feathered curved brow ridge!) ---
+        inner_b = _uv_to_px(0.500 + side * 0.044, 0.620 - brow_tilt * 0.017)
+        arch_b = _uv_to_px(0.500 + side * 0.132, 0.640 + (0.008 if gentle_smile else 0.0))
+        outer_b = _uv_to_px(0.500 + side * 0.205, 0.614 + brow_tilt * 0.010)
+        b_pts = _sample_catmull([inner_b, arch_b, outer_b], 16)
+        # Soft shaded brow mass underneath hairs
+        _draw_tapered_stroke(idraw, hd, [inner_b, arch_b, outer_b], brow_dk_rgb, max_width=14.0 * brow_thickness, alpha=0.55, taper_pow=0.85, h_val=138)
+        for bi, (bx, by) in enumerate(b_pts):
+            t = bi / max(1, len(b_pts) - 1)
+            thick = (1.0 - 0.58 * (t ** 1.3)) * 18.0 * brow_thickness
+            for _ in range(4):
+                ox = float(rng.uniform(-4.5, 4.5))
+                oy = float(rng.uniform(-thick * 0.50, thick * 0.50))
+                dx_h = side * float(rng.uniform(11, 22))
+                dy_h = float(rng.uniform(-7, 4)) if t < 0.32 else float(rng.uniform(-3, 9))
+                col = brow_hi_rgb if rng.random() > 0.55 else brow_dk_rgb
+                _draw_tapered_stroke(
+                    idraw,
+                    hd,
+                    [(bx + ox, by + oy), (bx + ox + dx_h * 0.5, by + oy + dy_h * 0.4), (bx + ox + dx_h, by + oy + dy_h)],
+                    col,
+                    max_width=2.8 if brow_thickness > 1.0 else 2.2,
+                    alpha=0.78,
+                    h_val=182 if col == brow_hi_rgb else 118,
+                    samples_per_seg=4,
+                )
+
+    # --- SOFT ORGANIC FOREHEAD & GLABELLA CREASES (broken curved dip-pen strokes, ZERO straight wires!) ---
+    for gx_u, tilt_u in ((0.484, -0.004), (0.516, 0.004)):
+        g_ctrl = [_uv_to_px(gx_u, 0.596), _uv_to_px(gx_u + tilt_u * 0.5, 0.620), _uv_to_px(gx_u + tilt_u, 0.648)]
+        _draw_tapered_stroke(idraw, hd, g_ctrl, soft_ink_rgb, max_width=2.4 + age_lines * 1.4, alpha=0.65, h_val=68)
+
+    n_flines = 2 + int(age_lines * 2.5)
+    for fi in range(n_flines):
+        fv = 0.688 + fi * 0.029
+        span = 0.145 - fi * 0.015
+        # Break each forehead crease into slightly offset natural organic arcs
+        for seg_side in (-1, 1):
+            u0 = 0.500 + seg_side * (0.008 + float(rng.uniform(0.0, 0.012)))
+            um = 0.500 + seg_side * (span * 0.55)
+            u1 = 0.500 + seg_side * span
+            f_ctrl = [
+                _uv_to_px(u0, fv - (0.005 if not gentle_smile else 0.001)),
+                _uv_to_px(um, fv + 0.006 + float(rng.uniform(-0.002, 0.002))),
+                _uv_to_px(u1, fv - 0.007),
+            ]
+            _draw_tapered_stroke(
+                idraw,
+                hd,
+                f_ctrl,
+                soft_ink_rgb,
+                max_width=(1.6 + age_lines * 1.6) * (1.0 - fi * 0.12),
+                alpha=0.45 + age_lines * 0.25,
+                h_val=80,
+                wobble=0.8,
+                rng=rng,
+            )
+
+    # --- SCULPTED NOSE INK CONTOUR & SOFT NOSTRILS ---
+    for side in (-1, 1):
+        n_ctrl = [
+            _uv_to_px(0.500 + side * 0.044, 0.556),
+            _uv_to_px(0.500 + side * 0.035, 0.495),
+            _uv_to_px(0.500 + side * 0.047, 0.440),
+        ]
+        _draw_tapered_stroke(idraw, hd, n_ctrl, soft_ink_rgb, max_width=2.8, alpha=0.58, h_val=92)
+        ala_ctrl = [
+            _uv_to_px(0.500 + side * 0.050, 0.430),
+            _uv_to_px(0.500 + side * 0.068, 0.405),
+            _uv_to_px(0.500 + side * 0.054, 0.388),
+            _uv_to_px(0.500 + side * 0.020, 0.394),
+        ]
+        _draw_tapered_stroke(idraw, hd, ala_ctrl, ink_rgb, max_width=4.0, alpha=0.86, h_val=50)
+        nx_p, ny_p = _uv_to_px(0.500 + side * 0.030, 0.398)
+        idraw.ellipse([nx_p - 12, ny_p - 6, nx_p + 12, ny_p + 6], fill=ink_rgb + (238,))
+        hd.ellipse([nx_p - 12, ny_p - 6, nx_p + 12, ny_p + 6], fill=18)
+
+    nt_ctrl = [_uv_to_px(0.470, 0.392), _uv_to_px(0.500, 0.384), _uv_to_px(0.530, 0.392)]
+    _draw_tapered_stroke(idraw, hd, nt_ctrl, soft_ink_rgb, max_width=3.6, alpha=0.72, h_val=64)
+
+    # Nasolabial curved smile/weathering creases
+    for side in (-1, 1):
+        nl_ctrl = [
+            _uv_to_px(0.500 + side * 0.066, 0.406),
+            _uv_to_px(0.500 + side * (0.105 if gentle_smile else 0.098), 0.340),
+            _uv_to_px(0.500 + side * (0.128 if gentle_smile else 0.120), 0.256),
+        ]
+        _draw_tapered_stroke(idraw, hd, nl_ctrl, soft_ink_rgb, max_width=2.2 + age_lines * 1.9, alpha=0.58 + age_lines * 0.18, h_val=72)
+
+    # --- MOUTH LINE & SOFT CORNER ACCENTS ---
+    lift = 0.011 if gentle_smile else -0.004
+    m_ctrl = [
+        _uv_to_px(0.410, 0.305 + lift),
+        _uv_to_px(0.456, 0.305 + lift * 0.2),
+        _uv_to_px(0.500, 0.301),
+        _uv_to_px(0.544, 0.305 + lift * 0.2),
+        _uv_to_px(0.590, 0.305 + lift),
+    ]
+    _draw_tapered_stroke(idraw, hd, m_ctrl, ink_rgb, max_width=4.8, alpha=0.90, h_val=34)
+    ul_sh = [_uv_to_px(0.460, 0.264), _uv_to_px(0.500, 0.258), _uv_to_px(0.540, 0.264)]
+    _draw_tapered_stroke(idraw, hd, ul_sh, soft_ink_rgb, max_width=3.6, alpha=0.58, h_val=68)
+
+    # --- COHESIVE LAYERED MUSTACHE, SIDEBURN & BEARD LOCKS (painterly curved tapered strokes!) ---
+    if mustache_strength > 0.0:
+        n_m = int(260 * mustache_strength)
+        for i in range(n_m):
+            side = -1 if (i % 2 == 0) else 1
+            t = float(rng.uniform(0.0, 1.0))
+            mu = 0.500 + side * (0.006 + t * 0.105)
+            mv = 0.348 - (t ** 1.25) * 0.044 + float(rng.uniform(-0.010, 0.010))
+            p0 = _uv_to_px(mu, mv)
+            sweep = side * (16.0 + t * 28.0)
+            drop = 22.0 + t * 34.0 + float(rng.uniform(-6, 10))
+            m_lock = [p0, (p0[0] + sweep * 0.45, p0[1] + drop * 0.42), (p0[0] + sweep * 0.85, p0[1] + drop)]
+            col = beard_hi_rgb if rng.random() > 0.48 else beard_dk_rgb
+            _draw_tapered_stroke(idraw, hd, m_lock, col, max_width=3.8 if mustache_strength > 0.7 else 2.6, alpha=0.72, h_val=172 if col == beard_hi_rgb else 112, samples_per_seg=5)
+
+    if stubble_strength > 0.15:
+        n_b = int(780 * stubble_strength)
+        for _ in range(n_b):
+            bu = float(rng.uniform(0.14, 0.86))
+            bv = float(rng.uniform(0.03, 0.54))
+            iy = int(np.clip((1.0 - bv) * SIZE, 0, SIZE - 1))
+            ix = int(np.clip(bu * SIZE, 0, SIZE - 1))
+            if beard_env[iy, ix] < 0.24:
+                continue
+            p0 = _uv_to_px(bu, bv)
+            # Flow locks inward slightly toward chin center + downward with gravity
+            inward = (0.500 - bu) * 58.0
+            length = float(rng.uniform(26.0, 62.0)) * (0.55 + 0.45 * beard_env[iy, ix])
+            b_lock = [
+                p0,
+                (p0[0] + inward * 0.32 + float(rng.uniform(-5, 5)), p0[1] + length * 0.52),
+                (p0[0] + inward * 0.65 + float(rng.uniform(-6, 6)), p0[1] + length),
+            ]
+            col = beard_hi_rgb if rng.random() > 0.52 else beard_dk_rgb
+            _draw_tapered_stroke(idraw, hd, b_lock, col, max_width=4.2 if stubble_strength > 0.7 else 2.4, alpha=0.58 * float(beard_env[iy, ix]) + 0.18, h_val=176 if col == beard_hi_rgb else 110, samples_per_seg=5)
+
+    # --- ORGANIC HEALED SCARS (tapered jagged tissue, NEVER crossing an open eyeball!) ---
+    if scars:
+        scar_hi = (min(255, hi_rgb[0] + 24), min(255, hi_rgb[1] + 10), min(255, hi_rgb[2] + 6))
+        for ctrl_uv, s_w in scars:
+            pts_px = [_uv_to_px(u, v) for u, v in ctrl_uv]
+            pts_sh = [(px + 2.5, py + 1.5) for px, py in pts_px]
+            _draw_tapered_stroke(idraw, hd, pts_sh, soft_ink_rgb, max_width=s_w * 1.45, alpha=0.62, h_val=54, wobble=1.1, rng=rng)
+            _draw_tapered_stroke(idraw, None, pts_px, scar_hi, max_width=s_w * 1.05, alpha=0.72, wobble=1.0, rng=rng)
+
+    # Softly composite tapered ink layer onto gouache skin base
+    ink_soft = ink_layer.filter(ImageFilter.GaussianBlur(radius=0.35))
+    alb_img.alpha_composite(ink_soft)
+    alb_rgb = alb_img.convert("RGB")
+
+    # Delicate Franco-Belgian dip-pen cross-hatching tucked strictly into temples, hollow cheeks, sockets & jaw
+    hatch_mask = np.clip(
+        np.clip((np.abs(uu - 0.5) - 0.25) / 0.18, 0.0, 1.0)
+        + socket_ao * 0.50
+        + cheek_hollow * _gauss_2d(xx, yy, 0.26, 0.34, 0.09, 0.08)
+        + cheek_hollow * _gauss_2d(xx, yy, 0.74, 0.34, 0.09, 0.08)
+        + np.clip((0.18 - vv) / 0.16, 0.0, 1.0) * 0.62,
+        0.0,
+        1.0,
+    )
+    h_img = h_img.filter(ImageFilter.GaussianBlur(radius=1.4))
+    alb_arr, h_arr = add_bd_pen_hatching(
+        alb_rgb,
+        h_img,
+        seed=seed + 9,
+        count=210,
+        alpha=hatch_alpha,
+        min_len=16,
+        max_len=40,
+        mask=hatch_mask,
+        wrap=False,
+        ink_rgb_tuple=tuple(float(c) for c in ink_rgb),
+    )
+    rough_arr = np.asarray(r_img, dtype=np.float32) / 255.0
+
+    return save_material(
+        name,
+        alb_arr,
+        h_arr,
+        rough_arr,
+        normal_strength=6.2,
+        wrap_normal=False,
+        sharpen_albedo=0.18,
+    )
+
+
+def gen_face_garde() -> dict:
+    # Bare-headed braided topknot Breton warrior (matches Gemini_Generated_Image (6).jpeg)
+    return _gen_bd_face_portrait(
+        "face_garde",
+        seed=13101,
+        shadow_hex="#543828",
+        mid_hex="#8c674f",
+        hi_hex="#ac8669",
+        ruddy_hex="#844a3a",
+        sclera_hex="#696258",
+        iris_hex="#4e4b3d",
+        iris_rim_hex="#23221c",
+        brow_dark_hex="#2c1e15",
+        brow_hi_hex="#5a412c",
+        lip_upper_hex="#5e3c32",
+        lip_lower_hex="#7d5346",
+        ink_hex="#1c1512",
+        age_lines=0.52,
+        brow_thickness=1.22,
+        brow_tilt=0.45,
+        stubble_strength=0.80,
+        beard_fade_hex="#2d2016",
+        beard_hi_hex="#563e2b",
+        temple_fade_hex="#33251a",
+        temple_fade_strength=0.68,
+        mustache_strength=0.72,
+        scars=[([(0.680, 0.522), (0.715, 0.486), (0.742, 0.450)], 3.0)],
+        cheek_hollow=0.28,
+        hatch_alpha=0.14,
+    )
+
+
+def gen_face_passeur() -> dict:
+    # Gaunt watchful hooded mariner (matches Gemini_Generated_Image1.jpeg & boat rower)
+    return _gen_bd_face_portrait(
+        "face_passeur",
+        seed=13202,
+        shadow_hex="#4c3b32",
+        mid_hex="#856e5e",
+        hi_hex="#a08875",
+        ruddy_hex="#764e42",
+        sclera_hex="#62635e",
+        iris_hex="#485d5d",
+        iris_rim_hex="#202a2a",
+        brow_dark_hex="#2b2420",
+        brow_hi_hex="#52463c",
+        lip_upper_hex="#5b4139",
+        lip_lower_hex="#78564b",
+        ink_hex="#171412",
+        age_lines=0.42,
+        brow_thickness=0.98,
+        brow_tilt=0.35,
+        hood_shadow=0.72,
+        stubble_strength=0.46,
+        beard_fade_hex="#2e2a26",
+        beard_hi_hex="#524c46",
+        mustache_strength=0.30,
+        cheek_hollow=0.46,
+        hatch_alpha=0.17,
+    )
+
+
+def gen_face_barde() -> dict:
+    # Intense poetic Breton chronicler / skald
+    return _gen_bd_face_portrait(
+        "face_barde",
+        seed=13303,
+        shadow_hex="#533a2d",
+        mid_hex="#91705a",
+        hi_hex="#ac8c73",
+        ruddy_hex="#834d3e",
+        sclera_hex="#6a625a",
+        iris_hex="#5c4430",
+        iris_rim_hex="#271b11",
+        brow_dark_hex="#312018",
+        brow_hi_hex="#64442f",
+        lip_upper_hex="#654138",
+        lip_lower_hex="#86584b",
+        ink_hex="#1e1512",
+        age_lines=0.48,
+        brow_thickness=0.92,
+        brow_tilt=-0.10,
+        stubble_strength=0.52,
+        beard_fade_hex="#38251a",
+        beard_hi_hex="#664532",
+        mustache_strength=0.55,
+        cheek_hollow=0.30,
+        hatch_alpha=0.13,
+    )
+
+
+def gen_face_yann() -> dict:
+    # Battle-worn elder Breton sea captain (matches Gemini_Generated_Image (5).jpeg — scars stop around eye opening!)
+    return _gen_bd_face_portrait(
+        "face_yann",
+        seed=13404,
+        shadow_hex="#4d362a",
+        mid_hex="#8a6954",
+        hi_hex="#a5856e",
+        ruddy_hex="#804736",
+        sclera_hex="#625e55",
+        iris_hex="#505b60",
+        iris_rim_hex="#202528",
+        brow_dark_hex="#666d72",
+        brow_hi_hex="#b5bcc0",
+        lip_upper_hex="#593c33",
+        lip_lower_hex="#734f44",
+        ink_hex="#191310",
+        age_lines=1.00,
+        brow_thickness=1.34,
+        brow_tilt=0.55,
+        stubble_strength=0.92,
+        beard_fade_hex="#585f65",
+        beard_hi_hex="#b4babf",
+        mustache_strength=1.00,
+        scars=[
+            ([(0.344, 0.688), (0.352, 0.648), (0.356, 0.614)], 3.8),  # old brow-ridge notch above eye
+            ([(0.362, 0.528), (0.370, 0.494), (0.378, 0.464)], 3.4),  # continuation beneath lower lid (skips eye!)
+            ([(0.268, 0.468), (0.318, 0.432), (0.366, 0.402)], 3.0),  # diagonal cheekbone battle scar
+        ],
+        cheek_hollow=0.46,
+        hatch_alpha=0.18,
+    )
+
+
+def gen_face_katell() -> dict:
+    # Warm weathered older Breton healer — gentle smile lines, zero stubble, soft sepia BD ink
+    return _gen_bd_face_portrait(
+        "face_katell",
+        seed=13505,
+        shadow_hex="#644636",
+        mid_hex="#9c7861",
+        hi_hex="#b6957d",
+        ruddy_hex="#915747",
+        sclera_hex="#6f665c",
+        iris_hex="#50594d",
+        iris_rim_hex="#232821",
+        brow_dark_hex="#5d544c",
+        brow_hi_hex="#9d948c",
+        lip_upper_hex="#784b44",
+        lip_lower_hex="#956258",
+        ink_hex="#2c1d17",
+        age_lines=0.72,
+        brow_thickness=0.76,
+        brow_tilt=-0.16,
+        stubble_strength=0.0,
+        mustache_strength=0.0,
+        gentle_smile=True,
+        cheek_hollow=0.22,
+        hatch_alpha=0.09,
+    )
+
+
+# =============================================================================
+# 12. GARDE BRIGANDINE — Studded/riveted espresso-brown lamellar panels (Gemini_Generated_Image (6).jpeg)
+# =============================================================================
+
+def gen_garde_brigandine() -> dict:
+    rng = np.random.default_rng(14141)
+    macro = tileable_fbm(SIZE, 4, 4, 4, seed=1401)
+    pebble = tileable_fbm(SIZE, 72, 72, 3, seed=1402)
+    grain_v = tileable_fbm(SIZE, 16, 4, 4, seed=1403)
+
+    # Rich dark espresso-brown leather (#2b1d15 -> #543b2b)
+    alb = lerp_rgb("#2b1d15", "#543b2b", macro * 0.45 + pebble * 0.25 + grain_v * 0.30)
+    height = np.clip(0.46 + pebble * 0.14 + grain_v * 0.12 + macro * 0.08, 0.0, 1.0)
+    rough = np.clip(0.56 + (1.0 - grain_v) * 0.16 + pebble * 0.06, 0.50, 0.78)
+    metal = np.zeros((SIZE, SIZE), dtype=np.float32)
+
+    alb_img = to_rgb_img(alb)
+    h_img = to_gray_img(height)
+    r_img = to_gray_img(rough)
+    m_img = to_gray_img(metal)
+    ad, hd, rd, md = ImageDraw.Draw(alb_img), ImageDraw.Draw(h_img), ImageDraw.Draw(r_img), ImageDraw.Draw(m_img)
+
+    # 8 vertical studded leather strips x 2 staggered overlapping courses (ideal for torso AND tassets!)
+    cols = 8
+    rows = 2
+    cw = SIZE // cols  # 128
+    rh = SIZE // rows  # 512
+
+    cm_img = Image.new("L", (SIZE, SIZE), 0)
+    cmd = ImageDraw.Draw(cm_img)
+
+    for r in range(rows):
+        y0 = r * rh
+        y1 = y0 + rh
+        # Horizontal stitched leather welt band dividing courses
+        ad.rectangle([0, y0, SIZE, y0 + 26], fill=(38, 25, 18))
+        ad.line([(0, y0), (SIZE, y0)], fill=(14, 10, 8), width=7)
+        ad.line([(0, y0 + 26), (SIZE, y0 + 26)], fill=(14, 10, 8), width=6)
+        ad.line([(0, y0 + 5), (SIZE, y0 + 5)], fill=(102, 76, 56), width=2)
+        hd.rectangle([0, y0, SIZE, y0 + 26], fill=198)
+        hd.line([(0, y0), (SIZE, y0)], fill=20, width=8)
+        hd.line([(0, y0 + 26), (SIZE, y0 + 26)], fill=22, width=7)
+        cmd.rectangle([0, y0, SIZE, min(SIZE, y0 + 54)], fill=220)
+
+        for c in range(cols):
+            x0 = c * cw
+            x1 = x0 + cw
+            # Alternating subtle oiled hide tone between strips
+            delta = 7 if (c + r) % 2 == 0 else -5
+            ad.rectangle([x0 + 4, y0 + 28, x1 - 4, y1 - 4], outline=(32 + delta, 22 + delta, 16 + delta), width=5)
+            # Crisp dark-ink strip border + worn bevel highlight
+            ad.line([(x0, y0 + 26), (x0, y1)], fill=(14, 9, 7), width=6)
+            ad.line([(x0 + 5, y0 + 30), (x0 + 5, y1 - 6)], fill=(104, 78, 58), width=2)
+            hd.line([(x0, y0 + 26), (x0, y1)], fill=24, width=7)
+            hd.line([(x0 + 6, y0 + 30), (x0 + 6, y1 - 6)], fill=196, width=3)
+            rd.line([(x0, y0 + 26), (x0, y1)], fill=int(0.84 * 255), width=8)
+            cmd.rectangle([x0, y0, min(SIZE, x0 + 18), y1], fill=195)
+
+            # Vertical waxed-linen running stitch along inside edge of each leather strip
+            for sy in range(y0 + 38, y1 - 12, 18):
+                for sx in (x0 + 13, x1 - 13):
+                    ad.line([(sx, sy), (sx, sy + 9)], fill=(142, 120, 92), width=2)
+                    hd.line([(sx, sy), (sx, sy + 9)], fill=208, width=2)
+
+            # Tight vertical twin lanes of antique iron & brass dome studs (matching dolmen-combat art!)
+            is_brass = (c % 2 == 1)
+            for rx in (x0 + 38, x1 - 38):
+                for ry in range(y0 + 62, y1 - 32, 62):
+                    # Dark leather dimple shadow around stud
+                    ad.ellipse([rx - 14, ry - 14, rx + 14, ry + 14], fill=(17, 11, 8))
+                    if is_brass:
+                        base_c, hi_c, m_val = (132, 102, 54), (192, 158, 92), 0.80
+                    else:
+                        base_c, hi_c, m_val = (92, 96, 102), (146, 152, 160), 0.84
+                    ad.ellipse([rx - 10, ry - 10, rx + 10, ry + 10], fill=base_c, outline=(16, 12, 9), width=2)
+                    ad.ellipse([rx - 7, ry - 8, rx + 2, ry + 1], fill=hi_c)
+                    hd.ellipse([rx - 13, ry - 13, rx + 13, ry + 13], fill=34)
+                    hd.ellipse([rx - 10, ry - 10, rx + 10, ry + 10], fill=232)
+                    hd.ellipse([rx - 4, ry - 5, rx + 3, ry + 2], fill=254)
+                    rd.ellipse([rx - 10, ry - 10, rx + 10, ry + 10], fill=int(0.34 * 255))
+                    md.ellipse([rx - 10, ry - 10, rx + 10, ry + 10], fill=int(m_val * 255))
+
+    # Cross-laced leather thongs down two major side joints (x = 256 and x = 768)
+    for lx in (256, 768):
+        ad.rectangle([lx - 18, 0, lx + 18, SIZE], fill=(18, 12, 9))
+        hd.rectangle([lx - 18, 0, lx + 18, SIZE], fill=26)
+        for ly in range(42, SIZE, 52):
+            # Brass eyelets
+            for ex in (lx - 14, lx + 14):
+                ad.ellipse([ex - 5, ly - 5, ex + 5, ly + 5], fill=(142, 110, 56), outline=(14, 10, 8), width=1)
+                md.ellipse([ex - 5, ly - 5, ex + 5, ly + 5], fill=int(0.76 * 255))
+                rd.ellipse([ex - 5, ly - 5, ex + 5, ly + 5], fill=int(0.38 * 255))
+            # Crisscross rawhide leather lacing
+            ad.line([(lx - 13, ly), (lx + 13, ly + 26)], fill=(18, 12, 9), width=8)
+            ad.line([(lx - 13, ly), (lx + 13, ly + 26)], fill=(118, 86, 56), width=4)
+            ad.line([(lx + 13, ly), (lx - 13, ly + 26)], fill=(18, 12, 9), width=8)
+            ad.line([(lx + 13, ly), (lx - 13, ly + 26)], fill=(134, 98, 64), width=4)
+            hd.line([(lx - 13, ly), (lx + 13, ly + 26)], fill=230, width=5)
+            hd.line([(lx + 13, ly), (lx - 13, ly + 26)], fill=242, width=5)
+
+    # Scratches & cross-hatched leather grain
+    for _ in range(160):
+        sx, sy = float(rng.uniform(0, SIZE)), float(rng.uniform(0, SIZE))
+        sl = float(rng.uniform(18, 60))
+        sa = float(rng.uniform(-0.9, 0.9))
+        ex, ey = sx + math.cos(sa) * sl, sy + math.sin(sa) * sl
+        col = (94, 70, 50) if rng.random() > 0.45 else (24, 16, 12)
+        draw_wrapped_pil(SIZE, lambda ox, oy, sx=sx, sy=sy, ex=ex, ey=ey, col=col: ad.line([(sx + ox, sy + oy), (ex + ox, ey + oy)], fill=col, width=1))
+
+    h_img = h_img.filter(ImageFilter.GaussianBlur(radius=0.9))
+    cmask = np.clip(np.asarray(cm_img.filter(ImageFilter.GaussianBlur(radius=10)), dtype=np.float32) / 255.0 * 0.75 + 0.25, 0.0, 1.0)
+    alb_arr, h_arr = add_bd_pen_hatching(alb_img, h_img, seed=1404, count=360, alpha=0.28, mask=cmask)
+    rough_arr = np.asarray(r_img, dtype=np.float32) / 255.0
+    metal_arr = np.asarray(m_img, dtype=np.float32) / 255.0
+
+    return save_material("garde_brigandine", alb_arr, h_arr, rough_arr, normal_strength=8.8, metallic=metal_arr, sharpen_albedo=0.42)
+
+
+# =============================================================================
+# 13. YANN WHIPSTITCH COAT — Olive-brown heavy greatcoat with bold dark-ink hand-whipstitched seams
+# =============================================================================
+
+def gen_yann_whipstitch_coat() -> dict:
+    rng = np.random.default_rng(15151)
+    macro = tileable_fbm(SIZE, 4, 3, 4, seed=1501)
+    folds_raw = tileable_fbm(SIZE, 8, 2, 4, seed=1502)
+    damp = tileable_fbm(SIZE, 5, 5, 4, seed=1503)
+
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+    # Heavy waxed wool/sailcloth weave
+    warp = np.sin(xx * (2.0 * math.pi / 7.0) + macro * 1.2)
+    weft = np.sin(yy * (2.0 * math.pi / 7.0) - macro * 1.2)
+    weave = 0.5 + 0.25 * warp + 0.25 * weft
+    fold_wave = np.sin(folds_raw * math.pi * 4.5) * 0.5 + 0.5
+
+    # Olive-brown weathered greatcoat palette from Gemini_Generated_Image (5).jpeg
+    alb = lerp_rgb("#3b3529", "#6c624d", macro * 0.44 + fold_wave * 0.38 + weave * 0.18)
+
+    # Dried sea-salt spray streaks & shoulder fade
+    salt_n = tileable_fbm(SIZE, 14, 10, 4, seed=1504)
+    salt_hem = np.clip((yy / SIZE - 0.66) / 0.34, 0.0, 1.0)
+    salt_m = np.clip(salt_hem * np.clip((salt_n - 0.46) * 2.2, 0.0, 1.0) * 0.42 + np.clip((salt_n - 0.68) * 2.0, 0.0, 1.0) * 0.18, 0.0, 0.48)
+    alb = alb * (1.0 - salt_m[..., None]) + np.array([154.0, 152.0, 138.0])[None, None, :] * salt_m[..., None]
+
+    # Subtle rain-darkened oilskin patina
+    wet = np.clip((damp - 0.42) * 1.4, 0.0, 1.0)
+    alb *= (1.0 - wet * 0.12)[..., None]
+    rough = np.clip(0.76 - wet * 0.24 + salt_m * 0.20 + (1.0 - fold_wave) * 0.08, 0.46, 0.88)
+    height = np.clip(0.42 + fold_wave * 0.32 + weave * 0.14 + macro * 0.12, 0.0, 1.0)
+
+    alb_img = to_rgb_img(alb)
+    h_img = to_gray_img(height)
+    r_img = to_gray_img(rough)
+    ad, hd, rd = ImageDraw.Draw(alb_img), ImageDraw.Draw(h_img), ImageDraw.Draw(r_img)
+
+    # Signature bold dark-ink hand-whipstitched vertical panel seams (x = 170, 512, 854)
+    def draw_whipstitch_line(p0: Tuple[float, float], p1: Tuple[float, float], horiz: bool = False) -> None:
+        x0, y0 = p0
+        x1, y1 = p1
+        # Deep folded seam channel & highlight ridge
+        ad.line([p0, p1], fill=(18, 15, 11), width=8)
+        ad.line([(x0 + (0 if horiz else 6), y0 + (6 if horiz else 0)), (x1 + (0 if horiz else 6), y1 + (6 if horiz else 0))], fill=(122, 110, 88), width=2)
+        hd.line([p0, p1], fill=28, width=9)
+        rd.line([p0, p1], fill=int(0.82 * 255), width=10)
+        # Chunky uneven orthogonal hand-whipstitches crossing the seam!
+        span = int(abs(x1 - x0) if horiz else abs(y1 - y0))
+        step = 24
+        for s in range(10, span - 10, step):
+            jit = float(rng.uniform(-3.0, 3.0))
+            slen = float(rng.uniform(13.0, 18.0))
+            if horiz:
+                sx, sy = x0 + s + jit, y0
+                st_a, st_b = (sx - 2, sy - slen), (sx + 3, sy + slen)
+            else:
+                sx, sy = x0, y0 + s + jit
+                st_a, st_b = (sx - slen, sy - 2), (sx + slen, sy + 3)
+            # Bold dark-ink stitch shadow then warm waxed-linen cord
+            ad.line([st_a, st_b], fill=(15, 12, 9), width=7)
+            ad.line([st_a, st_b], fill=(144, 128, 98), width=3)
+            hd.line([st_a, st_b], fill=236, width=4)
+
+    for sx in (170, 512, 854):
+        draw_whipstitch_line((sx, 0), (sx, SIZE), horiz=False)
+    for sy in (260, 680):
+        draw_whipstitch_line((0, sy), (SIZE, sy), horiz=True)
+
+    h_img = h_img.filter(ImageFilter.GaussianBlur(radius=0.9))
+    crease_mask = np.clip(1.0 - fold_wave * 0.85, 0.15, 1.0)
+    alb_arr, h_arr = add_bd_pen_hatching(alb_img, h_img, seed=1505, count=380, alpha=0.30, mask=crease_mask)
+    rough_arr = np.asarray(r_img, dtype=np.float32) / 255.0
+
+    return save_material("yann_whipstitch_coat", alb_arr, h_arr, rough_arr, normal_strength=7.8, sharpen_albedo=0.45)
+
+
+# =============================================================================
+# 14. TRAVELER CLOAK WOOL — Tattered stormy peat/slate-olive heavy wool (Gemini_Generated_Image1.jpeg)
+# =============================================================================
+
+def gen_traveler_cloak_wool() -> dict:
+    rng = np.random.default_rng(16161)
+    macro = tileable_fbm(SIZE, 4, 3, 4, seed=1601)
+    folds_raw = tileable_fbm(SIZE, 8, 2, 4, seed=1602)
+    weather = tileable_fbm(SIZE, 10, 10, 4, seed=1603)
+
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+    # Coarse fulled wool herringbone twill
+    zig = np.abs((xx % 14.0) - 7.0)
+    twill = np.sin((yy + zig * 1.4) * (2.0 * math.pi / 7.5)) * 0.5 + 0.5
+    # Flowing sinusoidal drape folds warped gently by macro noise (matches Passeur's billowing cloak!)
+    fold_wave = np.sin((xx / SIZE) * math.pi * 10.0 + (folds_raw - 0.5) * 4.2 + np.sin((yy / SIZE) * math.pi * 2.0) * 0.9) * 0.5 + 0.5
+
+    # Stormy peat / slate-olive wool (#20231d -> #4c5042) matching Passeur's cloak!
+    alb = lerp_rgb("#20231d", "#4c5042", macro * 0.36 + fold_wave * 0.44 + twill * 0.20)
+    # Deepen fold troughs softly for genuine painterly watercolor depth
+    alb *= (0.76 + 0.28 * fold_wave)[..., None]
+
+    # Damp mud & peat weathering climbing unevenly up from bottom hem (v < 0.28 => py > 0.72*SIZE)
+    hem_wave = 0.62 + 0.08 * np.sin((xx / SIZE) * math.pi * 6.0) + (weather - 0.5) * 0.14
+    hem_t = np.clip((yy / SIZE - hem_wave) / 0.34, 0.0, 1.0)
+    mud_n = tileable_fbm(SIZE, 16, 12, 4, seed=1604)
+    mud_m = np.clip(hem_t * (0.58 + mud_n * 0.88), 0.0, 0.92)
+    alb = alb * (1.0 - mud_m[..., None]) + hex_to_rgb("#181611")[None, None, :] * mud_m[..., None]
+
+    # Subtle weathered salt/lichen dust along shoulder ridges
+    dust = np.clip((weather - 0.60) * 2.1, 0.0, 1.0) * (1.0 - hem_t) * 0.24
+    alb = alb * (1.0 - dust[..., None]) + hex_to_rgb("#6c6e5e")[None, None, :] * dust[..., None]
+
+    height = np.clip(0.36 + fold_wave * 0.38 + twill * 0.14 + macro * 0.12 - mud_m * 0.08, 0.0, 1.0)
+    rough = np.clip(0.86 + (1.0 - fold_wave) * 0.09 - mud_m * 0.24, 0.60, 0.96)
+
+    alb_img = to_rgb_img(alb).convert("RGBA")
+    ink_layer = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    idraw = ImageDraw.Draw(ink_layer)
+    h_img = to_gray_img(height)
+    r_img = to_gray_img(rough)
+    hd, rd = ImageDraw.Draw(h_img), ImageDraw.Draw(r_img)
+
+    # Gently bowed reinforced shoulder-mantle stitch seam around v ~ 0.78 (py ~ 225)
+    mantle_ctrl = [
+        (0, 224),
+        (SIZE * 0.25, 236),
+        (SIZE * 0.50, 218),
+        (SIZE * 0.75, 236),
+        (SIZE, 224),
+    ]
+    _draw_tapered_stroke(idraw, hd, mantle_ctrl, (14, 15, 12), max_width=5.0, alpha=0.80, taper_pow=0.15, h_val=42)
+    m_pts = _sample_catmull(mantle_ctrl, 24)
+    for i in range(4, len(m_pts) - 4, 5):
+        mx, my = m_pts[i]
+        idraw.line([(mx - 1, my - 9), (mx + 2, my - 1)], fill=(122, 118, 102, 210), width=2)
+        hd.line([(mx - 1, my - 9), (mx + 2, my - 1)], fill=214, width=2)
+
+    # Flowing curved Franco-Belgian dip-pen drape crease lines (never dead straight!)
+    for fx in (96, 212, 344, 468, 598, 728, 864, 962):
+        pts = [(float(fx + rng.uniform(-16, 16)), float(rng.uniform(24, 140)))]
+        cur_x = pts[0][0]
+        for step_y in range(210, 930, 140):
+            cur_x += float(rng.uniform(-24, 24))
+            pts.append((cur_x, float(step_y + rng.uniform(-18, 18))))
+        _draw_tapered_stroke(idraw, hd, pts, (14, 16, 13), max_width=4.6, alpha=0.72, h_val=34, samples_per_seg=10)
+
+    alb_img.alpha_composite(ink_layer)
+    alb_rgb = alb_img.convert("RGB")
+    ad = ImageDraw.Draw(alb_rgb)
+
+    # Tattered fringe threads & irregular ragged hem weathering (py in [770..1023])
+    for _ in range(420):
+        tx = float(rng.uniform(0, SIZE))
+        ty = float(rng.uniform(760, SIZE - 12))
+        tlen = float(rng.uniform(44, 154))
+        drift = float(rng.uniform(-18, 18))
+        is_dark = rng.random() > 0.36
+        col = (12, 13, 10) if is_dark else (60, 62, 50)
+        hv = 26 if is_dark else 168
+        ad.line([(tx, ty), (tx + drift * 0.5, min(SIZE - 1, ty + tlen * 0.5)), (tx + drift, min(SIZE - 1, ty + tlen))], fill=col, width=2 if is_dark else 1)
+        hd.line([(tx, ty), (tx + drift, min(SIZE - 1, ty + tlen))], fill=hv, width=2)
+
+    for tx in range(24, SIZE - 12, 48):
+        jx = tx + float(rng.uniform(-18, 18))
+        th = float(rng.uniform(42, 132))
+        w_n = float(rng.uniform(5, 11))
+        ad.polygon([(jx - w_n, SIZE), (jx + float(rng.uniform(-4, 4)), SIZE - th), (jx + w_n, SIZE)], fill=(12, 12, 10))
+        hd.polygon([(jx - w_n, SIZE), (jx, SIZE - th), (jx + w_n, SIZE)], fill=12)
+
+    h_img = h_img.filter(ImageFilter.GaussianBlur(radius=0.9))
+    crease_mask = np.clip(1.0 - fold_wave * 0.85, 0.20, 1.0)
+    alb_arr, h_arr = add_bd_pen_hatching(alb_rgb, h_img, seed=1605, count=420, alpha=0.34, mask=crease_mask)
+    rough_arr = np.asarray(r_img, dtype=np.float32) / 255.0
+
+    return save_material("traveler_cloak_wool", alb_arr, h_arr, rough_arr, normal_strength=8.2, sharpen_albedo=0.45)
+
+
+# =============================================================================
+# 15. CELTIC BRONZE ORNATE — Embossed antique bronze sun-wheel / triskelion relief
+# =============================================================================
+
+def gen_celtic_bronze_ornate() -> dict:
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+    cx = SIZE * 0.5
+    cy = SIZE * 0.5
+    dx = xx - cx
+    dy = yy - cy
+    rr = np.sqrt(dx * dx + dy * dy)
+    ang = np.arctan2(dy, dx)
+
+    hammer = tileable_fbm(SIZE, 16, 16, 4, seed=1701)
+    patina_n = tileable_fbm(SIZE, 12, 12, 4, seed=1702)
+
+    # Sculpted radial repoussé bronze heightfield!
+    h = np.full((SIZE, SIZE), 0.22 + hammer * 0.08, dtype=np.float32)
+
+    def ring_band(r_center: float, half_w: float, amp: float) -> np.ndarray:
+        return np.exp(-0.5 * ((rr - r_center) / (half_w * 0.58)) ** 2).astype(np.float32) * amp
+
+    # Outer rope rim (r=455), bevel bezel (r=416), inner collar (r=285), central boss (r=48)
+    outer_rim = ring_band(456.0, 18.0, 0.42)
+    rope_beads = ring_band(456.0, 14.0, 0.22) * (0.5 + 0.5 * np.cos(ang * 48.0))
+    bezel = ring_band(416.0, 22.0, 0.36) * (0.86 + 0.14 * np.cos(ang * 24.0))
+    inner_collar = ring_band(282.0, 24.0, 0.46)
+    center_boss = np.exp(-0.5 * (rr / 46.0) ** 2).astype(np.float32) * 0.52
+
+    # 12-spoke Celtic sun-wheel lattice in outer bay (r in [302..394])
+    bay_mask = np.clip((rr - 294.0) / 14.0, 0.0, 1.0) * np.clip((400.0 - rr) / 14.0, 0.0, 1.0)
+    spokes = np.exp(-0.5 * (np.sin(ang * 6.0) * rr / 13.5) ** 2).astype(np.float32)
+    interlace_wave = np.exp(-0.5 * ((rr - (348.0 + np.sin(ang * 12.0) * 26.0)) / 9.5) ** 2).astype(np.float32)
+    sun_wheel = bay_mask * np.clip(np.maximum(spokes, interlace_wave * 0.85), 0.0, 1.0) * 0.44
+
+    # Raised relief discs for embossed 3-arm Breton Triskelion rendered via PIL then blurred for smooth cast bevel
+    trisk_img = Image.new("L", (SIZE, SIZE), 0)
+    td = ImageDraw.Draw(trisk_img)
+    for arm in range(3):
+        a0 = arm * (2.0 * math.pi / 3.0) - math.pi * 0.5
+        spts = []
+        for k in range(44):
+            t = k / 43.0
+            if t < 0.46:
+                rad = 26.0 + (t / 0.46) * 188.0
+                a = a0 + t * 1.15
+                spts.append((cx + math.cos(a) * rad, cy + math.sin(a) * rad))
+            else:
+                u = (t - 0.46) / 0.54
+                curl_cx = cx + math.cos(a0 + 0.62) * 144.0
+                curl_cy = cy + math.sin(a0 + 0.62) * 144.0
+                curl_r = 76.0 * (1.0 - u * 0.72)
+                curl_a = a0 + 0.62 + u * math.pi * 2.25
+                spts.append((curl_cx + math.cos(curl_a) * curl_r, curl_cy + math.sin(curl_a) * curl_r))
+        td.line(spts, fill=255, width=32, joint="curve")
+    # Small flanking embossed pellets in triskelion bays
+    for arm in range(3):
+        pa = arm * (2.0 * math.pi / 3.0) + math.pi * 0.17
+        px = cx + math.cos(pa) * 188.0
+        py = cy + math.sin(pa) * 188.0
+        td.ellipse([px - 20, py - 20, px + 20, py + 20], fill=240)
+    trisk_blur = trisk_img.filter(ImageFilter.GaussianBlur(radius=4.5))
+    trisk_arr = np.asarray(trisk_blur, dtype=np.float32) / 255.0
+    inner_disk = np.clip((264.0 - rr) / 14.0, 0.0, 1.0)
+    trisk_relief = trisk_arr * inner_disk * 0.52
+
+    relief = np.clip(outer_rim + rope_beads + bezel + inner_collar + center_boss + sun_wheel + trisk_relief, 0.0, 0.76)
+    h = np.clip(h + relief, 0.0, 1.0)
+
+    # Rich antique tarnished bronze albedo with oxidized verdigris inside recessed bays
+    raised_t = np.clip((h - 0.30) / 0.58, 0.0, 1.0)
+    alb = lerp_rgb("#2b2013", "#8a6a38", np.clip(raised_t * 1.15, 0.0, 1.0))
+    burnish = np.clip((h - 0.64) / 0.28, 0.0, 1.0)
+    alb = alb * (1.0 - burnish[..., None] * 0.78) + hex_to_rgb("#d4b16a")[None, None, :] * (burnish[..., None] * 0.78)
+
+    # Subtle coastal verdigris patina clinging to low recessed grooves
+    recess_m = np.clip((0.36 - h) / 0.18, 0.0, 1.0) * np.clip((patina_n - 0.42) * 2.1, 0.0, 1.0) * 0.55
+    alb = alb * (1.0 - recess_m[..., None]) + hex_to_rgb("#3e594d")[None, None, :] * recess_m[..., None]
+
+    # Sharp dark-ink BD contour accents along rings & triskelion edges
+    alb_img = to_rgb_img(alb)
+    ad = ImageDraw.Draw(alb_img)
+    ink_col = (20, 15, 10)
+    for r_ring in (474, 438, 396, 304, 260):
+        ad.ellipse([cx - r_ring, cy - r_ring, cx + r_ring, cy + r_ring], outline=ink_col, width=4)
+    # 12 engraved tick accents on outer bezel
+    for i in range(24):
+        a = i * (2.0 * math.pi / 24.0)
+        ad.line(
+            [(cx + math.cos(a) * 402, cy + math.sin(a) * 402), (cx + math.cos(a) * 432, cy + math.sin(a) * 432)],
+            fill=ink_col,
+            width=3,
+        )
+
+    # Crisp metallic/roughness contrast between burnished bronze ridges & oxidized recesses
+    rough = np.clip(0.76 - raised_t * 0.44 - burnish * 0.10 + recess_m * 0.18, 0.24, 0.84)
+    metal = np.clip(0.42 + raised_t * 0.44 + burnish * 0.08 - recess_m * 0.28, 0.22, 0.94)
+
+    alb_arr = np.asarray(alb_img, dtype=np.float32)
+    return save_material(
+        "celtic_bronze_ornate",
+        alb_arr,
+        h,
+        rough,
+        normal_strength=10.5,
+        metallic=metal,
+        wrap_normal=False,
+        sharpen_albedo=0.45,
+    )
+
+
+# =============================================================================
 # CONTACT SHEET BUILDER FOR VISUAL VERIFICATION
 # =============================================================================
 
-def build_contact_sheets(material_names: list[str]) -> Tuple[str, str]:
-    cols = 4
+def build_contact_sheets(material_names: list[str]) -> Tuple[str, str, str, str]:
+    cols = 5
     rows = math.ceil(len(material_names) / cols)
     tile = 256
     pad = 12
@@ -1219,7 +2396,43 @@ def build_contact_sheets(material_names: list[str]) -> Tuple[str, str]:
     p_norm = os.path.join(OUT_DIR, "_contact_normals.png")
     alb_sheet.save(p_alb, optimize=True)
     norm_sheet.save(p_norm, optimize=True)
-    return p_alb, p_norm
+
+    # High-res 5-portrait face contact sheet + clean UV guide overlay copy
+    face_names = [n for n in material_names if n.startswith("face_")]
+    ftile = 384
+    fw = len(face_names) * (ftile + pad) + pad
+    fh = ftile + label_h + pad * 2
+    f_sheet = Image.new("RGB", (fw, fh), (18, 22, 26))
+    fg_sheet = Image.new("RGB", (fw, fh), (18, 22, 26))
+    fd = ImageDraw.Draw(f_sheet)
+    fgd = ImageDraw.Draw(fg_sheet)
+
+    for idx, name in enumerate(face_names):
+        x = pad + idx * (ftile + pad)
+        y = pad
+        f_img = Image.open(os.path.join(OUT_DIR, f"{name}_albedo.png")).resize((ftile, ftile), Image.Resampling.LANCZOS)
+        f_sheet.paste(f_img, (x, y))
+        fg_sheet.paste(f_img, (x, y))
+        fd.text((x + 8, y + ftile + 6), name, fill=(232, 224, 206))
+        fgd.text((x + 8, y + ftile + 6), f"{name} (UV guide)", fill=(160, 228, 216))
+
+        # Overlay canonical UV feature boxes strictly on the guide sheet
+        def uv_xy(u: float, v: float) -> Tuple[int, int]:
+            return (int(x + u * ftile), int(y + (1.0 - v) * ftile))
+
+        fgd.line([uv_xy(0.5, 0.0), uv_xy(0.5, 1.0)], fill=(120, 220, 210), width=1)
+        for eu, ev in (FACE_UV_GUIDE["left_eye_center"], FACE_UV_GUIDE["right_eye_center"]):
+            uh, vh = FACE_UV_GUIDE["eye_half_size"]
+            fgd.rectangle([uv_xy(eu - uh, ev + vh), uv_xy(eu + uh, ev - vh)], outline=(255, 210, 90), width=1)
+        nx, ny = uv_xy(*FACE_UV_GUIDE["nose_tip"])
+        fgd.ellipse([nx - 4, ny - 4, nx + 4, ny + 4], outline=(255, 120, 120), width=1)
+        fgd.line([uv_xy(FACE_UV_GUIDE["mouth_u"][0], FACE_UV_GUIDE["mouth_center"][1]), uv_xy(FACE_UV_GUIDE["mouth_u"][1], FACE_UV_GUIDE["mouth_center"][1])], fill=(120, 240, 140), width=1)
+
+    p_faces = os.path.join(OUT_DIR, "_contact_faces.png")
+    p_faces_uv = os.path.join(OUT_DIR, "_contact_faces_uv_guide.png")
+    f_sheet.save(p_faces, optimize=True)
+    fg_sheet.save(p_faces_uv, optimize=True)
+    return p_alb, p_norm, p_faces, p_faces_uv
 
 
 def main() -> None:
@@ -1240,6 +2453,16 @@ def main() -> None:
         ("grizzled_skin_beard", gen_grizzled_skin_beard),
         ("hair_braid", gen_hair_braid),
         ("yann_silver_beard", gen_yann_silver_beard),
+        # New V9 dedicated hero/NPC portrait, armor, garment & brooch sets
+        ("face_garde", gen_face_garde),
+        ("face_passeur", gen_face_passeur),
+        ("face_barde", gen_face_barde),
+        ("face_yann", gen_face_yann),
+        ("face_katell", gen_face_katell),
+        ("garde_brigandine", gen_garde_brigandine),
+        ("yann_whipstitch_coat", gen_yann_whipstitch_coat),
+        ("traveler_cloak_wool", gen_traveler_cloak_wool),
+        ("celtic_bronze_ornate", gen_celtic_bronze_ornate),
     ]
 
     all_names = []
@@ -1247,13 +2470,16 @@ def main() -> None:
     for name, fn in generators:
         ts = time.time()
         files = fn()
+        for suffix, path in files.items():
+            with Image.open(path) as im:
+                assert im.size == (SIZE, SIZE), f"{path} unexpected size {im.size}"
         all_names.append(name)
         total_files += len(files)
-        print(f"  [OK] {name:20s} ({len(files)} maps) in {time.time() - ts:.2f}s -> {', '.join(sorted(files.keys()))}")
+        print(f"  [OK] {name:22s} ({len(files)} maps) in {time.time() - ts:.2f}s -> {', '.join(sorted(files.keys()))}")
 
-    p_alb, p_norm = build_contact_sheets(all_names)
-    print(f"\nGenerated {total_files} 1024x1024 PBR PNGs in {OUT_DIR} in {time.time() - t0:.2f}s")
-    print(f"Contact sheets: {p_alb} | {p_norm}")
+    p_alb, p_norm, p_faces, p_faces_uv = build_contact_sheets(all_names)
+    print(f"\nGenerated {total_files} verified {SIZE}x{SIZE} PBR PNGs across {len(all_names)} stems in {OUT_DIR} in {time.time() - t0:.2f}s")
+    print(f"Contact sheets: {p_alb} | {p_norm} | {p_faces} | {p_faces_uv}")
 
 
 if __name__ == "__main__":

@@ -199,23 +199,36 @@ export const KatellNpc: React.FC = () => {
       figureRef.current.rotation.y = currentYawRef.current;
     }
 
-    // 2. Drive THREE.AnimationMixer (`IdleWarm` / `IdleOminous`) + strictly non-accumulating Head/Neck IK!
+    // 2. Drive THREE.AnimationMixer (`TalkWarm` / `IdleWarm` / `IdleOminous`) + strictly non-accumulating Head/Neck IK!
     if (katellModel) {
       restoreBoneOverlay(neckSlotRef.current);
       restoreBoneOverlay(headSlotRef.current);
 
-      const desiredClip = mood === 'ominous' ? 'IdleOminous' : 'IdleWarm';
+      const desiredMoodClip = mood === 'ominous' ? 'IdleOminous' : 'IdleWarm';
+      const desiredClip = isKatellDialogue ? 'TalkWarm' : desiredMoodClip;
       if (desiredClip !== activeClipRef.current) {
-        const nextAction = getCharacterAction(katellModel, desiredClip, 'IdleWarm', 'Idle');
-        if (nextAction && nextAction !== activeActionRef.current) {
-          nextAction.reset();
-          nextAction.setEffectiveTimeScale(1);
-          nextAction.setEffectiveWeight(1);
-          nextAction.play();
-          if (activeActionRef.current) {
-            activeActionRef.current.crossFadeTo(nextAction, 0.35, true);
+        const nextAction = isKatellDialogue
+          ? getCharacterAction(
+              katellModel,
+              'TalkWarm',
+              mood === 'ominous' ? 'IdleOminous' : 'IdleWarm',
+              'IdleWarm',
+              'Idle'
+            )
+          : getCharacterAction(katellModel, desiredMoodClip, 'IdleWarm', 'Idle');
+        if (nextAction) {
+          if (nextAction !== activeActionRef.current) {
+            nextAction.stopFading();
+            nextAction.setLoop(THREE.LoopRepeat, Infinity);
+            nextAction.reset();
+            nextAction.setEffectiveTimeScale(1);
+            nextAction.setEffectiveWeight(1);
+            nextAction.play();
+            if (activeActionRef.current) {
+              activeActionRef.current.crossFadeTo(nextAction, 0.32, true);
+            }
+            activeActionRef.current = nextAction;
           }
-          activeActionRef.current = nextAction;
           activeClipRef.current = desiredClip;
         }
       }
@@ -257,7 +270,8 @@ export const KatellNpc: React.FC = () => {
 
     // 4. Subtle discovery beacon before first talk
     if (beaconGroupRef.current) {
-      const showBeacon = katellHistoryLen === 0 && mode !== 'DIALOGUE' && mode !== 'CLASS_SELECT';
+      const showBeacon =
+        katellHistoryLen === 0 && store.mode !== 'DIALOGUE' && store.mode !== 'CLASS_SELECT';
       beaconGroupRef.current.visible = showBeacon;
       if (showBeacon) {
         beaconGroupRef.current.position.y = 2.24 + Math.sin(t * 2.5) * 0.08;

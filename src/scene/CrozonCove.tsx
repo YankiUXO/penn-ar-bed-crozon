@@ -2631,16 +2631,22 @@ export const CrozonCove: React.FC = () => {
     tGeom.computeVertexNormals();
 
     // 2. Sculpted Curved Highland Creek Ribbon (Ruisseau de Ker-Ys) following getCreekCenterZ(x) at y = 6.75m
-    const cGeom = new THREE.PlaneGeometry(96, 6.2, 84, 8);
+    const cGeom = new THREE.PlaneGeometry(96, 6.2, 120, 8);
     cGeom.rotateX(-Math.PI / 2);
     const cPos = cGeom.attributes.position;
     for (let i = 0; i < cPos.count; i++) {
       const vx = cPos.getX(i);
       const vzLocal = cPos.getZ(i);
       const cz = getCreekCenterZ(vx);
+      // Narrow creek half-width gently from 3.1m to 2.28m under bridge (x ∈ [-8.5, +0.5])
+      // so water stays strictly inside the 2.45m stone arch opening without clipping masonry legs
+      const bridgeDistX = Math.abs(vx + 4.0);
+      const tNarrow = Math.max(0, Math.min(1, (bridgeDistX - 2.9) / 1.6));
+      const smoothOut = tNarrow * tNarrow * (3 - 2 * tNarrow);
+      const halfWidthScale = 2.28 / 3.1 + (1 - 2.28 / 3.1) * smoothOut;
       // Flush at y = 6.75m under creekBridge (-4, 73.2, deckY = 8.2m), cascading gently down outer ravines
       const outerDrop = Math.max(0, Math.abs(vx) - 24) * 0.012;
-      cPos.setXYZ(i, vx, 6.75 - outerDrop, cz + vzLocal);
+      cPos.setXYZ(i, vx, 6.75 - outerDrop, cz + vzLocal * halfWidthScale);
     }
     cGeom.computeVertexNormals();
 

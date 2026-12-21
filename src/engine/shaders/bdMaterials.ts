@@ -900,8 +900,8 @@ export function createBretonTerrainMaterial(): THREE.MeshToonMaterial {
         float heatherMask = smoothstep( 0.55 - inlandFactor * 0.06, 0.74, heatherPatch ) * smoothstep( 2.0, 3.8, wp.y );
         moorCol = mix( moorCol, colHeather, heatherMask * ( 0.68 + inlandFactor * 0.12 ) );
 
-        // Rich dark mossy creek-bed earth along Ruisseau de Ker-Ys (z ≈ 73.2 + sin(x * 0.085) * 3.2)
-        float creekZ = 73.2 + sin( wp.x * 0.085 ) * 3.2;
+        // Rich dark mossy creek-bed earth along Ruisseau de Ker-Ys (z ≈ 73.2 + sin((x + 4.0) * 0.085) * 3.2)
+        float creekZ = 73.2 + sin( ( wp.x + 4.0 ) * 0.085 ) * 3.2;
         float creekBankDist = abs( wp.z - creekZ );
         float creekBankMask = ( 1.0 - smoothstep( 2.4, 6.2, creekBankDist ) ) * inlandFactor;
         moorCol = mix( moorCol, vec3( 0.175, 0.215, 0.165 ), creekBankMask * 0.55 );
@@ -957,7 +957,7 @@ export function createBretonTerrainMaterial(): THREE.MeshToonMaterial {
         `
         // Rain-slick wet specular sheen on tidal shingle, creek banks, cliff rock, and damp muddy footpaths
         float wetCoast = ( 1.0 - smoothstep( 0.3, 1.8, vBdWorldPos.y ) ) * ( 1.0 - smoothstep( 24.0, 34.0, vBdWorldPos.z ) );
-        float creekZ2 = 73.2 + sin( vBdWorldPos.x * 0.085 ) * 3.2;
+        float creekZ2 = 73.2 + sin( ( vBdWorldPos.x + 4.0 ) * 0.085 ) * 3.2;
         float wetCreek = ( 1.0 - smoothstep( 2.2, 5.2, abs( vBdWorldPos.z - creekZ2 ) ) ) * ( 1.0 - smoothstep( 6.6, 7.5, vBdWorldPos.y ) );
         float wetRock = ( 1.0 - smoothstep( 0.46, 0.72, clamp( normalize( vBdWorldNormal ).y, 0.0, 1.0 ) ) ) * 0.45;
         float wetMud = clamp( vBdTrail, 0.0, 1.0 ) * 0.32;
@@ -1527,18 +1527,28 @@ export function createCreekStreamShaderMaterial(): THREE.ShaderMaterial {
         float foam = step(0.56, foamSignal);
         float foamInk = step(0.44, foamSignal) - foam;
 
+        // Soft under-bridge arch shadow & tunnel occlusion beneath BRIDGES[0] (x ∈ [-6.8, -1.2])
+        // Strictly ascending smoothstep() only!
+        float bridgeShadowL = smoothstep(-7.6, -6.2, vWorldPos.x);
+        float bridgeShadowR = 1.0 - smoothstep(-1.8, -0.4, vWorldPos.x);
+        float underBridge = bridgeShadowL * bridgeShadowR;
+        float deepVault = smoothstep(-7.1, -6.25, vWorldPos.x) * (1.0 - smoothstep(-1.75, -0.9, vWorldPos.x));
+
         // Delicate Franco-Belgian ink flow contour lines
         float flowLine = step(0.86, fract(vUv.y * 6.0 + nA * 1.8)) * (1.0 - foam);
         col = mix(col, uInkColor, clamp(foamInk * 0.55 + flowLine * 0.25, 0.0, 0.65));
 
-        // Cold silver storm-sky glints shimmering on fast ripples
+        // Cold silver storm-sky glints shimmering on fast ripples (suppressed inside shadowed arch)
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0);
-        float glint = step(0.74, nA * 0.6 + nB * 0.5) * (1.0 - foam);
+        float fresnel = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0) * (1.0 - underBridge * 0.88);
+        float glint = step(0.74, nA * 0.6 + nB * 0.5) * (1.0 - foam) * (1.0 - underBridge * 0.92);
         col = mix(col, vec3(0.68, 0.75, 0.76) * (1.0 + uLightning * 0.8), clamp(glint * 0.32 + fresnel * 0.14, 0.0, 0.42));
 
-        // Sparkling whitewater foam
-        col = mix(col, uFoamColor * (0.96 + uLightning * 0.22), foam * 0.86);
+        // Sparkling whitewater foam (heavily muted beneath bridge vault shadow)
+        col = mix(col, uFoamColor * (0.96 + uLightning * 0.22), foam * 0.86 * (1.0 - underBridge * 0.86));
+
+        // Deep moody arch-tunnel shading so water disappears naturally beneath the stone vault
+        col *= mix(1.0, 0.22, clamp(underBridge * 0.74 + deepVault * 0.26, 0.0, 1.0));
 
         // Valley fog blend
         float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);

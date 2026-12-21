@@ -5,10 +5,25 @@ import {
   BRIDGES,
   LORE_STELES,
   WORLD_LANDMARKS,
+  getBridgeDeckY,
   getCreekCenterZ,
   getTerrainHeight,
   smoothNoise,
 } from '../config/crozonWorld';
+import {
+  BARN_SOUTHWEST,
+  BARROW_BATTLE_STAGE,
+  BARROW_STANDING_STONES,
+  BARROW_TRILITHON,
+  COTTAGE_EAST,
+  COTTAGE_WEST,
+  COUNTRY_LANE_POINTS,
+  INLAND_MURET_RUNS,
+  INLAND_TREE_SPECS,
+  PEASANT_CART,
+  VILLAGE_WELL,
+  getInlandBoulderTransforms,
+} from '../config/worldColliders';
 import { useGameStore } from '../state/gameStore';
 import {
   createBdToonMaterial,
@@ -35,11 +50,10 @@ import {
   getPineBoughCardTexture,
   mergeGeometries,
   type FloraTransform,
-  type HeroTreeSpec,
 } from './CrozonFloraAndRocks';
 
 // ============================================================================
-// DETERMINISTIC PRNG, SPATIAL CONSTANTS & COUNTRY LANE TOPOLOGY
+// DETERMINISTIC PRNG & SPATIAL HELPERS
 // ============================================================================
 
 function createRng(seedInit: number): () => number {
@@ -70,28 +84,6 @@ function distToSegment2D(
   const t = clamp(((px - ax) * dx + (pz - az) * dz) / lenSq, 0, 1);
   return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
 }
-
-// Country lane winding North: Hameau de Ker-Ys -> Signpost -> Stone Arch Bridge -> Barrow Moor -> Coastal Overlook -> Beach
-const COUNTRY_LANE_POINTS: ReadonlyArray<[number, number]> = [
-  [-2.0, 100.5],
-  [-3.2, 94.5],
-  [-4.2, 89.2],
-  [-4.0, 81.5],
-  [-4.0, 73.2],
-  [-4.5, 65.0],
-  [-7.2, 57.5],
-  [-9.0, 47.0],
-  [-10.0, 34.5],
-  [-12.2, 26.5],
-];
-
-// Barrow battle stage clearing & hamlet landmark anchors
-const BARROW_BATTLE_STAGE = { x: -8.0, z: 56.5 } as const;
-const COTTAGE_WEST = { x: -13.2, z: 97.5 } as const;
-const COTTAGE_EAST = { x: 11.8, z: 95.0 } as const;
-const BARN_SOUTHWEST = { x: -9.5, z: 109.0 } as const;
-const VILLAGE_WELL = { x: 6.8, z: 102.0 } as const;
-const PEASANT_CART = { x: -9.0, z: 91.5 } as const;
 
 function getDistanceToCountryLane(x: number, z: number): number {
   let minD = 999;
@@ -167,32 +159,6 @@ function getSignpostPlankTexture(): THREE.Texture {
   cachedSignpostTex = tex;
   return tex;
 }
-
-// ============================================================================
-// 1. 14 INLAND GNARLED BRETON OAKS & PINES (Hamlet, Creek Hollow, Barrow & Overlook)
-// ============================================================================
-
-const INLAND_TREE_SPECS: ReadonlyArray<HeroTreeSpec> = [
-  // 5 Ancient Breton Oaks sheltering the edges of Hameau de Ker-Ys (z: 86..113)
-  { x: -19.5, z: 103.5, species: 'oak', scale: 1.32, windYaw: 0.35, seed: 301 }, // Behind West Croft
-  { x: 18.8, z: 102.0, species: 'oak', scale: 1.24, windYaw: 0.42, seed: 313 }, // East hamlet boundary oak
-  { x: 14.5, z: 87.0, species: 'oak', scale: 1.18, windYaw: 0.48, seed: 327 }, // NE hamlet edge above creek
-  { x: -16.8, z: 89.0, species: 'oak', scale: 1.26, windYaw: 0.38, seed: 339 }, // NW hamlet lane sentinel
-  { x: 3.5, z: 112.5, species: 'oak', scale: 1.34, windYaw: 0.44, seed: 353 }, // Southern hamlet ridge backdrop
-
-  // 5 Sheltered Wooded Creek Valley Oaks & Pines flanking Ruisseau de Ker-Ys (z: 64..83)
-  { x: -14.8, z: 79.8, species: 'oak', scale: 1.28, windYaw: 0.40, seed: 367 }, // South-west creek bank oak
-  { x: 7.2, z: 79.2, species: 'oak', scale: 1.22, windYaw: 0.45, seed: 379 }, // South-east creek hollow oak
-  { x: -15.5, z: 64.5, species: 'pine', scale: 1.24, windYaw: 0.42, seed: 391 }, // North-west creek bank pine
-  { x: 8.8, z: 66.8, species: 'oak', scale: 1.16, windYaw: 0.50, seed: 403 }, // North-east creek bluff oak
-  { x: 20.5, z: 82.0, species: 'pine', scale: 1.36, windYaw: 0.46, seed: 419 }, // Eastern creek bluff crown pine
-
-  // 4 Wind-Bent Moorland Pines & Oaks framing the Barrow Ridge & Coastal Overlook Pass (z: 34..62)
-  { x: -29.5, z: 55.0, species: 'pine', scale: 1.38, windYaw: 0.42, seed: 433 }, // Western Barrow ridge pine
-  { x: 5.5, z: 53.5, species: 'oak', scale: 1.14, windYaw: 0.46, seed: 449 }, // Eastern moorland twisted oak
-  { x: -21.8, z: 39.5, species: 'pine', scale: 1.30, windYaw: 0.40, seed: 461 }, // West Coastal Overlook sentinel pine
-  { x: 3.2, z: 38.0, species: 'pine', scale: 1.26, windYaw: 0.48, seed: 479 }, // East Coastal Overlook wind-bent pine
-];
 
 // ============================================================================
 // 2. HAMEAU DE KER-YS (3 Mossy Cottages, Hearth, Well, Cart, Signpost & Murets)
@@ -646,7 +612,7 @@ const HameauDeKerYs: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outl
     const muretStoneParts: THREE.BufferGeometry[] = [];
     const muretMossParts: THREE.BufferGeometry[] = [];
 
-    const addMuretRun = (pts: ReadonlyArray<[number, number]>, spacing = 0.66) => {
+    const addMuretRun = (pts: ReadonlyArray<readonly [number, number]>, spacing = 0.66) => {
       for (let s = 0; s < pts.length - 1; s++) {
         const [x0, z0] = pts[s];
         const [x1, z1] = pts[s + 1];
@@ -696,24 +662,10 @@ const HameauDeKerYs: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outl
       }
     };
 
-    // Dry-stone walls enclosing hamlet green & framing the country lane north toward the bridge
-    addMuretRun([
-      [-12.2, 89.2],
-      [-9.2, 87.8],
-      [-7.6, 82.8],
-      [-7.4, 78.6],
-    ]);
-    addMuretRun([
-      [8.4, 89.4],
-      [2.6, 87.6],
-      [-0.4, 83.2],
-      [-0.8, 78.6],
-    ]);
-    addMuretRun([
-      [-3.5, 108.8],
-      [2.2, 108.2],
-      [8.5, 106.4],
-    ]);
+    // Dry-stone walls enclosing hamlet green & framing the country lane north toward the bridge (single source of truth)
+    for (let r = 0; r < INLAND_MURET_RUNS.length; r++) {
+      addMuretRun(INLAND_MURET_RUNS[r]);
+    }
 
     const mergedMuretStone = mergeGeometries(muretStoneParts, false);
     const mergedMuretMoss = mergeGeometries(muretMossParts, false);
@@ -1231,8 +1183,13 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
 
   const {
     archBodyGeom,
+    deckGeom,
+    stringcourseGeom,
+    parapetWallGeom,
+    parapetCopingGeom,
     parapetMossGeom,
     creekBouldersGeom,
+    vaultMasonryMat,
     masonryMat,
     darkStoneMat,
     graniteMat,
@@ -1243,35 +1200,133 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
     const halfLen = lengthZ * 0.5;
     const baseDepth = 3.6; // Plunges 3.6m below deckY (down to y=4.6) into creek banks
     const archR = 2.45;
-    const archCenterY = -2.45; // Arch crown reaches -0.42m below deck surface cleanly
+    const archCenterY = -2.85; // Arch soffit crown reaches -0.40m below deckY (7.80m world, 1.05m above water)
 
-    // Extruded granite masonry bridge vault spanning along local X (= world Z after rotation!)
-    const shape = new THREE.Shape();
-    shape.moveTo(-halfLen, -baseDepth);
-    shape.lineTo(-halfLen, 0);
-    shape.lineTo(halfLen, 0);
-    shape.lineTo(halfLen, -baseDepth);
-    shape.lineTo(archR, -baseDepth);
-    shape.lineTo(archR, archCenterY);
-    shape.absarc(0, archCenterY, archR, 0, Math.PI, false);
-    shape.lineTo(-archR, -baseDepth);
-    shape.closePath();
+    const crownOffset = (localZ: number): number =>
+      getBridgeDeckY(bridgeDef, centerZ + localZ) - deckY;
 
-    const bodyGeom = new THREE.ExtrudeGeometry(shape, {
+    const segs = 24;
+
+    // 1. Extruded granite masonry bridge vault recessed 8cm below flagstone carriageway slab (ZERO z-fighting!)
+    const bodyShape = new THREE.Shape();
+    bodyShape.moveTo(-halfLen, -baseDepth);
+    for (let i = 0; i <= segs; i++) {
+      const sx = -halfLen + (i / segs) * lengthZ;
+      bodyShape.lineTo(sx, crownOffset(sx) - 0.08);
+    }
+    bodyShape.lineTo(halfLen, -baseDepth);
+    bodyShape.lineTo(archR, -baseDepth);
+    bodyShape.lineTo(archR, archCenterY);
+    bodyShape.absarc(0, archCenterY, archR, 0, Math.PI, false);
+    bodyShape.lineTo(-archR, -baseDepth);
+    bodyShape.closePath();
+
+    const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {
       depth: widthX,
       bevelEnabled: false,
-      curveSegments: 16,
+      curveSegments: 24,
     });
-    // Center extrusion & rotate so arch spans along Z (river flows along X!)
     bodyGeom.translate(0, 0, -widthX * 0.5);
     bodyGeom.rotateY(Math.PI * 0.5);
 
-    // Sculpted moss blankets clinging along both bridge parapets
+    // 2. Segmented arched flagstone carriageway slab matching getBridgeDeckY to the mm
+    const deckExtra = 0.14;
+    const deckTotalLen = lengthZ + deckExtra * 2;
+    const deckSegs = 28;
+    const deckShape = new THREE.Shape();
+    for (let i = 0; i <= deckSegs; i++) {
+      const sx = -halfLen - deckExtra + (i / deckSegs) * deckTotalLen;
+      const topY = crownOffset(sx);
+      if (i === 0) deckShape.moveTo(sx, topY);
+      else deckShape.lineTo(sx, topY);
+    }
+    for (let i = deckSegs; i >= 0; i--) {
+      const sx = -halfLen - deckExtra + (i / deckSegs) * deckTotalLen;
+      deckShape.lineTo(sx, crownOffset(sx) - 0.18);
+    }
+    deckShape.closePath();
+
+    const deckW = widthX - 0.16;
+    const dGeom = new THREE.ExtrudeGeometry(deckShape, {
+      depth: deckW,
+      bevelEnabled: false,
+    });
+    dGeom.translate(0, 0, -deckW * 0.5);
+    dGeom.rotateY(Math.PI * 0.5);
+
+    // 2b. Projecting dark granite stringcourse / drip-ledge molding separating spandrel vault from parapet
+    const scShape = new THREE.Shape();
+    for (let i = 0; i <= segs; i++) {
+      const sx = -halfLen + (i / segs) * lengthZ;
+      const topY = crownOffset(sx) + 0.02;
+      if (i === 0) scShape.moveTo(sx, topY);
+      else scShape.lineTo(sx, topY);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const sx = -halfLen + (i / segs) * lengthZ;
+      scShape.lineTo(sx, crownOffset(sx) - 0.16);
+    }
+    scShape.closePath();
+
+    const scW = widthX + 0.28; // Projects 0.14m proud beyond both East & West bridge faces
+    const scGeom = new THREE.ExtrudeGeometry(scShape, {
+      depth: scW,
+      bevelEnabled: false,
+    });
+    scGeom.translate(0, 0, -scW * 0.5);
+    scGeom.rotateY(Math.PI * 0.5);
+
+    // 3. Arched stone parapet wall following crown(z)
+    const paraShape = new THREE.Shape();
+    for (let i = 0; i <= segs; i++) {
+      const sx = -halfLen + (i / segs) * lengthZ;
+      const topY = crownOffset(sx) + 0.84;
+      if (i === 0) paraShape.moveTo(sx, topY);
+      else paraShape.lineTo(sx, topY);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const sx = -halfLen + (i / segs) * lengthZ;
+      paraShape.lineTo(sx, crownOffset(sx) - 0.08);
+    }
+    paraShape.closePath();
+
+    const pWallGeom = new THREE.ExtrudeGeometry(paraShape, {
+      depth: 0.52,
+      bevelEnabled: false,
+    });
+    pWallGeom.translate(0, 0, -0.26);
+    pWallGeom.rotateY(Math.PI * 0.5);
+
+    // 4. Arched beveled stone coping following crown(z)
+    const copeExtra = 0.09;
+    const copeLen = lengthZ + copeExtra * 2;
+    const copeShape = new THREE.Shape();
+    for (let i = 0; i <= segs; i++) {
+      const sx = -halfLen - copeExtra + (i / segs) * copeLen;
+      const topY = crownOffset(sx) + 0.96;
+      if (i === 0) copeShape.moveTo(sx, topY);
+      else copeShape.lineTo(sx, topY);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const sx = -halfLen - copeExtra + (i / segs) * copeLen;
+      copeShape.lineTo(sx, crownOffset(sx) + 0.81);
+    }
+    copeShape.closePath();
+
+    const pCopeGeom = new THREE.ExtrudeGeometry(copeShape, {
+      depth: 0.62,
+      bevelEnabled: false,
+    });
+    pCopeGeom.translate(0, 0, -0.31);
+    pCopeGeom.rotateY(Math.PI * 0.5);
+
+    // Sculpted moss blankets clinging along both arched bridge parapets
     const mParts: THREE.BufferGeometry[] = [];
     for (const side of [-1, 1]) {
       for (let i = 0; i < 3; i++) {
+        const zOff = (i - 1) * 2.55;
         const mp = buildMossBlanketGeometry(0.58, 2.2, 0.09, 0.14, 150 + side * 13 + i * 19);
-        mp.translate(side * (widthX * 0.5 - 0.28), 0.88, (i - 1) * 2.55);
+        mp.translate(side * (widthX * 0.5 - 0.28), crownOffset(zOff) + 0.96, zOff);
         mParts.push(mp);
       }
     }
@@ -1310,17 +1365,28 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
     const graniteTex = createGraniteRockTexture(2);
     return {
       archBodyGeom: bodyGeom,
+      deckGeom: dGeom,
+      stringcourseGeom: scGeom,
+      parapetWallGeom: pWallGeom,
+      parapetCopingGeom: pCopeGeom,
       parapetMossGeom: mergedMoss,
       creekBouldersGeom: mergedCreekBoulders,
-      masonryMat: createBdToonMaterial('#747c7a', {
+      // Larger-course darker damp granite on the lower spandrel/vault so it reads distinct from upper parapet
+      vaultMasonryMat: createBdToonMaterial('#5c6664', {
         textureKind: 'masonry',
-        textureRepeat: [3, 2],
-        rimColor: '#8d9b9d',
-        rimStrength: 0.15,
+        textureRepeat: [0.55, 0.55],
+        rimColor: '#7a888b',
+        rimStrength: 0.14,
       }),
-      darkStoneMat: createBdToonMaterial('#50585a', {
+      masonryMat: createBdToonMaterial('#7f8682', {
+        textureKind: 'masonry',
+        textureRepeat: [0.75, 0.75],
+        rimColor: '#95a3a5',
+        rimStrength: 0.16,
+      }),
+      darkStoneMat: createBdToonMaterial('#474f52', {
         textureKind: 'granite',
-        textureRepeat: [2, 2],
+        textureRepeat: [0.85, 0.85],
       }),
       graniteMat: new THREE.MeshToonMaterial({
         color: new THREE.Color('#ffffff'),
@@ -1344,13 +1410,18 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
         emissiveIntensity: 2.5,
       }),
     };
-  }, [widthX, lengthZ]);
+  }, [bridgeDef, centerZ, deckY, widthX, lengthZ]);
 
   useEffect(() => {
     return () => {
       archBodyGeom.dispose();
+      deckGeom.dispose();
+      stringcourseGeom.dispose();
+      parapetWallGeom.dispose();
+      parapetCopingGeom.dispose();
       parapetMossGeom.dispose();
       creekBouldersGeom.dispose();
+      vaultMasonryMat.dispose();
       masonryMat.dispose();
       darkStoneMat.dispose();
       graniteMat.dispose();
@@ -1360,8 +1431,13 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
     };
   }, [
     archBodyGeom,
+    deckGeom,
+    stringcourseGeom,
+    parapetWallGeom,
+    parapetCopingGeom,
     parapetMossGeom,
     creekBouldersGeom,
+    vaultMasonryMat,
     masonryMat,
     darkStoneMat,
     graniteMat,
@@ -1377,9 +1453,9 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
     }
   });
 
-  // 11 radial granite voussoir stones tracing both East & West faces of the stone arch
+  // 17 snug radially aligned granite voussoirs tracing both East & West faces with inner edge flush at archR = 2.45
   const voussoirAngles = useMemo(
-    () => Array.from({ length: 11 }, (_, i) => 0.15 + (i / 10) * (Math.PI - 0.3)),
+    () => Array.from({ length: 17 }, (_, i) => 0.32 + (i / 16) * (Math.PI - 0.64)),
     []
   );
 
@@ -1388,53 +1464,53 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
 
   return (
     <group>
-      {/* Stone Arch Bridge centered cleanly at BRIDGES[0] with walkable top flush at deckY = 8.2m */}
+      {/* Stone Arch Bridge centered cleanly at BRIDGES[0] matching getBridgeDeckY (8.20m ends -> 8.48m arch crown) */}
       <group position={[centerX, deckY, centerZ]}>
-        {/* Main extruded masonry vault body */}
-        <mesh geometry={archBodyGeom} material={masonryMat} castShadow receiveShadow />
-        <mesh geometry={archBodyGeom} material={outlineMat} scale={[1.008, 1.008, 1.005]} />
+        {/* Main extruded masonry vault body (recessed 8cm below deck slab — outline never fights carriageway) */}
+        <mesh geometry={archBodyGeom} material={vaultMasonryMat} castShadow receiveShadow />
+        <mesh geometry={archBodyGeom} material={outlineMat} scale={[1.007, 1.005, 1.004]} />
 
-        {/* Flat flagstone bridge carriageway top slab (flush at local y = 0 -> world y = 8.2m!) */}
-        <mesh position={[0, -0.06, 0]} material={darkStoneMat} receiveShadow>
-          <boxGeometry args={[widthX - 0.18, 0.12, lengthZ + 0.14]} />
-        </mesh>
+        {/* Projecting dark stone stringcourse / drip-ledge separating spandrel vault from upper parapet */}
+        <mesh geometry={stringcourseGeom} material={darkStoneMat} castShadow receiveShadow />
 
-        {/* Radial arch voussoirs + projecting central keystone on West & East bridge faces */}
+        {/* Segmented arched flagstone bridge carriageway top slab (exact match to getBridgeDeckY) */}
+        <mesh geometry={deckGeom} material={darkStoneMat} receiveShadow />
+
+        {/* 17 snug radial arch voussoirs + outward-proud keystone (inner face flush at archR = 2.45, soffit y = 7.80m) */}
         {[-1, 1].map((side) => (
-          <group key={side} position={[side * (halfW + 0.04), -2.45, 0]}>
+          <group key={side} position={[side * (halfW + 0.04), -2.85, 0]}>
             {voussoirAngles.map((ang, vi) => {
-              const isKeystone = vi === 5;
+              const isKeystone = vi === 8;
+              const radialH = isKeystone ? 0.52 : 0.38;
+              const centerR = 2.45 + radialH * 0.5;
+              const tangW = isKeystone ? 0.44 : 0.39;
+              const depthX = isKeystone ? 0.24 : 0.16;
               return (
                 <mesh
                   key={vi}
-                  position={[0, Math.sin(ang) * 2.52, Math.cos(ang) * 2.52]}
-                  rotation={[ang - Math.PI * 0.5, 0, 0]}
+                  position={[0, Math.sin(ang) * centerR, Math.cos(ang) * centerR]}
+                  rotation={[Math.PI * 0.5 - ang, 0, 0]}
                   material={isKeystone ? masonryMat : darkStoneMat}
                   castShadow
+                  receiveShadow
                 >
-                  <boxGeometry
-                    args={[isKeystone ? 0.28 : 0.18, isKeystone ? 0.58 : 0.44, isKeystone ? 0.48 : 0.36]}
-                  />
+                  <boxGeometry args={[depthX, radialH, tangW]} />
                 </mesh>
               );
             })}
           </group>
         ))}
 
-        {/* Low weathered stone parapets & beveled coping stones on Left & Right edges */}
+        {/* Arched weathered stone parapets, beveled coping & deep flared entry end-piers */}
         {[-1, 1].map((side) => (
           <group key={side} position={[side * (halfW - 0.28), 0, 0]}>
-            <mesh position={[0, 0.42, 0]} material={masonryMat} castShadow receiveShadow>
-              <boxGeometry args={[0.52, 0.84, lengthZ]} />
-            </mesh>
-            <mesh position={[0, 0.88, 0]} material={darkStoneMat} castShadow receiveShadow>
-              <boxGeometry args={[0.62, 0.14, lengthZ + 0.18]} />
-            </mesh>
-            {/* Flared stone entry end-piers at North & South ends */}
+            <mesh geometry={parapetWallGeom} material={masonryMat} castShadow receiveShadow />
+            <mesh geometry={parapetCopingGeom} material={darkStoneMat} castShadow receiveShadow />
+            {/* Flared stone entry end-piers seated deep (-3.6m) into banks */}
             {[-halfL + 0.24, halfL - 0.24].map((pz, pi) => (
               <group key={pi} position={[0, 0, pz]}>
-                <mesh position={[0, 0.56, 0]} material={darkStoneMat} castShadow receiveShadow>
-                  <boxGeometry args={[0.74, 1.12, 0.74]} />
+                <mesh position={[0, -1.24, 0]} material={darkStoneMat} castShadow receiveShadow>
+                  <boxGeometry args={[0.74, 4.72, 0.74]} />
                 </mesh>
                 <mesh position={[0, 1.18, 0]} material={masonryMat} castShadow>
                   <boxGeometry args={[0.84, 0.16, 0.84]} />
@@ -1444,7 +1520,7 @@ const MossyStoneArchBridge: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
           </group>
         ))}
 
-        {/* Draped moss cushions along parapet coping */}
+        {/* Draped moss cushions along arched parapet coping */}
         <mesh geometry={parapetMossGeom} material={mossMat} receiveShadow />
 
         {/* Wrought-iron bridge lantern post on the north-east pier */}
@@ -1631,20 +1707,7 @@ const BarrowTumulusAndCircle: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
     const pMoss = buildMossBlanketGeometry(1.18, 3.1, 0.16, 0.24, 198.4);
     pMoss.translate(5.16, 2.34, 0);
 
-    // 3. 8 Tall Planar-Cleaved Standing Stones (`cromlech`) encircling the Barrow Mound
-    // Positioned in world coords relative to barrow center, keeping Barrow Battle Stage (-8.0, 56.5) 100% open!
-    const standingSpecs: Array<{ dx: number; dz: number; h: number; rx: number; rz: number; ry: number; seed: number }> = [
-      { dx: 3.4, dz: -9.8, h: 3.25, rx: 0.62, rz: 0.46, ry: 0.42, seed: 201 },   // NNE guard stone
-      { dx: -2.8, dz: -10.8, h: 3.65, rx: 0.68, rz: 0.50, ry: -0.18, seed: 211 }, // North monolith
-      { dx: -6.8, dz: -8.6, h: 2.95, rx: 0.58, rz: 0.48, ry: 0.75, seed: 223 },   // NW sentinel
-      { dx: -10.6, dz: 2.8, h: 3.45, rx: 0.66, rz: 0.52, ry: 1.48, seed: 233 },   // West-SW ridge stone
-      { dx: -9.2, dz: 7.4, h: 3.10, rx: 0.60, rz: 0.48, ry: -0.64, seed: 241 },   // SW standing stone
-      { dx: -2.4, dz: 10.6, h: 3.55, rx: 0.66, rz: 0.50, ry: 0.15, seed: 251 },   // South monolith
-      { dx: 4.2, dz: 9.8, h: 2.85, rx: 0.56, rz: 0.46, ry: -0.45, seed: 263 },    // SSE approach stone
-      { dx: 11.4, dz: -4.2, h: 3.35, rx: 0.62, rz: 0.48, ry: 1.18, seed: 271 },   // East outer frame stone (6.8m from battle stage!)
-    ];
-
-    const scGeoms = standingSpecs.map((st) => {
+    const scGeoms = BARROW_STANDING_STONES.map((st) => {
       const wx = barrow.x + st.dx;
       const wz = barrow.z + st.dz;
       const wy = getTerrainHeight(wx, wz) - barrowY;
@@ -1673,9 +1736,8 @@ const BarrowTumulusAndCircle: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
       return g;
     });
 
-    // 4. Dramatic Western Granite Trilithon Arch (modeled straight after left background arch in ritual-menhir.jpeg!)
-    const triX = -10.2;
-    const triZ = -4.4;
+    // 4. Dramatic Western Granite Trilithon Arch (single source of truth with worldColliders.ts)
+    const { triX, triZ, rotationY: triRotY, pillarOffsetX } = BARROW_TRILITHON;
     const triBaseY = getTerrainHeight(barrow.x + triX, barrow.z + triZ) - barrowY;
     const triParts: THREE.BufferGeometry[] = [];
     for (const side of [-1, 1]) {
@@ -1697,7 +1759,7 @@ const BarrowTumulusAndCircle: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
         mossStrength: 0.72,
         uvScale: 0.5,
       });
-      col.translate(side * 1.18, 1.55, 0);
+      col.translate(side * pillarOffsetX, 1.55, 0);
       triParts.push(col);
     }
     const triCap = buildCleavedGraniteGeometry({
@@ -1721,7 +1783,7 @@ const BarrowTumulusAndCircle: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> 
     triCap.translate(0, 3.24, 0);
     triParts.push(triCap);
     const mergedTri = mergeGeometries(triParts, false);
-    mergedTri.rotateY(0.68);
+    mergedTri.rotateY(triRotY);
     mergedTri.translate(triX, triBaseY - 0.12, triZ);
     triParts.forEach((p) => p.dispose());
 
@@ -2486,31 +2548,18 @@ export const CrozonCountryside: React.FC = () => {
       uvScale: 0.85,
     });
 
-    const bArr: FloraTransform[] = [];
-    for (let i = 0; i < 420 && bArr.length < 85; i++) {
-      const x = -42 + rng() * 82;
-      const z = 30 + rng() * 84;
-      if (isInlandBlocked(x, z, 1.4)) continue;
-      const y = getTerrainHeight(x, z);
-      if (y < 2.5 || y > 15.5) continue;
-      const s = 0.55 + rng() * 1.05;
-      bArr.push({
-        x,
-        y: y + s * 0.05,
-        z,
-        sx: s * (1.05 + rng() * 0.55),
-        sy: s * (0.58 + rng() * 0.42),
-        sz: s * (0.95 + rng() * 0.48),
-        rx: (rng() - 0.5) * 0.24,
-        ry: rng() * Math.PI * 2,
-        rz: (rng() - 0.5) * 0.24,
-        tint: new THREE.Color().setRGB(
-          0.9 + rng() * 0.18,
-          0.9 + rng() * 0.18,
-          0.9 + rng() * 0.18
-        ),
-      });
-    }
+    const bArr: FloraTransform[] = getInlandBoulderTransforms().map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      sx: b.sx,
+      sy: b.sy,
+      sz: b.sz,
+      rx: b.rx,
+      ry: b.ry,
+      rz: b.rz,
+      tint: new THREE.Color().setRGB(b.cr, b.cg, b.cb),
+    }));
 
     const lfArr: FloraTransform[] = [];
     for (let seg = 0; seg < COUNTRY_LANE_POINTS.length - 1; seg++) {

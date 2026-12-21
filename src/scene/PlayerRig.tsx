@@ -62,6 +62,8 @@ const HERO_ANIM_DURATIONS: Record<BattleHeroAnim, number> = {
 
 interface CachedHeroBones {
   hips: THREE.Object3D | null;
+  spine1: BoneOverlaySlot;
+  chest: BoneOverlaySlot;
   neck: BoneOverlaySlot;
   head: BoneOverlaySlot;
   cloakTop: BoneOverlaySlot;
@@ -90,6 +92,8 @@ export function PlayerRig() {
 
   const bonesRef = useRef<CachedHeroBones>({
     hips: null,
+    spine1: createBoneOverlaySlot(),
+    chest: createBoneOverlaySlot(),
     neck: createBoneOverlaySlot(),
     head: createBoneOverlaySlot(),
     cloakTop: createBoneOverlaySlot(),
@@ -101,6 +105,10 @@ export function PlayerRig() {
 
   const activeClipRef = useRef<string>('');
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
+  const walkActionRef = useRef<THREE.AnimationAction | null>(null);
+  const runActionRef = useRef<THREE.AnimationAction | null>(null);
+  const walkDurRef = useRef<number>(1.0);
+  const runDurRef = useRef<number>(0.667);
   const lastOneShotKeyRef = useRef<string>('');
 
   // Pre-allocated scratch objects for zero-GC bone overlays & LanternSocket sync
@@ -157,6 +165,13 @@ export function PlayerRig() {
     mudCursor: 0,
     lookAtYaw: 0,
     lookAtPitch: 0,
+    isMovingHyst: false,
+    sprintingHyst: false,
+    inLocomotionBlend: false,
+    runBlend: 0,
+    locoWeight: 0,
+    bankRoll: 0,
+    bankPitch: 0,
     simTime: 0,
     prevX: 0,
     prevZ: 0,
@@ -217,14 +232,33 @@ export function PlayerRig() {
 
         const bSlots = bonesRef.current;
         bSlots.hips = getCharacterBone(inst, 'Hips', 'Pelvis');
+        bindBoneOverlaySlot(bSlots.spine1, getCharacterBone(inst, 'Spine1'));
+        bindBoneOverlaySlot(bSlots.chest, getCharacterBone(inst, 'Chest'));
         bindBoneOverlaySlot(bSlots.neck, getCharacterBone(inst, 'Neck'));
         bindBoneOverlaySlot(bSlots.head, getCharacterBone(inst, 'Head'));
+        // Safe even if Garde-Menhir omits a back cloak mesh or has unweighted CloakTop/Mid/Hem bones
         bindBoneOverlaySlot(bSlots.cloakTop, getCharacterBone(inst, 'CloakTop'));
         bindBoneOverlaySlot(bSlots.cloakMid, getCharacterBone(inst, 'CloakMid'));
         bindBoneOverlaySlot(bSlots.cloakHem, getCharacterBone(inst, 'CloakHem'));
         bindBoneOverlaySlot(bSlots.lanternSocket, lanternSock);
         bSlots.hasEmbeddedLanternMesh = hasEmbeddedLantern;
         setShowFallbackLanternCage(!hasEmbeddedLantern);
+
+        const walkAction = getCharacterAction(inst, 'Walk');
+        const runAction = getCharacterAction(inst, 'Run');
+        walkActionRef.current = walkAction;
+        runActionRef.current = runAction;
+        walkDurRef.current = walkAction ? Math.max(0.05, walkAction.getClip().duration) : 1.0;
+        runDurRef.current = runAction ? Math.max(0.05, runAction.getClip().duration) : 0.667;
+
+        const a = animStateRef.current;
+        a.isMovingHyst = false;
+        a.sprintingHyst = false;
+        a.inLocomotionBlend = false;
+        a.runBlend = 0;
+        a.locoWeight = 0;
+        a.bankRoll = 0;
+        a.bankPitch = 0;
 
         const idleAction =
           getCharacterAction(inst, 'Idle', 'BattleIdle') ??
@@ -249,9 +283,15 @@ export function PlayerRig() {
       cancelled = true;
       activeActionRef.current = null;
       activeClipRef.current = '';
+      walkActionRef.current = null;
+      runActionRef.current = null;
+      walkDurRef.current = 1.0;
+      runDurRef.current = 0.667;
       lastOneShotKeyRef.current = '';
       const bSlots = bonesRef.current;
       bSlots.hips = null;
+      bindBoneOverlaySlot(bSlots.spine1, null);
+      bindBoneOverlaySlot(bSlots.chest, null);
       bindBoneOverlaySlot(bSlots.neck, null);
       bindBoneOverlaySlot(bSlots.head, null);
       bindBoneOverlaySlot(bSlots.cloakTop, null);
@@ -494,6 +534,13 @@ export function PlayerRig() {
     let crossFadeDur = 0.18;
     let oneShotKey = '';
 
+    let useLocomotionBlend = false;
+    let locoSpeed = 0;
+    let baseWalkForBlend = Math.max(1.5, cls.stats.moveSpeed);
+    let baseSprintForBlend = Math.max(baseWalkForBlend + 1.5, cls.stats.sprintSpeed);
+    let runBlendForMixer = 0;
+    let sprintingFlag = false;
+
     let slashOpacity = 0;
     let slashScale = 1.0;
     let slashRotZ = 0;
@@ -705,8 +752,32 @@ export function PlayerRig() {
       // FOOT EXPLORATION / DIALOGUE
       // =======================================================================
       const speed = isDialogue ? 0 : p.speed;
-      const moving = speed > 0.22;
-      const sprinting = speed > cls.stats.moveSpeed + 0.85;
+      // Hysteresis prevents Idle <-> Locomotion flicker near stop threshold
+      if (!anim.isMovingHyst && speed > 0.24) {
+        anim.isMovingHyst = true;
+      } else if (anim.isMovingHyst && speed < 0.14) {
+        anim.isMovingHyst = false;
+      }
+      const moving = anim.isMovingHyst;
+      const baseWalk = baseWalkForBlend;
+      const baseSprint = baseSprintForBlend;
+      const walkCeiling = baseWalk * 1.04;
+      const runFloor = baseSprint * 0.94;
+      const rawRunT = clamp01((speed - walkCeiling) / Math.max(0.5, runFloor - walkCeiling));
+      const runBlendTarget = rawRunT * rawRunT * (3 - 2 * rawRunT);
+      const blendDamp = 1 - Math.exp(-8.5 * dt);
+      anim.runBlend += ((moving ? runBlendTarget : 0) - anim.runBlend) * blendDamp;
+      const runBlend = clamp01(anim.runBlend);
+
+      if (!anim.sprintingHyst && runBlend > 0.55) {
+        anim.sprintingHyst = true;
+      } else if (anim.sprintingHyst && runBlend < 0.4) {
+        anim.sprintingHyst = false;
+      }
+      const sprinting = anim.sprintingHyst;
+      sprintingFlag = sprinting;
+      runBlendForMixer = runBlend;
+      locoSpeed = speed;
 
       if (isDialogue) {
         const npcTarget =
@@ -742,18 +813,16 @@ export function PlayerRig() {
         desiredLoop = false;
         crossFadeDur = 0.08;
       } else if (moving) {
-        const baseWalk = Math.max(1.5, cls.stats.moveSpeed);
-        if (sprinting) {
-          desiredClip = 'Run';
-          desiredTimeScale = THREE.MathUtils.clamp(speed / (baseWalk * 1.45), 0.85, 1.38);
-        } else {
-          desiredClip = 'Walk';
-          desiredTimeScale = THREE.MathUtils.clamp(speed / baseWalk, 0.72, 1.28);
-        }
-        extraWindBack = Math.min(0.8, speed * 0.075);
+        useLocomotionBlend = true;
+        desiredClip = 'WalkRunBlend';
+        desiredTimeScale = sprinting
+          ? THREE.MathUtils.clamp(speed / baseSprint, 0.78, 1.25)
+          : THREE.MathUtils.clamp(speed / baseWalk, 0.72, 1.32);
+        extraWindBack = Math.min(0.82, speed * 0.075);
 
-        // Stride-phase footsteps + sprint mud heel droplets!
-        const phaseRate = sprinting ? 11.2 : 7.6 * Math.min(1.25, speed / baseWalk);
+        // Stride-phase footsteps + sprint mud heel droplets smoothly interpolated by runBlend
+        const walkPhaseRate = 7.6 * Math.min(1.25, speed / baseWalk);
+        const phaseRate = THREE.MathUtils.lerp(walkPhaseRate, 11.2, runBlend);
         anim.walkPhase += dt * phaseRate;
         const s = Math.sin(anim.walkPhase);
         const crossedZero =
@@ -761,7 +830,7 @@ export function PlayerRig() {
         anim.prevWalkSin = s;
 
         if (crossedZero && anim.footstepCooldown <= 0) {
-          anim.footstepCooldown = sprinting ? 0.22 : 0.34;
+          anim.footstepCooldown = THREE.MathUtils.lerp(0.34, 0.22, runBlend);
           const walkInfo = getWalkableHeight(rootX, rootZ);
           let surface: 'mud' | 'stone' | 'wood' = 'mud';
           if (walkInfo.onPier) {
@@ -867,6 +936,8 @@ export function PlayerRig() {
       const bones = bonesRef.current;
 
       // STEP A (BEFORE mixer.update): undo previous frame's overlays so unkeyed/idle bones NEVER accumulate!
+      restoreBoneOverlay(bones.spine1);
+      restoreBoneOverlay(bones.chest);
       restoreBoneOverlay(bones.neck);
       restoreBoneOverlay(bones.head);
       restoreBoneOverlay(bones.cloakTop);
@@ -874,43 +945,152 @@ export function PlayerRig() {
       restoreBoneOverlay(bones.cloakHem);
       restoreBoneOverlay(bones.lanternSocket);
 
-      const needsSwitch =
-        desiredClip !== activeClipRef.current ||
-        (!desiredLoop && oneShotKey !== '' && oneShotKey !== lastOneShotKeyRef.current);
+      const walkAct = walkActionRef.current;
+      const runAct = runActionRef.current;
+      const canLocoBlend = useLocomotionBlend && walkAct !== null && runAct !== null;
 
-      if (needsSwitch) {
-        const nextAction =
-          getCharacterAction(heroModel, desiredClip, isBattle ? 'BattleIdle' : 'Idle', 'Idle') ??
-          activeActionRef.current;
-
-        if (nextAction) {
-          nextAction.setLoop(
-            desiredLoop ? THREE.LoopRepeat : THREE.LoopOnce,
-            desiredLoop ? Infinity : 1
-          );
-          nextAction.clampWhenFinished = !desiredLoop;
-          nextAction.reset();
-          nextAction.setEffectiveWeight(1);
-          nextAction.setEffectiveTimeScale(desiredTimeScale);
-          nextAction.play();
-
-          if (activeActionRef.current && activeActionRef.current !== nextAction) {
-            activeActionRef.current.crossFadeTo(nextAction, crossFadeDur, true);
+      if (canLocoBlend) {
+        if (!anim.inLocomotionBlend) {
+          const prev = activeActionRef.current;
+          if (prev && prev !== walkAct && prev !== runAct) {
+            prev.fadeOut(0.18);
           }
-          activeActionRef.current = nextAction;
-          activeClipRef.current = desiredClip;
-          if (!desiredLoop) {
-            lastOneShotKeyRef.current = oneShotKey;
-          }
+          walkAct.stopFading();
+          runAct.stopFading();
+          walkAct.setLoop(THREE.LoopRepeat, Infinity);
+          runAct.setLoop(THREE.LoopRepeat, Infinity);
+          walkAct.clampWhenFinished = false;
+          runAct.clampWhenFinished = false;
+          // Phase-align Walk & Run on fresh entry from Idle/combat
+          walkAct.reset();
+          runAct.reset();
+          walkAct.enabled = true;
+          runAct.enabled = true;
+          walkAct.play();
+          runAct.play();
+          anim.locoWeight = 0;
+          anim.inLocomotionBlend = true;
+          activeClipRef.current = 'WalkRunBlend';
+          activeActionRef.current = null;
         }
-      } else if (activeActionRef.current) {
-        activeActionRef.current.setEffectiveTimeScale(desiredTimeScale);
+
+        // Smooth ramp-in prevents a snap when leaving Idle or a combat one-shot
+        anim.locoWeight = Math.min(1, anim.locoWeight + dt / 0.16);
+        const lw = anim.locoWeight;
+        const wDur = walkDurRef.current;
+        const rDur = runDurRef.current;
+        const wScale = THREE.MathUtils.clamp(locoSpeed / baseWalkForBlend, 0.72, 1.32);
+        const rScale = THREE.MathUtils.clamp(locoSpeed / baseSprintForBlend, 0.78, 1.25);
+
+        // Lock stride cycle phase between Walk (1.0s) and Run (0.667s) during weighted crossfade
+        walkAct.setEffectiveTimeScale(
+          THREE.MathUtils.lerp(wScale, rScale * (wDur / rDur), runBlendForMixer)
+        );
+        runAct.setEffectiveTimeScale(
+          THREE.MathUtils.lerp(wScale * (rDur / wDur), rScale, runBlendForMixer)
+        );
+        walkAct.setEffectiveWeight(lw * (1 - runBlendForMixer));
+        runAct.setEffectiveWeight(lw * runBlendForMixer);
+      } else {
+        const exitingLoco = anim.inLocomotionBlend;
+        const targetClip = useLocomotionBlend
+          ? sprintingFlag
+            ? 'Run'
+            : 'Walk'
+          : desiredClip;
+        const needsSwitch =
+          exitingLoco ||
+          targetClip !== activeClipRef.current ||
+          (!desiredLoop && oneShotKey !== '' && oneShotKey !== lastOneShotKeyRef.current);
+
+        if (needsSwitch) {
+          const nextAction =
+            getCharacterAction(heroModel, targetClip, isBattle ? 'BattleIdle' : 'Idle', 'Idle') ??
+            activeActionRef.current;
+
+          if (nextAction) {
+            if (exitingLoco) {
+              if (walkAct && walkAct !== nextAction) {
+                walkAct.fadeOut(crossFadeDur);
+              }
+              if (runAct && runAct !== nextAction) {
+                runAct.fadeOut(crossFadeDur);
+              }
+              anim.inLocomotionBlend = false;
+              anim.locoWeight = 0;
+
+              nextAction.stopFading();
+              nextAction.setLoop(
+                desiredLoop ? THREE.LoopRepeat : THREE.LoopOnce,
+                desiredLoop ? Infinity : 1
+              );
+              nextAction.clampWhenFinished = !desiredLoop;
+              if (nextAction !== walkAct && nextAction !== runAct) {
+                nextAction.reset();
+                nextAction.setEffectiveWeight(1);
+                nextAction.fadeIn(crossFadeDur);
+              } else {
+                // Already playing in locomotion blend; bring cleanly to full weight without dipping through 0
+                nextAction.setEffectiveWeight(1);
+              }
+              nextAction.setEffectiveTimeScale(desiredTimeScale);
+              nextAction.play();
+            } else {
+              nextAction.stopFading();
+              nextAction.setLoop(
+                desiredLoop ? THREE.LoopRepeat : THREE.LoopOnce,
+                desiredLoop ? Infinity : 1
+              );
+              nextAction.clampWhenFinished = !desiredLoop;
+              nextAction.reset();
+              nextAction.setEffectiveWeight(1);
+              nextAction.setEffectiveTimeScale(desiredTimeScale);
+              nextAction.play();
+
+              if (activeActionRef.current && activeActionRef.current !== nextAction) {
+                activeActionRef.current.crossFadeTo(nextAction, crossFadeDur, true);
+              }
+            }
+            activeActionRef.current = nextAction;
+            activeClipRef.current = targetClip;
+            if (!desiredLoop) {
+              lastOneShotKeyRef.current = oneShotKey;
+            }
+          }
+        } else if (activeActionRef.current) {
+          activeActionRef.current.setEffectiveTimeScale(desiredTimeScale);
+        }
       }
 
       // STEP B: Run mixer.update(effDt) on clean base pose
       heroModel.mixer.update(effDt);
 
       // STEP C (AFTER mixer.update): Compute strictly clamped overlays & multiply onto clean post-mixer pose!
+      const oEuler = overlayEulerRef.current;
+      const oQuat = overlayQuatRef.current;
+
+      // Subtle velocity turn-banking lean on Spine1 & Chest (clamped ±0.10 rad roll, -0.09..+0.04 rad pitch)
+      const turnBankActive =
+        !isShowcase && !isRitual && !isDialogue && (!isBattle || desiredClip === 'Run');
+      const speedNorm = clamp01((isBattle ? Math.hypot(vx, vz) : p.speed) / baseSprintForBlend);
+      // Right-handed +Y up / -Z forward: +rz tilts torso left (into left yawRate > 0), -rx pitches forward
+      const targetBankRoll = turnBankActive
+        ? THREE.MathUtils.clamp(yawRate * speedNorm * 0.022, -0.1, 0.1)
+        : 0;
+      const targetBankPitch = turnBankActive
+        ? THREE.MathUtils.clamp(-speedNorm * 0.042 - localFwdAcc * 0.0035, -0.09, 0.04)
+        : 0;
+      const bankDamp = 1 - Math.exp(-8.8 * dt);
+      anim.bankRoll += (targetBankRoll - anim.bankRoll) * bankDamp;
+      anim.bankPitch += (targetBankPitch - anim.bankPitch) * bankDamp;
+
+      const spine1Pitch = THREE.MathUtils.clamp(anim.bankPitch * 0.55, -0.055, 0.03);
+      const spine1Roll = THREE.MathUtils.clamp(anim.bankRoll * 0.55, -0.06, 0.06);
+      const chestPitch = THREE.MathUtils.clamp(anim.bankPitch * 0.45, -0.045, 0.025);
+      const chestRoll = THREE.MathUtils.clamp(anim.bankRoll * 0.45, -0.05, 0.05);
+      applyBoneOverlay(bones.spine1, spine1Pitch, 0, spine1Roll, oEuler, oQuat);
+      applyBoneOverlay(bones.chest, chestPitch, 0, chestRoll, oEuler, oQuat);
+
       let wantLookYaw = 0;
       let wantLookPitch = 0;
       if (store.mode === 'FOOT' && p.action === 'idle') {
@@ -991,9 +1171,6 @@ export function PlayerRig() {
       const lookDamp = 1 - Math.exp(-5.2 * dt);
       anim.lookAtYaw += (wantLookYaw - anim.lookAtYaw) * lookDamp;
       anim.lookAtPitch += (wantLookPitch - anim.lookAtPitch) * lookDamp;
-
-      const oEuler = overlayEulerRef.current;
-      const oQuat = overlayQuatRef.current;
 
       const neckYaw = THREE.MathUtils.clamp(anim.lookAtYaw * 0.4, -0.22, 0.22);
       const headYaw = THREE.MathUtils.clamp(anim.lookAtYaw * 0.6, -0.32, 0.32);

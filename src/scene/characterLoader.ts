@@ -91,12 +91,45 @@ function loadBaseGltf(url: string): Promise<GLTF> {
 }
 
 /**
- * Enhances a loaded PBR MeshStandardMaterial with a non-destructive Franco-Belgian
- * wrap-light + cool Breton slate Fresnel rim so sculpted SubSurf silhouettes separate
- * crisply from dark cliffs while keeping real metallic specular, normal maps,
- * roughness, emissive runes, and baked vertex AO intact.
+ * Ensures embedded glTF textures use proper color space (never mutating linear
+ * normal/roughness/metalness/ao maps to sRGB) and crisp anisotropic filtering.
+ */
+function configureCharacterMaterialTextures(mat: THREE.MeshStandardMaterial): void {
+  const colorMaps = [mat.map, mat.emissiveMap];
+  for (let i = 0; i < colorMaps.length; i++) {
+    const tex = colorMaps[i];
+    if (!tex) continue;
+    if (tex.colorSpace !== THREE.SRGBColorSpace) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+    }
+    if (tex.anisotropy < 4) {
+      tex.anisotropy = 4;
+    }
+  }
+
+  const linearMaps = [mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap];
+  for (let i = 0; i < linearMaps.length; i++) {
+    const tex = linearMaps[i];
+    if (!tex || tex === mat.map || tex === mat.emissiveMap) continue;
+    if (tex.colorSpace === THREE.SRGBColorSpace) {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.needsUpdate = true;
+    }
+    if (tex.anisotropy < 4) {
+      tex.anisotropy = 4;
+    }
+  }
+}
+
+/**
+ * Enhances a loaded PBR MeshStandardMaterial with subtle Franco-Belgian ink-crevice
+ * AO contrast and a crisp overcast Breton slate Fresnel rim so sculpted SubSurf
+ * silhouettes separate cleanly from dark cliffs while keeping real metallic specular,
+ * normal maps, roughness, emissive runes, and baked vertex AO intact.
  */
 function enhancePbrCharacterMaterial(mat: THREE.MeshStandardMaterial): void {
+  configureCharacterMaterialTextures(mat);
   mat.envMapIntensity = 0.95;
 
   // Keep dark-fantasy moody material contrast without blowing out specular
@@ -110,8 +143,9 @@ function enhancePbrCharacterMaterial(mat: THREE.MeshStandardMaterial): void {
       prevOnBeforeCompile(shader, renderer);
     }
 
-    shader.uniforms.uBdRimColor = { value: new THREE.Color('#7a929c') };
+    shader.uniforms.uBdRimColor = { value: new THREE.Color('#86a2ad') };
     shader.uniforms.uBdRimStrength = { value: 0.24 };
+    shader.uniforms.uBdCreviceStrength = { value: 0.22 };
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
@@ -119,28 +153,44 @@ function enhancePbrCharacterMaterial(mat: THREE.MeshStandardMaterial): void {
       #include <common>
       uniform vec3 uBdRimColor;
       uniform float uBdRimStrength;
+      uniform float uBdCreviceStrength;
       `
     );
 
-    // Subtle soft wrap-fill in shadow crevices + cool overcast Breton slate Fresnel rim
+    // Subtle Franco-Belgian ink-crevice AO contrast + crisp slate overcast Fresnel rim
+    // Injected in linear HDR space before tonemapping/colorspace/fog so fog & emissive runes stay exact.
     shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <dithering_fragment>',
+      '#include <opaque_fragment>',
       /* glsl */ `
       {
         vec3 bdN = normalize(normal);
         vec3 bdV = normalize(vViewPosition);
         float bdNdv = clamp(dot(bdN, bdV), 0.0, 1.0);
-        // Grazing slate overcast rim scaled slightly down on very dark shadow cavities
-        float bdRim = pow(1.0 - bdNdv, 3.1) * uBdRimStrength;
-        float bdUpBias = clamp(bdN.y * 0.45 + 0.65, 0.2, 1.0);
-        gl_FragColor.rgb += uBdRimColor * (bdRim * bdUpBias * (0.45 + 0.55 * (1.0 - metalness * 0.35)));
+
+        // Deepen downward/grazing shadow crevices subtly without touching bright specular or emissive runes
+        float bdLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+        float bdEmissiveLuma = dot(totalEmissiveRadiance, vec3(0.2126, 0.7152, 0.0722));
+        float bdShadowMask = 1.0 - smoothstep(0.03, 0.28, bdLuma);
+        float bdNotEmissive = 1.0 - smoothstep(0.08, 0.45, bdEmissiveLuma);
+        float bdDownMask = 1.0 - smoothstep(-0.55, 0.45, bdN.y);
+        float bdEdgeTurn = 1.0 - smoothstep(0.16, 0.68, bdNdv);
+        float bdCrevice = bdEdgeTurn * (0.38 + 0.62 * bdDownMask) * bdShadowMask * bdNotEmissive * uBdCreviceStrength;
+        outgoingLight *= (1.0 - bdCrevice);
+
+        // Grazing slate overcast rim weighted upward to pop dark-fantasy silhouettes against cliffs
+        float bdRimRaw = pow(max(1.0 - bdNdv, 0.0001), 3.2);
+        float bdRimMask = smoothstep(0.12, 0.92, bdRimRaw);
+        float bdUpBias = 0.24 + 0.76 * smoothstep(-0.28, 0.78, bdN.y);
+        float bdMetal = clamp(metalnessFactor, 0.0, 1.0);
+        float bdRimScale = bdRimMask * uBdRimStrength * bdUpBias * (0.48 + 0.52 * (1.0 - bdMetal * 0.38));
+        outgoingLight += uBdRimColor * bdRimScale;
       }
-      #include <dithering_fragment>
+      #include <opaque_fragment>
       `
     );
   };
 
-  mat.customProgramCacheKey = () => 'pab_v7_pbr_ink_hybrid_v1';
+  mat.customProgramCacheKey = () => 'pab_v9_pbr_ink_hybrid_v1';
   mat.needsUpdate = true;
 }
 

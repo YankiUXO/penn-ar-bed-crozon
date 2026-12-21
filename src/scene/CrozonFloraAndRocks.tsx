@@ -11,6 +11,20 @@ import {
   smoothNoise,
   type SeaStackDef,
 } from '../config/crozonWorld';
+import {
+  BATTLE_STAGE_DOLMEN,
+  BATTLE_STAGE_MENHIR,
+  CALVAIRE_POS,
+  COASTAL_MURET_RUNS,
+  DOLMEN_OFFERING_SPECS,
+  DOLMEN_OFFERING_TRANSFORMS,
+  DOLMEN_ROTATION_Y,
+  HERO_TREE_SPECS,
+  SHIPWRECK_POS,
+  TRAIL_POINTS,
+  getCoastalBoulderTransforms,
+  type HeroTreeSpec,
+} from '../config/worldColliders';
 import { useGameStore } from '../state/gameStore';
 import {
   createBdToonMaterial,
@@ -54,23 +68,6 @@ function distToSegment2D(
   const t = clamp(((px - ax) * dx + (pz - az) * dz) / lenSq, 0, 1);
   return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
 }
-
-// Coastal dirt trail waypoints (shared topology with CrozonCove terrain shader)
-const TRAIL_POINTS: ReadonlyArray<[number, number]> = [
-  [-5.8, 16.8],
-  [-9.5, 19.8],
-  [-13.5, 21.8],
-  [-15.2, 18.0],
-  [-17.2, 14.2],
-  [-20.4, 11.2],
-  [-23.2, 7.8],
-];
-
-// Battle stage centers from gameStore.ts (must remain unobstructed for combat & camera)
-const BATTLE_STAGE_MENHIR = { x: -23.5, z: 10.5 } as const;
-const BATTLE_STAGE_DOLMEN = { x: -10.8, z: 19.2 } as const;
-const SHIPWRECK_POS = { x: -4.2, z: 23.8 } as const;
-const CALVAIRE_POS = { x: -16.8, z: 20.6 } as const;
 
 function getDistanceToTrail(x: number, z: number): number {
   let minD = 999;
@@ -1746,36 +1743,8 @@ function buildCleavedGraniteGeometry(options: {
 
 // ============================================================================
 // 3. HERO TREE BUILDER (11 Gnarled Multi-Branch Breton Oaks & Coastal Pines)
+// Specs imported from ../config/worldColliders (single source of truth).
 // ============================================================================
-
-interface HeroTreeSpec {
-  x: number;
-  z: number;
-  species: 'oak' | 'pine';
-  scale: number;
-  windYaw: number; // direction of Atlantic gale lean
-  seed: number;
-}
-
-// 11 Hero Trees — verified grounded above sea level (y 2.27..7.71) & clear of spawn, trails, piers & battle stages!
-const HERO_TREE_SPECS: ReadonlyArray<HeroTreeSpec> = [
-  // Dramatic gnarled ancient Breton oaks framing the Dolmen (dolmen-combat.jpeg composition!)
-  { x: -19.6, z: 16.8, species: 'oak', scale: 1.24, windYaw: 0.42, seed: 11 }, // Dolmen west guardian oak
-  { x: -16.8, z: 10.8, species: 'oak', scale: 1.12, windYaw: 0.56, seed: 23 }, // Dolmen NW backdrop oak
-  { x: -12.6, z: 14.0, species: 'oak', scale: 0.96, windYaw: 0.48, seed: 37 }, // Dolmen east bluff oak
-  // Menhir bluff & southern headland trees
-  { x: -21.2, z: 23.6, species: 'pine', scale: 1.22, windYaw: 0.38, seed: 47 }, // Southern headland storm pine
-  { x: -29.2, z: 11.2, species: 'oak', scale: 1.28, windYaw: 0.34, seed: 59 }, // Menhir west ancient oak
-  { x: -26.8, z: 1.8, species: 'pine', scale: 1.14, windYaw: 0.46, seed: 71 }, // Menhir northern crag pine
-  // Dramatic outer western cliff crown silhouettes
-  { x: -36.8, z: 14.2, species: 'pine', scale: 1.42, windYaw: 0.40, seed: 83 }, // High western cliff crown pine
-  { x: -37.2, z: -1.5, species: 'pine', scale: 1.36, windYaw: 0.44, seed: 97 }, // Western sea-cliff sentinel pine
-  // Chapel Islet wind-swept trees
-  { x: 27.6, z: -17.2, species: 'pine', scale: 1.12, windYaw: 0.46, seed: 109 }, // Chapel islet windward pine
-  { x: 21.0, z: -24.4, species: 'oak', scale: 1.04, windYaw: 0.36, seed: 127 }, // Behind ruined chapel oak
-  // Eastern headland crowning storm-bent pine across the cove
-  { x: 41.0, z: 12.0, species: 'pine', scale: 1.48, windYaw: 0.50, seed: 139 }, // Eastern headland pine
-];
 
 /**
  * Creates a gently domed/arched alpha-cutout foliage card geometry with smooth upward/outward
@@ -2551,15 +2520,8 @@ const SculptedBretonDolmen: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
     const mergedRoots = mergeGeometries(rootParts, false);
     rootParts.forEach((p) => p.dispose());
 
-    // 5 Flanking cleaved mossy offering rocks around the Dolmen base
-    const offeringSpecs: Array<{ rx: number; ry: number; rz: number; seed: number }> = [
-      { rx: 0.92, ry: 0.56, rz: 0.74, seed: 101 },
-      { rx: 1.04, ry: 0.68, rz: 0.84, seed: 109 },
-      { rx: 0.76, ry: 0.48, rz: 0.68, seed: 117 },
-      { rx: 0.86, ry: 0.54, rz: 0.72, seed: 125 },
-      { rx: 0.74, ry: 0.62, rz: 0.64, seed: 133 },
-    ];
-    const offeringGeoms = offeringSpecs.map((os) =>
+    // 5 Flanking cleaved mossy offering rocks around the Dolmen base (single source of truth)
+    const offeringGeoms = DOLMEN_OFFERING_SPECS.map((os) =>
       buildCleavedGraniteGeometry({
         rx: os.rx,
         ry: os.ry,
@@ -2734,16 +2696,8 @@ const SculptedBretonDolmen: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
     }
   });
 
-  const offeringTransforms: Array<{ pos: [number, number, number]; rot: [number, number, number] }> = [
-    { pos: [-2.55, 0.12, 0.85], rot: [0.06, 0.45, -0.08] },
-    { pos: [2.62, 0.16, 0.68], rot: [-0.04, -0.58, 0.06] },
-    { pos: [-2.05, 0.05, -1.38], rot: [0.08, 1.32, 0.04] },
-    { pos: [2.15, 0.08, -1.28], rot: [-0.05, -1.15, -0.05] },
-    { pos: [2.32, 0.14, 1.72], rot: [0.04, -0.42, 0.08] },
-  ];
-
   return (
-    <group position={[breach.x, baseY - 0.14, breach.z]} rotation={[0, 0.58, 0]}>
+    <group position={[breach.x, baseY - 0.14, breach.z]} rotation={[0, DOLMEN_ROTATION_Y, 0]}>
       {/* Flat broken mossy threshold flagstones */}
       <mesh geometry={thresholdGeom} material={stoneMat} receiveShadow castShadow />
 
@@ -2806,8 +2760,8 @@ const SculptedBretonDolmen: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = 
       {offeringRockGeoms.map((g, idx) => (
         <mesh
           key={idx}
-          position={offeringTransforms[idx].pos}
-          rotation={offeringTransforms[idx].rot}
+          position={DOLMEN_OFFERING_TRANSFORMS[idx].pos as [number, number, number]}
+          rotation={DOLMEN_OFFERING_TRANSFORMS[idx].rot as [number, number, number]}
           geometry={g}
           material={stoneMat}
           castShadow
@@ -3022,7 +2976,7 @@ function buildDryStoneMuretsGeometry(): {
   );
 
   const buildMuretRun = (
-    waypoints: ReadonlyArray<[number, number]>,
+    waypoints: ReadonlyArray<readonly [number, number]>,
     stoneSpacing: number
   ) => {
     for (let seg = 0; seg < waypoints.length - 1; seg++) {
@@ -3102,26 +3056,9 @@ function buildDryStoneMuretsGeometry(): {
     }
   };
 
-  // 1. Winding western hillside dry-stone muret bordering the path up toward the Dolmen & Menhir
-  buildMuretRun(
-    [
-      [-18.0, 22.0],
-      [-19.8, 19.8],
-      [-21.4, 17.6],
-      [-22.2, 15.8],
-    ],
-    0.62
-  );
-
-  // 2. Crumbling Chapel headland stone enclosure muret
-  buildMuretRun(
-    [
-      [21.4, -13.6],
-      [23.6, -14.6],
-      [25.6, -15.8],
-    ],
-    0.64
-  );
+  // 1. Winding western hillside dry-stone muret bordering Dolmen/Menhir & Chapel headland enclosure (single source of truth)
+  buildMuretRun(COASTAL_MURET_RUNS[0], 0.62);
+  buildMuretRun(COASTAL_MURET_RUNS[1], 0.64);
 
   const wallStoneGeom = mergeGeometries(stoneParts, false);
   const wallMossGeom = mergeGeometries(mossParts, false);
@@ -4203,35 +4140,18 @@ export const CrozonFloraAndRocks: React.FC = () => {
       uvScale: 0.85,
     });
 
-    const boulderArr: FloraTransform[] = [];
-    for (let i = 0; i < 340 && boulderArr.length < 115; i++) {
-      const x = -38 + rng() * 76;
-      const z = -30 + rng() * 62;
-      if (isFloraBlocked(x, z, false)) continue;
-      if (getDistanceToTrail(x, z) < 1.85) continue;
-      const y = getTerrainHeight(x, z);
-      if (y < -0.15 || y > 11.5) continue;
-      const nearShoreOrCrest = y < 2.0 || y > 4.6;
-      if (!nearShoreOrCrest && rng() > 0.28) continue;
-
-      const s = 0.52 + rng() * 0.95;
-      boulderArr.push({
-        x,
-        y: y + s * 0.06,
-        z,
-        sx: s * (1.05 + rng() * 0.52),
-        sy: s * (0.62 + rng() * 0.42),
-        sz: s * (0.95 + rng() * 0.46),
-        rx: (rng() - 0.5) * 0.26,
-        ry: rng() * Math.PI * 2,
-        rz: (rng() - 0.5) * 0.26,
-        tint: new THREE.Color().setRGB(
-          0.9 + rng() * 0.18,
-          0.9 + rng() * 0.18,
-          0.9 + rng() * 0.18
-        ),
-      });
-    }
+    const boulderArr: FloraTransform[] = getCoastalBoulderTransforms().map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      sx: b.sx,
+      sy: b.sy,
+      sz: b.sz,
+      rx: b.rx,
+      ry: b.ry,
+      rz: b.rz,
+      tint: new THREE.Color().setRGB(b.cr, b.cg, b.cb),
+    }));
 
     // Irregular mossy granite trail flagstones leading up the headland along TRAIL_POINTS
     const flagArr: FloraTransform[] = [];

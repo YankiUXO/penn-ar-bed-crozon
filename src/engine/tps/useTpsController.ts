@@ -3,13 +3,18 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CHARACTER_CLASSES } from '../../config/classes';
 import {
-  getCreekCenterZ,
-  getTerrainHeight,
   getWalkableHeight,
   getWorldRegion,
   LORE_STELES,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
+import {
+  BARROW_PORTAL,
+  isInsideChapel,
+  resolveCameraSpringArm,
+  resolvePlayerMovement,
+  type MoveResult,
+} from '../../config/worldColliders';
 import { eventBus } from '../../state/eventBus';
 import { runtimeState, useGameStore } from '../../state/gameStore';
 import { musicEngine } from '../audio/musicEngine';
@@ -25,144 +30,8 @@ function lerpAngle(current: number, target: number, alpha: number): number {
   return current + diff * alpha;
 }
 
-// Precomputed orientation of the Ruined Breton Chapel (local +Z faces Yann & front doorway)
-const CHAPEL_FACING_YAW = Math.atan2(
-  WORLD_LANDMARKS.yannPos.x - WORLD_LANDMARKS.chapelCenter.x,
-  WORLD_LANDMARKS.yannPos.z - WORLD_LANDMARKS.chapelCenter.z
-);
-const CHAPEL_COS = Math.cos(CHAPEL_FACING_YAW);
-const CHAPEL_SIN = Math.sin(CHAPEL_FACING_YAW);
-
-const BARROW_PORTAL_X = -10.8;
-const BARROW_PORTAL_Z = 54.5;
-
-function isBlockedByChapelWalls(nx: number, nz: number): boolean {
-  const dx = nx - WORLD_LANDMARKS.chapelCenter.x;
-  const dz = nz - WORLD_LANDMARKS.chapelCenter.z;
-  const lx = dx * CHAPEL_COS - dz * CHAPEL_SIN;
-  const lz = dx * CHAPEL_SIN + dz * CHAPEL_COS;
-
-  if (Math.abs(lx) >= 2.66 || lz <= -3.62 || lz >= 3.62) {
-    return false;
-  }
-  if (Math.abs(lx) <= 1.72 && lz >= -2.62 && lz <= 2.75) {
-    return false;
-  }
-  if (Math.abs(lx) <= 1.02 && lz > 2.75 && lz <= 3.62) {
-    return false;
-  }
-  return true;
-}
-
-function canWalkTo(
-  curX: number,
-  curZ: number,
-  curH: number,
-  curOnStructure: boolean,
-  nx: number,
-  nz: number
-): { ok: boolean; height: number; onStructure: boolean } {
-  // Expanded 170x200 Breton countryside & cove walkable bounds
-  if (nx < -68 || nx > 68 || nz < -42 || nz > 118) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // --- INLAND HAMLET & COUNTRYSIDE COLLIDERS ---
-  // West Croft (-13.2, 97.5)
-  if (Math.abs(nx + 13.2) < 3.6 && Math.abs(nz - 97.5) < 4.4) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-  // East Herbalist Cottage (11.8, 95.0)
-  if (Math.abs(nx - 11.8) < 3.6 && Math.abs(nz - 95.0) < 4.4) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-  // South-West Ruined Stone Barn (-9.5, 109.0)
-  if (Math.abs(nx + 9.5) < 4.2 && Math.abs(nz - 109.0) < 3.4) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-  // Hamlet Stone Hearth firepit
-  if (
-    Math.hypot(nx - WORLD_LANDMARKS.hamletHearth.x, nz - WORLD_LANDMARKS.hamletHearth.z) < 1.25
-  ) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-  // Ancient Stone Village Well (6.8, 102.0)
-  if (Math.hypot(nx - 6.8, nz - 102.0) < 1.35) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-  // Katell body collider
-  if (Math.hypot(nx - WORLD_LANDMARKS.katellPos.x, nz - WORLD_LANDMARKS.katellPos.z) < 0.72) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-  // Barrow Tumulus Turf Mound (-16.5, 54.5) — leaves eastern portal (-10.8, 54.5) 100% open
-  if (
-    Math.hypot(nx - WORLD_LANDMARKS.barrowTumulus.x, nz - WORLD_LANDMARKS.barrowTumulus.z) < 5.1
-  ) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // --- COASTAL COVE COLLIDERS ---
-  // Solid menhir stone trunk
-  const dMenhir = Math.hypot(nx - WORLD_LANDMARKS.menhir.x, nz - WORLD_LANDMARKS.menhir.z);
-  if (dMenhir < 1.25) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // Enterable chapel perimeter walls (arched front doorway facing Yann is open)
-  if (isBlockedByChapelWalls(nx, nz)) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // Solid altar stone inside the chapel nave
-  const dAltar = Math.hypot(
-    nx - WORLD_LANDMARKS.chapelAltar.x,
-    nz - WORLD_LANDMARKS.chapelAltar.z
-  );
-  if (dAltar < 0.72) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // Yann body collider
-  const dYann = Math.hypot(nx - WORLD_LANDMARKS.yannPos.x, nz - WORLD_LANDMARKS.yannPos.z);
-  if (dYann < 0.72) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  const next = getWalkableHeight(nx, nz);
-  const nextOnStructure = Boolean(next.onPier || next.onBridge);
-
-  // Prevent walking into deep ocean water unless on pier/bridge
-  if (!nextOnStructure && nz < 30 && next.height < 0.15) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // Keep player on bridge or mossy banks rather than wading waist-deep into the rushing creek
-  if (!next.onBridge && nz > 64 && nz < 82) {
-    const creekDist = Math.abs(nz - getCreekCenterZ(nx));
-    if (creekDist < 2.05 && next.height < 6.85) {
-      return { ok: false, height: curH, onStructure: curOnStructure };
-    }
-  }
-
-  // Prevent climbing sheer outer cliffs (relaxed inland where hamlet sits at y=9.2..14)
-  const maxWalkableElev = nz > 35 ? 16.5 : 10.5;
-  if (next.height > maxWalkableElev) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  // Forgiving slope check (relaxed when stepping onto/off piers & stone bridge)
-  const stepDist = Math.hypot(nx - curX, nz - curZ);
-  if (!nextOnStructure && !curOnStructure && stepDist > 0.001) {
-    const slope = (next.height - curH) / stepDist;
-    if (slope > 1.65) {
-      return { ok: false, height: curH, onStructure: curOnStructure };
-    }
-  } else if (Math.abs(next.height - curH) > 1.35) {
-    return { ok: false, height: curH, onStructure: curOnStructure };
-  }
-
-  return { ok: true, height: next.height, onStructure: nextOnStructure };
-}
+const BARROW_PORTAL_X = BARROW_PORTAL.x;
+const BARROW_PORTAL_Z = BARROW_PORTAL.z;
 
 export function useTpsController(): void {
   const { camera, gl } = useThree();
@@ -191,11 +60,23 @@ export function useTpsController(): void {
   const regionAmbienceAccumRef = useRef<number>(0);
   const dodgeDirRef = useRef({ x: 0, z: -1 });
 
-  // Reusable vectors — zero allocations in useFrame
+  // Reusable vectors & solver scratch structs — zero allocations in useFrame
   const camTargetPosRef = useRef(new THREE.Vector3());
+  const camResolvedRef = useRef(new THREE.Vector3());
   const camLookAtRef = useRef(new THREE.Vector3());
   const camCurrentLookRef = useRef(new THREE.Vector3());
+  const camArmDistRef = useRef<number>(5.5);
   const camInitRef = useRef(false);
+  const moveOutRef = useRef<MoveResult>({
+    x: 0,
+    y: 0,
+    z: 0,
+    blocked: false,
+    onStructure: false,
+    onPier: false,
+    onBridge: false,
+    pierId: null,
+  });
 
   const performDodge = () => {
     const store = useGameStore.getState();
@@ -296,18 +177,11 @@ export function useTpsController(): void {
     } else if (store.classId === 'passeur-ecume') {
       const fwdX = -Math.sin(p.yaw);
       const fwdZ = -Math.cos(p.yaw);
-      const curWalk = getWalkableHeight(p.x, p.z);
-      const curStruct = Boolean(curWalk.onPier || curWalk.onBridge);
       const pMut = p as { x: number; y: number; z: number };
-      for (let step = 1; step <= 4; step++) {
-        const tx = pMut.x + fwdX * 0.8;
-        const tz = pMut.z + fwdZ * 0.8;
-        const check = canWalkTo(pMut.x, pMut.z, curWalk.height, curStruct, tx, tz);
-        if (!check.ok) break;
-        pMut.x = tx;
-        pMut.z = tz;
-        pMut.y = check.height;
-      }
+      const out = resolvePlayerMovement(pMut.x, pMut.z, fwdX * 3.2, fwdZ * 3.2, moveOutRef.current);
+      pMut.x = out.x;
+      pMut.z = out.z;
+      pMut.y = out.y;
       store.pushToast('Ruée de Brume !', 'cyan');
     }
   };
@@ -648,8 +522,6 @@ export function useTpsController(): void {
     }
 
     // Snappy exploration movement with responsive acceleration & crisp stopping
-    const curWalk = getWalkableHeight(p.x, p.z);
-    const curOnStructure = Boolean(curWalk.onPier || curWalk.onBridge);
     let targetVx = 0;
     let targetVz = 0;
     let sprinting = false;
@@ -731,62 +603,35 @@ export function useTpsController(): void {
     const moveVx = velRef.current.x;
     const moveVz = velRef.current.z;
 
-    // Apply movement with smooth axis sliding
+    // Apply movement with sub-stepped MTV depenetration & silky tangential sliding (zero allocations)
     const pPos = p as { x: number; y: number; z: number };
     const stepX = moveVx * dt;
     const stepZ = moveVz * dt;
     if (Math.abs(stepX) > 0.0001 || Math.abs(stepZ) > 0.0001) {
-      const fullCheck = canWalkTo(
-        pPos.x,
-        pPos.z,
-        curWalk.height,
-        curOnStructure,
-        pPos.x + stepX,
-        pPos.z + stepZ
-      );
-      if (fullCheck.ok) {
-        pPos.x += stepX;
-        pPos.z += stepZ;
-        pPos.y = fullCheck.height;
-      } else {
-        const xCheck = canWalkTo(
-          pPos.x,
-          pPos.z,
-          curWalk.height,
-          curOnStructure,
-          pPos.x + stepX,
-          pPos.z
-        );
-        if (xCheck.ok) {
-          pPos.x += stepX;
-          pPos.y = xCheck.height;
-          velRef.current.z *= 0.3;
-        } else {
-          const zCheck = canWalkTo(
-            pPos.x,
-            pPos.z,
-            curWalk.height,
-            curOnStructure,
-            pPos.x,
-            pPos.z + stepZ
-          );
-          if (zCheck.ok) {
-            pPos.z += stepZ;
-            pPos.y = zCheck.height;
-            velRef.current.x *= 0.3;
-          } else {
-            velRef.current.x *= 0.2;
-            velRef.current.z *= 0.2;
-          }
-        }
-      }
-    } else {
-      pPos.y = curWalk.height;
-    }
+      const prevX = pPos.x;
+      const prevZ = pPos.z;
+      const res = resolvePlayerMovement(prevX, prevZ, stepX, stepZ, moveOutRef.current);
+      pPos.x = res.x;
+      pPos.z = res.z;
+      pPos.y = res.y;
 
-    p.vx = moveVx;
-    p.vz = moveVz;
-    p.speed = Math.hypot(moveVx, moveVz);
+      const actualVx = (res.x - prevX) / Math.max(dt, 1e-4);
+      const actualVz = (res.z - prevZ) / Math.max(dt, 1e-4);
+      if (res.blocked) {
+        // Blend velocity slightly toward realized tangent so player never stutters or fights walls
+        velRef.current.x = actualVx;
+        velRef.current.z = actualVz;
+      }
+      p.vx = actualVx;
+      p.vz = actualVz;
+      p.speed = Math.hypot(actualVx, actualVz);
+    } else {
+      const curWalk = getWalkableHeight(pPos.x, pPos.z);
+      pPos.y = curWalk.height;
+      p.vx = 0;
+      p.vz = 0;
+      p.speed = 0;
+    }
 
     // Stamina drain & regeneration
     if (sprinting) {
@@ -921,20 +766,13 @@ export function useTpsController(): void {
       store.setInteractPrompt(null);
     }
 
-    // Over-the-shoulder TPS camera (zero allocations)
-    const dxC = p.x - WORLD_LANDMARKS.chapelCenter.x;
-    const dzC = p.z - WORLD_LANDMARKS.chapelCenter.z;
-    const lxC = dxC * CHAPEL_COS - dzC * CHAPEL_SIN;
-    const lzC = dxC * CHAPEL_SIN + dzC * CHAPEL_COS;
-    const insideChapel = Math.abs(lxC) < 2.3 && lzC > -3.1 && lzC < 3.2;
+    // Over-the-shoulder TPS camera with spring-arm collision (zero allocations)
+    const insideChapel = isInsideChapel(p.x, p.z);
 
     const camYaw = runtimeState.camera.yaw;
     const camPitch = runtimeState.camera.pitch;
-    const distance = insideChapel ? 3.2 : 5.5;
+    const maxDistance = insideChapel ? 3.2 : 5.5;
     const shoulderOffset = insideChapel ? 0.35 : 0.62;
-
-    const horizDist = Math.cos(camPitch) * distance;
-    const vertOffset = Math.sin(camPitch) * distance + (insideChapel ? 1.85 : 2.3);
 
     const rightX = Math.cos(camYaw);
     const rightZ = -Math.sin(camYaw);
@@ -951,17 +789,52 @@ export function useTpsController(): void {
       shakeY = Math.cos(t * 81.9) * s;
     }
 
-    const desiredCamX =
-      p.x + Math.sin(camYaw) * horizDist + rightX * shoulderOffset + windSwayX + shakeX;
-    const desiredCamZ = p.z + Math.cos(camYaw) * horizDist + rightZ * shoulderOffset;
-    const groundAtCam = getTerrainHeight(desiredCamX, desiredCamZ);
-    const desiredCamY = Math.max(
-      p.y + vertOffset + sprintBobY + shakeY,
-      groundAtCam + 0.85,
-      0.85
+    const anchorX = p.x + rightX * (shoulderOffset * 0.45);
+    const anchorY = p.y + (insideChapel ? 1.55 : 1.72);
+    const anchorZ = p.z + rightZ * (shoulderOffset * 0.45);
+
+    const horizMax = Math.cos(camPitch) * maxDistance;
+    const vertMax = Math.sin(camPitch) * maxDistance + (insideChapel ? 0.35 : 0.62);
+
+    const idealX =
+      p.x + Math.sin(camYaw) * horizMax + rightX * shoulderOffset + windSwayX + shakeX;
+    const idealZ = p.z + Math.cos(camYaw) * horizMax + rightZ * shoulderOffset;
+    const idealY = anchorY + vertMax + sprintBobY + shakeY;
+
+    const resolved = resolveCameraSpringArm(
+      anchorX,
+      anchorY,
+      anchorZ,
+      idealX,
+      idealY,
+      idealZ,
+      camResolvedRef.current
     );
 
-    camTargetPosRef.current.set(desiredCamX, desiredCamY, desiredCamZ);
+    const rdx = resolved.x - anchorX;
+    const rdy = resolved.y - anchorY;
+    const rdz = resolved.z - anchorZ;
+    const targetArmDist = Math.hypot(rdx, rdy, rdz);
+    const curArmDist = camArmDistRef.current;
+
+    // Pull smoothly inward quickly when obstructed; ease gently back out once clear
+    if (!camInitRef.current) {
+      camArmDistRef.current = targetArmDist;
+    } else if (targetArmDist < curArmDist) {
+      const pullAlpha = 1 - Math.exp(-dt * 24);
+      camArmDistRef.current = curArmDist + (targetArmDist - curArmDist) * pullAlpha;
+    } else {
+      const easeOutAlpha = 1 - Math.exp(-dt * 7.5);
+      camArmDistRef.current = curArmDist + (targetArmDist - curArmDist) * easeOutAlpha;
+    }
+
+    const armRatio =
+      targetArmDist > 0.001 ? Math.min(1, camArmDistRef.current / targetArmDist) : 1;
+    camTargetPosRef.current.set(
+      anchorX + rdx * armRatio,
+      anchorY + rdy * armRatio,
+      anchorZ + rdz * armRatio
+    );
     camLookAtRef.current.set(
       p.x + rightX * 0.3 - Math.sin(camYaw) * 1.5,
       p.y + 1.55,
@@ -973,7 +846,7 @@ export function useTpsController(): void {
       camCurrentLookRef.current.copy(camLookAtRef.current);
       camInitRef.current = true;
     } else {
-      const posAlpha = 1 - Math.exp(-dt * 12);
+      const posAlpha = 1 - Math.exp(-dt * 14);
       const lookAlpha = 1 - Math.exp(-dt * 15);
       camera.position.lerp(camTargetPosRef.current, posAlpha);
       camCurrentLookRef.current.lerp(camLookAtRef.current, lookAlpha);
