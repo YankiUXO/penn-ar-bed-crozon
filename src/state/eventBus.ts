@@ -1,3 +1,5 @@
+import type { PierId } from '../config/crozonWorld';
+
 export type GameEventMap = {
   RUNE_ACTIVATED: { classId: string; perfectCount: number };
   WRAITHS_SPAWNED: { count: number };
@@ -7,7 +9,7 @@ export type GameEventMap = {
   PLAYER_HIT: { damage: number };
   SPELL_CAST: { classId: string; x: number; y: number; z: number };
   BOAT_BOARDED: undefined;
-  BOAT_DOCKED: { pier: 'boarding' | 'chapel' };
+  BOAT_DOCKED: { pier: PierId };
   ROW_STROKE: { quality: 'perfect' | 'good' | 'miss' };
   TENSION_RESOLVED: { success: boolean; margin: number; intent: string };
   LOGBOOK_UPDATED: { title: string };
@@ -25,6 +27,8 @@ export type GameEventMap = {
   BEACON_CUTSCENE_STARTED: undefined;
   FOOTSTEP: { surface: 'mud' | 'stone' | 'wood'; sprint: boolean };
   REGION_DISCOVERED: { regionId: string; title: string; subtitle: string };
+  CALVAIRE_DISCOVERED: { id: string; title: string };
+  FAST_TRAVEL: { id: string; title: string };
   KATELL_HEALED: undefined;
 };
 

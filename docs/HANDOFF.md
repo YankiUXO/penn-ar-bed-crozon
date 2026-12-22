@@ -1,17 +1,18 @@
-# PENN-AR-BED : LE VOILE D'YS — V11 Developer Handoff Guide
+# PENN-AR-BED : LE VOILE D'YS — V12 Developer Handoff Guide
 
-This document gives a fresh conversation or contributor everything needed to continue **V11** with zero lost context.
+This document gives a fresh conversation or contributor everything needed to start **V12** with zero lost context.
 
 ---
 
 ## 1. Project Identity & Scope Guardrails
 
-- **Game:** **PENN-AR-BED : LE VOILE D'YS — Crique de Crozon** — a bleak, dark-fantasy 14th-century medieval Finistère RPG Vertical Slice in a Franco-Belgian *Bande Dessinée* (cel-shaded / hand-inked / painterly gouache) aesthetic.
-  - **Aesthetic standard:** Grim, stormy Breton dark fantasy (granite, slate, heather, peat, heavy sea fog). Never bright Zelda palettes; never rigid PS1 mannequins.
+- **Game:** **PENN-AR-BED : LE VOILE D'YS — Crique de Crozon** — a bleak, dark-fantasy 14th-century medieval Finistère open-world RPG in a Franco-Belgian *Bande Dessinée* (cel-shaded / hand-inked / painterly gouache) aesthetic.
+  - **Aesthetic standard:** Grim, stormy Breton dark fantasy (granite, pale Armorican quartzite, slate, heather, peat, heavy sea fog). Never bright Zelda palettes; never rigid PS1 mannequins.
 - **Active Repository:** `https://github.com/YankiUXO/penn-ar-bed-crozon` (`main` branch, auto-deployed to GitHub Pages via `.github/workflows/deploy-pages.yml`).
 - **Live GitHub Pages URL:** `https://yankiuxo.github.io/penn-ar-bed-crozon/`
 - **CRITICAL SCOPE BOUNDARY:** Do **NOT** touch the older, separate repository `YankiUXO/penn-ar-bed`.
-- **Current Deployed State:** **V10 (Environment Craft, Enterable Breton Tavern "L'Ancre d'Ys", Blender Boat GLB & Living World Overhaul)** deployed on `main` (succeeding V9 `2e5844b`).
+- **Current Deployed State:** **V11 (Topographic Finistère Open World Expansion)** deployed on `main`, succeeding V10 (`ae8b7e3`) and V9 (`2e5844b`).
+- **Explicitly Deferred to V12:** Blender 4.0 rigged enemies and boss (`src/scene/WraithEntities.tsx` still uses procedural meshes for *Spectre du Voile*, *Ombre d'Ys*, and *Le Sonneur Englouti d'Ys*).
 
 ---
 
@@ -25,159 +26,171 @@ This document gives a fresh conversation or contributor everything needed to con
   npx tsc --noEmit && npm run build
   npm run preview             # serves http://localhost:4173
   ```
-- **Optional VM asset-generation tools** (only needed if V11 edits Blender `.glb` models or FluidSynth `.mp3` tracks — prebuilt assets are already committed in `public/`):
+- **Reproducible Real-DEM Baker (build-time only — zero runtime network calls!):**
+  ```bash
+  sudo apt-get install -y python3-numpy python3-pil
+  /usr/bin/python3 scripts/build_finistere_dem.py
+  ```
+  - Reference VM versions: `/usr/bin/python3` with `numpy 1.26.4` + `PIL 10.2.0` (`python3` in PATH may be pyenv without numpy/PIL).
+  - Pulls/caches **21 real AWS Mapzen Terrarium z12 PNG tiles** (`12` Crozon/Pen-Hir + `9` Monts d'Arrée) under `/tmp/pab_dem_tile_cache/` (never commit `/tmp/*`):
+    - **Crozon / Pen-Hir patch:** `lat [48.22, 48.315]`, `lon [-4.67, -4.43]`, `z=12, x=1994..1997, y=1418..1420` (`768×1024`, `-10.71m..113.33m`).
+    - **Monts d'Arrée patch:** `lat [48.31, 48.43]`, `lon [-4.02, -3.82]`, `z=12, x=2002..2004, y=1416..1418` (`768×768`, `43.6m..379.34m`).
+  - Smooth non-linear S-curve compression across the Aulne gap (`x ∈ [10, 185]`) with stylized **~2.5× vertical relief exaggeration** relative to the compressed horizontal scale (`Crozon 0.34× + HP 0.22×`; `Arrée 0.28× above 175m baseline + HP 0.24×`).
+  - Writes 4 prebaked assets directly into `public/world/` (committed in git, zero runtime DEM fetch):
+    | File | Size | Format / Purpose |
+    | --- | --- | --- |
+    | `finistere_dem.bin` | `524,288` B | `512×512` `uint16-le` row-major (`iz=0..511` north `-320` → south `+960`, `ix=0..511` west `-560` → east `+720`), `DEM_MIN_Y = -20.0`, `DEM_MAX_Y = 110.0` |
+    | `finistere_masks.png` | `168,854` B | `512×512` RGBA (`R`: biome scalar `0` coastal / `128` landes / `255` pale-quartzite tors; `G`: beaten trail mask; `B`: Yeun Elez bog mask `>= 180` submerged, `64..180` wet margins; `A`: `128 + round(cliffWeight * 127)`, **always `>= 128`**) |
+    | `finistere_parchment_map.png` | `714,696` B | `1024×1024` zero-text Franco-Belgian BD parchment chart (shared by minimap & `[M]` World Map) |
+    | `finistere_meta.json` | `15,302` B | Schema `11.0` world contract, encoding spec, tile provenance & compression note |
+- **Optional Blender / Audio VM tooling** (only needed if V12 edits `.glb` models or FluidSynth `.mp3` tracks — prebuilt assets are already committed in `public/`):
   ```bash
   sudo apt-get update && sudo apt-get install -y blender python3-numpy python3-pil fluidsynth fluid-soundfont-gm ffmpeg
-  python3 scripts/generate_char_textures.py   # regenerates 74 1024px PBR PNGs (22 stems) into /tmp/pab_char_pbr_textures/
+  python3 scripts/generate_char_textures.py   # 74 1024px PBR PNGs into /tmp/pab_char_pbr_textures/
   blender -b --python scripts/blender_build_characters.py -- --render-preview
   blender -b --python scripts/blender_build_katell.py -- --render-preview
   blender -b --python scripts/blender_build_boat.py -- --render-preview
   blender -b --python scripts/blender_build_villagers.py -- --render-preview
   ```
-  - Reference VM versions verified in V10: Blender `4.0.2`, `/usr/bin/python3` `numpy` `1.26.4` + `PIL` `10.2.0` (`python3` in PATH may be pyenv without numpy/PIL), FluidSynth `2.3.4`, FFmpeg `6.1.1`.
-  - Parallel Blender cache/preview dirs (to avoid collisions when running scripts concurrently): `/tmp/pab_char_pbr_opt_heroes` + `/tmp/pab_blender_previews_heroes`, `/tmp/pab_char_pbr_opt_katell` + `/tmp/pab_blender_previews_katell` (plus `/tmp/katell_preview.png`), `/tmp/pab_boat_pbr_opt` + `/tmp/pab_boat_preview.png`, `/tmp/pab_villagers_pbr_opt` + `/tmp/pab_villagers_preview.png`.
-  - SoundFont path: `/usr/share/sounds/sf2/FluidR3_GM.sf2`.
+  - Reference VM versions: Blender `4.0.2`, Node `22.23.5`, npm `12.2.2`, FluidSynth `2.3.4`, FFmpeg `6.1.1`, SoundFont `/usr/share/sounds/sf2/FluidR3_GM.sf2`.
+  - Parallel Blender cache dirs: `/tmp/pab_char_pbr_opt_heroes`, `/tmp/pab_char_pbr_opt_katell`, `/tmp/pab_boat_pbr_opt`, `/tmp/pab_villagers_pbr_opt`.
   - Headless browser QA: Python Playwright + Chromium (`/opt/pyenv/shims/python3` with `playwright`). Do **not** install Node Playwright into `package.json`.
 
 ---
 
 ## 3. Architecture & File Map
 
+### Bootstrap & Root
+- `src/main.tsx` — **Async bootstrap**: awaits `loadFinistereWorldData()` before dynamic `import('./App')` so `worldColliders.ts` and all static scene placements always sample real baked DEM heights on first import (falls back cleanly to V10 core if fetch fails).
+- `src/App.tsx` — Global `Tab` (Logbook), **`M` (`KeyM`, World Map)**, `Escape` (Settings → WorldMap → Logbook → Dialogue), and `Space` (skip Beacon Cutscene) bindings; mounts `<WorldMapModal />`.
+
 ### Config (`src/config/`)
-- `src/config/classes.ts` — 4 playable Breton classes (*Garde-Menhir*, *Passeur d'Écume* with updated `weaponLabel: "Sabre d'Abordage & Astrolabe"`, *Barde-Tisseur*, *Ombrier du Yeun*), stats, skills (`Harpon des Abysses` battle skill preserved), Yann trust/suspicion seeds.
-- `src/config/crozonWorld.ts` — `170 × 200` analytical terrain (`getTerrainHeight`, `getWalkableHeight`; flat `9.20m` inland pad under `L'Ancre d'Ys` Tavern at `(-13.2, 97.5)` inside `z > 24.0`; `z <= 24.0` coastal cove preserved bit-for-bit!), `getBridgeDeckY(bridge, z)`, `WORLD_LANDMARKS`, `BRIDGES`, `PIERS`, `SEA_STACKS`, `LORE_STELES` (5), `WORLD_REGIONS`, `getWorldRegion`, `getCoastProximity`, `getCreekCenterZ`, `WATER_LEVEL` (`0.0`), `CREEK_WATER_LEVEL` (`6.75`).
-- `src/config/worldColliders.ts` — **Single-source-of-truth** pure module (zero circular deps, zero runtime Three.js deps) shared by rendering AND physics:
-  - Exports `INLAND_TREE_SPECS` (14), `HERO_TREE_SPECS` (11), deterministic `getInlandBoulderTransforms()` (85) & `getCoastalBoulderTransforms()` (101, flat paving flagstones excluded), `INLAND_MURET_RUNS` (3), `COASTAL_MURET_RUNS` (2), `BARROW_STANDING_STONES` (8), `BARROW_TRILITHON`, Dolmen specs/transforms, lane/trail/building/prop anchors, `isInsideChapel`, `isInsideTavern`, and Tavern world anchors (`COTTAGE_WEST` expanded to `6.4×8.2×3.35`, `TAVERN_HEARTH_WORLD`, `TAVERN_CHART_TABLE_WORLD`, `TAVERN_PATRON_SAILOR_WORLD`, `TAVERN_PATRON_KEEPER_WORLD`).
-  - `COLLIDER_STATS`: **`281` total colliders** (`trees: 25`, `inlandBoulders: 85`, `coastalBoulders: 101`, `muretSegments: 13` across `5` runs, `megaliths: 33`, `props: 22`, `parapets: 2`).
-  - Hollow 5-wall Tavern perimeter OBBs (`lx ∈ [-0.85, +0.85]` open doorway at `lz = +3.89`) + 5 non-camera-blocking interior colliders (`tavern_fireplace`, `tavern_chart_table`, `tavern_bar_counter`, `tavern_patron_sailor`, `tavern_patron_keeper`).
-  - Static `4m` spatial hash grid + zero-allocation `resolvePlayerMovement` (`PLAYER_RADIUS = 0.42m`, sub-step `<= 0.25m`, 3-iteration MTV depenetration + tangential sliding + terrain/water/creek/slope checks — prevents tunneling even on 3.2m `Ruée de Brume` dashes) + zero-allocation `resolveCameraSpringArm`.
-- `src/config/relics.ts` — 5 *Relics d'Ys* (including `torc_tumulus`: `+1` starting Élan in every battle).
+- `src/config/finistereDem.ts` — Pure loader/sampler for `public/world/finistere_dem.bin` & `finistere_masks.png` via `${BASE_URL}world/...` (`loadFinistereWorldData`, `isDemLoaded`, zero-alloc bilinear `sampleDemHeight` & `sampleWorldMasks`, `DataTexture` helper with `flipY = false` and `NoColorSpace`). Duplicated bounds constants avoid circular deps with `crozonWorld.ts`.
+- `src/config/crozonWorld.ts` — `1,280 × 1,280m` Finistère contract (`x ∈ [-560, 720]`, `z ∈ [-320, 960]`, `16×16` chunks × `80m`), water tables (`WATER_LEVEL = 0.0`, `CREEK_WATER_LEVEL = 6.75`, `YEUN_WATER_LEVEL = 22.0`), V10 inner core preservation (`CORE_MIN_X = -46`, `CORE_MAX_X = 42`, `CORE_MIN_Z = -36`, `CORE_MAX_Z = 112`, `CORE_FEATHER = 24.0`, `z <= 24.0` bit-for-bit identical, X-gated `creekZ` taper), `WORLD_REGIONS` (**9**), `LORE_STELES` (**10**), `PIERS` (**4**: `boarding`, `chapel`, `penhir`, `anse_est`), `BRIDGES` (`creek_bridge`), `CAUSEWAYS` (**3**: `yeun_west`, `yeun_north`, `yeun_east`), `DISCOVERABLE_CALVAIRES` (**4**), `FAST_TRAVEL_POINTS` (**10**), `TRAIL_POLYLINES` (**8** synced to DEM), `SEA_STACKS` (**10**: indices `0..5` Crozon Cove + `6..9` Tas de Pois), `isInsideYeunBasin`, `getCoastProximity(x, z)` (backward-compat with `(z)`).
+- `src/config/chunkScatter.ts` — Deterministic per-chunk (`80×80m`) pure-TS scatter generator (zero Three.js runtime deps, LRU cache capped at `64` entries). Excludes V10 core (`pad=4`), causeways (`pad=4`), piers/bridges (`pad=8`), landmarks & steles; outputs oaks, pines, granite tors, pale-quartzite tors, ruin walls, flora tufts, and **1:1 `DynamicColliderSpec[]`** (never flora tufts).
+- `src/config/worldColliders.ts` — **Single-source-of-truth** pure module shared by rendering AND physics:
+  - **`COLLIDER_STATS`: `310` static colliders** (`trees: 25`, `inlandBoulders: 85`, `coastalBoulders: 101`, `muretSegments: 16` across `7` runs, `megaliths: 52`, `props: 26`, `parapets: 5`), adding V11 Brasparts 5-wall hollow chapel + altar, Pen-Hir memorial cross + cliff parapets, Roc'h Ruz cairn + watch-walls, Youdig 6 standing-stone ring pillars, 4 discoverable Calvaires, and 5 new lore steles.
+  - **Dynamic chunk collider pool** (`registerChunkColliders` / `unregisterChunkColliders`, slot reuse & eviction on chunk unload, zero-alloc on queries). QA Round 2 pool sizes across teleports: hamlet `301`, cove `233`, pen_hir `140`, tas `72`, yeun `236`, brasparts `337`, roch_ruz `315`.
+  - Static `4m` spatial hash grid + zero-alloc `resolvePlayerMovement` (`PLAYER_RADIUS = 0.42m`, sub-step `<= 0.25m`, 3-iteration MTV depenetration + tangential sliding) + `resolveCameraSpringArm`.
+  - Tavern anchors (`COTTAGE_WEST`, `isInsideTavern`), chapel anchors (`isInsideChapel`, `isInsideBraspartsChapel`, `isInsideV10Core`).
+- `src/config/relics.ts` — **8 *Relics d'Ys*** (`RELIC_LIST`):
+  - `torc_tumulus`: `+1` starting Élan (PA) in every battle.
+  - `eclat_menhir`: Breaking an enemy releases a seismic wave dealing `28` damage to all foes.
+  - `goutte_annwn`: Each Perfect Dodge grants `+1` bonus Élan (PA).
+  - `medaillon_sainte_marine`: Counter-Attack after Perfect Parry heals `+15%` max HP.
+  - `compas_amers`: `+25%` wider boat rowing & Sang-Froid QTE sweet spots.
+  - **`ecaille_pen_hir`** *(V11)*: `+18%` Break gauge damage against all enemies (applied in `battleController.ts` on normal/skill hits & counters).
+  - **`tourbe_yeun`** *(V11)*: Grants `24` spectral Shield at the start of every battle.
+  - **`quartz_roch_ruz`** *(V11)*: `+20%` damage on every Perfect QTE crit hit.
+- `src/config/classes.ts` — 4 playable Breton classes (*Garde-Menhir*, *Passeur d'Écume*, *Barde-Tisseur*, *Ombrier du Yeun*).
 
 ### State & Events (`src/state/`)
-- `src/state/gameStore.ts` — Zustand store + mutable `runtimeState` for 60fps positions/camera/battle choreography (`activeNpc`, Katell state/heal, region discovery banners cleared immediately on `startBattle`, `barrowCleared`, `fastTravelToCoveOverlook`, `startBattle('barrow' | 'breach' | 'boss')`, `openDialogueWithYann`, `openDialogueWithKatell`, plus Tavern actions `restAtTavernHearth`, `inspectTavernSeaChart`, `talkToTavernPatron`).
-- `src/state/eventBus.ts` — Typed event bus (`REGION_DISCOVERED`, `KATELL_HEALED`, battle/ritual/audio cues).
-
-### AI Dialogue (`src/ai/`)
-- `src/ai/yannMemory.ts` — *Yann le Veilleur* persona, secrets, episodic memory, trust/suspicion state.
-- `src/ai/katellMemory.ts` — *Katell la Guérisseuse* herbalist persona, class remarks, Carnet rumors, mood (`warm` / `ominous`).
-- `src/ai/llmBridge.ts` — Hybrid Gemini Live + offline French local brain (`sendToYann`, `sendToKatell`).
+- `src/state/gameStore.ts` — Zustand store + mutable `runtimeState`: adds `worldMapOpen`, `discoveredFastTravel` (initial `['hamlet_signpost', 'pier_boarding']`), `yeunElezCleared`, regional shrines (`shrine_pen_hir`, `shrine_yeun_elez`, `shrine_roch_ruz`), `fastTravelTo(id)`, `toggleWorldMap(open?)`, `discoverFastTravel(id)`, `startBattle(arg: boolean | BattleEncounterKind)`.
+- `src/state/eventBus.ts` — Expands `BOAT_DOCKED.pier` to `PierId`; adds `CALVAIRE_DISCOVERED` and `FAST_TRAVEL` events.
 
 ### Engines (`src/engine/`)
-- `src/engine/tps/useTpsController.ts` — Exploration movement wired to zero-alloc `resolvePlayerMovement` and `resolveCameraSpringArm`, `insideTavern` camera pull-in (`maxDistance = 2.45`, local bounds clamp `|lx| <= 2.65, lz ∈ [-3.35, 3.42]`, ceiling clamp `p.y + 2.68`), Tavern `[E]` prompts (`tavern_hearth`, `tavern_sea_chart`, `tavern_sailor`, `tavern_keeper`), spatial audio (`insideTavern` flag) & region discovery triggers (~10 Hz).
-- `src/engine/nautical/useBoatController.ts` — Breton boat 4-point buoyancy, wind/current drift, rowing cadence QTE.
-- `src/engine/battle/battleController.ts` — *Expedition 33* / *FF7*-inspired reactive turn-based combat with parry/dodge timing, slow-motion hit-stop, and 2-phase boss (*Le Sonneur Englouti d'Ys*).
-- `src/engine/battle/useBattleCamera.ts` — Camera director for `CLASS_SELECT`, `RITUAL_QTE`, `DIALOGUE` (Yann & Katell), `BATTLE`, and the 4.2s `BEACON_CUTSCENE`.
-- `src/engine/audio/musicEngine.ts` — Seamless loop & crossfade player for the 6 FluidSynth studio MP3s.
-- `src/engine/audio/soundEngine.ts` — Procedural SFX + `updateSpatialAmbience(x, z, insideTavern)` with dedicated lowpass `rainBus` (`12000 Hz / 1.0` outdoors → `480 Hz / 0.28` indoors, coastal gale attenuated `×0.35`, hearth boosted `1.0`), `hearthDist = min(hamlet, tavern)`, and scheduled distant crow/seagull wildlife calls (`scheduleWildlifeCalls`, 8–15s outdoors).
-- `src/engine/shaders/bdMaterials.ts` — Cel-shaded/inked toon materials, seamless 9-course irregular Breton granite fieldstone/rubble masonry (`createMasonryTexture`), world-space painterly terrain shader, multi-band painterly gouache & hand-inked ocean (`createBretonSeaShaderMaterial`) and creek (`createCreekStreamShaderMaterial`, zero `step()` stripes, preserved `0.22×` under-bridge arch shadow & tunnel occlusion), sky dome.
-- `src/engine/shaders/BdPostProcess.tsx` — Pen-and-ink Sobel edge outlines (`5`-tap cross `specGuard` preventing dark pixels around glowing eyes), shadow cross-hatching, and continuous 13-tap 3-ring Gaussian selective painterly bloom (eliminates Ombrier's 4-pixel diamond eye speckle).
+- `src/engine/tps/useTpsController.ts` — Exploration controller wired to static + pooled dynamic colliders, 4-pier boat boarding (`4.5m`–`4.8m` dock reach), auto-discovery of `pier_penhir` / `pier_anse_est` (`< 14m`) and 4 Calvaires (`[E] ... — Carte du Monde`), Tavern camera pull-in & prompts, regional battle encounters (`pen_hir`, `yeun_elez`, `roch_ruz`).
+- `src/engine/nautical/useBoatController.ts` — 4-pier docking (`9.0m` radius: `boarding`, `chapel`, `penhir`, `anse_est`), coastal auto-discovery (`pier_penhir` `< 28m`, `brasparts` `< 45m`, `pier_anse_est` `< 28m`), and **localized `openSeaGate` victory check** at `(-2, -42)` so sailing freely along Pen-Hir / Anse Est coastlines stays in `BOAT` mode when `openSeaUnlocked = true`.
+- `src/engine/battle/battleController.ts` — Reactive turn-based combat updated with `ecaille_pen_hir` (`1.18×` break gain), `quartz_roch_ruz` (`1.2×` crit hit dmg), and `tourbe_yeun` (`24` starting shield).
+- `src/engine/audio/soundEngine.ts` — Adds `bogGain` (eerie hushed Yeun Elez peat-bog low drone & distant sigh) and `insideShelter` dampening alongside V10 `rainBus`, hearth proximity, and scheduled crow/seagull calls.
+- `src/engine/shaders/bdMaterials.ts` — 5-biome painterly terrain shader driven by `finistere_masks.png` (`R` biome, `G` trail, `B` Yeun bog, `A` cliff >= 128; softened cliff crosshatching), **`createYeunBogWaterShaderMaterial()`** for the `22.0m` dark peat basin, updated **`createBretonSeaShaderMaterial`** with **`uSeaStacks[10]`** (includes Tas de Pois foam collars and broken-up open-ocean wave rhythm), creek shader, toon/ink/masonry/wood/sky shaders.
+- `src/engine/shaders/BdPostProcess.tsx`, `src/engine/battle/useBattleCamera.ts`, `src/engine/audio/musicEngine.ts`.
 
 ### 3D Scene (`src/scene/`)
-- `src/scene/GameCanvas.tsx` — R3F `<Canvas>` entry mounting world, `<BretonWildlife />`, rigs, NPCs, `<TavernPatrons />`, combat, VFX, and post-processing (`far: 280`).
-- `src/scene/CrozonCove.tsx` — `170 × 200` terrain mesh, curved *Ruisseau de Ker-Ys* stream ribbon, Atlantic ocean plane (`z < 26`), upgraded `RuinedChapel` (normalized gable UVs, molded plinth, staggered quoins, 2-tier battered buttresses, 7-stone radial voussoir porch arch + keystone, oak trusses w/ iron tie-rods, feathered radial `doorSpill`), Menhir, Dolmen, Drowned Spires of Ys, `BretonStormRain` (hides drops & splashes inside Tavern/Chapel), `DiegeticMicroLife` (32 floating yellow diamond embers removed; 16 boat spray bursts kept).
-- `src/scene/CrozonCountryside.tsx` — *Hameau de Ker-Ys* featuring the bespoke enterable Breton Tavern **`BretonTavern` ("L'Ancre d'Ys")** at `COTTAGE_WEST` (`y = 9.20`, planked oak floor top `9.22`, `L'ANCRE D'YS` sign, feathered `doorSpill`, exterior-flush voussoirs, dual-sided leaded diamond-pane amber/storm-glass windows, roaring stone fireplace w/ heroic-scale masonry, candlelit matte Finistère sea-chart table, oak bar counter/barrels, tied dried fish/garlic & fishing nets, wall sconces, log-shed, chimney smoke), upgraded `BretonCottage` (East Herbalist Cottage & SW Ruined Barn w/ normalized gable UVs, quoins, buttresses, voussoir lintels, eaves purlins, bargeboards), Mossy Stone Arch Bridge, *Tumulus des Landes*, lore steles (floating yellow diamond motes removed), 14 inland trees, 1,200 GPU wind-animated flora tufts (Tavern interior & 2.5m doorstep excluded).
-- `src/scene/CrozonFloraAndRocks.tsx` — Coastal gnarled oaks/pines, grass/fern/heather tufts, cleaved mossy Dolmen, 3 coastal steles & Calvaire (floating yellow diamond motes removed), shared `buildTreesFromSpecs`.
-- `src/scene/characterLoader.ts` — `GLTFLoader` + `configureCharacterMaterialTextures` + `pab_v9_pbr_ink_hybrid_v1` + `preloadAllCharacterModels()` (9 models incl. patrons) + `loadPropModel(modelFile)` + `BoneOverlaySlot` zero-accumulation helpers.
-- `src/scene/TavernPatrons.tsx` — Ambient rigged Blender patrons inside *"L'Ancre d'Ys"*: seated fisherman (`npc_tavern_sailor.glb`, `WarmHands` on 3-legged splayed oak stool) and innkeeper (`npc_tavern_keeper.glb`, `IdleTend` with cider tankard) with zero-alloc `BoneOverlaySlot` `Head`/`Neck` glances when `dist < 5.5m`.
-- `src/scene/BretonWildlife.tsx` — 2 GPU-flapped `InstancedMesh` flocks (2 draw calls, zero `useFrame` allocs, fog-aware): 11 Breton crows/ravens (`15–26m` over Tumulus & Hameau) and 9 coastal seagulls (`11–22m` over Crique de Crozon).
-- `src/scene/BoatEntity.tsx` — Loads sculpted clinker-planked `prop_breton_boat.glb` with animated emissive flicker on `BowLanternGlass`/`SternLanternGlass`, sleek extruded oars, curved rudder blade, 4-point buoyancy, wake/splash pools, and seated rigged hero rower.
-- `src/scene/PlayerRig.tsx`, `src/scene/YannNpc.tsx` (diamond beacon removed), `src/scene/KatellNpc.tsx` (multi-layered herb sprig clusters, diamond beacon removed), `src/scene/WraithEntities.tsx`, `src/scene/BattleVfxStage.tsx`, `src/scene/characterMeshes.ts`, `src/scene/characterTextures.ts`.
+- `src/scene/GameCanvas.tsx` — R3F `<Canvas>` camera updated to `near: 0.35, far: 1600` for open-world vistas without Z-fighting.
+- `src/scene/FinistereTerrain.tsx` — `16×16` chunked LOD terrain (`80m` chunks, `LOD0 < 145m` w/ `160m` hyst, `LOD1 < 360m` w/ `385m` hyst, `LOD2` beyond, `SKIRT_DROP = 4.5m`, max `4` chunk rebuilds/frame, teleport jump snap `> 40m`). Preserves exact V10 road/branch spline blending inside the core box.
+- `src/scene/FinistereLandmarks.tsx` — Builds permanent V11 regional architecture: Pointe de Pen-Hir memorial cross (vertex-gradient weathered stone) & cliff parapets; Yeun Elez dark peat bog water sheet (`22.0m`), 3 lantern-lit oak causeways (`22.55m`), Youdig islet standing-stone ring, drifting wisps & low mist; Mont Saint-Michel de Brasparts hollow 5-wall summit chapel (`74.0m`) & altar overlooking the Yeun; Roc'h Ruz summit pale-quartzite cairn shrine & watch-walls; 4 discoverable Calvaires; 5 new slope-conforming lore steles & encounter rings (all `.toNonIndexed()` calls guarded!).
+- `src/scene/FinistereScatter.tsx` — Pooled `InstancedMesh` streaming around player/boat chunk (`VISUAL_RING_RADIUS = 3`, `FLORA_RING_RADIUS = 2`, `COLLIDER_RING_RADIUS = 1`, nearest-first offset sort): caps `420` oaks, `480` pines, `420` granite tors, `360` pale-quartzite tors, `140` ruin walls, `1,800` flora tufts. Registers/unregisters dynamic chunk colliders on ring enter/exit.
+- `src/scene/CrozonCove.tsx` — Mounts `<FinistereTerrain />`, `<FinistereLandmarks />`, `<FinistereScatter />`; upgrades Atlantic ocean to watertight non-uniform rectilinear grid (`±1400m` horizon, `2.0m` inner cells, snapped in `4m` increments on focus); adds dynamic 3-stage weather + inland-to-coast + **`fogYeun`** sightlines (`fog near 65..95 / far 540..760` storm break, `24 / 165` squall); renders all 4 wooden piers (`boarding`, `chapel`, `penhir`, `anse_est`); `DrownedSpiresOfYs` backlight plane artifact eliminated in V11.
+- `src/scene/CrozonCountryside.tsx`, `src/scene/CrozonFloraAndRocks.tsx`, `src/scene/TavernPatrons.tsx`, `src/scene/BretonWildlife.tsx`, `src/scene/BoatEntity.tsx`, `src/scene/characterLoader.ts`, `src/scene/PlayerRig.tsx`, `src/scene/YannNpc.tsx`, `src/scene/KatellNpc.tsx`, `src/scene/WraithEntities.tsx` *(procedural — Blender upgrade deferred to V12)*, `src/scene/BattleVfxStage.tsx`, `src/scene/characterMeshes.ts`, `src/scene/characterTextures.ts`.
 
 ### UI (`src/ui/`)
-- `src/ui/ClassSelectScreen.tsx` (updated Passeur silhouette copy to sabre & astrolabe), `src/ui/DiegeticHud.tsx` (region banner guarded to `FOOT`/`BOAT`; `#e0913d` tavern square marker on `CoastalMinimap`), `src/ui/BattleHud.tsx` (`cinematicTitle` shifted to `top-[174px] md:top-[186px]` when `!letterboxActive` for zero Enemy HP/Brisure overlap), `src/ui/DialoguePanel.tsx`, `src/ui/SangFroidQte.tsx`, `src/ui/MenhirQteOverlay.tsx`, `src/ui/LogbookDrawer.tsx`, `src/ui/SettingsModal.tsx`, `src/ui/VictoryOverlay.tsx`.
+- `src/ui/WorldMapModal.tsx` — `[M]` full-world Finistère parchment chart (`1024×1024` `finistere_parchment_map.png` + `512×512` fog-of-war canvas), region pins/leaders for all 9 regions, lore steles, relic counters (`RELIC_LIST`), fast-travel click actions for all 10 discovered `FAST_TRAVEL_POINTS`, Escape-to-close.
+- `src/ui/DiegeticHud.tsx` — Scrolling full-world parchment minimap (`finistere_parchment_map.png`, north-up, click opens `[M]` World Map), `[M] Carte` button, region-aware objective hints, clean compass/objective spacing; all panel opacity suffixes strictly valid Tailwind v3 5%-step values.
+- `src/ui/VictoryOverlay.tsx` — Updated to reference full `RELIC_LIST` (8 relics) and valid Tailwind v3 `/85` opacity.
+- `src/ui/ClassSelectScreen.tsx`, `src/ui/BattleHud.tsx`, `src/ui/DialoguePanel.tsx`, `src/ui/SangFroidQte.tsx`, `src/ui/MenhirQteOverlay.tsx`, `src/ui/LogbookDrawer.tsx`, `src/ui/SettingsModal.tsx`.
 
-### Asset Pipelines (`scripts/`) & Packaged Public Assets (`public/`)
-- `scripts/generate_char_textures.py` — Generates **74 verified 1024×1024 PBR PNGs across 22 stems** (+ 4 contact sheets) into `/tmp/pab_char_pbr_textures/`.
-- `scripts/blender_build_characters.py` — Builds the 4 concept-art heroes + Yann (`EXT_texture_webp`, quality `88`).
-- `scripts/blender_build_katell.py` — Builds *Katell la Guérisseuse* (`EXT_texture_webp`, quality `88`).
-- `scripts/blender_build_boat.py` — Builds the sculpted clinker-planked Breton boat (`EXT_texture_webp`, quality `88`, 1024px procedural PBR wood/iron/brass/rope/shield textures, named `BowLanternGlass`/`SternLanternGlass`).
-- `scripts/blender_build_villagers.py` — Builds the 2 ambient tavern patrons (`EXT_texture_webp`, quality `80`, exact 27-bone V9 armature contract, `face_passeur`/`face_barde` without eyepatch, `WarmHands` seated & `IdleTend` tankard clips).
-- `scripts/compose_score.py` — FluidSynth + FluidR3_GM + FFmpeg orchestral score renderer.
-- `public/models/` (**31 MB total across 9 GLBs**, all `EXT_texture_webp` verified 0 warnings in Chromium `GLTFLoader`):
-  | File | Size | Tris | WebP Images | Height / Frame (`Y`) | Clips |
-  | --- | --- | --- | --- | --- | --- |
-  | `hero_garde_menhir.glb` | `5.6M` (`5,782,280` B) | `66,596` | 32 | `[0, 1.943]` | 11 (`Idle`, `Walk`, `Run`, `BattleIdle`, `Attack`, `SkillCast`, `Parry`, `Dodge`, `Hurt`, `Ritual`, `Row`) |
-  | `hero_passeur_ecume.glb` | `4.4M` (`4,570,636` B) | `52,256` | 31 | `[0, 1.868]` | 11 (same hero contract) |
-  | `hero_barde_tisseur.glb` | `4.1M` (`4,286,092` B) | `54,816` | 24 | `[0, 1.849]` | 11 (same hero contract) |
-  | `hero_ombrier_yeun.glb` | `3.3M` (`3,417,268` B) | `48,120` | 16 | `[0, 2.245]` | 11 (same hero contract) |
-  | `npc_katell.glb` | `4.2M` (`4,391,752` B) | `47,040` | 21 | `[0, 1.743]` | 3 (`IdleWarm`, `IdleOminous`, `TalkWarm`) |
-  | `npc_yann.glb` | `3.4M` (`3,477,824` B) | `43,720` | 20 | `[0, 1.880]` | 4 (`IdleWary`, `IdleTrusting`, `IdleHostile`, `TalkGesture`) |
-  | `npc_tavern_keeper.glb` | `2.1M` (`2,167,236` B) | `24,332` | 16 | `[0.002, 1.832]` | 1 (`IdleTend`, 4.5s cyclic) |
-  | `npc_tavern_sailor.glb` | `1.9M` (`1,978,000` B) | `20,464` | 16 | `[0.003, 1.393]` (seated hip `0.523`) | 1 (`WarmHands`, 4.0s cyclic) |
-  | `prop_breton_boat.glb` | `1.8M` (`1,851,956` B) | `19,260` | 12 | `[-0.34, 1.407]` (`+Z` bow) | Static prop (`BowLanternGlass`, `SternLanternGlass`) |
-- `public/audio/` (3.6 MB total): `theme_exploration.mp3`, `theme_battle.mp3`, `theme_boss_phase2.mp3`, `stinger_menhir.mp3`, `stinger_parry_counter.mp3`, `stinger_victory.mp3`.
-- `public/art/` (16 MB total): `cliff-menhir.jpeg`, `cove-boat.jpeg`, `dolmen-combat.jpeg`, `ritual-menhir.jpeg`, `yann-tavern.jpeg`.
+### Packaged Public Assets (`public/`)
+- `public/world/` (`1.4 MB` total): `finistere_dem.bin`, `finistere_masks.png`, `finistere_parchment_map.png`, `finistere_meta.json`.
+- `public/models/` (`31 MB` across 9 `EXT_texture_webp` GLBs, unchanged from V10): `hero_garde_menhir.glb` (`5.6M`), `hero_passeur_ecume.glb` (`4.4M`), `hero_barde_tisseur.glb` (`4.1M`), `hero_ombrier_yeun.glb` (`3.3M`), `npc_katell.glb` (`4.2M`), `npc_yann.glb` (`3.4M`), `npc_tavern_keeper.glb` (`2.1M`), `npc_tavern_sailor.glb` (`1.9M`), `prop_breton_boat.glb` (`1.8M`).
+- `public/audio/` (`3.6 MB`): 6 FluidSynth MP3 tracks/stingers.
+- `public/art/` (`16 MB`): 5 BD concept/loading JPEGs.
 
 ---
 
-## 4. World Geography & Coordinate Contract (`170 × 200`, `z: -72..+128`)
+## 4. World Geography & Coordinate Contract (`1,280 × 1,280m`)
 
-### Inland Countryside (`z > 24`)
-| Landmark | Coordinates `(x, y, z)` | Notes |
+- **Bounds:** `x ∈ [-560, 720]`, `z ∈ [-320, 960]` (`16×16` chunks × `80m`).
+- **Water Tables:** `WATER_LEVEL = 0.0` (Atlantic Ocean), `CREEK_WATER_LEVEL = 6.75` (*Ruisseau de Ker-Ys*), `YEUN_WATER_LEVEL = 22.0` (*Yeun Elez* peat basin).
+- **V10 Core Preservation Box:** `x ∈ [-46, 42]`, `z ∈ [-36, 112]` (`CORE_FEATHER = 24m` ring). All points `z <= 24.0` inside the core remain bit-for-bit identical.
+
+### 9 Discoverable Regions (`WORLD_REGIONS`)
+| `WorldRegionId` | Title | Location / Notes |
 | --- | --- | --- |
-| `playerSpawn` | `(-2.0, 9.2, 100.5)` | *Hameau de Ker-Ys* green & Live 3D Showcase |
-| `hamletHearth` | `(2.2, 9.2, 95.8)` | Crackling stone firepit & steaming cauldron |
-| `katellPos` | `(4.4, 9.2, 94.8)` | *Katell la Guérisseuse* (`npc_katell.glb`) |
-| `cottageWest` (*L'Ancre d'Ys*) | `(-13.2, 9.20..9.22, 97.5)` | Enterable Breton Tavern (`6.4×8.2×3.35`, `rotY = π/2 − 0.14`, doorway `lx ∈ [-0.85, +0.85]` at `lz = +3.89`, oak floor top `9.22m`, Sailor & Keeper patrons, Hearth Rest `[E]`, Sea-Chart `[E]`) |
-| `hamletSignpost` | `(-4.2, 9.2, 89.2)` | `[E]` fast-travel to `coveOverlook` |
-| `creekBridge` | `(-4.0, 8.2..8.48, 73.2)` | `BRIDGES[0]`: `x ∈ [-6.8, -1.2]`, `z ∈ [69.0, 77.4]`, arched `getBridgeDeckY` (`8.20m` flush ends → `8.48m` crown), parapets at `x = -6.12 / -1.88` |
-| *Ruisseau de Ker-Ys* | `getCreekCenterZ(x)` | `73.2 + sin((x + 4.0) * 0.085) * 3.2` (`=== 73.20` at `x = -4.0`), water at `y = 6.75m`, narrowed to `2.28m` half-width inside arch |
-| `barrowTumulus` | `(-16.5, 8.1, 54.5)` | Battle clearing at `(-8.0, 56.5, yaw 1.35)`, eastern portal `(-10.8, 54.5)` |
-| `coveOverlook` | `(-10.0, 4.8, 34.5)` | Dramatic Atlantic reveal crest |
-| `coveBeachSpawn` | `(-13.5, 1.8, 22.0)` | Entry onto Crozon Cove beach |
+| `hamlet` | Hameau de Ker-Ys | V10 start, spawn `(-2.0, 9.2, 100.5)`, Katell, enterable Tavern *L'Ancre d'Ys* `(-13.2, 9.2, 97.5)` |
+| `creek` | Pont du Ruisseau de Ker-Ys | Stone arch bridge `(-4.0, 8.2..8.48, 73.2)`, `getCreekCenterZ(x) = 73.2 + sin((x + 4.0) * 0.085) * 3.2` |
+| `barrow` | Tumulus des Landes | Standing stone cromlech `(-16.5, 8.1, 54.5)`, clearing `(-8.0, 56.5)` |
+| `cove` | Crique de Crozon | Overlook `(-10, 4.8, 34.5)`, Menhir `(-24, 4.9, 6.5)`, Dolmen `(-15.5, 2.25, 14.2)`, boarding pier `(1.2, 0.85, 16.5)`, chapel pier `(13.8, 0.85, -13.2)`, Chapel `(24.5, 4.6, -21.5)`, Yann `(20.6, 4.55, -17.6)` |
+| `open_sea` | Passe du Large | Localized `openSeaGate` `(-2.0, 0.0, -42.0)` triggers Victory when `openSeaUnlocked` |
+| `pen_hir` *(V11)* | Pointe de Pen-Hir | Overlook `(-310, 38.0, 35)`, encounter `(-325, 37.0, 22)`, `penhir` pier `(-240, 0.85, -18)`, **4 Tas de Pois** stacks (`SEA_STACKS[6..9]`, `x: -378..-496`) |
+| `yeun_elez` *(V11)* | Marais du Yeun Elez | Peat basin `x ∈ [115, 445], z ∈ [375, 705]`, `22.0m` bog water, **3 oak causeways** (`yeun_west`, `yeun_north`, `yeun_east`, `22.55m`), Youdig islet `(265, 23.2, 520)`, wisps & mist |
+| `brasparts` *(V11)* | Mont Saint-Michel de Brasparts | Conical summit chapel **`(235, 74.0, 255)`** overlooking Yeun Elez & all 3 causeways; east pier `anse_est` at `(192, 0.85, -24)` |
+| `roch_ruz` *(V11)* | Roc'h Ruz & Trévézel | Pale-quartzite tors: Roc'h Trévézel peak **`(510, 82.0, 330)`**, Roc'h Ruz summit **`(545, 92.0, 495)`**, encounter `(538, 89.5, 488)` |
 
-### Coastal Cove (`z <= 24` — preserved bit-for-bit!)
-| Landmark | Coordinates `(x, y, z)` |
-| --- | --- |
-| `menhir` | `(-24.0, 4.9, 6.5)` |
-| `spectralBreach` | `(-15.5, 2.25, 14.2)` |
-| `boardingPierTip` | `(1.2, 0.85, 16.5)` |
-| `boatInitialPos` | `(3.6, 0.0, 15.0)` |
-| `chapelPierTip` | `(13.8, 0.85, -13.2)` |
-| `chapelDockBoatPos` | `(11.2, 0.0, -12.0)` |
-| `chapelCenter` | `(24.5, 4.6, -21.5)` |
-| `chapelDoor` | `(22.4, 4.55, -19.6)` |
-| `chapelAltar` | `(25.4, 4.6, -22.3)` |
-| `yannPos` | `(20.6, 4.55, -17.6)` |
-| `openSeaGate` | `(-2.0, 0.0, -42.0)` |
-
-- **Regions (`WorldRegionId`):** `'hamlet'` (`z >= 84`), `'creek'` (`64 <= z < 84`), `'barrow'` (`42 <= z < 64`), `'cove'` (`-36 < z < 42`), `'open_sea'` (`z <= -36`).
-- **5 Lore Steles:** `stele_hamlet (-7.2, 95.6)`, `stele_barrow (-11.5, 58.0)`, `stele_shipwreck (-7.6, 22.4)`, `stele_calvaire (-16.8, 20.6)`, `stele_menhir (-21.2, 8.6)`.
+### Key Open-World Collections
+- **10 `LORE_STELES`:** 5 V10 (`stele_hamlet`, `stele_barrow`, `stele_shipwreck`, `stele_calvaire`, `stele_menhir`) + 5 V11 (`stele_pen_hir`, `stele_yeun_entry`, `stele_youdig`, `stele_brasparts`, `stele_roch_ruz`).
+- **10 `FAST_TRAVEL_POINTS`:** `hamlet_signpost`, `cove_overlook`, 4 piers (`pier_boarding`, `pier_chapel`, `pier_penhir`, `pier_anse_est`), and **4 discoverable Calvaires** (`calvaire_pen_hir`, `calvaire_yeun`, `calvaire_brasparts`, `calvaire_roch_ruz`).
+- **8 synced `TRAIL_POLYLINES`:** `ker_ys_to_pen_hir`, `pen_hir_pier_ramp`, `ker_ys_to_brasparts`, `brasparts_to_east_pier`, `crossroads_to_yeun_west`, `brasparts_to_yeun_north`, `brasparts_to_roch_ruz`, `yeun_east_to_roch_ruz` (all dry & walkable; DEM spline max slope `0.328`, pier-deck approach `0.891` vs `1.45` physics limit).
+- **10 `SEA_STACKS`:** Indices `0..5` (V10 Crozon Cove) + indices `6..9` (Tas de Pois off Pen-Hir), passed directly to `uSeaStacks[10]` in ocean shader.
 
 ---
 
 ## 5. Critical Engineering Invariants & Pitfalls (Do Not Regress!)
 
-1. **Coastal Cove Preservation:**
-   - Keep `if (z <= 24.0) return hCoast;` in `getTerrainHeight` untouched so the coastal cove stays bit-for-bit identical.
-2. **No Head-Spin Bug (`BoneOverlaySlot`):**
-   - NEVER write `.rotation.[xyz] +=` on animated `SkinnedMesh` bones after `mixer.update(dt)`. Always use `BoneOverlaySlot` helpers in `src/scene/characterLoader.ts` (`restoreBoneOverlay` before `mixer.update`, snapshot post-mixer quaternion, multiply strictly clamped local Euler).
-3. **GitHub Pages `BASE_URL`:**
-   - `vite.config.ts` sets `base: './'`. ALWAYS load public assets with `${import.meta.env.BASE_URL}...`.
-4. **GLSL ES `smoothstep`:**
-   - Never write `smoothstep(hi, lo, x)` (undefined behavior on WebGL/SwiftShader). Always write `(1.0 - smoothstep(lo, hi, x))`.
-   - Keep `creekZ` formula `73.2 + sin((x + 4.0) * 0.085) * 3.2` synced between `crozonWorld.ts` and `bdMaterials.ts`.
-5. **Single-Source-of-Truth Collision & Geometry:**
-   - Always edit trees, boulders, murets, megaliths, and props in `src/config/worldColliders.ts` rather than hardcoding placements in scene files. Keep `resolvePlayerMovement` and `resolveCameraSpringArm` zero-allocation.
-6. **Three.js / R3F Hygiene:**
-   - Guard `geo.index ? geo.toNonIndexed() : geo`, conditionally omit `undefined` `map` / `bumpMap` keys, keep zero object allocations inside `useFrame`, and dispose created geometries/textures/materials on unmount.
-   - Keep PBR maps (`normalMap`/`roughnessMap`/`metalnessMap`/`aoMap`) in `NoColorSpace`; only `map`/`emissiveMap` use `SRGBColorSpace`.
-   - Avoid tiny floating sphere particles (`BdPostProcess` Sobel outlines turn them into dots).
-7. **Blender 4.0 Character Contract:**
-   - Exact 24 unified deform bones (`Root`, `Hips`, `Spine`, `Spine1`, `Chest`, `Neck`, `Head`, `Shoulder_L/R`, `UpperArm_L/R`, `ForeArm_L/R`, `Hand_L/R`, `Thigh_L/R`, `Shin_L/R`, `Foot_L/R`, `CloakTop`, `CloakMid`, `CloakHem`) + 3 non-deform socket bones (`LanternSocket`, `WeaponSocket`, `BackWeaponSocket`).
-   - Heroes face `-Z` in glTF (`fwd = +1.0` in Blender); Yann & Katell face `+Z` in glTF (`fwd = -1.0` in Blender; Yann's eyepatch is on `-X` right eye = viewer-left). Soles cleanly at `Y = 0`, baked vertex cavity AO in `COLOR_0`.
-   - Clamp `face_*_roughness >= 188` (`0.74`) when staging textures to prevent milky eye glare. Never commit `/tmp/*` or `tsconfig.tsbuildinfo`.
-8. **FluidSynth Audio Contract:**
-   - Keep `synth.reverb.width = 0.90` (never `14.0`).
-9. **QA & Deploy Workflow:**
-   - Confirm `npx tsc --noEmit && npm run build` exits `0`.
-   - Verify via headless Python Playwright (`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`) achieving **`0` console errors, `0` console warnings, `0` pageerrors, `0` failed requests** on both `vite preview` and `vite dev`.
-   - Restore `tsconfig.tsbuildinfo` if dirtied by `tsc -b`, commit cleanly (no `/tmp/*` or `scripts/__pycache__/`), push to `origin main`, and watch **Deploy GitHub Pages** until `conclusion: "success"`.
+1. **Tailwind v3 Opacity Steps Only:**
+   - Tailwind 3.4 silently drops non-5%-step arbitrary alpha suffixes like `/68`, `/78`, `/82`, `/92` (breaking panel backgrounds against bright sky). Use only valid 5%-step suffixes (`/65`, `/70`, `/75`, `/80`, `/85`, `/90`, `/95`) or bracket syntax (`/[0.82]`).
+2. **`finistere_masks.png` Alpha Encoding & `flipY`:**
+   - Keep mask alpha strictly `>= 128` (`128 + round(cliffWeight * 127)`) so browsers never zero out RGB channels via premultiplied alpha. Always keep `flipY = false` and `NoColorSpace` on the `DataTexture`.
+3. **Async DEM Bootstrap:**
+   - Always await `loadFinistereWorldData()` in `src/main.tsx` before dynamic `import('./App')` so static colliders in `worldColliders.ts` sample real baked DEM heights instead of returning `0`.
+4. **Coastal Cove & Creek Preservation:**
+   - Keep `if (z <= 24.0) return hCoast;` inside `getV10CoreTerrainHeight` untouched.
+   - Keep `creekZ` formula `73.2 + sin((x + 4.0) * 0.085) * 3.2` synced between `crozonWorld.ts` and `bdMaterials.ts` (X-gated at the outer core feather).
+5. **No Head-Spin Bug (`BoneOverlaySlot`):**
+   - Never mutate `.rotation.[xyz] +=` on animated `SkinnedMesh` bones after `mixer.update(dt)`. Always use `BoneOverlaySlot` helpers in `src/scene/characterLoader.ts`.
+6. **GitHub Pages `BASE_URL`:**
+   - `vite.config.ts` sets `base: './'`. Always load `public/` assets (`world/`, `models/`, `audio/`, `art/`) via `${import.meta.env.BASE_URL}...`.
+7. **GLSL ES `smoothstep`:**
+   - Never write `smoothstep(hi, lo, x)` (undefined on WebGL/SwiftShader). Always use strictly ascending edges `(1.0 - smoothstep(lo, hi, x))`.
+8. **Single-Source-of-Truth Collision & Geometry:**
+   - Keep all static specs in `src/config/worldColliders.ts` and dynamic chunk specs in `src/config/chunkScatter.ts`. Keep `resolvePlayerMovement`, `resolveCameraSpringArm`, and dynamic pool queries zero-allocation.
+9. **Three.js / R3F Hygiene:**
+   - Always guard `geo.index ? geo.toNonIndexed() : geo` before calling `.toNonIndexed()` (unindexed geometries emit Three.js warnings).
+   - Conditionally omit `undefined` `map` / `bumpMap` keys; avoid tiny floating sphere particles (`BdPostProcess` Sobel outlines turn them into dots); keep zero allocations inside `useFrame`; dispose geometries/textures/materials on unmount.
+   - Keep PBR maps in `NoColorSpace`; only `map` / `emissiveMap` use `SRGBColorSpace`.
+10. **Blender 4.0 & FluidSynth Contracts:**
+    - Exact 24 deform bones + 3 sockets (`LanternSocket`, `WeaponSocket`, `BackWeaponSocket`); heroes face `-Z`, Yann & Katell face `+Z` (Yann eyepatch `-X`), `face_*_roughness >= 188`, soles at `Y = 0`, cavity AO in `COLOR_0`.
+    - FluidSynth: keep `synth.reverb.width = 0.90`.
+11. **Repo Hygiene & QA:**
+    - Verify `npx tsc --noEmit && npm run build` exits `0`, restoring `tsconfig.tsbuildinfo` if modified (`git checkout -- tsconfig.tsbuildinfo`).
+    - Never commit `scripts/__pycache__/`, `/tmp/*`, `.env`, or Node Playwright deps.
+    - Verify via Python Playwright (`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`) with **`0` console errors, `0` console warnings, `0` pageerrors, `0` failed requests** on both `vite preview` and `vite dev`.
 
 ---
 
-## 6. Minor Optional Polish Notes for V11
+## 6. V11 QA Round 2 Verification Snapshot
 
-- **Blender Rigged Enemies & Boss (`src/scene/WraithEntities.tsx`):** The 6 humans + 2 tavern patrons + Breton boat are now sculpted Blender 4.0 GLBs, whereas *Spectre du Voile*, *Ombre d'Ys*, and the climax boss *Le Sonneur Englouti d'Ys* still use procedural meshes.
-- **Quest Loop & Encounter Depth:** Expand beyond the 3 current battles + Menhir QTE + 1 boat trip (e.g., tavern bounty/rumor errands, secondary coastal encounters, or multi-stage boss choreography).
-- **Audio & Material Polish:** Layer optional Breton voice snippets / richer spatial SFX inside the Tavern & Chapel, and continue tuning character close-up gouache lighting and `RuinedChapel` / hillside rock transitions.
+- **`npx tsc --noEmit && npm run build`:** exit `0` (`dist/assets/App-FQDUcJDs.js`, `index-HzhFrPqS.css`).
+- **`vite preview` (`:4173`) & `vite dev` (`:5173`):** `0` console errors, **`0` console warnings**, `0` pageerrors, `0` failed requests; `world/finistere_dem.bin`, `finistere_masks.png`, `finistere_parchment_map.png` (`1024×1024`) all HTTP `200`.
+- **Functional & geometry checks (all PASS):** keyboard walk + tavern interior, `[M]` World Map fast-travel (`calvaire_roch_ruz` → `(494.6, 79.24, 473.6)`), `Escape` closes modal, coastal boat sailing stays in `BOAT` until localized `openSeaGate (-2, -42)` triggers `VICTORY`, 28 chunk-boundary seam probes (`maxStep05mOverall: 0.395m`, zero seam issues), all 3 regional battles (`pen_hir`, `yeun_elez`, `roch_ruz`) mount 2 enemies & exit cleanly, all 8 synced trails dry & walkable, softened cliff hatching & ocean wave breakup, dark-iron HUD/map panels crisp against `storm_break` sky.
+
+---
+
+## 7. V12 Roadmap & Known Minor Items
+
+- **Blender Rigged Enemies & Boss (`src/scene/WraithEntities.tsx`):** **Deferred from V11 to V12.** Replace procedural meshes for *Spectre du Voile*, *Ombre d'Ys*, and the 2-phase boss *Le Sonneur Englouti d'Ys* with sculpted, rigged Blender 4.0 `EXT_texture_webp` GLBs following the V9/V10 armature & ink-hybrid contract.
+- **Quest Loop, Multi-Stage Bounties & Regional Content:** Build deeper multi-stage quests/bounties linking *L'Ancre d'Ys* tavern rumors, Pen-Hir, Yeun Elez, Brasparts chapel, and Roc'h Ruz, plus richer regional NPCs or shrine events.
+- **Optional Breton Voice Snippets & Audio Depth:** Layer brief Breton voice stingers/chants and richer spatial acoustics inside Brasparts chapel, Pen-Hir cliffs, and the Yeun Elez causeways.
+- **Minor Pre-existing Tech Debt (V10):**
+  - `src/scene/BattleVfxStage.tsx:650` contains an unguarded `geo.toNonIndexed()` call (did not trigger during V11 exploration/boot QA, but should be guarded as `geo.index ? geo.toNonIndexed() : geo` if edited in V12).
+  - `index.html:12-17` retains pre-existing V10 Google Fonts links (`5` external requests to `fonts.googleapis.com` / `fonts.gstatic.com`); `0` external requests were added by V11.

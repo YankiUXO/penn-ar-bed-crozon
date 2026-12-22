@@ -1,5 +1,26 @@
+import { isDemLoaded, sampleDemHeight } from './finistereDem';
+
 export const WATER_LEVEL = 0.0;
 export const CREEK_WATER_LEVEL = 6.75;
+export const YEUN_WATER_LEVEL = 22.0;
+
+// Shared Finistère 16x16 chunk open-world bounds (1,280 x 1,280m)
+export const WORLD_MIN_X = -560;
+export const WORLD_MAX_X = 720;
+export const WORLD_MIN_Z = -320;
+export const WORLD_MAX_Z = 960;
+export const WORLD_SIZE_X = 1280;
+export const WORLD_SIZE_Z = 1280;
+export const CHUNK_SIZE = 80;
+export const CHUNKS_X = 16;
+export const CHUNKS_Z = 16;
+
+// V10 handcrafted inner core box & seamless DEM feather ring
+export const CORE_MIN_X = -46.0;
+export const CORE_MAX_X = 42.0;
+export const CORE_MIN_Z = -36.0;
+export const CORE_MAX_Z = 112.0;
+export const CORE_FEATHER = 24.0;
 
 export interface Vec3Tuple {
   x: number;
@@ -15,8 +36,10 @@ export interface SeaStackDef {
   seed: number;
 }
 
+export type PierId = 'boarding' | 'chapel' | 'penhir' | 'anse_est';
+
 export interface PierBox {
-  id: 'boarding' | 'chapel' | 'creek_bridge';
+  id: PierId | 'creek_bridge';
   minX: number;
   maxX: number;
   minZ: number;
@@ -24,25 +47,91 @@ export interface PierBox {
   deckY: number;
 }
 
+export interface CausewayDef {
+  id: 'yeun_west' | 'yeun_north' | 'yeun_east';
+  deckY: number;
+  halfWidth: number;
+  points: ReadonlyArray<readonly [number, number]>;
+}
+
+export interface TrailPolylineDef {
+  id: string;
+  points: ReadonlyArray<readonly [number, number]>;
+}
+
+export type LoreSteleId =
+  | 'stele_shipwreck'
+  | 'stele_calvaire'
+  | 'stele_menhir'
+  | 'stele_hamlet'
+  | 'stele_barrow'
+  | 'stele_pen_hir'
+  | 'stele_yeun_entry'
+  | 'stele_youdig'
+  | 'stele_brasparts'
+  | 'stele_roch_ruz';
+
 export interface LoreSteleDef {
-  id:
-    | 'stele_shipwreck'
-    | 'stele_calvaire'
-    | 'stele_menhir'
-    | 'stele_hamlet'
-    | 'stele_barrow';
+  id: LoreSteleId;
   title: string;
   summary: string;
   x: number;
   z: number;
 }
 
-export type WorldRegionId = 'hamlet' | 'creek' | 'barrow' | 'cove' | 'open_sea';
+export type WorldRegionId =
+  | 'hamlet'
+  | 'creek'
+  | 'barrow'
+  | 'cove'
+  | 'open_sea'
+  | 'pen_hir'
+  | 'yeun_elez'
+  | 'brasparts'
+  | 'roch_ruz';
 
 export interface WorldRegionMeta {
   id: WorldRegionId;
   title: string;
   subtitle: string;
+}
+
+export type FastTravelId =
+  | 'hamlet_signpost'
+  | 'cove_overlook'
+  | 'pier_boarding'
+  | 'pier_chapel'
+  | 'pier_penhir'
+  | 'pier_anse_est'
+  | 'calvaire_pen_hir'
+  | 'calvaire_yeun'
+  | 'calvaire_brasparts'
+  | 'calvaire_roch_ruz';
+
+export interface FastTravelPoint {
+  id: FastTravelId;
+  title: string;
+  regionId: WorldRegionId;
+  kind: 'signpost' | 'pier' | 'calvaire' | 'overlook';
+  x: number;
+  z: number;
+  yaw: number;
+  boatX?: number;
+  boatZ?: number;
+}
+
+export type DiscoverableCalvaireId =
+  | 'calvaire_pen_hir'
+  | 'calvaire_yeun'
+  | 'calvaire_brasparts'
+  | 'calvaire_roch_ruz';
+
+export interface DiscoverableCalvaireDef {
+  id: DiscoverableCalvaireId;
+  title: string;
+  regionId: WorldRegionId;
+  x: number;
+  z: number;
 }
 
 export const WORLD_REGIONS: Record<WorldRegionId, WorldRegionMeta> = {
@@ -71,6 +160,26 @@ export const WORLD_REGIONS: Record<WorldRegionId, WorldRegionMeta> = {
     title: 'Passe du Large',
     subtitle: "Mer d'Iroise & flèches englouties d'Ys",
   },
+  pen_hir: {
+    id: 'pen_hir',
+    title: 'Pointe de Pen-Hir',
+    subtitle: 'Falaises de grès armoricain & Tas de Pois',
+  },
+  yeun_elez: {
+    id: 'yeun_elez',
+    title: 'Marais du Yeun Elez',
+    subtitle: 'Tourbière noire & gouffre du Youdig',
+  },
+  brasparts: {
+    id: 'brasparts',
+    title: 'Mont Saint-Michel de Brasparts',
+    subtitle: 'Dôme sacré & chapelle des cimes',
+  },
+  roch_ruz: {
+    id: 'roch_ruz',
+    title: "Roc'h Ruz & Trévézel",
+    subtitle: "Crêtes de quartzite & confins des Monts d'Arrée",
+  },
 };
 
 export const WORLD_LANDMARKS = {
@@ -96,6 +205,28 @@ export const WORLD_LANDMARKS = {
   chapelAltar: { x: 25.4, y: 4.6, z: -22.3 },
   yannPos: { x: 20.6, y: 4.55, z: -17.6 },
   openSeaGate: { x: -2.0, y: 0.0, z: -42.0 },
+
+  // V11 Finistère Open World Expansion Landmarks (use getLandmarkSurfaceY/getTerrainHeight for exact seated Y)
+  penHirPierTip: { x: -240, y: 0.85, z: -18 },
+  penHirDockBoatPos: { x: -236.5, y: 0, z: -18 },
+  penHirOverlook: { x: -310, y: 38.0, z: 35 },
+  penHirCalvaire: { x: -284, y: 36.0, z: 48 },
+  penHirEncounter: { x: -325, y: 37.0, z: 22 },
+
+  yeunIslet: { x: 265, y: 23.2, z: 520 },
+  yeunCalvaire: { x: 168, y: 24.0, z: 444 },
+  yeunEncounter: { x: 265, y: 23.2, z: 520 },
+
+  braspartsChapel: { x: 235, y: 74.0, z: 255 },
+  braspartsCalvaire: { x: 216, y: 69.0, z: 272 },
+
+  eastPierTip: { x: 192, y: 0.85, z: -24 },
+  eastDockBoatPos: { x: 188.5, y: 0, z: -24 },
+
+  rochTrevezelPeak: { x: 510, y: 82.0, z: 330 },
+  rochRuzSummit: { x: 545, y: 92.0, z: 495 },
+  rochRuzEncounter: { x: 538, y: 89.5, z: 488 },
+  rochRuzCalvaire: { x: 492, y: 79.0, z: 472 },
 } as const;
 
 export const LORE_STELES: LoreSteleDef[] = [
@@ -139,6 +270,46 @@ export const LORE_STELES: LoreSteleDef[] = [
     x: -21.2,
     z: 8.6,
   },
+  {
+    id: 'stele_pen_hir',
+    title: 'Serment de Pen-Hir',
+    summary:
+      "Taillée dans le grès face aux Tas de Pois : « Quatre rocs montent la garde devant la mer d'Iroise. Quand l'écume devient pâle comme le sel des morts, allume le feu des falaises. »",
+    x: -296,
+    z: 42,
+  },
+  {
+    id: 'stele_yeun_entry',
+    title: 'Borne du Marais Noir',
+    summary:
+      "Pieu de schiste planté à l'entrée du Yeun Elez : « Ne quitte pas les passerelles de chêne. Sous la tourbe noire dorment les barques sans rameurs et les voix d'avant le déluge. »",
+    x: 158,
+    z: 452,
+  },
+  {
+    id: 'stele_youdig',
+    title: 'La Bouche du Youdig',
+    summary:
+      "Monolithe rongé par la brume sur l'îlot central : les vieux de Brasparts juraient que la porte de l'Annwn s'entrouvrait ici à la Toussaint, soufflant un vent glacé vers les crêtes.",
+    x: 274,
+    z: 514,
+  },
+  {
+    id: 'stele_brasparts',
+    title: 'Veille de Brasparts',
+    summary:
+      "Ex-voto gravé sur le seuil du Mont Saint-Michel : du haut de ce dôme battu par l'ouest, le veilleur guettait à la fois la colère de l'Iroise et les feux du Yeun Elez.",
+    x: 224,
+    z: 266,
+  },
+  {
+    id: 'stele_roch_ruz',
+    title: "Stèle de Roc'h Ruz",
+    summary:
+      "Dalle de quartzite pâle au sommet des Arrée : « Ici s'arrêtent les terres des hommes. Plus loin ne subsistent que le quartz blanc, le vent d'est et la mémoire d'Ys. »",
+    x: 526,
+    z: 480,
+  },
 ];
 
 export const PIERS: PierBox[] = [
@@ -158,6 +329,22 @@ export const PIERS: PierBox[] = [
     maxZ: -11.8,
     deckY: 0.85,
   },
+  {
+    id: 'penhir',
+    minX: -248,
+    maxX: -240,
+    minZ: -20,
+    maxZ: -16,
+    deckY: 0.85,
+  },
+  {
+    id: 'anse_est',
+    minX: 192,
+    maxX: 200,
+    minZ: -26,
+    maxZ: -22,
+    deckY: 0.85,
+  },
 ];
 
 export const BRIDGES: PierBox[] = [
@@ -171,13 +358,307 @@ export const BRIDGES: PierBox[] = [
   },
 ];
 
+export const CAUSEWAYS: ReadonlyArray<CausewayDef> = [
+  {
+    id: 'yeun_west',
+    deckY: 22.55,
+    halfWidth: 1.65,
+    points: [
+      [145, 455],
+      [205, 488],
+      [255, 515],
+    ],
+  },
+  {
+    id: 'yeun_north',
+    deckY: 22.55,
+    halfWidth: 1.65,
+    points: [
+      [240, 385],
+      [254, 452],
+      [262, 508],
+    ],
+  },
+  {
+    id: 'yeun_east',
+    deckY: 22.55,
+    halfWidth: 1.65,
+    points: [
+      [275, 522],
+      [340, 526],
+      [405, 530],
+    ],
+  },
+];
+
+export const DISCOVERABLE_CALVAIRES: ReadonlyArray<DiscoverableCalvaireDef> = [
+  {
+    id: 'calvaire_pen_hir',
+    title: 'Calvaire de Pen-Hir',
+    regionId: 'pen_hir',
+    x: WORLD_LANDMARKS.penHirCalvaire.x,
+    z: WORLD_LANDMARKS.penHirCalvaire.z,
+  },
+  {
+    id: 'calvaire_yeun',
+    title: 'Calvaire du Yeun Elez',
+    regionId: 'yeun_elez',
+    x: WORLD_LANDMARKS.yeunCalvaire.x,
+    z: WORLD_LANDMARKS.yeunCalvaire.z,
+  },
+  {
+    id: 'calvaire_brasparts',
+    title: 'Calvaire de Brasparts',
+    regionId: 'brasparts',
+    x: WORLD_LANDMARKS.braspartsCalvaire.x,
+    z: WORLD_LANDMARKS.braspartsCalvaire.z,
+  },
+  {
+    id: 'calvaire_roch_ruz',
+    title: "Calvaire de Roc'h Ruz",
+    regionId: 'roch_ruz',
+    x: WORLD_LANDMARKS.rochRuzCalvaire.x,
+    z: WORLD_LANDMARKS.rochRuzCalvaire.z,
+  },
+];
+
+export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPoint> = [
+  {
+    id: 'hamlet_signpost',
+    title: 'Hameau de Ker-Ys',
+    regionId: 'hamlet',
+    kind: 'signpost',
+    x: -2.0,
+    z: 91.5,
+    yaw: Math.PI,
+  },
+  {
+    id: 'cove_overlook',
+    title: 'Belvédère de la Crique',
+    regionId: 'cove',
+    kind: 'overlook',
+    x: -10.0,
+    z: 34.5,
+    yaw: Math.PI,
+  },
+  {
+    id: 'pier_boarding',
+    title: "Cale d'Embarquement",
+    regionId: 'cove',
+    kind: 'pier',
+    x: -2.0,
+    z: 16.6,
+    yaw: Math.PI * 0.5,
+    boatX: WORLD_LANDMARKS.boatInitialPos.x,
+    boatZ: WORLD_LANDMARKS.boatInitialPos.z,
+  },
+  {
+    id: 'pier_chapel',
+    title: "Ponton de l'Îlot",
+    regionId: 'cove',
+    kind: 'pier',
+    x: 16.0,
+    z: -13.3,
+    yaw: Math.PI * 0.5,
+    boatX: WORLD_LANDMARKS.chapelDockBoatPos.x,
+    boatZ: WORLD_LANDMARKS.chapelDockBoatPos.z,
+  },
+  {
+    id: 'pier_penhir',
+    title: 'Anse de Pen-Hir',
+    regionId: 'pen_hir',
+    kind: 'pier',
+    x: -244.0,
+    z: -18.0,
+    yaw: Math.PI * 0.5,
+    boatX: WORLD_LANDMARKS.penHirDockBoatPos.x,
+    boatZ: WORLD_LANDMARKS.penHirDockBoatPos.z,
+  },
+  {
+    id: 'pier_anse_est',
+    title: "Cale de l'Anse Est",
+    regionId: 'cove',
+    kind: 'pier',
+    x: 196.0,
+    z: -24.0,
+    yaw: -Math.PI * 0.5,
+    boatX: WORLD_LANDMARKS.eastDockBoatPos.x,
+    boatZ: WORLD_LANDMARKS.eastDockBoatPos.z,
+  },
+  {
+    id: 'calvaire_pen_hir',
+    title: 'Calvaire de Pen-Hir',
+    regionId: 'pen_hir',
+    kind: 'calvaire',
+    x: -286.6,
+    z: 46.8,
+    yaw: 1.1,
+  },
+  {
+    id: 'calvaire_yeun',
+    title: 'Calvaire du Yeun Elez',
+    regionId: 'yeun_elez',
+    kind: 'calvaire',
+    x: 165.4,
+    z: 446.2,
+    yaw: -1.1,
+  },
+  {
+    id: 'calvaire_brasparts',
+    title: 'Calvaire de Brasparts',
+    regionId: 'brasparts',
+    kind: 'calvaire',
+    x: 218.2,
+    z: 270.0,
+    yaw: -0.78,
+  },
+  {
+    id: 'calvaire_roch_ruz',
+    title: "Calvaire de Roc'h Ruz",
+    regionId: 'roch_ruz',
+    kind: 'calvaire',
+    x: 494.6,
+    z: 473.6,
+    yaw: -1.2,
+  },
+];
+
+export const TRAIL_POLYLINES: ReadonlyArray<TrailPolylineDef> = [
+  {
+    id: 'ker_ys_to_pen_hir',
+    points: [
+      [-13, 112],
+      [-38, 126],
+      [-78, 124],
+      [-134, 98],
+      [-194, 76],
+      [-244, 58],
+      [-284, 48],
+      [-296, 42],
+      [-310, 35],
+      [-325, 22],
+    ],
+  },
+  {
+    id: 'pen_hir_pier_ramp',
+    points: [
+      [-284, 48],
+      [-266, 32],
+      [-254, 14],
+      [-276, 2],
+      [-294, -4],
+      [-282, -14],
+      [-264, -16],
+      [-250.5, -18],
+      [-247, -18],
+    ],
+  },
+  {
+    id: 'ker_ys_to_brasparts',
+    points: [
+      [4, 112],
+      [26, 134],
+      [62, 166],
+      [105, 200],
+      [136, 224],
+      [160, 258],
+      [148, 286],
+      [180, 294],
+      [206, 284],
+      [216, 272],
+      [224, 266],
+      [235, 255],
+    ],
+  },
+  {
+    id: 'brasparts_to_east_pier',
+    points: [
+      [235, 255],
+      [260, 224],
+      [264, 178],
+      [244, 126],
+      [232, 72],
+      [226, 20],
+      [216, -14],
+      [202.5, -24],
+      [199, -24],
+    ],
+  },
+  {
+    id: 'crossroads_to_yeun_west',
+    points: [
+      [105, 200],
+      [102, 260],
+      [118, 325],
+      [148, 388],
+      [168, 444],
+      [158, 452],
+      [145, 455],
+    ],
+  },
+  {
+    id: 'brasparts_to_yeun_north',
+    points: [
+      [235, 255],
+      [262, 286],
+      [292, 304],
+      [258, 318],
+      [212, 330],
+      [198, 352],
+      [224, 370],
+      [240, 385],
+    ],
+  },
+  {
+    id: 'brasparts_to_roch_ruz',
+    points: [
+      [235, 255],
+      [296, 256],
+      [356, 274],
+      [414, 292],
+      [464, 312],
+      [510, 330],
+      [504, 368],
+      [492, 412],
+      [492, 472],
+      [514, 475],
+      [526, 480],
+      [538, 488],
+      [545, 495],
+    ],
+  },
+  {
+    id: 'yeun_east_to_roch_ruz',
+    points: [
+      [405, 530],
+      [438, 558],
+      [482, 580],
+      [496, 552],
+      [458, 524],
+      [442, 496],
+      [468, 478],
+      [492, 472],
+      [514, 475],
+      [526, 480],
+      [538, 488],
+      [545, 495],
+    ],
+  },
+];
+
 export const SEA_STACKS: SeaStackDef[] = [
+  // Indices 0..5: V10 Crozon Cove sea stacks (preserved identically for bdMaterials shader)
   { x: -12.5, z: -9.5, radius: 3.6, height: 9.5, seed: 1.1 },
   { x: -17.5, z: -22.0, radius: 5.5, height: 15.0, seed: 2.3 },
   { x: 10.5, z: 3.5, radius: 3.2, height: 7.2, seed: 3.7 },
   { x: 30.0, z: 4.0, radius: 4.8, height: 13.0, seed: 4.4 },
   { x: 10.5, z: -38.5, radius: 6.2, height: 16.5, seed: 5.2 },
   { x: -14.5, z: -40.0, radius: 6.5, height: 18.0, seed: 6.8 },
+  // Indices 6..9: Tas de Pois offshore stacks off Pointe de Pen-Hir
+  { x: -378, z: 12, radius: 10, height: 22, seed: 7.4 },
+  { x: -418, z: -8, radius: 11, height: 26, seed: 8.2 },
+  { x: -458, z: -28, radius: 9.5, height: 23, seed: 9.1 },
+  { x: -496, z: -48, radius: 8.5, height: 19, seed: 10.3 },
 ];
 
 // Deterministic smooth pseudo-noise for organic granite crags
@@ -219,6 +700,37 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function distToSegment2DSq(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-6) {
+    const ex = px - ax;
+    const ez = pz - az;
+    return ex * ex + ez * ez;
+  }
+  let t = ((px - ax) * dx + (pz - az) * dz) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const ex = px - (ax + t * dx);
+  const ez = pz - (az + t * dz);
+  return ex * ex + ez * ez;
+}
+
+/**
+ * Returns true when (x, z) lies inside the elevated Yeun Elez peat bog basin bounding box.
+ */
+export function isInsideYeunBasin(x: number, z: number): boolean {
+  return x >= 115 && x <= 445 && z >= 375 && z <= 705;
+}
+
 /**
  * Analytical curve of the highland Breton brook (Ruisseau de Ker-Ys) running
  * east-west beneath the Stone Arch Bridge at z ~ 73.2.
@@ -239,17 +751,31 @@ export function getBridgeDeckY(bridge: PierBox, z: number): number {
 }
 
 /**
- * Returns 0.0 inland (sheltered hamlet & woods, z >= 75) smoothly transitioning to
- * 1.0 full Atlantic coast (z <= 34) for dynamic soundscape & storm atmosphere blending.
+ * Returns 0.0 inland (sheltered hamlet, moorlands & highland peaks) smoothly transitioning
+ * to 1.0 full Atlantic coast (north cove shore & western Pen-Hir headland).
+ * Accepts either legacy `(z)` or `(x, z)` so existing callers remain backward-compatible.
  */
-export function getCoastProximity(z: number): number {
-  return 1 - smoothstep(34.0, 75.0, z);
+export function getCoastProximity(xOrZ: number, maybeZ?: number): number {
+  if (maybeZ === undefined) {
+    return 1 - smoothstep(34.0, 75.0, xOrZ);
+  }
+  const x = xOrZ;
+  const z = maybeZ;
+  const northCoast = 1 - smoothstep(34.0, 75.0, z);
+  const westHeadland =
+    (1 - smoothstep(-260.0, -140.0, x)) * (1 - smoothstep(90.0, 175.0, z));
+  return Math.max(northCoast, westHeadland);
 }
 
 /**
- * Classifies world (x, z) into one of the 5 discoverable Breton countryside & coastal regions.
+ * Classifies world (x, z) into one of the 9 discoverable Finistère regions.
+ * Inner V10 core classifications remain untouched.
  */
 export function getWorldRegion(x: number, z: number): WorldRegionId {
+  if (x < -120.0 && z >= -75.0 && z <= 220.0) return 'pen_hir';
+  if (isInsideYeunBasin(x, z)) return 'yeun_elez';
+  if (x > 370.0 && z >= 150.0 && z <= 680.0) return 'roch_ruz';
+  if (x >= 100.0 && z >= 90.0 && z <= 410.0) return 'brasparts';
   if (z < -30.0) return 'open_sea';
   if (z < 38.0) return 'cove';
   if (z < 66.0) return 'barrow';
@@ -262,14 +788,13 @@ export function getWorldRegion(x: number, z: number): WorldRegionId {
 }
 
 /**
- * Analytical terrain heightfield shared between 3D terrain mesh and TPS physics.
- * - Water surface at the Atlantic cove is y = 0.0.
- * - ALL coastal points (z <= 24.0) are preserved bit-for-bit identically to V7!
- * - Inland countryside (z > 24.0 -> 128.0) rises smoothly through the Coastal Pass
- *   & Overlook (y ~ 4.8) -> Barrow Moorland (y ~ 8.1) -> Creek Gorge (y ~ 6.0 bed,
- *   8.2 bridge) -> Hameau de Ker-Ys Plateau (y ~ 9.2).
+ * V10 handcrafted inner core terrain heightfield (cove, beach, menhir, chapel, overlook,
+ * barrow, creek bridge, and hamlet).
+ * - ALL coastal points (z <= 24.0) are preserved bit-for-bit identically to V10/V7!
+ * - Outer far hills removed and creek carving tapered beyond |x| in [36, 48] so the
+ *   CORE_FEATHER ring blends seamlessly into the Finistère 512x512 DEM.
  */
-export function getTerrainHeight(x: number, z: number): number {
+export function getV10CoreTerrainHeight(x: number, z: number): number {
   // 1. Coastal Cove Heightfield (100% preserved for z <= 24.0)
   let hCoast = -3.4;
 
@@ -396,10 +921,12 @@ export function getTerrainHeight(x: number, z: number): number {
   hInland = hInland * (1 - gradeW) + 8.2 * gradeW;
 
   // Carve graceful east-west sunken Wooded Creek Valley (z ~ getCreekCenterZ(x)) down to <= 5.95m
+  // Tapered gently beyond |x| in [36, 48] so it never cuts trenches into the outer Finistère DEM.
   const creekDz = Math.abs(z - getCreekCenterZ(x));
   const nearBridgeX = Math.exp(-((x + 4.0) * (x + 4.0)) / (5.5 * 5.5));
   const gorgeOuter = 3.8 + nearBridgeX * 0.65; // widen cleanly under creekBridge full arch span
-  const creekProfile = 1 - smoothstep(0.85, gorgeOuter, creekDz);
+  const creekTaper = 1 - smoothstep(36.0, 48.0, Math.abs(x));
+  const creekProfile = (1 - smoothstep(0.85, gorgeOuter, creekDz)) * creekTaper;
   hInland -= 2.45 * creekProfile;
 
   // Guarantee full arch-span clearance beneath BRIDGES[0] so no terrain mesh triangle ever pokes
@@ -416,26 +943,54 @@ export function getTerrainHeight(x: number, z: number): number {
     hInland = hInland * (1 - underBridgeCarve) + targetCap * underBridgeCarve;
   }
 
-  // Rising outer misty Breton hills enclosing South (z > 116), West (x < -42), East (x > 38)
-  const farSouthHill = smoothstep(115.0, 132.0, z) * 15.5;
-  const farWestHill = smoothstep(-42.0, -64.0, x) * smoothstep(26.0, 42.0, z) * 16.0;
-  const farEastHill = smoothstep(38.0, 62.0, x) * smoothstep(26.0, 42.0, z) * 16.0;
-  hInland += farSouthHill + farWestHill + farEastHill;
-
   const inlandBlend = smoothstep(24.0, 29.5, z);
   return hCoast * (1 - inlandBlend) + hInland * inlandBlend;
 }
 
 /**
- * Returns walkable height including wooden piers and stone arch bridges.
+ * Unified Finistère terrain heightfield shared between 3D chunk meshes and TPS physics.
+ * - Strictly preserves the V10 inner core box (CORE_MIN_X..CORE_MAX_X, CORE_MIN_Z..CORE_MAX_Z).
+ * - Smoothly feathers across CORE_FEATHER (24m) into the real 512x512 Finistère DEM outside.
+ */
+export function getTerrainHeight(x: number, z: number): number {
+  const dx = Math.max(0, CORE_MIN_X - x, x - CORE_MAX_X);
+  const dz = Math.max(0, CORE_MIN_Z - z, z - CORE_MAX_Z);
+  const dist = Math.hypot(dx, dz);
+
+  if (dist <= 0) {
+    return getV10CoreTerrainHeight(x, z);
+  }
+  if (!isDemLoaded()) {
+    return getV10CoreTerrainHeight(x, z);
+  }
+  if (dist >= CORE_FEATHER) {
+    return sampleDemHeight(x, z);
+  }
+
+  const hCore = getV10CoreTerrainHeight(x, z);
+  const hDem = sampleDemHeight(x, z);
+  const blend = 1 - smoothstep(0, CORE_FEATHER, dist);
+  return hDem + (hCore - hDem) * blend;
+}
+
+/**
+ * Returns seated terrain/walkable surface height once the DEM is loaded, or a fallback Y otherwise.
+ */
+export function getLandmarkSurfaceY(x: number, z: number, fallbackY = 0): number {
+  return isDemLoaded() ? getWalkableHeight(x, z).height : fallbackY;
+}
+
+/**
+ * Returns walkable height including wooden piers, stone arch bridges, and Yeun Elez oak causeways.
  */
 export function getWalkableHeight(x: number, z: number): {
   height: number;
   onPier: boolean;
   onBridge: boolean;
-  pierId: 'boarding' | 'chapel' | null;
+  pierId: PierId | null;
 } {
-  for (const bridge of BRIDGES) {
+  for (let i = 0; i < BRIDGES.length; i++) {
+    const bridge = BRIDGES[i];
     if (
       x >= bridge.minX &&
       x <= bridge.maxX &&
@@ -450,7 +1005,30 @@ export function getWalkableHeight(x: number, z: number): {
       };
     }
   }
-  for (const pier of PIERS) {
+
+  for (let i = 0; i < CAUSEWAYS.length; i++) {
+    const cw = CAUSEWAYS[i];
+    const hwSq = cw.halfWidth * cw.halfWidth;
+    const pts = cw.points;
+    for (let j = 0; j < pts.length - 1; j++) {
+      const dSq = distToSegment2DSq(x, z, pts[j][0], pts[j][1], pts[j + 1][0], pts[j + 1][1]);
+      if (dSq <= hwSq) {
+        const ground = getTerrainHeight(x, z);
+        if (cw.deckY >= ground - 0.15) {
+          return {
+            height: cw.deckY,
+            onPier: false,
+            onBridge: true,
+            pierId: null,
+          };
+        }
+        break;
+      }
+    }
+  }
+
+  for (let i = 0; i < PIERS.length; i++) {
+    const pier = PIERS[i];
     if (x >= pier.minX && x <= pier.maxX && z >= pier.minZ && z <= pier.maxZ) {
       const ground = getTerrainHeight(x, z);
       if (pier.deckY >= ground - 0.15) {
@@ -463,6 +1041,7 @@ export function getWalkableHeight(x: number, z: number): {
       }
     }
   }
+
   return { height: getTerrainHeight(x, z), onPier: false, onBridge: false, pierId: null };
 }
 
@@ -489,25 +1068,31 @@ export function getCoastalCurrent(x: number, z: number, time: number): { vx: num
 }
 
 /**
- * Checks if a boat position collides with shallow land, cliffs, sea stacks, or locked open-sea barrier.
+ * Checks if a boat position collides with shallow land, cliffs, sea stacks, or localized open-sea gate.
+ * Coastal sailing west to Pointe de Pen-Hir and east to Anse de Morgat remains open before unlocking Yann's gate.
  */
 export function checkBoatCollision(
   x: number,
   z: number,
   openSeaUnlocked: boolean
 ): { blocked: boolean; reason?: string; pushX: number; pushZ: number } {
-  // World bounds
-  if (x < -36 || x > 36 || z > 32) {
+  // Expanded Finistère sea bounds
+  if (x < -540 || x > 700 || z < -300 || z > 300) {
     return {
       blocked: true,
       reason: 'Récifs côtiers',
-      pushX: x < -36 ? 1 : x > 36 ? -1 : 0,
-      pushZ: z > 32 ? -1 : 0,
+      pushX: x < -540 ? 1 : x > 700 ? -1 : 0,
+      pushZ: z < -300 ? 1 : z > 300 ? -1 : 0,
     };
   }
 
-  // Open sea gate check
-  if (!openSeaUnlocked && z < -37.5) {
+  // Localized Passe du Large gate lock (leaves Pen-Hir & Anse Est coastal channels navigable)
+  if (
+    !openSeaUnlocked &&
+    Math.abs(x - WORLD_LANDMARKS.openSeaGate.x) < 14 &&
+    z < -37.5 &&
+    z > -55
+  ) {
     return {
       blocked: true,
       reason: 'Passe du Large verrouillée — consultez Yann le Veilleur à la chapelle',
@@ -516,8 +1101,9 @@ export function checkBoatCollision(
     };
   }
 
-  // Sea stacks
-  for (const stack of SEA_STACKS) {
+  // All 10 sea stacks (6 Crozon Cove + 4 Tas de Pois)
+  for (let i = 0; i < SEA_STACKS.length; i++) {
+    const stack = SEA_STACKS[i];
     const dx = x - stack.x;
     const dz = z - stack.z;
     const dist = Math.hypot(dx, dz);

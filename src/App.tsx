@@ -11,6 +11,7 @@ import { LogbookDrawer } from './ui/LogbookDrawer';
 import { MenhirQteOverlay } from './ui/MenhirQteOverlay';
 import { SettingsModal } from './ui/SettingsModal';
 import { VictoryOverlay } from './ui/VictoryOverlay';
+import { WorldMapModal } from './ui/WorldMapModal';
 
 function resolveMusicTheme(
   mode: ReturnType<typeof useGameStore.getState>['mode'],
@@ -72,7 +73,7 @@ export const App: React.FC = () => {
     musicEngine.setTheme(resolveMusicTheme(mode, bossPhase));
   }, [mode, bossPhase]);
 
-  // Global Tab (Logbook), Escape (Close drawers/dialogue), and Space (skip Beacon Cutscene)
+  // Global Tab (Logbook), M (World Map), Escape (Close drawers/modals/dialogue), and Space (skip Beacon Cutscene)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -100,11 +101,24 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (e.code === 'KeyM' && !e.repeat && !isTyping) {
+        if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !state.beaconCutsceneActive) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleWorldMap();
+        }
+        return;
+      }
+
       if (e.code === 'Escape') {
         if (state.settingsOpen) {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleSettings(false);
+        } else if (state.worldMapOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleWorldMap(false);
         } else if (state.logbookOpen) {
           e.preventDefault();
           soundEngine.playUiClick();
@@ -142,7 +156,7 @@ export const App: React.FC = () => {
         <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between">
           <div className="h-11 md:h-14 w-full bg-[#040608] border-b border-[#c89b4b]/45" />
           <div className="flex flex-col items-center gap-3 pb-6 px-4">
-            <div className="px-10 py-2.5 bg-gradient-to-r from-transparent via-[#07090b]/92 to-transparent text-center">
+            <div className="px-10 py-2.5 bg-gradient-to-r from-transparent via-[#07090b]/90 to-transparent text-center">
               <div className="flex items-center justify-center gap-2 mb-1">
                 <div className="h-[1px] w-16 bg-gradient-to-r from-transparent to-[#c89b4b]/85" />
                 <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black" />
@@ -169,6 +183,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Persistent Drawers & Modals */}
+      <WorldMapModal />
       <LogbookDrawer />
       <SettingsModal />
     </div>

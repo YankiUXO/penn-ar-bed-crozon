@@ -3,7 +3,10 @@ export type RelicId =
   | 'goutte_annwn'
   | 'medaillon_sainte_marine'
   | 'compas_amers'
-  | 'torc_tumulus';
+  | 'torc_tumulus'
+  | 'ecaille_pen_hir'
+  | 'tourbe_yeun'
+  | 'quartz_roch_ruz';
 
 export interface RelicDef {
   id: RelicId;
@@ -52,6 +55,27 @@ export const RELICS_CATALOG: Record<RelicId, RelicDef> = {
     lore: "Compas marin gravé par Yann le Veilleur, pointant les chenaux sûrs entre les récifs et les flèches englouties d'Ys.",
     sourceHint: 'Convaincre Yann le Veilleur de déverrouiller la Passe du Large',
   },
+  ecaille_pen_hir: {
+    id: 'ecaille_pen_hir',
+    name: 'Écaille de Pen-Hir',
+    shortEffect: '+18% de dégâts de Brisure contre tous les adversaires.',
+    lore: "Écaille de grès armoricain arrachée aux falaises battues par la houle de Pen-Hir et les Tas de Pois. Sa dureté fend la garde spectrale comme la lame fend l'écume.",
+    sourceHint: 'Vaincre le gardien spectral de la Pointe de Pen-Hir',
+  },
+  tourbe_yeun: {
+    id: 'tourbe_yeun',
+    name: 'Tourbe du Yeun',
+    shortEffect: 'Confère 24 points de Bouclier spectral au début de chaque combat.',
+    lore: "Motte scellée de tourbe noire tirée du gouffre du Youdig, au cœur du Yeun Elez. Froide et dense, elle absorbe le premier assaut des âmes errantes.",
+    sourceHint: "Purifier l'îlot du Youdig au milieu du Marais du Yeun Elez",
+  },
+  quartz_roch_ruz: {
+    id: 'quartz_roch_ruz',
+    name: "Quartz de Roc'h Ruz",
+    shortEffect: '+20% de dégâts sur chaque frappe QTE Parfaite.',
+    lore: "Cristal de quartzite pâle cueilli au sommet de Roc'h Ruz, point culminant des Monts d'Arrée. Il résonne d'une clarté incisive lorsque la frappe tombe à l'instant juste.",
+    sourceHint: "Vaincre la vigie engloutie au sommet de Roc'h Ruz",
+  },
 };
 
 export const RELIC_LIST: RelicDef[] = [
@@ -60,4 +84,7 @@ export const RELIC_LIST: RelicDef[] = [
   RELICS_CATALOG.goutte_annwn,
   RELICS_CATALOG.medaillon_sainte_marine,
   RELICS_CATALOG.compas_amers,
+  RELICS_CATALOG.ecaille_pen_hir,
+  RELICS_CATALOG.tourbe_yeun,
+  RELICS_CATALOG.quartz_roch_ruz,
 ];

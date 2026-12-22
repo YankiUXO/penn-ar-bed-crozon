@@ -28,7 +28,7 @@ export const GameCanvas: React.FC = () => {
       <Canvas
         shadows
         dpr={[1, 1.75]}
-        camera={{ fov: 56, near: 0.2, far: 280, position: [2, 13, 108] }}
+        camera={{ fov: 56, near: 0.35, far: 1600, position: [2, 13, 108] }}
         gl={{
           antialias: true,
           toneMapping: THREE.ACESFilmicToneMapping,

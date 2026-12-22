@@ -34,7 +34,14 @@ export function useBoatController(): void {
 
   const triggerRowStroke = () => {
     const store = useGameStore.getState();
-    if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+    if (
+      store.mode !== 'BOAT' ||
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.worldMapOpen
+    ) {
+      return;
+    }
     if (rowCooldownRef.current > 0) return;
 
     rowCooldownRef.current = 0.36;
@@ -84,7 +91,14 @@ export function useBoatController(): void {
 
   const triggerBail = () => {
     const store = useGameStore.getState();
-    if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+    if (
+      store.mode !== 'BOAT' ||
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.worldMapOpen
+    ) {
+      return;
+    }
     if (bailCooldownRef.current > 0) return;
 
     const boat = runtimeState.boat;
@@ -98,7 +112,14 @@ export function useBoatController(): void {
 
   const handleBoatInteract = () => {
     const store = useGameStore.getState();
-    if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+    if (
+      store.mode !== 'BOAT' ||
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.worldMapOpen
+    ) {
+      return;
+    }
     const prompt = store.interactPrompt;
     if (!prompt) return;
 
@@ -107,6 +128,10 @@ export function useBoatController(): void {
       store.dockBoat('chapel');
     } else if (prompt.id === 'dock_beach') {
       store.dockBoat('boarding');
+    } else if (prompt.id === 'dock_penhir') {
+      store.dockBoat('penhir');
+    } else if (prompt.id === 'dock_anse_est') {
+      store.dockBoat('anse_est');
     }
   };
 
@@ -115,7 +140,14 @@ export function useBoatController(): void {
 
     const onMouseDown = (e: MouseEvent) => {
       const store = useGameStore.getState();
-      if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+      if (
+        store.mode !== 'BOAT' ||
+        store.logbookOpen ||
+        store.settingsOpen ||
+        store.worldMapOpen
+      ) {
+        return;
+      }
 
       if (e.button === 0 && document.pointerLockElement === dom) {
         triggerRowStroke();
@@ -136,7 +168,14 @@ export function useBoatController(): void {
       keysRef.current.add(e.code);
 
       const store = useGameStore.getState();
-      if (store.mode !== 'BOAT' || store.logbookOpen || store.settingsOpen) return;
+      if (
+        store.mode !== 'BOAT' ||
+        store.logbookOpen ||
+        store.settingsOpen ||
+        store.worldMapOpen
+      ) {
+        return;
+      }
       if (e.repeat) return;
 
       if (e.code === 'Space') {
@@ -222,7 +261,7 @@ export function useBoatController(): void {
 
     const cls = CHARACTER_CLASSES[store.classId];
     const keys = keysRef.current;
-    const controlsBlocked = store.logbookOpen || store.settingsOpen;
+    const controlsBlocked = store.logbookOpen || store.settingsOpen || store.worldMapOpen;
 
     // Cooldowns & timers
     if (rowCooldownRef.current > 0) rowCooldownRef.current = Math.max(0, rowCooldownRef.current - dt);
@@ -336,8 +375,15 @@ export function useBoatController(): void {
     playerPos.y = boatPos.y + 0.6;
     playerPos.z = boatPos.z;
 
-    // Open-sea Victory check!
-    if (store.openSeaUnlocked && boat.z < -41.5 && !victoryTriggeredRef.current) {
+    // Localized open-sea beacon Victory check (keeps West Pen-Hir & East Anse coastal sailing free!)
+    const gate = WORLD_LANDMARKS.openSeaGate;
+    const distGate = Math.hypot(boat.x - gate.x, boat.z - gate.z);
+    if (
+      store.openSeaUnlocked &&
+      distGate < 12.0 &&
+      boat.z < -40.5 &&
+      !victoryTriggeredRef.current
+    ) {
       victoryTriggeredRef.current = true;
       eventBus.emit('OPEN_SEA_REACHED', undefined);
       store.setInteractPrompt(null);
@@ -345,7 +391,7 @@ export function useBoatController(): void {
       return;
     }
 
-    // Docking proximity checks
+    // Docking proximity checks across all 4 Finistère piers (9.0m radius)
     const distChapel = Math.hypot(
       boat.x - WORLD_LANDMARKS.chapelPierTip.x,
       boat.z - WORLD_LANDMARKS.chapelPierTip.z
@@ -354,18 +400,52 @@ export function useBoatController(): void {
       boat.x - WORLD_LANDMARKS.boardingPierTip.x,
       boat.z - WORLD_LANDMARKS.boardingPierTip.z
     );
+    const distPenHir = Math.hypot(
+      boat.x - WORLD_LANDMARKS.penHirPierTip.x,
+      boat.z - WORLD_LANDMARKS.penHirPierTip.z
+    );
+    const distEastPier = Math.hypot(
+      boat.x - WORLD_LANDMARKS.eastPierTip.x,
+      boat.z - WORLD_LANDMARKS.eastPierTip.z
+    );
 
-    if (distChapel < 7.5) {
+    // Coastal region & pier auto-discovery when sailing near Pen-Hir or Anse Est
+    if (distPenHir < 65 && !store.discoveredRegions.includes('pen_hir')) {
+      store.discoverRegion('pen_hir');
+    }
+    if (distPenHir < 28 && !store.discoveredFastTravel.includes('pier_penhir')) {
+      store.discoverFastTravel('pier_penhir');
+    }
+    if (distEastPier < 45 && !store.discoveredRegions.includes('brasparts')) {
+      store.discoverRegion('brasparts');
+    }
+    if (distEastPier < 28 && !store.discoveredFastTravel.includes('pier_anse_est')) {
+      store.discoverFastTravel('pier_anse_est');
+    }
+
+    if (distChapel < 9.0) {
       store.setInteractPrompt({
         id: 'dock_chapel',
         label: '[E] Accoster au ponton de la Chapelle',
         sublabel: 'Îlot de Yann le Veilleur',
       });
-    } else if (distBeach < 7.5) {
+    } else if (distBeach < 9.0) {
       store.setInteractPrompt({
         id: 'dock_beach',
         label: '[E] Amarrer au ponton de la Grève',
         sublabel: 'Retour sur la plage',
+      });
+    } else if (distPenHir < 9.0) {
+      store.setInteractPrompt({
+        id: 'dock_penhir',
+        label: "[E] Accoster à l'Anse de Pen-Hir",
+        sublabel: 'Pointe de Pen-Hir · Tas de Pois',
+      });
+    } else if (distEastPier < 9.0) {
+      store.setInteractPrompt({
+        id: 'dock_anse_est',
+        label: "[E] Accoster à l'Anse Est",
+        sublabel: 'Vers Mont Saint-Michel de Brasparts',
       });
     } else {
       store.setInteractPrompt(null);

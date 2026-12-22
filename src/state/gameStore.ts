@@ -1,9 +1,13 @@
 import { create } from 'zustand';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
 import {
+  FAST_TRAVEL_POINTS,
+  FastTravelId,
   getWalkableHeight,
   LORE_STELES,
   LoreSteleDef,
+  LoreSteleId,
+  PierId,
   WORLD_LANDMARKS,
   WORLD_REGIONS,
   WorldRegionId,
@@ -26,7 +30,13 @@ export type StoryWeatherStage = 'drizzle' | 'squall' | 'storm_break';
 
 export type BattleAttackKind = 'parryable' | 'crimson_unblockable';
 
-export type BattleEncounterKind = 'breach' | 'boss' | 'barrow';
+export type BattleEncounterKind =
+  | 'breach'
+  | 'boss'
+  | 'barrow'
+  | 'pen_hir'
+  | 'yeun_elez'
+  | 'roch_ruz';
 
 export type CombatAction =
   | 'idle'
@@ -234,16 +244,21 @@ export interface InteractPrompt {
     | 'boat'
     | 'dock_chapel'
     | 'dock_beach'
+    | 'dock_penhir'
+    | 'dock_anse_est'
     | 'yann'
     | 'katell'
     | 'hamlet_signpost'
     | 'barrow_tumulus'
     | 'chapel_altar'
-    | 'stele_shipwreck'
-    | 'stele_calvaire'
-    | 'stele_menhir'
-    | 'stele_hamlet'
-    | 'stele_barrow'
+    | LoreSteleId
+    | 'calvaire_pen_hir'
+    | 'calvaire_yeun'
+    | 'calvaire_brasparts'
+    | 'calvaire_roch_ruz'
+    | 'shrine_pen_hir'
+    | 'shrine_yeun_elez'
+    | 'shrine_roch_ruz'
     | 'boss_replay'
     | 'tavern_hearth'
     | 'tavern_sea_chart'
@@ -417,6 +432,7 @@ export interface GameStore {
   interactPrompt: InteractPrompt | null;
   logbookOpen: boolean;
   settingsOpen: boolean;
+  worldMapOpen: boolean;
   logbook: LogbookEntry[];
   toasts: ToastItem[];
   pointerLocked: boolean;
@@ -447,8 +463,9 @@ export interface GameStore {
     difficulty: number;
   } | null;
 
-  // V8 Countryside Region & Barrow Progression
+  // V8 / V11 Finistère Region, Fast Travel & Encounter Progression
   discoveredRegions: WorldRegionId[];
+  discoveredFastTravel: FastTravelId[];
   activeRegionBanner: {
     id: WorldRegionId;
     title: string;
@@ -456,6 +473,9 @@ export interface GameStore {
     seq: number;
   } | null;
   barrowCleared: boolean;
+  penHirCleared: boolean;
+  yeunElezCleared: boolean;
+  rochRuzCleared: boolean;
 
   // Actions
   selectClass: (classId: ClassId) => void;
@@ -463,6 +483,7 @@ export interface GameStore {
   toggleLantern: () => void;
   toggleLogbook: (open?: boolean) => void;
   toggleSettings: (open?: boolean) => void;
+  toggleWorldMap: (open?: boolean) => void;
   toggleAudioMuted: () => void;
   setMusicVolume: (volume: number) => void;
   setSfxVolume: (volume: number) => void;
@@ -473,6 +494,8 @@ export interface GameStore {
   grantRelic: (id: RelicId) => void;
   markSteleRead: (id: LoreSteleDef['id']) => void;
   discoverRegion: (id: WorldRegionId) => void;
+  discoverFastTravel: (id: FastTravelId) => void;
+  fastTravelTo: (id: FastTravelId) => void;
   fastTravelToCoveOverlook: () => void;
   setPointerLocked: (locked: boolean) => void;
   setGeminiApiKey: (key: string) => void;
@@ -494,7 +517,7 @@ export interface GameStore {
   markWraithBanished: (remaining: number) => void;
 
   // Battle actions
-  startBattle: (arg: boolean | 'breach' | 'boss' | 'barrow') => void;
+  startBattle: (arg: boolean | BattleEncounterKind) => void;
   endBattle: (victory: boolean) => void;
   setBattleState: (
     patch: Partial<BattleState> | ((prev: BattleState) => BattleState)
@@ -502,7 +525,7 @@ export interface GameStore {
   selectBattleTarget: (index: number) => void;
 
   boardBoat: () => void;
-  dockBoat: (pier: 'boarding' | 'chapel') => void;
+  dockBoat: (pier: PierId) => void;
   addLogbookEntry: (entry: Omit<LogbookEntry, 'timestamp'>) => void;
   grantItem: (itemName: string) => void;
   unlockOpenSea: (reason: string) => void;
@@ -593,6 +616,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   interactPrompt: null,
   logbookOpen: false,
   settingsOpen: false,
+  worldMapOpen: false,
   logbook: [],
   toasts: [],
   pointerLocked: false,
@@ -616,8 +640,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
   pendingTensionChoice: null,
 
   discoveredRegions: [],
+  discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
   activeRegionBanner: null,
   barrowCleared: false,
+  penHirCleared: false,
+  yeunElezCleared: false,
+  rochRuzCleared: false,
 
   selectClass: (classId) => {
     const cls = CHARACTER_CLASSES[classId];
@@ -714,8 +742,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       katellMood: 'warm',
       pendingTensionChoice: null,
       discoveredRegions: [],
+      discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
       activeRegionBanner: null,
       barrowCleared: false,
+      penHirCleared: false,
+      yeunElezCleared: false,
+      rochRuzCleared: false,
+      worldMapOpen: false,
       logbook: [
         {
           id: 'arrival_crozon',
@@ -735,14 +768,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   setMode: (mode) => {
-    if (mode !== 'FOOT' && mode !== 'BOAT') {
+    const leavingExploration = mode !== 'FOOT' && mode !== 'BOAT';
+    if (leavingExploration) {
       if (typeof document !== 'undefined' && document.pointerLockElement) {
         document.exitPointerLock?.();
       }
     }
     const weather = get().storyWeatherStage;
     if (mode === 'RITUAL_QTE' && weather === 'drizzle') {
-      set({ mode, storyWeatherStage: 'squall' });
+      set({ mode, storyWeatherStage: 'squall', worldMapOpen: false });
+    } else if (leavingExploration) {
+      set({ mode, worldMapOpen: false });
     } else {
       set({ mode });
     }
@@ -757,7 +793,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (next && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    set({ logbookOpen: next, settingsOpen: next ? false : get().settingsOpen });
+    set({
+      logbookOpen: next,
+      settingsOpen: next ? false : get().settingsOpen,
+      worldMapOpen: next ? false : get().worldMapOpen,
+    });
   },
 
   toggleSettings: (open) => {
@@ -765,7 +805,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (next && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    set({ settingsOpen: next, logbookOpen: next ? false : get().logbookOpen });
+    set({
+      settingsOpen: next,
+      logbookOpen: next ? false : get().logbookOpen,
+      worldMapOpen: next ? false : get().worldMapOpen,
+    });
+  },
+
+  toggleWorldMap: (open) => {
+    const next = open ?? !get().worldMapOpen;
+    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({
+      worldMapOpen: next,
+      logbookOpen: next ? false : get().logbookOpen,
+      settingsOpen: next ? false : get().settingsOpen,
+    });
   },
 
   toggleAudioMuted: () => set((s) => ({ audioMuted: !s.audioMuted })),
@@ -876,6 +932,80 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  discoverFastTravel: (id) => {
+    const state = get();
+    if (state.discoveredFastTravel.includes(id)) return;
+    const pt = FAST_TRAVEL_POINTS.find((p) => p.id === id);
+    if (!pt) return;
+
+    set((s) => ({
+      discoveredFastTravel: s.discoveredFastTravel.includes(id)
+        ? s.discoveredFastTravel
+        : [...s.discoveredFastTravel, id],
+    }));
+
+    if (pt.kind === 'calvaire') {
+      eventBus.emit('CALVAIRE_DISCOVERED', { id: pt.id, title: pt.title });
+      get().pushToast(
+        `Calvaire découvert : ${pt.title} — Voyage rapide déverrouillé !`,
+        'cyan'
+      );
+    } else if (pt.kind === 'pier') {
+      get().pushToast(
+        `Cale découverte : ${pt.title} — Voyage rapide déverrouillé.`,
+        'cyan'
+      );
+    } else {
+      get().pushToast(`Repère découvert : ${pt.title}.`, 'cyan');
+    }
+  },
+
+  fastTravelTo: (id) => {
+    const pt = FAST_TRAVEL_POINTS.find((p) => p.id === id);
+    if (!pt) return;
+
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+
+    const groundY = getWalkableHeight(pt.x, pt.z).height;
+    runtimeState.player.x = pt.x;
+    runtimeState.player.y = groundY;
+    runtimeState.player.z = pt.z;
+    runtimeState.player.vx = 0;
+    runtimeState.player.vz = 0;
+    runtimeState.player.speed = 0;
+    runtimeState.player.yaw = pt.yaw;
+    runtimeState.player.action = 'idle';
+    runtimeState.player.actionTimer = 0;
+    runtimeState.camera.yaw = pt.yaw;
+    runtimeState.camera.pitch = 0.22;
+
+    if (pt.kind === 'pier' && pt.boatX !== undefined && pt.boatZ !== undefined) {
+      runtimeState.boat.x = pt.boatX;
+      runtimeState.boat.z = pt.boatZ;
+      runtimeState.boat.vx = 0;
+      runtimeState.boat.vz = 0;
+      runtimeState.boat.angularVel = 0;
+    }
+
+    set({
+      mode: 'FOOT',
+      worldMapOpen: false,
+      logbookOpen: false,
+      settingsOpen: false,
+      interactPrompt: null,
+    });
+    get().discoverRegion(pt.regionId);
+    eventBus.emit('FAST_TRAVEL', { id: pt.id, title: pt.title });
+    get().pushToast(
+      pt.kind === 'pier'
+        ? `Voyage rapide vers ${pt.title} — Votre barque vous attend à la cale.`
+        : `Voyage rapide vers ${pt.title}.`,
+      'cyan'
+    );
+  },
+
   fastTravelToCoveOverlook: () => {
     const overlook = WORLD_LANDMARKS.coveOverlook;
     const groundY = getWalkableHeight(overlook.x, overlook.z).height;
@@ -889,7 +1019,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.camera.yaw = 0.12;
     runtimeState.camera.pitch = 0.22;
 
-    set({ interactPrompt: null });
+    set((s) => ({
+      interactPrompt: null,
+      discoveredFastTravel: s.discoveredFastTravel.includes('cove_overlook')
+        ? s.discoveredFastTravel
+        : [...s.discoveredFastTravel, 'cove_overlook'],
+    }));
     get().discoverRegion('cove');
     get().pushToast(
       "Vous gagnez le Belvédère de Crozon — la crique battue par le suroît s'ouvre en contrebas !",
@@ -983,9 +1118,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
   startBattle: (arg) => {
     const state = get();
     const encounterKind: BattleEncounterKind =
-      arg === 'barrow' ? 'barrow' : arg === true || arg === 'boss' ? 'boss' : 'breach';
+      arg === true || arg === 'boss'
+        ? 'boss'
+        : arg === 'barrow' ||
+            arg === 'pen_hir' ||
+            arg === 'yeun_elez' ||
+            arg === 'roch_ruz'
+          ? arg
+          : 'breach';
     const isBoss = encounterKind === 'boss';
     const isBarrow = encounterKind === 'barrow';
+    const isPenHir = encounterKind === 'pen_hir';
+    const isYeunElez = encounterKind === 'yeun_elez';
+    const isRochRuz = encounterKind === 'roch_ruz';
     const isStoryEncounter = isBoss;
 
     if (typeof document !== 'undefined' && document.pointerLockElement) {
@@ -996,9 +1141,42 @@ export const useGameStore = create<GameStore>((set, get) => ({
     // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22, 0.10m spread, Menhir left & cove behind)
     // - Barrow: Tumulus Moorland clearing (-8.0, 56.5, yaw 1.35, 0.00m spread, Stone Circle behind Wraiths)
     // - Breach: Open coastal meadow (-10.8, 19.2, yaw 1.18, Spectral Breach Dolmen behind Wraiths)
-    const stageCenterX = isBoss ? -24.5 : isBarrow ? -8.0 : -10.8;
-    const stageCenterZ = isBoss ? 9.5 : isBarrow ? 56.5 : 19.2;
-    const stageYaw = isBoss ? -1.22 : isBarrow ? 1.35 : 1.18;
+    // - Pen-Hir: Cliffside overlook plateau (0.00m spread, facing West toward Tas de Pois)
+    // - Yeun Elez: Youdig central islet (0.00m spread, inside 9.2m stone ring)
+    // - Roc'h Ruz: Quartzite summit ridge (0.55m gentle spread, clear of cairn walls)
+    const stageCenterX = isBoss
+      ? -24.5
+      : isBarrow
+        ? -8.0
+        : isPenHir
+          ? WORLD_LANDMARKS.penHirEncounter.x
+          : isYeunElez
+            ? WORLD_LANDMARKS.yeunEncounter.x
+            : isRochRuz
+              ? WORLD_LANDMARKS.rochRuzEncounter.x
+              : -10.8;
+    const stageCenterZ = isBoss
+      ? 9.5
+      : isBarrow
+        ? 56.5
+        : isPenHir
+          ? WORLD_LANDMARKS.penHirEncounter.z
+          : isYeunElez
+            ? WORLD_LANDMARKS.yeunEncounter.z
+            : isRochRuz
+              ? WORLD_LANDMARKS.rochRuzEncounter.z
+              : 19.2;
+    const stageYaw = isBoss
+      ? -1.22
+      : isBarrow
+        ? 1.35
+        : isPenHir
+          ? 1.38
+          : isYeunElez
+            ? 0.0
+            : isRochRuz
+              ? -0.8
+              : 1.18;
     const stageY = getWalkableHeight(stageCenterX, stageCenterZ).height;
 
     const fwdX = -Math.sin(stageYaw);
@@ -1080,19 +1258,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
             isBoss: false,
           },
         ]
-      : isBarrow
+      : isPenHir
         ? [
             {
-              id: 'wraith-1',
-              name: 'Spectre du Voile',
-              hp: 110,
-              maxHp: 110,
+              id: 'penhir-1',
+              name: 'Revenant de Pen-Hir',
+              hp: 150,
+              maxHp: 150,
               breakGauge: 0,
-              maxBreak: 95,
+              maxBreak: 110,
               broken: false,
               intentName: 'Griffe du Voile',
               intentBeats: 1,
-              damagePerBeat: 17,
+              damagePerBeat: 19,
               markedByVeil: false,
               hitFlash: 0,
               slotIndex: 0,
@@ -1100,16 +1278,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
               isBoss: false,
             },
             {
-              id: 'wraith-2',
-              name: "Ombre d'Ys",
-              hp: 90,
-              maxHp: 90,
+              id: 'penhir-2',
+              name: 'Guetteur des Falaises',
+              hp: 115,
+              maxHp: 115,
               breakGauge: 0,
-              maxBreak: 85,
+              maxBreak: 95,
               broken: false,
               intentName: "Faux d'Ys",
               intentBeats: 2,
-              damagePerBeat: 13,
+              damagePerBeat: 15,
               markedByVeil: false,
               hitFlash: 0,
               slotIndex: 1,
@@ -1117,42 +1295,153 @@ export const useGameStore = create<GameStore>((set, get) => ({
               isBoss: false,
             },
           ]
-        : [
-            {
-              id: 'wraith-1',
-              name: 'Spectre du Voile',
-              hp: 115,
-              maxHp: 115,
-              breakGauge: 0,
-              maxBreak: 100,
-              broken: false,
-              intentName: 'Griffe du Voile',
-              intentBeats: 1,
-              damagePerBeat: 18,
-              markedByVeil: false,
-              hitFlash: 0,
-              slotIndex: 0,
-              alive: true,
-              isBoss: false,
-            },
-            {
-              id: 'wraith-2',
-              name: "Ombre d'Ys",
-              hp: 100,
-              maxHp: 100,
-              breakGauge: 0,
-              maxBreak: 90,
-              broken: false,
-              intentName: "Faux d'Ys",
-              intentBeats: 2,
-              damagePerBeat: 14,
-              markedByVeil: false,
-              hitFlash: 0,
-              slotIndex: 1,
-              alive: true,
-              isBoss: false,
-            },
-          ];
+        : isYeunElez
+          ? [
+              {
+                id: 'yeun-1',
+                name: 'Noyé du Youdig',
+                hp: 165,
+                maxHp: 165,
+                breakGauge: 0,
+                maxBreak: 115,
+                broken: false,
+                intentName: "Souffle de l'Annwn",
+                intentBeats: 2,
+                damagePerBeat: 16,
+                markedByVeil: false,
+                hitFlash: 0,
+                slotIndex: 0,
+                alive: true,
+                isBoss: false,
+              },
+              {
+                id: 'yeun-2',
+                name: 'Feu du Marais',
+                hp: 125,
+                maxHp: 125,
+                breakGauge: 0,
+                maxBreak: 95,
+                broken: false,
+                intentName: "Faux d'Ys",
+                intentBeats: 2,
+                damagePerBeat: 15,
+                markedByVeil: false,
+                hitFlash: 0,
+                slotIndex: 1,
+                alive: true,
+                isBoss: false,
+              },
+            ]
+          : isRochRuz
+            ? [
+                {
+                  id: 'rochruz-1',
+                  name: 'Sentinelle de Quartz',
+                  hp: 185,
+                  maxHp: 185,
+                  breakGauge: 0,
+                  maxBreak: 125,
+                  broken: false,
+                  intentName: 'Griffe du Voile',
+                  intentBeats: 1,
+                  damagePerBeat: 21,
+                  markedByVeil: false,
+                  hitFlash: 0,
+                  slotIndex: 0,
+                  alive: true,
+                  isBoss: false,
+                },
+                {
+                  id: 'rochruz-2',
+                  name: "Ombre de l'Arrée",
+                  hp: 140,
+                  maxHp: 140,
+                  breakGauge: 0,
+                  maxBreak: 105,
+                  broken: false,
+                  intentName: "Faux d'Ys",
+                  intentBeats: 2,
+                  damagePerBeat: 16,
+                  markedByVeil: false,
+                  hitFlash: 0,
+                  slotIndex: 1,
+                  alive: true,
+                  isBoss: false,
+                },
+              ]
+            : isBarrow
+              ? [
+                  {
+                    id: 'wraith-1',
+                    name: 'Spectre du Voile',
+                    hp: 110,
+                    maxHp: 110,
+                    breakGauge: 0,
+                    maxBreak: 95,
+                    broken: false,
+                    intentName: 'Griffe du Voile',
+                    intentBeats: 1,
+                    damagePerBeat: 17,
+                    markedByVeil: false,
+                    hitFlash: 0,
+                    slotIndex: 0,
+                    alive: true,
+                    isBoss: false,
+                  },
+                  {
+                    id: 'wraith-2',
+                    name: "Ombre d'Ys",
+                    hp: 90,
+                    maxHp: 90,
+                    breakGauge: 0,
+                    maxBreak: 85,
+                    broken: false,
+                    intentName: "Faux d'Ys",
+                    intentBeats: 2,
+                    damagePerBeat: 13,
+                    markedByVeil: false,
+                    hitFlash: 0,
+                    slotIndex: 1,
+                    alive: true,
+                    isBoss: false,
+                  },
+                ]
+              : [
+                  {
+                    id: 'wraith-1',
+                    name: 'Spectre du Voile',
+                    hp: 115,
+                    maxHp: 115,
+                    breakGauge: 0,
+                    maxBreak: 100,
+                    broken: false,
+                    intentName: 'Griffe du Voile',
+                    intentBeats: 1,
+                    damagePerBeat: 18,
+                    markedByVeil: false,
+                    hitFlash: 0,
+                    slotIndex: 0,
+                    alive: true,
+                    isBoss: false,
+                  },
+                  {
+                    id: 'wraith-2',
+                    name: "Ombre d'Ys",
+                    hp: 100,
+                    maxHp: 100,
+                    breakGauge: 0,
+                    maxBreak: 90,
+                    broken: false,
+                    intentName: "Faux d'Ys",
+                    intentBeats: 2,
+                    damagePerBeat: 14,
+                    markedByVeil: false,
+                    hitFlash: 0,
+                    slotIndex: 1,
+                    alive: true,
+                    isBoss: false,
+                  },
+                ];
 
     runtimeState.wraiths = [
       {
@@ -1198,11 +1487,37 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     // Relic `torc_tumulus`: +1 Élan at the start of every battle!
     const startAp = state.relics.includes('torc_tumulus') ? 4 : 3;
+    // Relic `tourbe_yeun`: 24 spectral Shield HP at the start of every battle!
+    const startShieldHp = state.relics.includes('tourbe_yeun') ? 24 : 0;
 
     if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(regionBannerTimeoutId);
       regionBannerTimeoutId = null;
     }
+
+    const introCallout = isBoss
+      ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
+      : isPenHir
+        ? 'LES VEILLEURS DE PEN-HIR SURGISSENT !'
+        : isYeunElez
+          ? "LES ÂMES DU YOUDIG S'ÉLÈVENT !"
+          : isRochRuz
+            ? "LA VIGIE DE QUARTZ S'ÉVEILLE !"
+            : isBarrow
+              ? 'LES GARDIENS DU TUMULUS SURGISSENT !'
+              : "FAILLE DE L'ANNWN OUVERTE !";
+
+    const introTitle = isBoss
+      ? "LE SONNEUR ENGLOUTI D'YS"
+      : isPenHir
+        ? 'POINTE DE PEN-HIR'
+        : isYeunElez
+          ? 'GOUFFRE DU YOUDIG'
+          : isRochRuz
+            ? "SOMMET DE ROC'H RUZ"
+            : isBarrow
+              ? 'TUMULUS DES LANDES'
+              : null;
 
     set({
       mode: 'BATTLE',
@@ -1211,6 +1526,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       activeRegionBanner: null,
       logbookOpen: false,
       settingsOpen: false,
+      worldMapOpen: false,
       wraithsSpawned: true,
       activeWraithCount: 2,
       storyWeatherStage: nextWeather,
@@ -1226,27 +1542,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
         maxAp: 6,
         selectedTargetIndex: 0,
         guardActive: false,
-        shieldHp: 0,
+        shieldHp: startShieldHp,
         enemies,
         pendingAction: null,
         attackQte: null,
         enemyTelegraph: null,
         callout: {
-          text: isBoss
-            ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
-            : isBarrow
-              ? 'LES GARDIENS DU TUMULUS SURGISSENT !'
-              : "FAILLE DE L'ANNWN OUVERTE !",
+          text: introCallout,
           tone: isBoss ? 'gold' : 'cyan',
           seq: 1,
         },
         cameraCue: 'wide_dramatic',
         slowMoFactor: 1,
-        cinematicTitle: isBoss
-          ? "LE SONNEUR ENGLOUTI D'YS"
-          : isBarrow
-            ? 'TUMULUS DES LANDES'
-            : null,
+        cinematicTitle: introTitle,
         letterboxActive: false,
         floatingPopups: [],
       },
@@ -1284,6 +1592,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         banishedWraiths: isBoss ? true : state.banishedWraiths,
         bossDefeated: isBoss ? true : state.bossDefeated,
         barrowCleared: encounterKind === 'barrow' ? true : state.barrowCleared,
+        penHirCleared: encounterKind === 'pen_hir' ? true : state.penHirCleared,
+        yeunElezCleared: encounterKind === 'yeun_elez' ? true : state.yeunElezCleared,
+        rochRuzCleared: encounterKind === 'roch_ruz' ? true : state.rochRuzCleared,
         battle: createInitialBattleState(),
         interactPrompt: null,
       });
@@ -1315,6 +1626,48 @@ export const useGameStore = create<GameStore>((set, get) => ({
         get().grantRelic('torc_tumulus');
         state.pushToast(
           'Tumulus des Landes purifié ! Continuez au Nord vers le Belvédère de Crozon.',
+          'cyan'
+        );
+      } else if (encounterKind === 'pen_hir') {
+        state.addLogbookEntry({
+          id: 'pen_hir_purified',
+          title: 'Pointe de Pen-Hir purifiée',
+          summary:
+            "Le Revenant de Pen-Hir et le Guetteur des Falaises ont été renvoyés vers la mer d'Iroise. Sur le promontoire battu par les embruns brillait l'Écaille de Pen-Hir.",
+          category: 'combat',
+          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+        });
+        get().grantRelic('ecaille_pen_hir');
+        state.pushToast(
+          "Pointe de Pen-Hir purifiée ! Les falaises s'apaisent face aux Tas de Pois.",
+          'cyan'
+        );
+      } else if (encounterKind === 'yeun_elez') {
+        state.addLogbookEntry({
+          id: 'yeun_elez_purified',
+          title: 'Gouffre du Youdig apaisé',
+          summary:
+            "Les âmes noyées du marais noir ont regagné le silence de la tourbe. Sur l'îlot central reposait la Tourbe du Yeun.",
+          category: 'combat',
+          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+        });
+        get().grantRelic('tourbe_yeun');
+        state.pushToast(
+          'Gouffre du Youdig apaisé ! Les brumes du Yeun Elez retombent.',
+          'cyan'
+        );
+      } else if (encounterKind === 'roch_ruz') {
+        state.addLogbookEntry({
+          id: 'roch_ruz_purified',
+          title: "Sommet de Roc'h Ruz purifié",
+          summary:
+            "La Sentinelle de Quartz et l'Ombre de l'Arrée ont été brisées sur la plus haute crête du Finistère. Un cristal pur de Quartz de Roc'h Ruz repose au pied du cairn.",
+          category: 'combat',
+          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+        });
+        get().grantRelic('quartz_roch_ruz');
+        state.pushToast(
+          "Sommet de Roc'h Ruz purifié ! La crête des Monts d'Arrée rayonne.",
           'cyan'
         );
       } else {
@@ -1403,6 +1756,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       runtimeState.boat.z = WORLD_LANDMARKS.chapelDockBoatPos.z;
       runtimeState.boat.vx = 0;
       runtimeState.boat.vz = 0;
+      runtimeState.boat.angularVel = 0;
 
       set({
         mode: 'FOOT',
@@ -1411,6 +1765,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         interactPrompt: null,
       });
 
+      get().discoverRegion('cove');
+      get().discoverFastTravel('pier_chapel');
       state.addLogbookEntry({
         id: 'chapel_landing',
         title: 'Accostage à l’Îlot de la Chapelle',
@@ -1424,6 +1780,74 @@ export const useGameStore = create<GameStore>((set, get) => ({
         'Accosté au ponton de la chapelle ! Montez rencontrer Yann le Veilleur.',
         'amber'
       );
+    } else if (pier === 'penhir') {
+      runtimeState.player.x = -244.0;
+      runtimeState.player.y = 0.85;
+      runtimeState.player.z = -18.0;
+      runtimeState.player.yaw = Math.PI * 0.5;
+      runtimeState.camera.yaw = Math.PI * 0.5;
+      runtimeState.camera.pitch = 0.22;
+      runtimeState.boat.x = WORLD_LANDMARKS.penHirDockBoatPos.x;
+      runtimeState.boat.z = WORLD_LANDMARKS.penHirDockBoatPos.z;
+      runtimeState.boat.vx = 0;
+      runtimeState.boat.vz = 0;
+      runtimeState.boat.angularVel = 0;
+
+      set({
+        mode: 'FOOT',
+        arrivedByBoat: true,
+        waterloggedBoat: state.waterloggedBoat || waterlogged,
+        interactPrompt: null,
+      });
+
+      get().discoverRegion('pen_hir');
+      get().discoverFastTravel('pier_penhir');
+      state.addLogbookEntry({
+        id: 'penhir_landing',
+        title: "Accostage à l'Anse de Pen-Hir",
+        summary:
+          "La barque a touché la cale abritée sous les falaises de grès armoricain. Plus haut veillent le calvaire et les Tas de Pois fouettés par l'Iroise.",
+        category: 'navigation',
+        artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+      });
+      state.pushToast(
+        "Accosté à l'Anse de Pen-Hir ! Montez vers le calvaire et les falaises.",
+        'amber'
+      );
+    } else if (pier === 'anse_est') {
+      runtimeState.player.x = 196.0;
+      runtimeState.player.y = 0.85;
+      runtimeState.player.z = -24.0;
+      runtimeState.player.yaw = -Math.PI * 0.5;
+      runtimeState.camera.yaw = -Math.PI * 0.5;
+      runtimeState.camera.pitch = 0.22;
+      runtimeState.boat.x = WORLD_LANDMARKS.eastDockBoatPos.x;
+      runtimeState.boat.z = WORLD_LANDMARKS.eastDockBoatPos.z;
+      runtimeState.boat.vx = 0;
+      runtimeState.boat.vz = 0;
+      runtimeState.boat.angularVel = 0;
+
+      set({
+        mode: 'FOOT',
+        arrivedByBoat: true,
+        waterloggedBoat: state.waterloggedBoat || waterlogged,
+        interactPrompt: null,
+      });
+
+      get().discoverRegion('cove');
+      get().discoverFastTravel('pier_anse_est');
+      state.addLogbookEntry({
+        id: 'anse_est_landing',
+        title: "Accostage à la Cale de l'Anse Est",
+        summary:
+          "La barque est amarrée à l'est de la crique. Le sentier escarpé s'élève vers le dôme de Mont Saint-Michel de Brasparts et les Monts d'Arrée.",
+        category: 'navigation',
+        artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+      });
+      state.pushToast(
+        "Accosté à la Cale de l'Anse Est ! Le sentier monte vers Brasparts.",
+        'amber'
+      );
     } else {
       runtimeState.player.x = -2.2;
       runtimeState.player.y = 0.85;
@@ -1432,6 +1856,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       runtimeState.boat.z = WORLD_LANDMARKS.boatInitialPos.z;
       runtimeState.boat.vx = 0;
       runtimeState.boat.vz = 0;
+      runtimeState.boat.angularVel = 0;
       set({ mode: 'FOOT', interactPrompt: null });
       state.pushToast('Barque amarrée au ponton de la grève.', 'info');
     }
@@ -1769,10 +2194,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
       katellDialogueHistory: [],
       katellMood: 'warm',
       discoveredRegions: [],
+      discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
       activeRegionBanner: null,
       barrowCleared: false,
+      penHirCleared: false,
+      yeunElezCleared: false,
+      rochRuzCleared: false,
       logbookOpen: false,
       settingsOpen: false,
+      worldMapOpen: false,
     });
   },
 }));

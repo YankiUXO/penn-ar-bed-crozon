@@ -3,9 +3,11 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CHARACTER_CLASSES } from '../../config/classes';
 import {
+  DISCOVERABLE_CALVAIRES,
   getWalkableHeight,
   getWorldRegion,
   LORE_STELES,
+  type LoreSteleId,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
 import {
@@ -90,6 +92,7 @@ export function useTpsController(): void {
       store.mode !== 'FOOT' ||
       store.logbookOpen ||
       store.settingsOpen ||
+      store.worldMapOpen ||
       store.beaconCutsceneActive
     ) {
       return;
@@ -142,6 +145,7 @@ export function useTpsController(): void {
       store.mode !== 'FOOT' ||
       store.logbookOpen ||
       store.settingsOpen ||
+      store.worldMapOpen ||
       store.beaconCutsceneActive
     ) {
       return;
@@ -198,6 +202,7 @@ export function useTpsController(): void {
       store.mode !== 'FOOT' ||
       store.logbookOpen ||
       store.settingsOpen ||
+      store.worldMapOpen ||
       store.beaconCutsceneActive
     ) {
       return;
@@ -222,6 +227,20 @@ export function useTpsController(): void {
       store.fastTravelToCoveOverlook();
     } else if (prompt.id === 'barrow_tumulus') {
       store.startBattle('barrow');
+    } else if (prompt.id === 'shrine_pen_hir') {
+      store.startBattle('pen_hir');
+    } else if (prompt.id === 'shrine_yeun_elez') {
+      store.startBattle('yeun_elez');
+    } else if (prompt.id === 'shrine_roch_ruz') {
+      store.startBattle('roch_ruz');
+    } else if (
+      prompt.id === 'calvaire_pen_hir' ||
+      prompt.id === 'calvaire_yeun' ||
+      prompt.id === 'calvaire_brasparts' ||
+      prompt.id === 'calvaire_roch_ruz'
+    ) {
+      store.discoverFastTravel(prompt.id);
+      store.toggleWorldMap(true);
     } else if (prompt.id === 'menhir') {
       store.setMode('RITUAL_QTE');
     } else if (prompt.id === 'boss_replay') {
@@ -230,14 +249,8 @@ export function useTpsController(): void {
       store.grantRelic('medaillon_sainte_marine');
     } else if (prompt.id === 'breach') {
       store.startBattle('breach');
-    } else if (
-      prompt.id === 'stele_hamlet' ||
-      prompt.id === 'stele_barrow' ||
-      prompt.id === 'stele_shipwreck' ||
-      prompt.id === 'stele_calvaire' ||
-      prompt.id === 'stele_menhir'
-    ) {
-      store.markSteleRead(prompt.id);
+    } else if (LORE_STELES.some((s) => s.id === prompt.id)) {
+      store.markSteleRead(prompt.id as LoreSteleId);
     } else if (prompt.id === 'boat') {
       store.boardBoat();
     } else if (prompt.id === 'yann') {
@@ -259,7 +272,14 @@ export function useTpsController(): void {
 
     const onMouseDown = (e: MouseEvent) => {
       const store = useGameStore.getState();
-      if (store.logbookOpen || store.settingsOpen || store.beaconCutsceneActive) return;
+      if (
+        store.logbookOpen ||
+        store.settingsOpen ||
+        store.worldMapOpen ||
+        store.beaconCutsceneActive
+      ) {
+        return;
+      }
       if (store.mode !== 'FOOT' && store.mode !== 'BOAT') return;
 
       soundEngine.init();
@@ -286,7 +306,14 @@ export function useTpsController(): void {
 
     const onMouseMove = (e: MouseEvent) => {
       const store = useGameStore.getState();
-      if (store.logbookOpen || store.settingsOpen || store.beaconCutsceneActive) return;
+      if (
+        store.logbookOpen ||
+        store.settingsOpen ||
+        store.worldMapOpen ||
+        store.beaconCutsceneActive
+      ) {
+        return;
+      }
       if (store.mode !== 'FOOT' && store.mode !== 'BOAT') return;
 
       if (document.pointerLockElement === dom) {
@@ -348,6 +375,7 @@ export function useTpsController(): void {
           if (
             !store.logbookOpen &&
             !store.settingsOpen &&
+            !store.worldMapOpen &&
             !store.beaconCutsceneActive &&
             (store.mode === 'FOOT' || store.mode === 'BOAT')
           ) {
@@ -377,6 +405,7 @@ export function useTpsController(): void {
         store.mode !== 'FOOT' ||
         store.logbookOpen ||
         store.settingsOpen ||
+        store.worldMapOpen ||
         store.beaconCutsceneActive
       ) {
         return;
@@ -481,6 +510,30 @@ export function useTpsController(): void {
           store.discoverRegion(region);
         }
       }
+
+      if (store.mode === 'FOOT') {
+        for (let i = 0; i < DISCOVERABLE_CALVAIRES.length; i++) {
+          const cal = DISCOVERABLE_CALVAIRES[i];
+          if (
+            !store.discoveredFastTravel.includes(cal.id) &&
+            Math.hypot(sx - cal.x, sz - cal.z) < 20.0
+          ) {
+            store.discoverFastTravel(cal.id);
+          }
+        }
+        if (
+          !store.discoveredFastTravel.includes('pier_penhir') &&
+          Math.hypot(sx - WORLD_LANDMARKS.penHirPierTip.x, sz - WORLD_LANDMARKS.penHirPierTip.z) < 14.0
+        ) {
+          store.discoverFastTravel('pier_penhir');
+        }
+        if (
+          !store.discoveredFastTravel.includes('pier_anse_est') &&
+          Math.hypot(sx - WORLD_LANDMARKS.eastPierTip.x, sz - WORLD_LANDMARKS.eastPierTip.z) < 14.0
+        ) {
+          store.discoverFastTravel('pier_anse_est');
+        }
+      }
     }
 
     // Pause TPS movement & camera cleanly during non-FOOT modes or Beacon Ignition Cutscene
@@ -494,7 +547,7 @@ export function useTpsController(): void {
     const cls = CHARACTER_CLASSES[store.classId];
     const p = runtimeState.player;
     const keys = keysRef.current;
-    const controlsBlocked = store.logbookOpen || store.settingsOpen;
+    const controlsBlocked = store.logbookOpen || store.settingsOpen || store.worldMapOpen;
 
     // Timers decay
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
@@ -687,7 +740,7 @@ export function useTpsController(): void {
       Math.hypot(
         runtimeState.boat.x - WORLD_LANDMARKS.boardingPierTip.x,
         runtimeState.boat.z - WORLD_LANDMARKS.boardingPierTip.z
-      ) < 7.0;
+      ) < 8.5;
     const distChapelPier = Math.hypot(
       p.x - WORLD_LANDMARKS.chapelPierTip.x,
       p.z - WORLD_LANDMARKS.chapelPierTip.z
@@ -696,10 +749,52 @@ export function useTpsController(): void {
       Math.hypot(
         runtimeState.boat.x - WORLD_LANDMARKS.chapelPierTip.x,
         runtimeState.boat.z - WORLD_LANDMARKS.chapelPierTip.z
-      ) < 7.0;
+      ) < 8.5;
+    const distPenHirPier = Math.hypot(
+      p.x - WORLD_LANDMARKS.penHirPierTip.x,
+      p.z - WORLD_LANDMARKS.penHirPierTip.z
+    );
+    const boatNearPenHirPier =
+      Math.hypot(
+        runtimeState.boat.x - WORLD_LANDMARKS.penHirPierTip.x,
+        runtimeState.boat.z - WORLD_LANDMARKS.penHirPierTip.z
+      ) < 8.5;
+    const distEastPier = Math.hypot(
+      p.x - WORLD_LANDMARKS.eastPierTip.x,
+      p.z - WORLD_LANDMARKS.eastPierTip.z
+    );
+    const boatNearEastPier =
+      Math.hypot(
+        runtimeState.boat.x - WORLD_LANDMARKS.eastPierTip.x,
+        runtimeState.boat.z - WORLD_LANDMARKS.eastPierTip.z
+      ) < 8.5;
+    const distShrinePenHir = Math.hypot(
+      p.x - WORLD_LANDMARKS.penHirEncounter.x,
+      p.z - WORLD_LANDMARKS.penHirEncounter.z
+    );
+    const distShrineYeun = Math.hypot(
+      p.x - WORLD_LANDMARKS.yeunEncounter.x,
+      p.z - WORLD_LANDMARKS.yeunEncounter.z
+    );
+    const distShrineRochRuz = Math.hypot(
+      p.x - WORLD_LANDMARKS.rochRuzEncounter.x,
+      p.z - WORLD_LANDMARKS.rochRuzEncounter.z
+    );
     const distYann = Math.hypot(p.x - WORLD_LANDMARKS.yannPos.x, p.z - WORLD_LANDMARKS.yannPos.z);
 
-    // Closest unread Lore Stele within 3.2m (covers all 5 steles!)
+    // Closest discoverable Calvaire within 4.0m (opens World Map & ensures unlocked)
+    let nearCalvaire: (typeof DISCOVERABLE_CALVAIRES)[number] | null = null;
+    let bestCalDist = 4.0;
+    for (let i = 0; i < DISCOVERABLE_CALVAIRES.length; i++) {
+      const cal = DISCOVERABLE_CALVAIRES[i];
+      const d = Math.hypot(p.x - cal.x, p.z - cal.z);
+      if (d < bestCalDist) {
+        bestCalDist = d;
+        nearCalvaire = cal;
+      }
+    }
+
+    // Closest unread Lore Stele within 3.2m (covers all 10 steles!)
     let nearStele: (typeof LORE_STELES)[number] | null = null;
     let bestSteleDist = 3.2;
     for (let i = 0; i < LORE_STELES.length; i++) {
@@ -804,6 +899,36 @@ export function useTpsController(): void {
           ? 'Escarmouche rejouable · Cercle mégalithique'
           : 'Escarmouche · Relique : Torc du Tumulus',
       });
+    } else if (distShrinePenHir < 4.5) {
+      store.setInteractPrompt({
+        id: 'shrine_pen_hir',
+        label: '[E] Défier le Revenant de Pen-Hir',
+        sublabel: store.penHirCleared
+          ? 'Duel rejouable · Pointe de Pen-Hir'
+          : 'Relique : Écaille de Pen-Hir',
+      });
+    } else if (distShrineYeun < 4.5) {
+      store.setInteractPrompt({
+        id: 'shrine_yeun_elez',
+        label: '[E] Sonder le Gouffre du Youdig',
+        sublabel: store.yeunElezCleared
+          ? 'Duel rejouable · Marais du Yeun Elez'
+          : 'Relique : Tourbe du Yeun',
+      });
+    } else if (distShrineRochRuz < 4.5) {
+      store.setInteractPrompt({
+        id: 'shrine_roch_ruz',
+        label: "[E] Défier la Sentinelle de Roc'h Ruz",
+        sublabel: store.rochRuzCleared
+          ? "Duel rejouable · Monts d'Arrée"
+          : "Relique : Quartz de Roc'h Ruz",
+      });
+    } else if (nearCalvaire) {
+      store.setInteractPrompt({
+        id: nearCalvaire.id,
+        label: `[E] ${nearCalvaire.title} — Carte du Monde`,
+        sublabel: 'Voyage rapide · Finistère',
+      });
     } else if (distMenhir < 4.8 && !store.menhirActivated) {
       store.setInteractPrompt({
         id: 'menhir',
@@ -836,8 +961,10 @@ export function useTpsController(): void {
       });
     } else if (
       distBoat < 5.5 ||
-      (distBoardPier < 3.8 && boatNearBoardPier) ||
-      (distChapelPier < 3.8 && boatNearChapelPier)
+      (distBoardPier < 4.5 && boatNearBoardPier) ||
+      (distChapelPier < 4.5 && boatNearChapelPier) ||
+      (distPenHirPier < 4.8 && boatNearPenHirPier) ||
+      (distEastPier < 4.8 && boatNearEastPier)
     ) {
       store.setInteractPrompt({
         id: 'boat',

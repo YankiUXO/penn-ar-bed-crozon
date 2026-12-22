@@ -9,21 +9,28 @@ import {
   getCreekCenterZ,
   getTerrainHeight,
   getWaveHeight,
+  isInsideYeunBasin,
   type PierBox,
 } from '../config/crozonWorld';
-import { isInsideChapel, isInsideTavern } from '../config/worldColliders';
+import {
+  isInsideBraspartsChapel,
+  isInsideChapel,
+  isInsideTavern,
+} from '../config/worldColliders';
 import { runtimeState, useGameStore } from '../state/gameStore';
 import {
   createBdToonMaterial,
   createBretonSeaShaderMaterial,
   createBretonSkyShaderMaterial,
-  createBretonTerrainMaterial,
   createCreekStreamShaderMaterial,
   createInkOutlineMaterial,
   createMistShaderMaterial,
 } from '../engine/shaders/bdMaterials';
 import { CrozonFloraAndRocks } from './CrozonFloraAndRocks';
 import { CrozonCountryside } from './CrozonCountryside';
+import { FinistereTerrain } from './FinistereTerrain';
+import { FinistereLandmarks } from './FinistereLandmarks';
+import { FinistereScatter } from './FinistereScatter';
 
 // Deterministic PRNG helper
 function createRng(seed: number): () => number {
@@ -35,66 +42,66 @@ function createRng(seed: number): () => number {
   };
 }
 
-function distToSegment2D(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number
-): number {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const lenSq = dx * dx + dz * dz;
-  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq));
-  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
-}
-
-// Continuous beaten-earth Breton country road & coastal footpath from Hameau de Ker-Ys -> Creek Bridge -> Barrow -> Overlook -> Cove -> Menhir
-const MAIN_ROAD_POINTS: Array<[number, number]> = [
-  [-2.0, 100.5], // Hameau de Ker-Ys Spawn
-  [-3.2, 95.2],
-  [-4.2, 89.2],  // Crossroads Signpost
-  [-4.0, 81.0],
-  [-4.0, 73.2],  // Stone Arch Bridge over Ruisseau de Ker-Ys
-  [-4.8, 64.5],
-  [-8.0, 56.5],  // Tumulus des Landes Barrow clearing
-  [-9.6, 45.5],
-  [-10.0, 34.5], // Coastal Overlook
-  [-12.2, 27.5],
-  [-13.5, 22.0], // Cove Beach
-  [-15.2, 18.0],
-  [-17.2, 14.2], // Spectral Breach Dolmen
-  [-20.4, 11.2],
-  [-23.2, 7.8],  // Runic Menhir Bluff
-];
-
-// Secondary hamlet square, barrow portal, pier & chapel branches
-const BRANCH_SEGMENTS: Array<[number, number, number, number]> = [
-  [-2.0, 100.5, 2.2, 95.8],   // Spawn -> Hamlet Hearth
-  [2.2, 95.8, 4.4, 94.8],     // Hearth -> Katell
-  [-3.2, 95.2, 2.2, 95.8],    // Lane -> Hearth cross
-  [-8.0, 56.5, -11.4, 54.5],  // Barrow clearing -> Tumulus east portal
-  [-13.5, 22.0, -9.5, 19.8],  // Cove Beach -> Pier approach
-  [-9.5, 19.8, -5.8, 16.8],   // Pier approach -> Boarding Pier
-  [17.4, -13.4, 21.2, -17.8], // Chapel Pier -> Chapel stairs
-];
-
-function getDistanceToCliffTrail(x: number, z: number): number {
-  let minD = 999;
-  for (let i = 0; i < MAIN_ROAD_POINTS.length - 1; i++) {
-    const [ax, az] = MAIN_ROAD_POINTS[i];
-    const [bx, bz] = MAIN_ROAD_POINTS[i + 1];
-    const d = distToSegment2D(x, z, ax, az, bx, bz);
-    if (d < minD) minD = d;
+/**
+ * Watertight non-uniform rectilinear Atlantic ocean grid centered on origin:
+ * - Dense 2.0m cell spacing across [-100..+100] around the player/boat for crisp wave displacement
+ * - Smoothly expands to ±1400m horizon in a single crack-free, non-overlapping draw call!
+ */
+function buildHorizonOceanGeometry(): THREE.BufferGeometry {
+  const outerNeg = [-1400, -900, -560, -340, -210, -140];
+  const outerPos = [140, 210, 340, 560, 900, 1400];
+  const innerSegs = 100;
+  const coords: number[] = [...outerNeg];
+  for (let i = 0; i <= innerSegs; i++) {
+    coords.push(-100 + (i / innerSegs) * 200);
   }
-  for (let i = 0; i < BRANCH_SEGMENTS.length; i++) {
-    const [ax, az, bx, bz] = BRANCH_SEGMENTS[i];
-    const d = distToSegment2D(x, z, ax, az, bx, bz);
-    if (d < minD) minD = d;
+  coords.push(...outerPos);
+
+  const n = coords.length;
+  const positions = new Float32Array(n * n * 3);
+  const uvs = new Float32Array(n * n * 2);
+  const indices = new Uint16Array((n - 1) * (n - 1) * 6);
+
+  for (let iz = 0; iz < n; iz++) {
+    const z = coords[iz];
+    const v = (z + 1400) / 2800;
+    for (let ix = 0; ix < n; ix++) {
+      const x = coords[ix];
+      const u = (x + 1400) / 2800;
+      const vi = iz * n + ix;
+      positions[vi * 3] = x;
+      positions[vi * 3 + 1] = 0;
+      positions[vi * 3 + 2] = z;
+      uvs[vi * 2] = u;
+      uvs[vi * 2 + 1] = v;
+    }
   }
-  return minD;
+
+  let ii = 0;
+  for (let iz = 0; iz < n - 1; iz++) {
+    const r0 = iz * n;
+    const r1 = (iz + 1) * n;
+    for (let ix = 0; ix < n - 1; ix++) {
+      const a = r0 + ix;
+      const b = r1 + ix;
+      const c = r0 + ix + 1;
+      const d = r1 + ix + 1;
+      indices[ii++] = a;
+      indices[ii++] = b;
+      indices[ii++] = c;
+      indices[ii++] = c;
+      indices[ii++] = b;
+      indices[ii++] = d;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 /**
@@ -617,7 +624,7 @@ const CloudbreakLightShafts: React.FC<{
 const DrownedSpiresOfYs: React.FC<{ stormBreakRef: React.MutableRefObject<number> }> = ({
   stormBreakRef,
 }) => {
-  const backlightMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const backlightMatRef = useRef<THREE.ShaderMaterial>(null);
 
   const mats = useMemo(
     () => ({
@@ -627,10 +634,46 @@ const DrownedSpiresOfYs: React.FC<{ stormBreakRef: React.MutableRefObject<number
         emissive: '#4fc2b8',
         emissiveIntensity: 1.9,
       }),
-      backlightMat: new THREE.MeshBasicMaterial({
-        color: '#dfd8bc',
+      backlightMat: new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color('#dfd8bc') },
+          uOpacity: { value: 0.12 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vNormalW;
+          varying vec3 vWorldPos;
+          void main() {
+            vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vNormalW = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          varying vec3 vNormalW;
+          varying vec3 vWorldPos;
+          void main() {
+            vec2 centered = (vUv - 0.5) * 2.0;
+            float dist = length(centered * vec2(0.95, 1.05));
+            float radial = 1.0 - smoothstep(0.08, 0.96, dist);
+            radial = radial * radial;
+            vec3 V = normalize(cameraPosition - vWorldPos);
+            float facing = smoothstep(0.14, 0.58, abs(dot(normalize(vNormalW), V)));
+            float camDist = length(cameraPosition - vWorldPos);
+            float farFade = 1.0 - smoothstep(140.0, 290.0, camDist);
+            float alpha = radial * facing * farFade * uOpacity;
+            if (alpha < 0.004) discard;
+            gl_FragColor = vec4(uColor, alpha);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
         transparent: true,
-        opacity: 0.12,
         depthWrite: false,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
@@ -650,7 +693,7 @@ const DrownedSpiresOfYs: React.FC<{ stormBreakRef: React.MutableRefObject<number
     if (backlightMatRef.current) {
       const brk = stormBreakRef.current;
       const pulse = 0.92 + Math.sin(clock.elapsedTime * 0.9) * 0.08;
-      backlightMatRef.current.opacity = (0.04 + brk * 0.24) * pulse;
+      backlightMatRef.current.uniforms.uOpacity.value = (0.04 + brk * 0.24) * pulse;
     }
   });
 
@@ -872,9 +915,12 @@ const WoodenPier: React.FC<{
   const widthZ = pier.maxZ - pier.minZ;
   const centerX = (pier.minX + pier.maxX) * 0.5;
   const centerZ = (pier.minZ + pier.maxZ) * 0.5;
+  const isEastTip = Math.abs(tipPos.x - pier.maxX) <= Math.abs(tipPos.x - pier.minX);
 
   const { planks, pilings, bollardPos, lanternPostPos } = useMemo(() => {
-    const rng = createRng(pier.id === 'boarding' ? 17 : 43);
+    const seed =
+      pier.id === 'boarding' ? 17 : pier.id === 'chapel' ? 43 : pier.id === 'penhir' ? 71 : 97;
+    const rng = createRng(seed);
     const plankCount = Math.max(10, Math.round(lengthX / 0.42));
     const plankStep = lengthX / plankCount;
     const plankArr: Array<{ x: number; rotZ: number; rotY: number; zShift: number; dark: boolean }> =
@@ -895,8 +941,7 @@ const WoodenPier: React.FC<{
       const px = pier.minX + 0.35 + (i / (pilingCols - 1)) * (lengthX - 0.7);
       for (const side of [-1, 1]) {
         const pz = centerZ + side * (widthZ * 0.5 - 0.18);
-        const isTip =
-          (pier.id === 'boarding' && i === pilingCols - 1) || (pier.id === 'chapel' && i === 0);
+        const isTip = (isEastTip && i === pilingCols - 1) || (!isEastTip && i === 0);
         pilingArr.push({
           x: px,
           z: pz,
@@ -905,27 +950,28 @@ const WoodenPier: React.FC<{
       }
     }
 
-    const tipX = pier.id === 'boarding' ? pier.maxX - 0.25 : pier.minX + 0.25;
+    const tipX = isEastTip ? pier.maxX - 0.25 : pier.minX + 0.25;
     const bPos: [number, number, number] = [tipX, pier.deckY, pier.maxZ - 0.32];
     const lPos: [number, number, number] = [
       tipX,
       pier.deckY,
-      pier.id === 'boarding' ? pier.minZ + 0.25 : pier.minZ + 0.28,
+      isEastTip ? pier.minZ + 0.25 : pier.minZ + 0.28,
     ];
 
     return { planks: plankArr, pilings: pilingArr, bollardPos: bPos, lanternPostPos: lPos };
-  }, [pier, lengthX, widthZ, centerZ]);
+  }, [pier, lengthX, widthZ, centerZ, isEastTip]);
 
   useFrame(({ clock }) => {
     if (lanternLightRef.current) {
       const t = clock.elapsedTime;
-      const offset = pier.id === 'boarding' ? 0 : 2.3;
+      const offset =
+        pier.id === 'boarding' ? 0 : pier.id === 'chapel' ? 2.3 : pier.id === 'penhir' ? 4.1 : 5.9;
       lanternLightRef.current.intensity =
         9.6 + Math.sin(t * 6.5 + offset) * 0.9 + Math.sin(t * 13.0) * 0.4;
     }
   });
 
-  const armDir = pier.id === 'boarding' ? 0.38 : -0.38;
+  const armDir = isEastTip ? 0.38 : -0.38;
 
   return (
     <group>
@@ -970,7 +1016,7 @@ const WoodenPier: React.FC<{
         <mesh position={[0, 0.48, 0]} material={ironMat}>
           <cylinderGeometry args={[0.19, 0.15, 0.08, 8]} />
         </mesh>
-        <group position={[pier.id === 'boarding' ? -0.45 : 0.45, 0.05, -0.15]}>
+        <group position={[isEastTip ? -0.45 : 0.45, 0.05, -0.15]}>
           <mesh rotation={[Math.PI / 2, 0, 0]} material={ropeMat}>
             <torusGeometry args={[0.24, 0.055, 6, 14]} />
           </mesh>
@@ -989,7 +1035,7 @@ const WoodenPier: React.FC<{
         </mesh>
         <mesh
           position={[armDir * 0.6, 2.22, 0]}
-          rotation={[0, 0, pier.id === 'boarding' ? 0.12 : -0.12]}
+          rotation={[0, 0, isEastTip ? 0.12 : -0.12]}
           material={darkWoodMat}
         >
           <boxGeometry args={[0.72, 0.09, 0.09]} />
@@ -2526,7 +2572,7 @@ const BretonStormRain: React.FC<{
       let wy = focusY - 3.2 + oy;
       const wz = focusZ + oz;
 
-      if (isInsideTavern(wx, wz) || isInsideChapel(wx, wz)) {
+      if (isInsideTavern(wx, wz) || isInsideChapel(wx, wz) || isInsideBraspartsChapel(wx, wz)) {
         wy = -50;
       }
 
@@ -2553,7 +2599,7 @@ const BretonStormRain: React.FC<{
       const life = (t * sp.speed + sp.phase) % 1.0;
       const sx = focusX + sp.ox;
       const sz = focusZ + sp.oz;
-      if (isInsideTavern(sx, sz) || isInsideChapel(sx, sz)) {
+      if (isInsideTavern(sx, sz) || isInsideChapel(sx, sz) || isInsideBraspartsChapel(sx, sz)) {
         m.visible = false;
         continue;
       }
@@ -2683,6 +2729,8 @@ export const CrozonCove: React.FC = () => {
 
   const bgColorRef = useRef<THREE.Color>(null);
   const fogRef = useRef<THREE.Fog>(null);
+  const skyMeshRef = useRef<THREE.Mesh>(null);
+  const oceanMeshRef = useRef<THREE.Mesh>(null);
   const skyMatRef = useRef<THREE.ShaderMaterial>(null);
   const seaMatRef = useRef<THREE.ShaderMaterial>(null);
   const creekMatRef = useRef<THREE.ShaderMaterial>(null);
@@ -2692,11 +2740,12 @@ export const CrozonCove: React.FC = () => {
   const ambientLightRef = useRef<THREE.AmbientLight>(null);
   const mistRefs = useRef<Array<THREE.Mesh | null>>([]);
 
-  // Smoothly damped continuous weather & inland-to-coast scalars (zero allocations in useFrame)
+  // Smoothly damped continuous weather, coast & Yeun Elez basin scalars (zero allocations in useFrame)
   const squallWeightRef = useRef<number>(0);
   const stormBreakWeightRef = useRef<number>(0);
   const coastProxRef = useRef<number>(0);
-  const scratchFogColRef = useRef<THREE.Color>(new THREE.Color('#4b585d'));
+  const yeunWeightRef = useRef<number>(0);
+  const scratchFogColRef = useRef<THREE.Color>(new THREE.Color('#4e5a56'));
   const scratchDirColRef = useRef<THREE.Color>(new THREE.Color('#cbd6da'));
   const scratchHoriColRef = useRef<THREE.Color>(new THREE.Color('#c2c7bd'));
 
@@ -2706,6 +2755,7 @@ export const CrozonCove: React.FC = () => {
       fogDrizzle: new THREE.Color('#4b585d'),
       fogSquall: new THREE.Color('#323e44'),
       fogBreak: new THREE.Color('#5b6a70'),
+      fogYeun: new THREE.Color('#3b4943'),
       dirDrizzle: new THREE.Color('#cbd6da'),
       dirSquall: new THREE.Color('#9fb3bd'),
       dirBreak: new THREE.Color('#e8e1d2'),
@@ -2718,11 +2768,10 @@ export const CrozonCove: React.FC = () => {
 
   const {
     skyMat,
+    oceanGeom,
     seaMat,
     creekGeom,
     creekMat,
-    terrainGeom,
-    terrainMat,
     outlineMat,
     woodMat,
     darkWoodMat,
@@ -2734,27 +2783,8 @@ export const CrozonCove: React.FC = () => {
   } = useMemo(() => {
     const outline = createInkOutlineMaterial('#0b0f11');
 
-    // 1. Expanded 170x200 Breton Countryside + Cove Terrain centered at (0, 0, 28) -> x: [-85..+85], z: [-72..+128]
-    const tGeom = new THREE.PlaneGeometry(170, 200, 168, 192);
-    tGeom.rotateX(-Math.PI / 2);
-    tGeom.translate(0, 0, 28);
-    const tPos = tGeom.attributes.position;
-    const trailMask = new Float32Array(tPos.count);
-    for (let i = 0; i < tPos.count; i++) {
-      const vx = tPos.getX(i);
-      const vz = tPos.getZ(i);
-      const vy = getTerrainHeight(vx, vz);
-      tPos.setY(i, vy);
-      if (vy > 1.15) {
-        const d = getDistanceToCliffTrail(vx, vz);
-        const m = Math.max(0, 1 - d / 2.35);
-        trailMask[i] = m * m;
-      } else {
-        trailMask[i] = 0;
-      }
-    }
-    tGeom.setAttribute('aTrail', new THREE.BufferAttribute(trailMask, 1));
-    tGeom.computeVertexNormals();
+    // 1. Watertight non-uniform rectilinear Atlantic ocean grid (±1400m horizon, 2.0m inner cells)
+    const oGeom = buildHorizonOceanGeometry();
 
     // 2. Sculpted Curved Highland Creek Ribbon (Ruisseau de Ker-Ys) following getCreekCenterZ(x) at y = 6.75m
     const cGeom = new THREE.PlaneGeometry(96, 6.2, 120, 8);
@@ -2795,11 +2825,10 @@ export const CrozonCove: React.FC = () => {
 
     return {
       skyMat: createBretonSkyShaderMaterial(),
+      oceanGeom: oGeom,
       seaMat: createBretonSeaShaderMaterial(),
       creekGeom: cGeom,
       creekMat: createCreekStreamShaderMaterial(),
-      terrainGeom: tGeom,
-      terrainMat: createBretonTerrainMaterial(),
       outlineMat: outline,
       woodMat: createBdToonMaterial('#5c4b3c', { textureKind: 'wood', textureRepeat: [1, 2] }),
       darkWoodMat: createBdToonMaterial('#41352b', { textureKind: 'wood', textureRepeat: [2, 1] }),
@@ -2817,11 +2846,10 @@ export const CrozonCove: React.FC = () => {
   useEffect(() => {
     return () => {
       skyMat.dispose();
+      oceanGeom.dispose();
       seaMat.dispose();
       creekGeom.dispose();
       creekMat.dispose();
-      terrainGeom.dispose();
-      terrainMat.dispose();
       woodMat.dispose();
       darkWoodMat.dispose();
       ropeMat.dispose();
@@ -2831,11 +2859,10 @@ export const CrozonCove: React.FC = () => {
     };
   }, [
     skyMat,
+    oceanGeom,
     seaMat,
     creekGeom,
     creekMat,
-    terrainGeom,
-    terrainMat,
     woodMat,
     darkWoodMat,
     ropeMat,
@@ -2848,22 +2875,36 @@ export const CrozonCove: React.FC = () => {
     const delta = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
 
-    // Live player/boat position for dynamic inland-to-coast atmosphere & crisp shadow camera tracking
+    // Live player/boat position for dynamic open-world atmosphere, sky/ocean tracking & crisp shadow frustum
     const isBoat = useGameStore.getState().mode === 'BOAT';
     const focusX = isBoat ? runtimeState.boat.x : runtimeState.player.x;
+    const focusY = isBoat ? runtimeState.boat.y : runtimeState.player.y;
     const focusZ = isBoat ? runtimeState.boat.z : runtimeState.player.z;
 
-    const targetCoast = getCoastProximity(focusZ);
+    if (skyMeshRef.current) {
+      skyMeshRef.current.position.set(focusX, 0, focusZ);
+    }
+    if (oceanMeshRef.current) {
+      // Snap ocean grid to 4m (exact 2x multiple of the 2.0m inner cell spacing) so waves stay rock-steady
+      const oceanX = Math.round(focusX * 0.25) * 4.0;
+      const oceanZ = Math.round(focusZ * 0.25) * 4.0;
+      oceanMeshRef.current.position.set(oceanX, WATER_LEVEL, oceanZ);
+    }
+
+    const targetCoast = getCoastProximity(focusX, focusZ);
+    const targetYeun = isInsideYeunBasin(focusX, focusZ) ? 1.0 : 0.0;
     const targetSquall = storyWeatherStage === 'squall' ? 1.0 : 0.0;
     const targetBreak = storyWeatherStage === 'storm_break' ? 1.0 : 0.0;
     const blendRate = 1.0 - Math.exp(-delta * 1.15);
     squallWeightRef.current += (targetSquall - squallWeightRef.current) * blendRate;
     stormBreakWeightRef.current += (targetBreak - stormBreakWeightRef.current) * blendRate;
     coastProxRef.current += (targetCoast - coastProxRef.current) * blendRate;
+    yeunWeightRef.current += (targetYeun - yeunWeightRef.current) * blendRate;
 
     const sql = squallWeightRef.current;
     const brk = stormBreakWeightRef.current;
     const coast = coastProxRef.current;
+    const yeun = yeunWeightRef.current;
 
     const period = sql > 0.5 ? 6.8 : brk > 0.5 ? 32.0 : 17.4;
     const cycle = t % period;
@@ -2880,7 +2921,8 @@ export const CrozonCove: React.FC = () => {
       .copy(weatherColors.fogInland)
       .lerp(weatherColors.fogDrizzle, coast)
       .lerp(weatherColors.fogSquall, sql)
-      .lerp(weatherColors.fogBreak, brk);
+      .lerp(weatherColors.fogBreak, brk)
+      .lerp(weatherColors.fogYeun, yeun * (0.85 - brk * 0.2));
     const dirCol = scratchDirColRef.current
       .copy(weatherColors.dirDrizzle)
       .lerp(weatherColors.dirSquall, sql)
@@ -2890,8 +2932,19 @@ export const CrozonCove: React.FC = () => {
       .lerp(weatherColors.horiSquall, sql)
       .lerp(weatherColors.horiBreak, brk);
 
-    const fogNearVal = (26 - coast * 6) - sql * 6 + brk * 5;
-    const fogFarVal = (118 - coast * 16) - sql * 20 + brk * 20;
+    // Finistère open-world sightlines: storm_break 95..760, drizzle 65/48..540/440, squall 24..165, Yeun Elez eerie mist
+    const baseNear = 65 - coast * 17;
+    const baseFar = 540 - coast * 100;
+    let fogNearVal = baseNear * (1 - sql) + 24 * sql;
+    let fogFarVal = baseFar * (1 - sql) + 165 * sql;
+    fogNearVal = fogNearVal * (1 - brk) + 95 * brk;
+    fogFarVal = fogFarVal * (1 - brk) + 760 * brk;
+    if (yeun > 0.001) {
+      const yeunNear = 24 + brk * 14;
+      const yeunFar = 115 + brk * 45;
+      fogNearVal = fogNearVal * (1 - yeun) + yeunNear * yeun;
+      fogFarVal = fogFarVal * (1 - yeun) + yeunFar * yeun;
+    }
 
     if (bgColorRef.current) {
       bgColorRef.current.copy(fogCol);
@@ -2904,12 +2957,13 @@ export const CrozonCove: React.FC = () => {
 
     if (stormLightRef.current) {
       stormLightRef.current.color.copy(dirCol);
-      stormLightRef.current.intensity = 1.84 - sql * 0.38 + brk * 0.46 + flash * 0.62;
-      // Snap shadow camera follow to 2m grid so both Hamlet (z~100) and Cove (z~0) get crisp non-shimmering shadows
+      stormLightRef.current.intensity = 1.84 - sql * 0.38 + brk * 0.46 + flash * 0.62 - yeun * 0.22;
+      // Snap shadow camera follow to 2m grid in X/Y/Z so high peaks (Brasparts 74m, Roc'h Ruz 92m) cast crisp shadows
       const snapX = Math.round(focusX * 0.5) * 2.0;
+      const snapY = Math.round(focusY * 0.5) * 2.0;
       const snapZ = Math.round(focusZ * 0.5) * 2.0;
-      stormLightRef.current.position.set(snapX - 24, 42, snapZ + 20);
-      stormLightRef.current.target.position.set(snapX, 5, snapZ);
+      stormLightRef.current.position.set(snapX - 24, snapY + 42, snapZ + 20);
+      stormLightRef.current.target.position.set(snapX, snapY, snapZ);
       stormLightRef.current.target.updateMatrixWorld();
     }
     if (horizonFlashLightRef.current) {
@@ -2917,7 +2971,7 @@ export const CrozonCove: React.FC = () => {
       horizonFlashLightRef.current.intensity = 0.64 - sql * 0.18 + brk * 0.62 + flash * 1.35;
     }
     if (hemiLightRef.current) {
-      hemiLightRef.current.intensity = 1.18 - sql * 0.24 + brk * 0.22;
+      hemiLightRef.current.intensity = 1.18 - sql * 0.24 + brk * 0.22 - yeun * 0.12;
     }
     if (ambientLightRef.current) {
       ambientLightRef.current.intensity = 0.32 - sql * 0.08 + brk * 0.08;
@@ -2936,6 +2990,8 @@ export const CrozonCove: React.FC = () => {
       seaMatRef.current.uniforms.uSquall.value = sql;
       seaMatRef.current.uniforms.uStormBreak.value = brk;
       seaMatRef.current.uniforms.uFogColor.value.copy(fogCol);
+      seaMatRef.current.uniforms.uFogNear.value = fogNearVal;
+      seaMatRef.current.uniforms.uFogFar.value = fogFarVal;
     }
     if (creekMatRef.current) {
       creekMatRef.current.uniforms.uTime.value = t;
@@ -2961,12 +3017,12 @@ export const CrozonCove: React.FC = () => {
 
   return (
     <group>
-      {/* Dynamic 3-Stage Story Weather & Inland-to-Coast Sky + Fog */}
+      {/* Dynamic 3-Stage Story Weather, Inland-to-Coast & Yeun Elez Sky + Fog */}
       <color ref={bgColorRef} attach="background" args={['#4e5a56']} />
-      <fog ref={fogRef} attach="fog" args={['#4e5a56', 26, 118]} />
+      <fog ref={fogRef} attach="fog" args={['#4e5a56', 65, 540]} />
 
-      <mesh position={[0, 0, 28]} renderOrder={-10}>
-        <sphereGeometry args={[210, 36, 24]} />
+      <mesh ref={skyMeshRef} position={[0, 0, 100]} renderOrder={-10} frustumCulled={false}>
+        <sphereGeometry args={[1350, 36, 24]} />
         <primitive object={skyMat} ref={skyMatRef} attach="material" />
       </mesh>
 
@@ -2982,14 +3038,14 @@ export const CrozonCove: React.FC = () => {
       {/* Dynamic Player-Tracking Storm Skylight + Horizon Fill + Hemisphere */}
       <directionalLight
         ref={stormLightRef}
-        position={[-26, 42, 120]}
+        position={[-26, 51, 120]}
         color="#cbd6da"
         intensity={1.84}
         castShadow
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
-        shadow-camera-near={4}
-        shadow-camera-far={135}
+        shadow-camera-near={2}
+        shadow-camera-far={180}
         shadow-camera-left={-52}
         shadow-camera-right={52}
         shadow-camera-top={52}
@@ -3006,27 +3062,38 @@ export const CrozonCove: React.FC = () => {
       <hemisphereLight ref={hemiLightRef} args={['#84949a', '#343e41', 1.18]} />
       <ambientLight ref={ambientLightRef} color="#526065" intensity={0.32} />
 
-      {/* Expanded 170x200 World-Space Multi-Layer Painterly Breton Terrain (Hamlet -> Creek -> Barrow -> Cove) */}
-      <mesh geometry={terrainGeom} material={terrainMat} receiveShadow />
+      {/* V11 16x16 Chunked LOD Finistère Terrain (1,280 x 1,280m, 5-biome gouache + ink hatching) */}
+      <FinistereTerrain />
 
       {/* Animated Highland Breton Brook (Ruisseau de Ker-Ys) flowing under the Stone Arch Bridge */}
       <mesh geometry={creekGeom} renderOrder={2}>
         <primitive object={creekMat} ref={creekMatRef} attach="material" />
       </mesh>
 
-      {/* Deep Stormy Atlantic Ocean cleanly scoped to the Northern Cove (z: -114..+26, never clipping inland gorges!) */}
-      <mesh position={[0, WATER_LEVEL, -44]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[190, 140, 144, 112]} />
+      {/* Crack-free Horizon-Spanning Stormy Atlantic Ocean (2.0m inner cells -> ±1400m horizon, 1 draw call) */}
+      <mesh
+        ref={oceanMeshRef}
+        geometry={oceanGeom}
+        position={[0, WATER_LEVEL, 0]}
+        receiveShadow
+        frustumCulled={false}
+      >
         <primitive object={seaMat} ref={seaMatRef} attach="material" />
       </mesh>
 
-      {/* Coastal Flora, Trees, Chiseled Dolmen, Sea Stacks, Coastal Lore Steles & Shipwreck */}
+      {/* Coastal Flora, Trees, Chiseled Dolmen, Sea Stacks (incl. Tas de Pois), Coastal Lore Steles & Shipwreck */}
       <CrozonFloraAndRocks />
 
       {/* V8 Breton Countryside: Hameau de Ker-Ys, Stone Arch Bridge, Megalithic Barrow Circle, Inland Woods & Steles */}
       <CrozonCountryside />
 
-      {/* Two Weathered Dark Oak Piers with Amber Storm Lanterns */}
+      {/* V11 Finistère Open World Landmarks: Pen-Hir, Yeun Elez & Causeways, Brasparts Chapel, Roc'h Ruz, Calvaires & Steles */}
+      <FinistereLandmarks />
+
+      {/* V11 Streamed Chunk Scatter: Pooled Instanced Oaks, Pines, Granite/Quartz Tors, Ruin Walls & Flora Tufts */}
+      <FinistereScatter />
+
+      {/* Four Weathered Dark Oak Piers with Amber Storm Lanterns */}
       {PIERS.map((pier) => (
         <WoodenPier
           key={pier.id}
@@ -3034,7 +3101,11 @@ export const CrozonCove: React.FC = () => {
           tipPos={
             pier.id === 'boarding'
               ? WORLD_LANDMARKS.boardingPierTip
-              : WORLD_LANDMARKS.chapelPierTip
+              : pier.id === 'chapel'
+              ? WORLD_LANDMARKS.chapelPierTip
+              : pier.id === 'penhir'
+              ? WORLD_LANDMARKS.penHirPierTip
+              : WORLD_LANDMARKS.eastPierTip
           }
           woodMat={woodMat}
           darkWoodMat={darkWoodMat}

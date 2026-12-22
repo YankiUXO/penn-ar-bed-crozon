@@ -900,6 +900,9 @@ class BattleController {
       if (!target || !target.alive) return 0;
 
       let dmg = rawDmg;
+      if (isCritHit && store.relics.includes('quartz_roch_ruz')) {
+        dmg *= 1.2;
+      }
       if (target.markedByVeil) {
         dmg *= 1.5;
         target.markedByVeil = false;
@@ -928,7 +931,10 @@ class BattleController {
         const remaining = enemies.filter((e) => e.alive).length;
         eventBus.emit('WRAITH_BANISHED', { wraithId: target.id, remaining });
       } else if (!target.broken && breakGain > 0) {
-        target.breakGauge = Math.min(target.maxBreak, target.breakGauge + breakGain);
+        const scaledBreak = store.relics.includes('ecaille_pen_hir')
+          ? Math.round(breakGain * 1.18)
+          : breakGain;
+        target.breakGauge = Math.min(target.maxBreak, target.breakGauge + scaledBreak);
         if (target.breakGauge >= target.maxBreak) {
           target.broken = true;
           anyBroke = true;
@@ -1587,7 +1593,10 @@ class BattleController {
       const remaining = enemies.filter((e) => e.alive).length;
       eventBus.emit('WRAITH_BANISHED', { wraithId: target.id, remaining });
     } else if (!target.broken) {
-      target.breakGauge = Math.min(target.maxBreak, target.breakGauge + 50);
+      const counterBreak = store.relics.includes('ecaille_pen_hir')
+        ? Math.round(50 * 1.18)
+        : 50;
+      target.breakGauge = Math.min(target.maxBreak, target.breakGauge + counterBreak);
       if (target.breakGauge >= target.maxBreak) {
         target.broken = true;
         brokeTarget = true;

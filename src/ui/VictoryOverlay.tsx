@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
 import { LORE_STELES } from '../config/crozonWorld';
-import { RELICS_CATALOG } from '../config/relics';
+import { RELIC_LIST, RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { runtimeState, useGameStore } from '../state/gameStore';
 
@@ -45,7 +45,7 @@ export const VictoryOverlay: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/84 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/85 backdrop-blur-sm p-4">
       <div
         className="pointer-events-none fixed inset-0 -z-10 bg-cover bg-center opacity-20 mix-blend-luminosity"
         style={{ backgroundImage: `url('${import.meta.env.BASE_URL}art/cove-boat.jpeg')` }}
@@ -60,7 +60,7 @@ export const VictoryOverlay: React.FC = () => {
             className="w-full h-full object-cover object-center opacity-85"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#100f0d] via-[#100f0d]/45 to-transparent" />
-          <div className="absolute top-3 left-4 inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#090c0e]/92 border border-[#c89b4b]/55 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">
+          <div className="absolute top-3 left-4 inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#090c0e]/90 border border-[#c89b4b]/55 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">
             <Trophy className="w-3.5 h-3.5" />
             <span>Vertical Slice Accompli</span>
           </div>
@@ -118,7 +118,7 @@ export const VictoryOverlay: React.FC = () => {
                 Reliques d&apos;Ys
               </div>
               <div className="font-serif text-sm font-bold text-[#e6c47c] mt-0.5">
-                {relics.length} / 4 obtenues
+                {relics.length} / {RELIC_LIST.length} obtenues
               </div>
             </div>
 
@@ -144,7 +144,7 @@ export const VictoryOverlay: React.FC = () => {
           </div>
 
           {(relics.length > 0 || revealedSecrets.length > 0) && (
-            <div className="p-3 bg-[#090c0e]/78 border border-[#2f373b] space-y-1.5">
+            <div className="p-3 bg-[#090c0e]/80 border border-[#2f373b] space-y-1.5">
               <div className="text-[10.5px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#c89b4b]" />
                 <span>Reliques &amp; Révélations emportées en mer :</span>

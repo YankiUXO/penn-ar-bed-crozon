@@ -1,0 +1,607 @@
+{
+  "schemaVersion": "11.0",
+  "world": {
+    "minX": -560.0,
+    "maxX": 720.0,
+    "sizeX": 1280.0,
+    "minZ": -320.0,
+    "maxZ": 960.0,
+    "sizeZ": 1280.0,
+    "chunksX": 16,
+    "chunksZ": 16,
+    "chunkSize": 80,
+    "waterLevel": 0.0,
+    "creekWaterLevel": 6.75,
+    "yeunWaterLevel": 22.0,
+    "coreBox": {
+      "minX": -46.0,
+      "maxX": 42.0,
+      "minZ": -36.0,
+      "maxZ": 112.0,
+      "feather": 24.0
+    }
+  },
+  "encoding": {
+    "demSize": 512,
+    "demMinY": -20.0,
+    "demMaxY": 110.0,
+    "demBytes": 524288,
+    "format": "uint16-le row-major iz=0..511 (north -320 -> south +960), ix=0..511 (west -560 -> east +720)",
+    "masksBytes": 168854,
+    "masksChannels": {
+      "R": "biome/highland scalar (0=coastal/cliff, 128=heather/gorse landes, 255=pale-quartzite tors)",
+      "G": "beaten trail/road mask (0..255)",
+      "B": "Yeun Elez peat bog mask (>=180 submerged basin, 64..180 wet peat margins)",
+      "A": "128 + round(cliffWeight * 127) (always >= 128)"
+    },
+    "parchmentMapBytes": 714696
+  },
+  "provenance": {
+    "crozonPatch": {
+      "name": "crozon_pen_hir",
+      "bbox": {
+        "latMin": 48.22,
+        "latMax": 48.315,
+        "lonMin": -4.67,
+        "lonMax": -4.43
+      },
+      "tileRange": {
+        "x0": 1994,
+        "x1": 1997,
+        "y0": 1418,
+        "y1": 1420,
+        "z": 12
+      },
+      "tileCount": 12,
+      "mosaicShape": [
+        768,
+        1024
+      ],
+      "elevationMinM": -10.71,
+      "elevationMaxM": 113.33,
+      "elevationMedianM": 0.0,
+      "tiles": [
+        {
+          "z": 12,
+          "x": 1994,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1994/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1994_1418.png"
+        },
+        {
+          "z": 12,
+          "x": 1995,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1995/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1995_1418.png"
+        },
+        {
+          "z": 12,
+          "x": 1996,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1996/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1996_1418.png"
+        },
+        {
+          "z": 12,
+          "x": 1997,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1997/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1997_1418.png"
+        },
+        {
+          "z": 12,
+          "x": 1994,
+          "y": 1419,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1994/1419.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1994_1419.png"
+        },
+        {
+          "z": 12,
+          "x": 1995,
+          "y": 1419,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1995/1419.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1995_1419.png"
+        },
+        {
+          "z": 12,
+          "x": 1996,
+          "y": 1419,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1996/1419.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1996_1419.png"
+        },
+        {
+          "z": 12,
+          "x": 1997,
+          "y": 1419,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1997/1419.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1997_1419.png"
+        },
+        {
+          "z": 12,
+          "x": 1994,
+          "y": 1420,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1994/1420.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1994_1420.png"
+        },
+        {
+          "z": 12,
+          "x": 1995,
+          "y": 1420,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1995/1420.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1995_1420.png"
+        },
+        {
+          "z": 12,
+          "x": 1996,
+          "y": 1420,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1996/1420.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1996_1420.png"
+        },
+        {
+          "z": 12,
+          "x": 1997,
+          "y": 1420,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/1997/1420.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_1997_1420.png"
+        }
+      ]
+    },
+    "arreePatch": {
+      "name": "monts_d_arree",
+      "bbox": {
+        "latMin": 48.31,
+        "latMax": 48.43,
+        "lonMin": -4.02,
+        "lonMax": -3.82
+      },
+      "tileRange": {
+        "x0": 2002,
+        "x1": 2004,
+        "y0": 1416,
+        "y1": 1418,
+        "z": 12
+      },
+      "tileCount": 9,
+      "mosaicShape": [
+        768,
+        768
+      ],
+      "elevationMinM": 43.6,
+      "elevationMaxM": 379.34,
+      "elevationMedianM": 219.17,
+      "tiles": [
+        {
+          "z": 12,
+          "x": 2002,
+          "y": 1416,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2002/1416.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2002_1416.png"
+        },
+        {
+          "z": 12,
+          "x": 2003,
+          "y": 1416,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2003/1416.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2003_1416.png"
+        },
+        {
+          "z": 12,
+          "x": 2004,
+          "y": 1416,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2004/1416.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2004_1416.png"
+        },
+        {
+          "z": 12,
+          "x": 2002,
+          "y": 1417,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2002/1417.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2002_1417.png"
+        },
+        {
+          "z": 12,
+          "x": 2003,
+          "y": 1417,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2003/1417.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2003_1417.png"
+        },
+        {
+          "z": 12,
+          "x": 2004,
+          "y": 1417,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2004/1417.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2004_1417.png"
+        },
+        {
+          "z": 12,
+          "x": 2002,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2002/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2002_1418.png"
+        },
+        {
+          "z": 12,
+          "x": 2003,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2003/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2003_1418.png"
+        },
+        {
+          "z": 12,
+          "x": 2004,
+          "y": 1418,
+          "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/2004/1418.png",
+          "cache": "/tmp/pab_dem_tile_cache/12_2004_1418.png"
+        }
+      ]
+    },
+    "totalRealTiles": 21,
+    "compressionNote": "Smooth non-linear S-curve compression across the Aulne gap (x \u2208 [10, 185]) bridging Crozon/Pen-Hir Terrarium patch (lon -4.662..-4.447) to Monts d'Arr\u00e9e patch (lon -4.008..-3.840), with stylized ~2.5x vertical relief exaggeration relative to compressed horizontal scale (Crozon 0.34x + HP 0.22x; Arr\u00e9e 0.28x above 175m baseline + HP 0.24x)."
+  },
+  "verification": {
+    "demStats": {
+      "minY": -14.965,
+      "maxY": 92.0,
+      "highestPoint": {
+        "x": 547.2,
+        "z": 494.1,
+        "y": 92.0
+      }
+    },
+    "maskStats": {
+      "alphaMin": 128,
+      "alphaMax": 255,
+      "trailCoveragePct": 1.27,
+      "bogSubmergedPct": 3.07,
+      "bogMarginPct": 0.56,
+      "highlandPct": 11.85
+    },
+    "landmarkHeights": {
+      "penHirOverlook": {
+        "x": -310.0,
+        "z": 35.0,
+        "targetY": 38.0,
+        "actualY": 38.001,
+        "deltaM": 0.001
+      },
+      "penHirCalvaire": {
+        "x": -284.0,
+        "z": 48.0,
+        "targetY": 36.0,
+        "actualY": 35.973,
+        "deltaM": -0.027
+      },
+      "penHirEncounter": {
+        "x": -325.0,
+        "z": 22.0,
+        "targetY": 37.0,
+        "actualY": 37.001,
+        "deltaM": 0.001
+      },
+      "stele_pen_hir": {
+        "x": -296.0,
+        "z": 42.0,
+        "targetY": 37.0,
+        "actualY": 37.012,
+        "deltaM": 0.012
+      },
+      "yeunIslet": {
+        "x": 265.0,
+        "z": 520.0,
+        "targetY": 23.2,
+        "actualY": 23.2,
+        "deltaM": 0.0
+      },
+      "yeunCalvaire": {
+        "x": 168.0,
+        "z": 444.0,
+        "targetY": 24.1,
+        "actualY": 24.099,
+        "deltaM": -0.001
+      },
+      "stele_yeun_entry": {
+        "x": 158.0,
+        "z": 452.0,
+        "targetY": 23.3,
+        "actualY": 23.295,
+        "deltaM": -0.005
+      },
+      "stele_youdig": {
+        "x": 274.0,
+        "z": 514.0,
+        "targetY": 22.95,
+        "actualY": 22.951,
+        "deltaM": 0.001
+      },
+      "braspartsChapel": {
+        "x": 235.0,
+        "z": 255.0,
+        "targetY": 74.0,
+        "actualY": 73.974,
+        "deltaM": -0.026
+      },
+      "braspartsCalvaire": {
+        "x": 216.0,
+        "z": 272.0,
+        "targetY": 69.0,
+        "actualY": 68.895,
+        "deltaM": -0.105
+      },
+      "stele_brasparts": {
+        "x": 224.0,
+        "z": 266.0,
+        "targetY": 71.5,
+        "actualY": 71.625,
+        "deltaM": 0.125
+      },
+      "rochTrevezelPeak": {
+        "x": 510.0,
+        "z": 330.0,
+        "targetY": 82.0,
+        "actualY": 82.0,
+        "deltaM": 0.0
+      },
+      "rochRuzSummit": {
+        "x": 545.0,
+        "z": 495.0,
+        "targetY": 92.0,
+        "actualY": 91.991,
+        "deltaM": -0.009
+      },
+      "rochRuzEncounter": {
+        "x": 538.0,
+        "z": 488.0,
+        "targetY": 89.8,
+        "actualY": 89.889,
+        "deltaM": 0.089
+      },
+      "rochRuzCalvaire": {
+        "x": 492.0,
+        "z": 472.0,
+        "targetY": 79.0,
+        "actualY": 78.999,
+        "deltaM": -0.001
+      },
+      "stele_roch_ruz": {
+        "x": 526.0,
+        "z": 480.0,
+        "targetY": 86.2,
+        "actualY": 86.092,
+        "deltaM": -0.108
+      }
+    },
+    "landmarkPadFlatness": {
+      "penHirOverlook": {
+        "radiusCheckedM": 5.0,
+        "minY": 37.709,
+        "maxY": 38.001,
+        "spanM": 0.292
+      },
+      "penHirCalvaire": {
+        "radiusCheckedM": 3.3,
+        "minY": 35.217,
+        "maxY": 36.219,
+        "spanM": 1.002
+      },
+      "penHirEncounter": {
+        "radiusCheckedM": 9.3,
+        "minY": 36.986,
+        "maxY": 37.384,
+        "spanM": 0.397
+      },
+      "yeunIslet": {
+        "radiusCheckedM": 7.3,
+        "minY": 23.008,
+        "maxY": 23.2,
+        "spanM": 0.192
+      },
+      "yeunCalvaire": {
+        "radiusCheckedM": 4.0,
+        "minY": 23.881,
+        "maxY": 24.116,
+        "spanM": 0.234
+      },
+      "braspartsChapel": {
+        "radiusCheckedM": 5.6,
+        "minY": 72.777,
+        "maxY": 73.974,
+        "spanM": 1.197
+      },
+      "braspartsCalvaire": {
+        "radiusCheckedM": 3.6,
+        "minY": 67.907,
+        "maxY": 69.879,
+        "spanM": 1.972
+      },
+      "rochTrevezelPeak": {
+        "radiusCheckedM": 4.0,
+        "minY": 81.762,
+        "maxY": 82.0,
+        "spanM": 0.239
+      },
+      "rochRuzEncounter": {
+        "radiusCheckedM": 2.6,
+        "minY": 89.296,
+        "maxY": 90.433,
+        "spanM": 1.137
+      },
+      "rochRuzCalvaire": {
+        "radiusCheckedM": 3.6,
+        "minY": 78.166,
+        "maxY": 79.344,
+        "spanM": 1.178
+      }
+    },
+    "trailChecks": {
+      "ker_ys_to_pen_hir": {
+        "lengthM": 338.5,
+        "minY": 8.71,
+        "maxY": 38.0,
+        "maxSlope": 0.1845,
+        "maxSlopeAt": [
+          -279.3,
+          49.3
+        ],
+        "ok": true
+      },
+      "pen_hir_pier_ramp": {
+        "lengthM": 139.6,
+        "minY": 1.14,
+        "maxY": 35.97,
+        "maxSlope": 0.2902,
+        "maxSlopeAt": [
+          -257.3,
+          -17.0
+        ],
+        "ok": true
+      },
+      "ker_ys_to_se_crossroads": {
+        "lengthM": 134.1,
+        "minY": 9.17,
+        "maxY": 20.96,
+        "maxSlope": 0.2611,
+        "maxSlopeAt": [
+          100.3,
+          196.3
+        ],
+        "ok": true
+      },
+      "se_crossroads_to_brasparts": {
+        "lengthM": 216.1,
+        "minY": 20.96,
+        "maxY": 73.99,
+        "maxSlope": 0.328,
+        "maxSlopeAt": [
+          217.3,
+          270.9
+        ],
+        "ok": true
+      },
+      "brasparts_to_anse_est": {
+        "lengthM": 303.8,
+        "minY": 0.97,
+        "maxY": 73.97,
+        "maxSlope": 0.3233,
+        "maxSlopeAt": [
+          238.1,
+          251.7
+        ],
+        "ok": true
+      },
+      "se_crossroads_to_yeun_west": {
+        "lengthM": 285.8,
+        "minY": 20.75,
+        "maxY": 24.12,
+        "maxSlope": 0.0589,
+        "maxSlopeAt": [
+          148.0,
+          454.5
+        ],
+        "ok": true
+      },
+      "brasparts_to_yeun_north": {
+        "lengthM": 243.7,
+        "minY": 22.64,
+        "maxY": 73.97,
+        "maxSlope": 0.2847,
+        "maxSlopeAt": [
+          236.9,
+          257.3
+        ],
+        "ok": true
+      },
+      "brasparts_to_trevezel": {
+        "lengthM": 287.8,
+        "minY": 70.01,
+        "maxY": 82.0,
+        "maxSlope": 0.13,
+        "maxSlopeAt": [
+          450.1,
+          306.3
+        ],
+        "ok": true
+      },
+      "trevezel_to_roch_ruz": {
+        "lengthM": 206.4,
+        "minY": 75.75,
+        "maxY": 91.99,
+        "maxSlope": 0.3055,
+        "maxSlopeAt": [
+          535.2,
+          485.9
+        ],
+        "ok": true
+      },
+      "yeun_east_to_roch_ruz_calvaire": {
+        "lengthM": 265.7,
+        "minY": 22.69,
+        "maxY": 79.0,
+        "maxSlope": 0.2895,
+        "maxSlopeAt": [
+          495.9,
+          564.5
+        ],
+        "ok": true
+      }
+    },
+    "globalMaxTrailSlope": 0.328,
+    "deepSeaChannels": {
+      "openAtlanticMaxY": -4.273,
+      "openAtlanticMinY": -14.964,
+      "openAtlanticOk": true,
+      "tasDePois": {
+        "tas_1": {
+          "x": -378.0,
+          "z": 12.0,
+          "centerY": -10.4,
+          "maxRingY": -10.19,
+          "ok": true
+        },
+        "tas_2": {
+          "x": -418.0,
+          "z": -8.0,
+          "centerY": -10.87,
+          "maxRingY": -10.64,
+          "ok": true
+        },
+        "tas_3": {
+          "x": -458.0,
+          "z": -28.0,
+          "centerY": -11.35,
+          "maxRingY": -11.22,
+          "ok": true
+        },
+        "tas_4": {
+          "x": -496.0,
+          "z": -48.0,
+          "centerY": -12.08,
+          "maxRingY": -11.87,
+          "ok": true
+        }
+      },
+      "docks": {
+        "penhirDock": -4.601,
+        "anseEstDock": -4.601
+      }
+    },
+    "yeunCausewayBeds": {
+      "yeun_west": {
+        "minBedY": 20.78,
+        "maxBedY": 20.99,
+        "submergedOk": true
+      },
+      "yeun_north": {
+        "minBedY": 20.83,
+        "maxBedY": 21.44,
+        "submergedOk": true
+      },
+      "yeun_east": {
+        "minBedY": 20.7,
+        "maxBedY": 20.85,
+        "submergedOk": true
+      }
+    },
+    "v10CoreMaxSeamDiffM": 1.034
+  }
+}

@@ -1,11 +1,19 @@
 import {
   BRIDGES,
+  CORE_MAX_X,
+  CORE_MAX_Z,
+  CORE_MIN_X,
+  CORE_MIN_Z,
+  DISCOVERABLE_CALVAIRES,
   LORE_STELES,
   PIERS,
+  PierId,
   WORLD_LANDMARKS,
+  YEUN_WATER_LEVEL,
   getCreekCenterZ,
   getTerrainHeight,
   getWalkableHeight,
+  isInsideYeunBasin,
 } from './crozonWorld';
 
 // ============================================================================
@@ -125,6 +133,69 @@ export function isInsideChapel(x: number, z: number): boolean {
   const lz = dx * CHAPEL_SIN + dz * CHAPEL_COS;
   return Math.abs(lx) < 2.3 && lz > -3.1 && lz < 3.2;
 }
+
+/**
+ * Returns true when (x, z) lies inside the V10 handcrafted inner core box (optionally padded).
+ */
+export function isInsideV10Core(x: number, z: number, pad = 0): boolean {
+  return (
+    x >= CORE_MIN_X - pad &&
+    x <= CORE_MAX_X + pad &&
+    z >= CORE_MIN_Z - pad &&
+    z <= CORE_MAX_Z + pad
+  );
+}
+
+// Mont Saint-Michel de Brasparts summit chapel (local +Z doorway faces SW toward braspartsCalvaire)
+export const BRASPARTS_CHAPEL_FACING_YAW = Math.atan2(
+  WORLD_LANDMARKS.braspartsCalvaire.x - WORLD_LANDMARKS.braspartsChapel.x,
+  WORLD_LANDMARKS.braspartsCalvaire.z - WORLD_LANDMARKS.braspartsChapel.z
+);
+const BRASPARTS_CHAPEL_COS = Math.cos(BRASPARTS_CHAPEL_FACING_YAW);
+const BRASPARTS_CHAPEL_SIN = Math.sin(BRASPARTS_CHAPEL_FACING_YAW);
+
+export function isInsideBraspartsChapel(x: number, z: number): boolean {
+  const dx = x - WORLD_LANDMARKS.braspartsChapel.x;
+  const dz = z - WORLD_LANDMARKS.braspartsChapel.z;
+  const lx = dx * BRASPARTS_CHAPEL_COS - dz * BRASPARTS_CHAPEL_SIN;
+  const lz = dx * BRASPARTS_CHAPEL_SIN + dz * BRASPARTS_CHAPEL_COS;
+  return Math.abs(lx) < 2.55 && lz > -3.45 && lz < 3.55;
+}
+
+// Pointe de Pen-Hir memorial cross & coastal cliff parapet segments (leaves NW path to encounter clear)
+export const PEN_HIR_CROSS_POS = { x: -313.8, z: 34.2 } as const;
+export const PEN_HIR_PARAPET_RUNS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+  [
+    [-308.0, 44.5],
+    [-316.0, 42.5],
+    [-320.5, 37.5],
+    [-321.5, 32.5],
+  ],
+];
+
+// Roc'h Ruz summit quartz cairn & crumbled stone watch-wall segments
+export const ROCH_RUZ_CAIRN_POS = { x: 547.8, z: 497.2 } as const;
+export const ROCH_RUZ_WALL_RUNS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+  [
+    [541.0, 501.0],
+    [547.0, 502.5],
+    [552.5, 499.0],
+  ],
+  [
+    [550.5, 491.5],
+    [546.0, 486.5],
+  ],
+];
+
+// Yeun Elez Youdig islet standing stone ring (6 pillars with clear openings for all 3 causeways & stele)
+export const YEUN_ISLET_RING_STONES: ReadonlyArray<StandingStoneSpec> = [
+  { dx: Math.cos(-2.25) * 9.2, dz: Math.sin(-2.25) * 9.2, h: 3.1, rx: 0.56, rz: 0.44, ry: 0.4, seed: 501 },
+  { dx: Math.cos(-1.2) * 9.2, dz: Math.sin(-1.2) * 9.2, h: 3.4, rx: 0.6, rz: 0.46, ry: -0.5, seed: 509 },
+  { dx: Math.cos(0.82) * 9.2, dz: Math.sin(0.82) * 9.2, h: 2.9, rx: 0.54, rz: 0.42, ry: 1.1, seed: 517 },
+  { dx: Math.cos(1.52) * 9.2, dz: Math.sin(1.52) * 9.2, h: 3.55, rx: 0.62, rz: 0.48, ry: 0.12, seed: 525 },
+  { dx: Math.cos(2.22) * 9.2, dz: Math.sin(2.22) * 9.2, h: 2.8, rx: 0.52, rz: 0.42, ry: -0.78, seed: 533 },
+  { dx: Math.cos(2.92) * 9.2, dz: Math.sin(2.92) * 9.2, h: 3.25, rx: 0.58, rz: 0.44, ry: 0.88, seed: 541 },
+];
 
 // 14 Inland gnarled Breton oaks & pines (Hamlet, Creek Hollow, Barrow & Overlook)
 export const INLAND_TREE_SPECS: ReadonlyArray<HeroTreeSpec> = [
@@ -540,6 +611,45 @@ export interface ObbCollider extends BaseCollider {
 
 export type StaticCollider = CircleCollider | SegmentCollider | ObbCollider;
 
+export type DynamicColliderSpec =
+  | {
+      kind: 'circle';
+      category: ColliderCategory;
+      label: string;
+      x: number;
+      z: number;
+      r: number;
+      heightAboveGround: number;
+      blocksCamera: boolean;
+      explicitTopY?: number;
+    }
+  | {
+      kind: 'segment';
+      category: ColliderCategory;
+      label: string;
+      ax: number;
+      az: number;
+      bx: number;
+      bz: number;
+      r: number;
+      heightAboveGround: number;
+      blocksCamera: boolean;
+      explicitTopY?: number;
+    }
+  | {
+      kind: 'obb';
+      category: ColliderCategory;
+      label: string;
+      x: number;
+      z: number;
+      halfW: number;
+      halfD: number;
+      yaw: number;
+      heightAboveGround: number;
+      blocksCamera: boolean;
+      explicitTopY?: number;
+    };
+
 export interface MoveResult {
   x: number;
   y: number;
@@ -548,7 +658,7 @@ export interface MoveResult {
   onStructure: boolean;
   onPier: boolean;
   onBridge: boolean;
-  pierId: 'boarding' | 'chapel' | null;
+  pierId: PierId | null;
 }
 
 export interface ColliderStats {
@@ -563,8 +673,11 @@ export interface ColliderStats {
   total: number;
 }
 
-const ALL_COLLIDERS: StaticCollider[] = [];
+const ALL_COLLIDERS: Array<StaticCollider | null> = [];
 const SPATIAL_GRID = new Map<number, number[]>();
+const FREE_SLOTS: number[] = [];
+const CHUNK_COLLIDER_SLOTS = new Map<string, number[]>();
+let activeDynamicColliderCount = 0;
 
 function localToWorld(
   ox: number,
@@ -614,7 +727,7 @@ const [tKeeperX, tKeeperZ] = localToWorld(
 );
 export const TAVERN_PATRON_KEEPER_WORLD = { x: tKeeperX, z: tKeeperZ } as const;
 
-function addCircle(
+function makeCircleCollider(
   category: ColliderCategory,
   label: string,
   x: number,
@@ -623,9 +736,9 @@ function addCircle(
   heightAboveGround: number,
   blocksCamera: boolean,
   explicitTopY?: number
-): void {
+): CircleCollider {
   const topY = explicitTopY ?? getTerrainHeight(x, z) + heightAboveGround;
-  ALL_COLLIDERS.push({
+  return {
     kind: 'circle',
     category,
     label,
@@ -638,10 +751,10 @@ function addCircle(
     maxX: x + r,
     minZ: z - r,
     maxZ: z + r,
-  });
+  };
 }
 
-function addSegment(
+function makeSegmentCollider(
   category: ColliderCategory,
   label: string,
   ax: number,
@@ -650,10 +763,11 @@ function addSegment(
   bz: number,
   r: number,
   heightAboveGround: number,
-  blocksCamera: boolean
-): void {
-  const topY = Math.max(getTerrainHeight(ax, az), getTerrainHeight(bx, bz)) + heightAboveGround;
-  ALL_COLLIDERS.push({
+  blocksCamera: boolean,
+  explicitTopY?: number
+): SegmentCollider {
+  const topY = explicitTopY ?? Math.max(getTerrainHeight(ax, az), getTerrainHeight(bx, bz)) + heightAboveGround;
+  return {
     kind: 'segment',
     category,
     label,
@@ -668,10 +782,10 @@ function addSegment(
     maxX: Math.max(ax, bx) + r,
     minZ: Math.min(az, bz) - r,
     maxZ: Math.max(az, bz) + r,
-  });
+  };
 }
 
-function addObb(
+function makeObbCollider(
   category: ColliderCategory,
   label: string,
   x: number,
@@ -682,13 +796,13 @@ function addObb(
   heightAboveGround: number,
   blocksCamera: boolean,
   explicitTopY?: number
-): void {
+): ObbCollider {
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
   const extX = Math.abs(halfW * cos) + Math.abs(halfD * sin);
   const extZ = Math.abs(halfW * sin) + Math.abs(halfD * cos);
   const topY = explicitTopY ?? getTerrainHeight(x, z) + heightAboveGround;
-  ALL_COLLIDERS.push({
+  return {
     kind: 'obb',
     category,
     label,
@@ -704,11 +818,96 @@ function addObb(
     maxX: x + extX,
     minZ: z - extZ,
     maxZ: z + extZ,
-  });
+  };
+}
+
+function addCircle(
+  category: ColliderCategory,
+  label: string,
+  x: number,
+  z: number,
+  r: number,
+  heightAboveGround: number,
+  blocksCamera: boolean,
+  explicitTopY?: number
+): void {
+  ALL_COLLIDERS.push(makeCircleCollider(category, label, x, z, r, heightAboveGround, blocksCamera, explicitTopY));
+}
+
+function addSegment(
+  category: ColliderCategory,
+  label: string,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  r: number,
+  heightAboveGround: number,
+  blocksCamera: boolean
+): void {
+  ALL_COLLIDERS.push(makeSegmentCollider(category, label, ax, az, bx, bz, r, heightAboveGround, blocksCamera));
+}
+
+function addObb(
+  category: ColliderCategory,
+  label: string,
+  x: number,
+  z: number,
+  halfW: number,
+  halfD: number,
+  yaw: number,
+  heightAboveGround: number,
+  blocksCamera: boolean,
+  explicitTopY?: number
+): void {
+  ALL_COLLIDERS.push(makeObbCollider(category, label, x, z, halfW, halfD, yaw, heightAboveGround, blocksCamera, explicitTopY));
 }
 
 function cellKey(cx: number, cz: number): number {
-  return ((cx + 256) << 10) | (cz + 256);
+  return (cx + 2048) * 4096 + (cz + 2048);
+}
+
+function insertIntoSpatialGrid(idx: number, col: StaticCollider): void {
+  const minCx = Math.floor(col.minX / GRID_CELL_SIZE);
+  const maxCx = Math.floor(col.maxX / GRID_CELL_SIZE);
+  const minCz = Math.floor(col.minZ / GRID_CELL_SIZE);
+  const maxCz = Math.floor(col.maxZ / GRID_CELL_SIZE);
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const key = cellKey(cx, cz);
+      let bucket = SPATIAL_GRID.get(key);
+      if (!bucket) {
+        bucket = [];
+        SPATIAL_GRID.set(key, bucket);
+      }
+      bucket.push(idx);
+    }
+  }
+}
+
+function removeFromSpatialGrid(idx: number, col: StaticCollider): void {
+  const minCx = Math.floor(col.minX / GRID_CELL_SIZE);
+  const maxCx = Math.floor(col.maxX / GRID_CELL_SIZE);
+  const minCz = Math.floor(col.minZ / GRID_CELL_SIZE);
+  const maxCz = Math.floor(col.maxZ / GRID_CELL_SIZE);
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const key = cellKey(cx, cz);
+      const bucket = SPATIAL_GRID.get(key);
+      if (!bucket) continue;
+      for (let b = 0; b < bucket.length; b++) {
+        if (bucket[b] === idx) {
+          const last = bucket.length - 1;
+          bucket[b] = bucket[last];
+          bucket.pop();
+          break;
+        }
+      }
+      if (bucket.length === 0) {
+        SPATIAL_GRID.delete(key);
+      }
+    }
+  }
 }
 
 function buildStaticWorldColliders(): ColliderStats {
@@ -808,10 +1007,47 @@ function buildStaticWorldColliders(): ColliderStats {
   }
   addCircle('megalith', 'chapel_altar', WORLD_LANDMARKS.chapelAltar.x, WORLD_LANDMARKS.chapelAltar.z, 0.72, 1.15, false);
 
-  // 3E. 5 Lore Steles
+  // 3E. All Lore Steles (5 V10 + 5 V11 Finistère)
   for (let i = 0; i < LORE_STELES.length; i++) {
     const st = LORE_STELES[i];
     addCircle('megalith', st.id, st.x, st.z, 0.45, 1.4, false);
+  }
+
+  // 3F. V11 Finistère Permanent Landmarks
+  // Mont Saint-Michel de Brasparts hollow 5-wall chapel (open SW doorway toward Calvaire) & altar
+  const bc = WORLD_LANDMARKS.braspartsChapel;
+  const braspartsWalls: ReadonlyArray<{ label: string; lx: number; lz: number; hw: number; hd: number }> = [
+    { label: 'brasparts_wall_left', lx: -2.6, lz: 0, hw: 0.24, hd: 3.65 },
+    { label: 'brasparts_wall_right', lx: 2.6, lz: 0, hw: 0.24, hd: 3.65 },
+    { label: 'brasparts_wall_back', lx: 0, lz: -3.43, hw: 2.84, hd: 0.24 },
+    { label: 'brasparts_wall_front_left', lx: -1.87, lz: 3.43, hw: 0.97, hd: 0.24 },
+    { label: 'brasparts_wall_front_right', lx: 1.87, lz: 3.43, hw: 0.97, hd: 0.24 },
+  ];
+  for (const bw of braspartsWalls) {
+    const [wx, wz] = localToWorld(bc.x, bc.z, BRASPARTS_CHAPEL_FACING_YAW, bw.lx, bw.lz);
+    addObb('megalith', bw.label, wx, wz, bw.hw, bw.hd, BRASPARTS_CHAPEL_FACING_YAW, 3.8, true);
+  }
+  const [bAltarX, bAltarZ] = localToWorld(bc.x, bc.z, BRASPARTS_CHAPEL_FACING_YAW, 0, -2.15);
+  addCircle('megalith', 'brasparts_altar', bAltarX, bAltarZ, 0.78, 1.2, false);
+
+  // Pointe de Pen-Hir lookout memorial cross & cliff parapet segments
+  addCircle('megalith', 'pen_hir_memorial_cross', PEN_HIR_CROSS_POS.x, PEN_HIR_CROSS_POS.z, 1.1, 5.5, true);
+
+  // Roc'h Ruz summit quartz cairn shrine
+  addCircle('megalith', 'roch_ruz_cairn', ROCH_RUZ_CAIRN_POS.x, ROCH_RUZ_CAIRN_POS.z, 1.35, 3.4, true);
+
+  // Yeun Elez Youdig islet standing stone ring pillars
+  for (let i = 0; i < YEUN_ISLET_RING_STONES.length; i++) {
+    const st = YEUN_ISLET_RING_STONES[i];
+    addCircle(
+      'megalith',
+      `yeun_ring_stone_${i}`,
+      WORLD_LANDMARKS.yeunIslet.x + st.dx,
+      WORLD_LANDMARKS.yeunIslet.z + st.dz,
+      Math.max(st.rx, st.rz) * 0.85,
+      st.h,
+      true
+    );
   }
 
   // 4. Buildings & Solid Props
@@ -855,6 +1091,10 @@ function buildStaticWorldColliders(): ColliderStats {
   addCircle('prop', 'peasant_cart', PEASANT_CART.x, PEASANT_CART.z, 1.65, 1.35, false);
   addCircle('prop', 'hamlet_signpost', WORLD_LANDMARKS.hamletSignpost.x, WORLD_LANDMARKS.hamletSignpost.z, 0.45, 2.8, false);
   addCircle('prop', 'calvaire', CALVAIRE_POS.x, CALVAIRE_POS.z, 0.85, 3.0, true);
+  for (let i = 0; i < DISCOVERABLE_CALVAIRES.length; i++) {
+    const cal = DISCOVERABLE_CALVAIRES[i];
+    addCircle('prop', cal.id, cal.x, cal.z, 0.9, 3.4, true);
+  }
   addObb('prop', 'shipwreck', SHIPWRECK_POS.x, SHIPWRECK_POS.z, 1.15, 2.15, SHIPWRECK_POS.rotationY, 1.35, false);
   addCircle('prop', 'npc_yann', WORLD_LANDMARKS.yannPos.x, WORLD_LANDMARKS.yannPos.z, 0.72, 1.9, false);
   addCircle('prop', 'yann_chart_barrel', WORLD_LANDMARKS.yannPos.x + 0.84, WORLD_LANDMARKS.yannPos.z + 0.44, 0.55, 1.1, false);
@@ -871,11 +1111,13 @@ function buildStaticWorldColliders(): ColliderStats {
     false
   );
 
-  // 5. All 5 Dry-Stone Muret Wall Runs (2D capsule segments, r = 0.42m)
+  // 5. Dry-Stone Muret Wall Runs & V11 Summit Watch-Walls (2D capsule segments, r = 0.42m)
   let muretSegCount = 0;
   const registerMuretRuns = (
     prefix: string,
-    runs: ReadonlyArray<ReadonlyArray<readonly [number, number]>>
+    runs: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+    wallHeight = 0.95,
+    blocksCamera = false
   ) => {
     for (let r = 0; r < runs.length; r++) {
       const pts = runs[r];
@@ -888,8 +1130,8 @@ function buildStaticWorldColliders(): ColliderStats {
           pts[i + 1][0],
           pts[i + 1][1],
           0.42,
-          0.95,
-          false
+          wallHeight,
+          blocksCamera
         );
         muretSegCount++;
       }
@@ -897,40 +1139,44 @@ function buildStaticWorldColliders(): ColliderStats {
   };
   registerMuretRuns('inland_muret', INLAND_MURET_RUNS);
   registerMuretRuns('coastal_muret', COASTAL_MURET_RUNS);
+  registerMuretRuns('roch_ruz_wall', ROCH_RUZ_WALL_RUNS, 1.35, false);
 
-  // 6. Bridge Stone Parapets & Flared End-Piers (BRIDGES[0])
+  // 6. Bridge Stone Parapets & Pen-Hir Coastal Parapet Segments
   const bridgeTopY = (BRIDGES[0]?.deckY ?? 8.2) + 1.48;
   addObb('parapet', 'bridge_parapet_west', (-6.95 + -6.12) * 0.5, (68.85 + 77.55) * 0.5, (6.95 - 6.12) * 0.5, (77.55 - 68.85) * 0.5, 0, 1.2, true, bridgeTopY);
   addObb('parapet', 'bridge_parapet_east', (-1.88 + -1.05) * 0.5, (68.85 + 77.55) * 0.5, (1.88 - 1.05) * 0.5, (77.55 - 68.85) * 0.5, 0, 1.2, true, bridgeTopY);
+  for (let r = 0; r < PEN_HIR_PARAPET_RUNS.length; r++) {
+    const pts = PEN_HIR_PARAPET_RUNS[r];
+    for (let i = 0; i < pts.length - 1; i++) {
+      addSegment(
+        'parapet',
+        `pen_hir_parapet_${r}_${i}`,
+        pts[i][0],
+        pts[i][1],
+        pts[i + 1][0],
+        pts[i + 1][1],
+        0.45,
+        1.15,
+        false
+      );
+    }
+  }
 
   // Populate static spatial hash grid
   for (let i = 0; i < ALL_COLLIDERS.length; i++) {
     const col = ALL_COLLIDERS[i];
-    const minCx = Math.floor(col.minX / GRID_CELL_SIZE);
-    const maxCx = Math.floor(col.maxX / GRID_CELL_SIZE);
-    const minCz = Math.floor(col.minZ / GRID_CELL_SIZE);
-    const maxCz = Math.floor(col.maxZ / GRID_CELL_SIZE);
-    for (let cx = minCx; cx <= maxCx; cx++) {
-      for (let cz = minCz; cz <= maxCz; cz++) {
-        const key = cellKey(cx, cz);
-        let bucket = SPATIAL_GRID.get(key);
-        if (!bucket) {
-          bucket = [];
-          SPATIAL_GRID.set(key, bucket);
-        }
-        bucket.push(i);
-      }
-    }
+    if (col) insertIntoSpatialGrid(i, col);
   }
 
   let megaliths = 0;
   let props = 0;
   let parapets = 0;
   for (let i = 0; i < ALL_COLLIDERS.length; i++) {
-    const cat = ALL_COLLIDERS[i].category;
-    if (cat === 'megalith') megaliths++;
-    else if (cat === 'prop') props++;
-    else if (cat === 'parapet') parapets++;
+    const col = ALL_COLLIDERS[i];
+    if (!col) continue;
+    if (col.category === 'megalith') megaliths++;
+    else if (col.category === 'prop') props++;
+    else if (col.category === 'parapet') parapets++;
   }
 
   return {
@@ -938,7 +1184,7 @@ function buildStaticWorldColliders(): ColliderStats {
     inlandBoulders: inlandBoulders.length,
     coastalBoulders: coastalBoulders.length,
     muretSegments: muretSegCount,
-    muretRuns: INLAND_MURET_RUNS.length + COASTAL_MURET_RUNS.length,
+    muretRuns: INLAND_MURET_RUNS.length + COASTAL_MURET_RUNS.length + ROCH_RUZ_WALL_RUNS.length,
     megaliths,
     props,
     parapets,
@@ -947,14 +1193,119 @@ function buildStaticWorldColliders(): ColliderStats {
 }
 
 export const COLLIDER_STATS: ColliderStats = buildStaticWorldColliders();
-export const WORLD_COLLIDERS: ReadonlyArray<StaticCollider> = ALL_COLLIDERS;
+export const WORLD_COLLIDERS: ReadonlyArray<StaticCollider | null> = ALL_COLLIDERS;
+
+// ============================================================================
+// DYNAMIC CHUNK COLLIDER POOL (zero-alloc on queries, slot reuse on eviction)
+// ============================================================================
+
+let VISITED_STAMPS = new Int32Array(Math.max(1, ALL_COLLIDERS.length));
+let currentQueryStamp = 1;
+
+function ensureStampCapacity(needed: number): void {
+  if (needed <= VISITED_STAMPS.length) return;
+  let nextLen = VISITED_STAMPS.length * 2;
+  while (nextLen < needed) nextLen *= 2;
+  const grown = new Int32Array(nextLen);
+  grown.set(VISITED_STAMPS);
+  VISITED_STAMPS = grown;
+}
+
+function buildDynamicCollider(spec: DynamicColliderSpec): StaticCollider {
+  if (spec.kind === 'circle') {
+    return makeCircleCollider(
+      spec.category,
+      spec.label,
+      spec.x,
+      spec.z,
+      spec.r,
+      spec.heightAboveGround,
+      spec.blocksCamera,
+      spec.explicitTopY
+    );
+  }
+  if (spec.kind === 'segment') {
+    return makeSegmentCollider(
+      spec.category,
+      spec.label,
+      spec.ax,
+      spec.az,
+      spec.bx,
+      spec.bz,
+      spec.r,
+      spec.heightAboveGround,
+      spec.blocksCamera,
+      spec.explicitTopY
+    );
+  }
+  return makeObbCollider(
+    spec.category,
+    spec.label,
+    spec.x,
+    spec.z,
+    spec.halfW,
+    spec.halfD,
+    spec.yaw,
+    spec.heightAboveGround,
+    spec.blocksCamera,
+    spec.explicitTopY
+  );
+}
+
+/**
+ * Registers dynamic colliders for a streamed chunk (idempotent if chunkKey already loaded).
+ */
+export function registerChunkColliders(
+  chunkKey: string,
+  specs: ReadonlyArray<DynamicColliderSpec>
+): void {
+  if (CHUNK_COLLIDER_SLOTS.has(chunkKey)) return;
+  const slots: number[] = new Array(specs.length);
+  for (let i = 0; i < specs.length; i++) {
+    const col = buildDynamicCollider(specs[i]);
+    let idx: number;
+    if (FREE_SLOTS.length > 0) {
+      idx = FREE_SLOTS.pop()!;
+      ALL_COLLIDERS[idx] = col;
+    } else {
+      idx = ALL_COLLIDERS.length;
+      ALL_COLLIDERS.push(col);
+      ensureStampCapacity(ALL_COLLIDERS.length);
+    }
+    VISITED_STAMPS[idx] = 0;
+    insertIntoSpatialGrid(idx, col);
+    slots[i] = idx;
+    activeDynamicColliderCount++;
+  }
+  CHUNK_COLLIDER_SLOTS.set(chunkKey, slots);
+}
+
+/**
+ * Evicts a chunk's dynamic colliders and returns their pool slots for reuse.
+ */
+export function unregisterChunkColliders(chunkKey: string): void {
+  const slots = CHUNK_COLLIDER_SLOTS.get(chunkKey);
+  if (!slots) return;
+  for (let i = 0; i < slots.length; i++) {
+    const idx = slots[i];
+    const col = ALL_COLLIDERS[idx];
+    if (col) {
+      removeFromSpatialGrid(idx, col);
+      ALL_COLLIDERS[idx] = null;
+      FREE_SLOTS.push(idx);
+      activeDynamicColliderCount--;
+    }
+  }
+  CHUNK_COLLIDER_SLOTS.delete(chunkKey);
+}
+
+export function getActiveDynamicColliderCount(): number {
+  return activeDynamicColliderCount;
+}
 
 // ============================================================================
 // ZERO-ALLOCATION MTV DEPENETRATION & SMOOTH TANGENTIAL SLIDING SOLVER
 // ============================================================================
-
-const VISITED_STAMPS = new Int32Array(ALL_COLLIDERS.length);
-let currentQueryStamp = 1;
 
 const scratchPos = { x: 0, z: 0 };
 
@@ -1087,7 +1438,9 @@ function depenetrateAgainstWorld(radius: number): boolean {
           const idx = bucket[b];
           if (VISITED_STAMPS[idx] === stamp) continue;
           VISITED_STAMPS[idx] = stamp;
-          if (depenetratePointAgainstCollider(ALL_COLLIDERS[idx], radius)) {
+          const col = ALL_COLLIDERS[idx];
+          if (!col) continue;
+          if (depenetratePointAgainstCollider(col, radius)) {
             hitThisPass = true;
             anyHit = true;
           }
@@ -1101,18 +1454,18 @@ function depenetrateAgainstWorld(radius: number): boolean {
 
 function clampWorldBounds(): boolean {
   let clamped = false;
-  if (scratchPos.x < -68) {
-    scratchPos.x = -68;
+  if (scratchPos.x < -548) {
+    scratchPos.x = -548;
     clamped = true;
-  } else if (scratchPos.x > 68) {
-    scratchPos.x = 68;
+  } else if (scratchPos.x > 708) {
+    scratchPos.x = 708;
     clamped = true;
   }
-  if (scratchPos.z < -42) {
-    scratchPos.z = -42;
+  if (scratchPos.z < -308) {
+    scratchPos.z = -308;
     clamped = true;
-  } else if (scratchPos.z > 118) {
-    scratchPos.z = 118;
+  } else if (scratchPos.z > 948) {
+    scratchPos.z = 948;
     clamped = true;
   }
   return clamped;
@@ -1129,23 +1482,27 @@ function isTerrainStepAllowed(
   const next = getWalkableHeight(nx, nz);
   const nextOnStructure = next.onPier || next.onBridge;
 
-  // Prevent walking into deep Atlantic water unless on a pier
-  if (!nextOnStructure && nz < 30 && next.height < 0.15) return false;
+  // Prevent walking into deep Atlantic water across the entire Finistère map unless on a pier/bridge
+  if (!nextOnStructure && next.height < 0.15) return false;
 
-  // Keep player on bridge or mossy banks rather than wading waist-deep into the creek
-  if (!next.onBridge && nz > 64 && nz < 82) {
+  // Yeun Elez submerged peat bog: forces player onto oak causeways or dry islet
+  if (!nextOnStructure && isInsideYeunBasin(nx, nz) && next.height < YEUN_WATER_LEVEL - 0.12) {
+    return false;
+  }
+
+  // Keep player on bridge or mossy banks rather than wading waist-deep into the V10 creek
+  if (!next.onBridge && nx >= -48 && nx <= 48 && nz > 64 && nz < 82) {
     const creekDist = Math.abs(nz - getCreekCenterZ(nx));
     if (creekDist < 2.05 && next.height < 6.85) return false;
   }
 
-  // Prevent climbing sheer outer cliffs
-  const maxWalkableElev = nz > 35 ? 16.5 : 10.5;
-  if (next.height > maxWalkableElev) return false;
-
+  // Natural slope blocking (replaces old 16.5m cap so trails & ridges climb smoothly to 92m summits)
+  const inV10Cove = nz <= 35 && nx >= -50 && nx <= 48;
+  const maxSlope = inV10Cove ? 1.65 : 1.45;
   const stepDist = Math.hypot(nx - prevX, nz - prevZ);
   if (!nextOnStructure && !prevOnStructure && stepDist > 0.001) {
     const slope = (next.height - prevH) / stepDist;
-    if (slope > 1.65) return false;
+    if (slope > maxSlope) return false;
   } else if (Math.abs(next.height - prevH) > 1.35) {
     return false;
   }
@@ -1172,10 +1529,12 @@ export function isPointInsideAnyCollider(
         const idx = bucket[b];
         if (VISITED_STAMPS[idx] === stamp) continue;
         VISITED_STAMPS[idx] = stamp;
+        const col = ALL_COLLIDERS[idx];
+        if (!col) continue;
         scratchPos.x = x;
         scratchPos.z = z;
-        if (depenetratePointAgainstCollider(ALL_COLLIDERS[idx], radius)) {
-          return ALL_COLLIDERS[idx];
+        if (depenetratePointAgainstCollider(col, radius)) {
+          return col;
         }
       }
     }
@@ -1402,7 +1761,7 @@ export function resolveCameraSpringArm(
         VISITED_STAMPS[idx] = stamp;
 
         const col = ALL_COLLIDERS[idx];
-        if (!col.blocksCamera) continue;
+        if (!col || !col.blocksCamera) continue;
 
         let tHit = 2;
         if (col.kind === 'circle') {

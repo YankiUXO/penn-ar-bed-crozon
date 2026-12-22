@@ -1,5 +1,10 @@
-import { WORLD_LANDMARKS, getCoastProximity, getCreekCenterZ } from '../../config/crozonWorld';
-import { TAVERN_HEARTH_WORLD } from '../../config/worldColliders';
+import {
+  WORLD_LANDMARKS,
+  getCoastProximity,
+  getCreekCenterZ,
+  isInsideYeunBasin,
+} from '../../config/crozonWorld';
+import { TAVERN_HEARTH_WORLD, isInsideBraspartsChapel } from '../../config/worldColliders';
 import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
 import { musicEngine } from './musicEngine';
@@ -34,6 +39,7 @@ class SoundEngine {
   private coastalGain: GainNode | null = null;
   private hearthGain: GainNode | null = null;
   private creekGain: GainNode | null = null;
+  private bogGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private sfxReverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -44,6 +50,7 @@ class SoundEngine {
   private lastSpatialX = WORLD_LANDMARKS.playerSpawn.x as number;
   private lastSpatialZ = WORLD_LANDMARKS.playerSpawn.z as number;
   private insideTavern = false;
+  private insideShelter = false;
   private hearthLevel = 0.72;
   private muted = false;
   private volume = 0.75;
@@ -167,6 +174,10 @@ class SoundEngine {
       this.creekGain = this.ctx.createGain();
       this.creekGain.gain.value = 0.0;
       this.creekGain.connect(this.ambientGain);
+
+      this.bogGain = this.ctx.createGain();
+      this.bogGain.gain.value = 0.0;
+      this.bogGain.connect(this.ambientGain);
 
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = 0.96;
@@ -601,19 +612,75 @@ class SoundEngine {
     brookLfoA.start();
     brookLfoB.start();
     brookLfoC.start();
+
+    // 6. Eerie hushed Yeun Elez peat-bog low drone & distant sigh (routed via bogGain)
+    if (this.bogGain) {
+      const bogSubSrc = this.ctx.createBufferSource();
+      bogSubSrc.buffer = this.pinkNoiseBuffer;
+      bogSubSrc.loop = true;
+
+      const bogSubLp = this.ctx.createBiquadFilter();
+      bogSubLp.type = 'lowpass';
+      bogSubLp.frequency.value = 115;
+      bogSubLp.Q.value = 1.4;
+
+      const bogSubGain = this.ctx.createGain();
+      bogSubGain.gain.value = 0.22;
+
+      const bogLfo = this.ctx.createOscillator();
+      bogLfo.type = 'sine';
+      bogLfo.frequency.value = 0.055;
+      const bogFreqDepth = this.ctx.createGain();
+      bogFreqDepth.gain.value = 38;
+      bogLfo.connect(bogFreqDepth);
+      bogFreqDepth.connect(bogSubLp.frequency);
+
+      bogSubSrc.connect(bogSubLp);
+      bogSubLp.connect(bogSubGain);
+      bogSubGain.connect(this.bogGain);
+
+      const bogSighSrc = this.ctx.createBufferSource();
+      bogSighSrc.buffer = this.pinkNoiseBuffer;
+      bogSighSrc.loop = true;
+
+      const bogSighBp = this.ctx.createBiquadFilter();
+      bogSighBp.type = 'bandpass';
+      bogSighBp.frequency.value = 310;
+      bogSighBp.Q.value = 3.2;
+
+      const bogSighGain = this.ctx.createGain();
+      bogSighGain.gain.value = 0.026;
+
+      const bogSighAmpDepth = this.ctx.createGain();
+      bogSighAmpDepth.gain.value = 0.015;
+      bogLfo.connect(bogSighAmpDepth);
+      bogSighAmpDepth.connect(bogSighGain.gain);
+
+      bogSighSrc.connect(bogSighBp);
+      bogSighBp.connect(bogSighGain);
+      bogSighGain.connect(this.bogGain);
+
+      bogSubSrc.start(0, 0.9);
+      bogSighSrc.start(0, 3.1);
+      bogLfo.start();
+    }
   }
 
   /**
    * Smoothly mixes inland hearth fire (hamlet & L'Ancre d'Ys tavern), highland creek brook,
-   * muffled indoor rain lowpass, and Atlantic coastal surf/gales based on live player coords.
+   * muffled indoor rain lowpass (Tavern & Brasparts chapel), Pen-Hir Atlantic gale,
+   * Yeun Elez hushed bog drone, and Monts d'Arrée highland breeze based on live player coords.
    * Zero per-call allocations!
    */
   public updateSpatialAmbience(x: number, z: number, insideTavern = false): void {
     this.lastSpatialX = x;
     this.lastSpatialZ = z;
     this.insideTavern = insideTavern;
+    const insideBrasparts = !insideTavern && isInsideBraspartsChapel(x, z);
+    const insideShelter = insideTavern || insideBrasparts;
+    this.insideShelter = insideShelter;
 
-    // 1. Hearth Fire: nearest of Hamlet cauldron fire or L'Ancre d'Ys tavern fireplace
+    // 1. Hearth Fire: strictly Hamlet cauldron fire or L'Ancre d'Ys tavern fireplace
     const hx = x - WORLD_LANDMARKS.hamletHearth.x;
     const hz = z - WORLD_LANDMARKS.hamletHearth.z;
     const thx = x - TAVERN_HEARTH_WORLD.x;
@@ -628,21 +695,62 @@ class SoundEngine {
         : clamp01(hearthNear * hearthTail);
     this.hearthLevel = targetHearth;
 
-    // 2. Babbling Highland Creek: swells smoothly within 14m of getCreekCenterZ(x), peaking at the Stone Arch Bridge
+    // 2. Babbling Highland Creek: restricted to Ker-Ys valley so Pen-Hir & Arrée don't hear it
     const creekZ = getCreekCenterZ(x);
     const creekDist = Math.abs(z - creekZ);
-    const bridgeBoost = 1 + (1 - smoothstep01(3.5, 11.0, Math.hypot(x - WORLD_LANDMARKS.creekBridge.x, z - WORLD_LANDMARKS.creekBridge.z))) * 0.25;
-    const targetCreek = insideTavern ? 0.0 : clamp01((1 - smoothstep01(1.5, 14.5, creekDist)) * bridgeBoost);
+    const creekXMask = 1 - smoothstep01(45.0, 70.0, Math.abs(x + 4.0));
+    const bridgeBoost =
+      1 +
+      (1 -
+        smoothstep01(
+          3.5,
+          11.0,
+          Math.hypot(x - WORLD_LANDMARKS.creekBridge.x, z - WORLD_LANDMARKS.creekBridge.z)
+        )) *
+        0.25;
+    const targetCreek = insideShelter
+      ? 0.0
+      : clamp01((1 - smoothstep01(1.5, 14.5, creekDist)) * bridgeBoost * creekXMask);
 
-    // 3. Atlantic Surf & Coastal Gale: hushed murmur (0.14x) inland at Hamlet (z > 75),
-    // attenuated further (x0.35) inside the stone walls of L'Ancre d'Ys Tavern!
-    const coastProx = getCoastProximity(z); // 0 inland (z >= 75) -> 1 coast (z <= 34)
-    const outdoorCoast = 0.14 + 0.86 * (coastProx * coastProx * (3 - 2 * coastProx));
-    const targetCoast = insideTavern ? outdoorCoast * 0.35 : outdoorCoast;
+    // 3. Regional biome weights across Finistère (all zero inside V10 core!)
+    const penHirWeight =
+      (1 - smoothstep01(-240.0, -165.0, x)) * (1 - smoothstep01(95.0, 170.0, z));
+    const yeunRaw = isInsideYeunBasin(x, z) ? 1.0 : 0.0;
+    const yeunEdge =
+      Math.min(
+        smoothstep01(105.0, 145.0, x),
+        1 - smoothstep01(415.0, 460.0, x),
+        smoothstep01(365.0, 405.0, z),
+        1 - smoothstep01(675.0, 720.0, z)
+      );
+    const yeunWeight = Math.max(yeunRaw * 0.85, yeunEdge);
+    const highlandWeight =
+      smoothstep01(145.0, 210.0, x) * smoothstep01(55.0, 120.0, z) * (1 - yeunWeight);
 
-    // 4. Dedicated rain bus muffling inside L'Ancre d'Ys Tavern
-    const targetRainFreq = insideTavern ? 480 : 12000;
-    const targetRainGain = insideTavern ? 0.28 : 1.0;
+    // 4. Atlantic Surf & Coastal Gale:
+    // - V10 core: 0.14 inland (z >= 75) -> 1.0 cove (z <= 34)
+    // - Pen-Hir headland: strong Atlantic gale & crashing surf (up to 1.28x)
+    // - Yeun Elez peat bog: eerie hushed ambience (coastal surf damped to ~0.07x)
+    // - Monts d'Arrée highlands: windswept ridge breeze (coastal surf moderated ~0.36x)
+    const coastProx = getCoastProximity(x, z);
+    let outdoorCoast = 0.14 + 0.86 * (coastProx * coastProx * (3 - 2 * coastProx));
+    outdoorCoast = outdoorCoast * (1 - penHirWeight) + Math.max(outdoorCoast, 1.28) * penHirWeight;
+    outdoorCoast = outdoorCoast * (1 - highlandWeight) + 0.36 * highlandWeight;
+    outdoorCoast = outdoorCoast * (1 - yeunWeight) + 0.07 * yeunWeight;
+
+    const targetCoast = insideTavern
+      ? outdoorCoast * 0.35
+      : insideBrasparts
+        ? outdoorCoast * 0.42
+        : outdoorCoast;
+
+    const targetBog = insideShelter ? 0.0 : yeunWeight * 0.92;
+
+    // 5. Dedicated rain bus muffling inside Tavern / Brasparts Chapel, subtle hush over Yeun Elez
+    const outdoorRainFreq = yeunWeight > 0.01 ? 12000 - yeunWeight * 5600 : 12000;
+    const outdoorRainGain = yeunWeight > 0.01 ? 1.0 - yeunWeight * 0.18 : 1.0;
+    const targetRainFreq = insideShelter ? 480 : outdoorRainFreq;
+    const targetRainGain = insideShelter ? 0.28 : outdoorRainGain;
 
     if (!this.ctx || !this.hearthGain || !this.creekGain || !this.coastalGain) return;
     const now = this.ctx.currentTime;
@@ -650,6 +758,9 @@ class SoundEngine {
     this.hearthGain.gain.setTargetAtTime(targetHearth, now, 0.32);
     this.creekGain.gain.setTargetAtTime(targetCreek, now, 0.35);
     this.coastalGain.gain.setTargetAtTime(targetCoast, now, 0.35);
+    if (this.bogGain) {
+      this.bogGain.gain.setTargetAtTime(targetBog, now, 0.45);
+    }
     if (this.rainFilter && this.rainBusGain) {
       this.rainFilter.frequency.setTargetAtTime(targetRainFreq, now, 0.28);
       this.rainBusGain.gain.setTargetAtTime(targetRainGain, now, 0.28);
@@ -676,9 +787,9 @@ class SoundEngine {
 
   private playWildlifeCall(): void {
     if (!this.ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
-    if (this.ctx.state !== 'running' || this.muted || this.insideTavern || this.inBattle) return;
+    if (this.ctx.state !== 'running' || this.muted || this.insideShelter || this.inBattle) return;
 
-    const coastProx = getCoastProximity(this.lastSpatialZ);
+    const coastProx = getCoastProximity(this.lastSpatialX, this.lastSpatialZ);
     const now = this.ctx.currentTime;
 
     if (coastProx < 0.5) {
