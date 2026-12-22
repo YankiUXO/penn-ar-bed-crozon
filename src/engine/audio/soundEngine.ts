@@ -95,6 +95,9 @@ class SoundEngine {
     eventBus.on('REGION_DISCOVERED', () => this.playRegionDiscovered());
     eventBus.on('KATELL_HEALED', () => this.playKatellHeal());
     eventBus.on('BRASPARTS_BELL_RUNG', () => this.playBraspartsSanctuaryBell());
+    eventBus.on('RANK_UP', () => this.playRankUpFanfare());
+    eventBus.on('CONSUMABLE_USED', ({ id }) => this.playConsumableUse(id));
+    eventBus.on('WAYSIDE_PURIFIED', () => this.playWaysidePurified());
   }
 
   private bindStoreAndGestures(): void {
@@ -2326,6 +2329,290 @@ class SoundEngine {
     if (this.sfxReverbSend) thudGain.connect(this.sfxReverbSend);
     thud.start(now + 0.14);
     thud.stop(now + 0.76);
+  }
+
+  /**
+   * Taut amber clockwork/bowed-iron feint hitch cue when an enemy pauses mid-windup.
+   */
+  public playFeintStutterCue(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    // Two tight ascending iron-string tension ticks
+    [0, 0.085].forEach((offset, idx) => {
+      const t = now + offset;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      const base = idx === 0 ? 310 : 415;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.72, t + 0.07);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = idx === 0 ? 820 : 1080;
+      bp.Q.value = 4.2;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(0.24, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.095);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxGain!);
+      if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+      osc.start(t);
+      osc.stop(t + 0.11);
+    });
+  }
+
+  /**
+   * Crisp flash snap fired right as the parry/dodge sweet-spot opens.
+   */
+  public playStrikeImpactCue(isCrimson = false): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = isCrimson ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(isCrimson ? 235 : 980, now);
+    osc.frequency.exponentialRampToValueAtTime(isCrimson ? 92 : 1480, now + 0.08);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(isCrimson ? 0.22 : 0.19, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.11);
+
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.12);
+
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.value = isCrimson ? 1200 : 3200;
+    hp.Q.value = 2.4;
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.0005, now);
+    sGain.gain.linearRampToValueAtTime(0.14, now + 0.003);
+    sGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.065);
+    snap.connect(hp);
+    hp.connect(sGain);
+    sGain.connect(this.sfxGain);
+    snap.start(now);
+    snap.stop(now + 0.075);
+  }
+
+  /**
+   * Distinct WebAudio SFX for Breton consumables (Cidre, Baume, Huile, Sel d'Iroise).
+   */
+  public playConsumableUse(id: string): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    if (id === 'cidre_ker_ys') {
+      // Warm cork pop + gentle amber D5/F#5 sip chime
+      const pop = ctx.createOscillator();
+      pop.type = 'sine';
+      pop.frequency.setValueAtTime(240, now);
+      pop.frequency.exponentialRampToValueAtTime(520, now + 0.045);
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.0005, now);
+      pg.gain.linearRampToValueAtTime(0.22, now + 0.008);
+      pg.gain.exponentialRampToValueAtTime(0.0005, now + 0.075);
+      pop.connect(pg);
+      pg.connect(this.sfxGain);
+      pop.start(now);
+      pop.stop(now + 0.085);
+
+      [587.33, 739.99, 880.0].forEach((freq, idx) => {
+        const t = now + 0.06 + idx * 0.055;
+        const o = ctx.createOscillator();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(freq, t);
+        const og = ctx.createGain();
+        og.gain.setValueAtTime(0.0005, t);
+        og.gain.linearRampToValueAtTime(0.11, t + 0.014);
+        og.gain.exponentialRampToValueAtTime(0.0005, t + 0.42);
+        o.connect(og);
+        og.connect(this.sfxGain!);
+        if (this.sfxReverbSend) og.connect(this.sfxReverbSend);
+        o.start(t);
+        o.stop(t + 0.45);
+      });
+    } else if (id === 'baume_tourbe') {
+      // Soft cleansing herbal shimmer (A4 -> D5 -> E5)
+      [440, 587.33, 659.25].forEach((freq, idx) => {
+        const t = now + idx * 0.05;
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(freq, t);
+        const og = ctx.createGain();
+        og.gain.setValueAtTime(0.0005, t);
+        og.gain.linearRampToValueAtTime(0.12, t + 0.05);
+        og.gain.exponentialRampToValueAtTime(0.0005, t + 0.65);
+        o.connect(og);
+        og.connect(this.sfxGain!);
+        if (this.sfxReverbSend) og.connect(this.sfxReverbSend);
+        o.start(t);
+        o.stop(t + 0.7);
+      });
+    } else if (id === 'huile_lanterne') {
+      // Bright wick flare + rising cyan harmonic
+      if (this.pinkNoiseBuffer) {
+        const flare = ctx.createBufferSource();
+        flare.buffer = this.pinkNoiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(650, now);
+        bp.frequency.exponentialRampToValueAtTime(2400, now + 0.22);
+        bp.Q.value = 1.8;
+        const fg = ctx.createGain();
+        fg.gain.setValueAtTime(0.0005, now);
+        fg.gain.linearRampToValueAtTime(0.18, now + 0.03);
+        fg.gain.exponentialRampToValueAtTime(0.0005, now + 0.36);
+        flare.connect(bp);
+        bp.connect(fg);
+        fg.connect(this.sfxGain);
+        if (this.sfxReverbSend) fg.connect(this.sfxReverbSend);
+        flare.start(now);
+        flare.stop(now + 0.38);
+      }
+      const chime = ctx.createOscillator();
+      chime.type = 'sine';
+      chime.frequency.setValueAtTime(587.33, now + 0.04);
+      chime.frequency.exponentialRampToValueAtTime(1174.66, now + 0.28);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0005, now + 0.04);
+      cg.gain.linearRampToValueAtTime(0.13, now + 0.07);
+      cg.gain.exponentialRampToValueAtTime(0.0005, now + 0.55);
+      chime.connect(cg);
+      cg.connect(this.sfxGain);
+      if (this.sfxReverbSend) cg.connect(this.sfxReverbSend);
+      chime.start(now + 0.04);
+      chime.stop(now + 0.58);
+    } else {
+      // `sel_iroise`: crisp crystalline salt crackle & bright shard ping
+      if (this.noiseBuffer) {
+        const crack = ctx.createBufferSource();
+        crack.buffer = this.noiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 2600;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.0005, now);
+        cg.gain.linearRampToValueAtTime(0.2, now + 0.008);
+        cg.gain.exponentialRampToValueAtTime(0.0005, now + 0.22);
+        crack.connect(hp);
+        hp.connect(cg);
+        cg.connect(this.sfxGain);
+        if (this.sfxReverbSend) cg.connect(this.sfxReverbSend);
+        crack.start(now);
+        crack.stop(now + 0.24);
+      }
+      [1046.5, 1318.5, 1567.98].forEach((freq, idx) => {
+        const t = now + idx * 0.03;
+        const o = ctx.createOscillator();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(freq, t);
+        const og = ctx.createGain();
+        og.gain.setValueAtTime(0.0005, t);
+        og.gain.linearRampToValueAtTime(0.1, t + 0.006);
+        og.gain.exponentialRampToValueAtTime(0.0005, t + 0.35);
+        o.connect(og);
+        og.connect(this.sfxGain!);
+        if (this.sfxReverbSend) og.connect(this.sfxReverbSend);
+        o.start(t);
+        o.stop(t + 0.38);
+      });
+    }
+  }
+
+  /**
+   * Uplifting Breton open-fifth horn & Celtic bell triad fanfare on Rank-Up.
+   */
+  public playRankUpFanfare(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    // Warm D-major triad arpeggio (D4, A4, D5, F#5, A5)
+    const notes = [293.66, 440.0, 587.33, 739.99, 880.0];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.085;
+      const o1 = ctx.createOscillator();
+      o1.type = 'triangle';
+      o1.frequency.setValueAtTime(freq, t);
+
+      const o2 = ctx.createOscillator();
+      o2.type = 'sine';
+      o2.frequency.setValueAtTime(freq * 2, t);
+
+      const g1 = ctx.createGain();
+      g1.gain.value = 0.72;
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.24;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0005, t);
+      env.gain.linearRampToValueAtTime(idx === notes.length - 1 ? 0.19 : 0.15, t + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + (idx === notes.length - 1 ? 1.8 : 1.1));
+
+      o1.connect(g1);
+      o2.connect(g2);
+      g1.connect(env);
+      g2.connect(env);
+      env.connect(this.sfxGain!);
+      if (this.sfxReverbSend) env.connect(this.sfxReverbSend);
+      o1.start(t);
+      o2.start(t);
+      o1.stop(t + 1.85);
+      o2.stop(t + 1.85);
+    });
+  }
+
+  /**
+   * Serene stone resonance + ascending chimes when a wayside cursed stone/dolmen is purified.
+   */
+  public playWaysidePurified(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    const stone = ctx.createOscillator();
+    stone.type = 'sine';
+    stone.frequency.setValueAtTime(146.83, now);
+    stone.frequency.exponentialRampToValueAtTime(110.0, now + 0.9);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0005, now);
+    sg.gain.linearRampToValueAtTime(0.18, now + 0.06);
+    sg.gain.exponentialRampToValueAtTime(0.0005, now + 1.1);
+    stone.connect(sg);
+    sg.connect(this.sfxGain);
+    if (this.sfxReverbSend) sg.connect(this.sfxReverbSend);
+    stone.start(now);
+    stone.stop(now + 1.15);
+
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, idx) => {
+      const t = now + 0.07 + idx * 0.07;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.95);
+      o.connect(g);
+      g.connect(this.sfxGain!);
+      if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+      o.start(t);
+      o.stop(t + 1.0);
+    });
   }
 }
 

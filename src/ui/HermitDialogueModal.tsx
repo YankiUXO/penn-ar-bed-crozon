@@ -69,10 +69,8 @@ export const HermitDialogueModal: React.FC = () => {
   const grantSanctuaryBlessing = () => {
     if (healedThisVisit) return;
     const store = useGameStore.getState();
-    store.healPlayer(store.maxHp);
-    useGameStore.setState({ stamina: store.maxStamina });
     soundEngine.playUiClick();
-    store.pushToast('Bénédiction de Saint-Michel — vitalité restaurée.', 'amber');
+    store.blessFromHermitRonan();
     setHealedThisVisit(true);
   };
 
@@ -171,7 +169,7 @@ export const HermitDialogueModal: React.FC = () => {
               <>
                 <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
                 <span>
-                  Bénédiction du Sanctuaire (Soin complet · {Math.round(hp)}/{maxHp} PV)
+                  Bénédiction du Sanctuaire (Soin complet &amp; Provisions · {Math.round(hp)}/{maxHp} PV)
                 </span>
               </>
             )}

@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { getWalkableHeight, WORLD_LANDMARKS } from '../config/crozonWorld';
+import {
+  getWalkableHeight,
+  WAYSIDE_SITES,
+  WORLD_LANDMARKS,
+  type EnemyArchetypeId,
+} from '../config/crozonWorld';
 import { BARROW_PORTAL } from '../config/worldColliders';
 import {
   type BattleEncounterKind,
@@ -45,6 +50,42 @@ interface RegionalStyle {
   scale0: number;
   scale1: number;
 }
+
+interface ArchetypeVisualSpec {
+  modelId: CharacterModelId;
+  colorTintHex: string;
+  emissiveTintHex: string;
+  mistOuterHex: string;
+  mistInnerHex: string;
+  scale: number;
+}
+
+const ARCHETYPE_VISUALS: Partial<Record<EnemyArchetypeId, ArchetypeVisualSpec>> = {
+  hurleur_voile: {
+    modelId: 'enemy_spectre_voile',
+    colorTintHex: '#b492e2',
+    emissiveTintHex: '#c474ff',
+    mistOuterHex: '#5a3a82',
+    mistInnerHex: '#b474ff',
+    scale: 0.98,
+  },
+  garde_cairn: {
+    modelId: 'enemy_spectre_voile',
+    colorTintHex: '#d8c59a',
+    emissiveTintHex: '#e8aa46',
+    mistOuterHex: '#7a5f32',
+    mistInnerHex: '#e8aa46',
+    scale: 1.18,
+  },
+  lame_brume: {
+    modelId: 'enemy_ombre_ys',
+    colorTintHex: '#b4e0ea',
+    emissiveTintHex: '#7df7ff',
+    mistOuterHex: '#2f6f7a',
+    mistInnerHex: '#7df7ff',
+    scale: 0.94,
+  },
+};
 
 const NEUTRAL_STYLE: RegionalStyle = {
   colorTintHex: null,
@@ -477,6 +518,7 @@ interface BattleWraithRigProps {
   slotIndex: number;
   variant: 'barrow' | 'revenant' | 'boss';
   encounterKind: BattleEncounterKind;
+  archetypeId?: EnemyArchetypeId;
 }
 
 const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
@@ -484,11 +526,25 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
   slotIndex,
   variant,
   encounterKind,
+  archetypeId,
 }) => {
   const isBoss = variant === 'boss';
-  const isRevenant = variant === 'revenant';
-  const modelId = variantToModelId(variant);
-  const regional = useMemo(() => getRegionalStyle(encounterKind), [encounterKind]);
+  const archetypeVisual =
+    !isBoss && archetypeId ? ARCHETYPE_VISUALS[archetypeId] : undefined;
+  const modelId = archetypeVisual ? archetypeVisual.modelId : variantToModelId(variant);
+  const isRevenant = modelId === 'enemy_ombre_ys';
+  const regional = useMemo(() => {
+    const base = getRegionalStyle(encounterKind);
+    if (!archetypeVisual) return base;
+    return {
+      colorTintHex: archetypeVisual.colorTintHex,
+      emissiveTintHex: archetypeVisual.emissiveTintHex,
+      mistOuterHex: archetypeVisual.mistOuterHex,
+      mistInnerHex: archetypeVisual.mistInnerHex,
+      scale0: archetypeVisual.scale,
+      scale1: archetypeVisual.scale,
+    };
+  }, [encounterKind, archetypeVisual]);
   const baseScale = slotIndex % 2 === 1 ? regional.scale1 : regional.scale0;
 
   const [modelInst, setModelInst] = useState<LoadedCharacterInstance | null>(null);
@@ -1143,21 +1199,47 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
       const dEnd = telegraph?.dodgeWindowEnd ?? 0.85;
       const inParryZone = prog >= pStart && prog <= pEnd;
       const inDodgeZone = prog >= dStart && prog <= dEnd;
+      const isFeintStutter = Boolean(isMyTelegraph && telegraph && telegraph.feintStutterActive);
 
       telegraphVisible = true;
       const convergeRatio = clamp01(prog / Math.max(0.1, isCrimsonTelegraph ? dStart : pStart));
-      const outerScale = THREE.MathUtils.lerp(1.75, 0.56, convergeRatio);
+      const feintPulse = isFeintStutter ? 0.5 + 0.5 * Math.sin(t * 36) : 0;
+      const outerScale =
+        THREE.MathUtils.lerp(1.75, 0.56, convergeRatio) + (isFeintStutter ? feintPulse * 0.22 : 0);
       const inDangerFlash = isCrimsonTelegraph ? inDodgeZone : inParryZone;
-      const innerScale = inDangerFlash ? 0.66 + Math.sin(t * 50) * 0.12 : 0.56;
+      const innerScale = isFeintStutter
+        ? 0.62 + feintPulse * 0.16
+        : inDangerFlash
+          ? 0.66 + Math.sin(t * 50) * 0.12
+          : 0.56;
 
       if (telegraphOuterRef.current && telegraphInnerRef.current) {
         telegraphOuterRef.current.scale.setScalar(outerScale);
-        telegraphOuterRef.current.rotation.z = t * (isCrimsonTelegraph ? 5.6 : 3.8);
+        telegraphOuterRef.current.rotation.z = t * (isFeintStutter ? 1.8 : isCrimsonTelegraph ? 5.6 : 3.8);
         telegraphInnerRef.current.scale.setScalar(innerScale);
-        telegraphInnerRef.current.rotation.z = -t * (isCrimsonTelegraph ? 7.2 : 5.2);
+        telegraphInnerRef.current.rotation.z = -t * (isFeintStutter ? 2.4 : isCrimsonTelegraph ? 7.2 : 5.2);
       }
 
-      if (isCrimsonTelegraph) {
+      if (isFeintStutter) {
+        crimsonSpikesOp = isCrimsonTelegraph ? 0.42 + feintPulse * 0.3 : 0;
+        if (crimsonSpikesRef.current && isCrimsonTelegraph) {
+          crimsonSpikesRef.current.scale.setScalar(1.08 + feintPulse * 0.16);
+          crimsonSpikesRef.current.rotation.z = -t * 1.9;
+        }
+        mats.telegraphOuterMat.color.setHex(feintPulse > 0.55 ? 0xfcd34d : 0xf59e0b);
+        mats.telegraphOuterMat.opacity = 0.78 + feintPulse * 0.2;
+        mats.telegraphInnerMat.color.setHex(0xf59e0b);
+        mats.telegraphInnerMat.opacity = 0.85 + feintPulse * 0.13;
+        if (isCrimsonTelegraph) {
+          mats.crimsonSpikesMat.color.setHex(0xf59e0b);
+        }
+        if (telegraphLightRef.current) {
+          telegraphLightRef.current.intensity = 5.4 + feintPulse * 3.8;
+          telegraphLightRef.current.color.setHex(0xf59e0b);
+        }
+        lightningOpacity = 0.78 + feintPulse * 0.2;
+        lightningHex = 0xf59e0b;
+      } else if (isCrimsonTelegraph) {
         crimsonSpikesOp = inDodgeZone ? 0.98 : 0.58 + convergeRatio * 0.38;
         if (crimsonSpikesRef.current) {
           const spikeScale =
@@ -1594,6 +1676,7 @@ export function WraithEntities() {
   const penHirCleared = useGameStore((s) => s.penHirCleared);
   const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
+  const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
 
   return (
     <>
@@ -1655,15 +1738,42 @@ export function WraithEntities() {
         purified={rochRuzCleared}
       />
 
+      {/* 8 Overworld Wayside Guardians beside unpurified Pierres Maudites & Petits Dolmens (culled > 95m, FOOT only) */}
+      {WAYSIDE_SITES.map((site) => {
+        const primaryArchetype = site.enemies[0];
+        const archSpec = ARCHETYPE_VISUALS[primaryArchetype];
+        const modelId: CharacterModelId = archSpec
+          ? archSpec.modelId
+          : primaryArchetype === 'lame_brume' || primaryArchetype === 'standard_ombre'
+            ? 'enemy_ombre_ys'
+            : 'enemy_spectre_voile';
+        return (
+          <OverworldGuardian
+            key={`wayside-guardian-${site.id}`}
+            id={site.id}
+            modelId={modelId}
+            x={site.x + Math.cos(site.stageYaw) * 1.9}
+            z={site.z - Math.sin(site.stageYaw) * 1.9}
+            scale={archSpec ? archSpec.scale * 0.92 : 0.94}
+            colorTintHex={archSpec?.colorTintHex}
+            emissiveTintHex={archSpec?.emissiveTintHex}
+            mistOuterHex={archSpec?.mistOuterHex ?? '#5a3a82'}
+            mistInnerHex={archSpec?.mistInnerHex ?? '#b474ff'}
+            purified={purifiedWaysides.includes(site.id)}
+          />
+        );
+      })}
+
       {/* Active Rigged Battle Enemies / Boss */}
       {mode === 'BATTLE' &&
         battleEnemies.map((enemy, idx) => (
           <BattleWraithRig
-            key={`${enemy.id}-${enemy.isBoss ? 'boss' : enemy.slotIndex % 2}`}
+            key={`${enemy.id}-${enemy.archetypeId ?? (enemy.isBoss ? 'boss' : enemy.slotIndex % 2)}`}
             battleIndex={idx}
             slotIndex={enemy.slotIndex}
             variant={enemy.isBoss ? 'boss' : enemy.slotIndex % 2 === 1 ? 'revenant' : 'barrow'}
             encounterKind={encounterKind}
+            archetypeId={enemy.archetypeId}
           />
         ))}
     </>

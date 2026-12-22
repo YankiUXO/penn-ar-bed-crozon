@@ -4,11 +4,13 @@ import { useFrame } from '@react-three/fiber';
 import {
   BRIDGES,
   LORE_STELES,
+  WAYSIDE_SITES,
   WORLD_LANDMARKS,
   getBridgeDeckY,
   getCreekCenterZ,
   getTerrainHeight,
   smoothNoise,
+  type WaysideSiteDef,
 } from '../config/crozonWorld';
 import {
   BARN_SOUTHWEST,
@@ -3716,6 +3718,621 @@ const CountrysideLoreSteles: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> =
 };
 
 // ============================================================================
+// 5B. V13 WAYSIDE CURSED STONES & MINIATURE DOLMENS (8 Finistère Sites)
+// ============================================================================
+
+const WAYSIDE_CULL_DIST_SQ = 110.0 * 110.0;
+
+function buildTerrainHuggingRingGeometry(
+  cx: number,
+  cz: number,
+  baseY: number,
+  innerR: number,
+  outerR: number,
+  segments = 64
+): THREE.BufferGeometry {
+  const cols = segments + 1;
+  const positions = new Float32Array(cols * 2 * 3);
+  const uvs = new Float32Array(cols * 2 * 2);
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments;
+    const ang = u * Math.PI * 2;
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+
+    const ix = cosA * innerR;
+    const iz = sinA * innerR;
+    const iy = getTerrainHeight(cx + ix, cz + iz) - baseY + 0.09;
+
+    const ox = cosA * outerR;
+    const oz = sinA * outerR;
+    const oy = getTerrainHeight(cx + ox, cz + oz) - baseY + 0.09;
+
+    const v0 = i * 2;
+    const v1 = v0 + 1;
+
+    positions[v0 * 3] = ix;
+    positions[v0 * 3 + 1] = iy;
+    positions[v0 * 3 + 2] = iz;
+    uvs[v0 * 2] = u;
+    uvs[v0 * 2 + 1] = 0.0;
+
+    positions[v1 * 3] = ox;
+    positions[v1 * 3 + 1] = oy;
+    positions[v1 * 3 + 2] = oz;
+    uvs[v1 * 2] = u;
+    uvs[v1 * 2 + 1] = 1.0;
+
+    if (i < segments) {
+      const a = v0;
+      const b = v1;
+      const c = v0 + 2;
+      const d = v0 + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildWaysideMonolithGeometry(seed: number): THREE.BufferGeometry {
+  const raw = new THREE.CylinderGeometry(0.28, 0.72, 3.15, 7, 4, false);
+  const g = raw.index ? raw.toNonIndexed() : raw.clone();
+  raw.dispose();
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i) + 1.42; // sink base -0.15m into terrain
+    let z = pos.getZ(i);
+    const hT = clamp((y + 0.15) / 3.15, 0, 1);
+    const chisel =
+      Math.sin(x * 4.3 + y * 2.1 + seed) * 0.065 +
+      Math.cos(z * 5.1 - y * 2.7 + seed * 1.4) * 0.055;
+    x = x * (0.94 + Math.sin(hT * 3.14) * 0.08) + chisel * 0.85;
+    z = z * 0.68 + chisel * 0.55;
+    if (hT > 0.86) {
+      y += Math.sin(x * 3.7 + seed) * 0.14;
+    }
+    pos.setXYZ(i, x, y, z);
+
+    const moss = clamp(1.0 - (hT - 0.18) / 0.45, 0, 1) * 0.38;
+    const tone = 0.68 + (Math.sin(x * 3.1 + y * 2.3 + seed) * 0.06);
+    cols[i * 3] = tone * (1 - moss) + 0.34 * moss;
+    cols[i * 3 + 1] = tone * (1 - moss) + 0.46 * moss;
+    cols[i * 3 + 2] = tone * (1 - moss) + 0.31 * moss;
+  }
+
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function createWaysideWarningRingMaterial(phase: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPhase: { value: phase },
+      uPurified: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uPhase;
+      uniform float uPurified;
+      varying vec2 vUv;
+
+      void main() {
+        float ang = vUv.x * 6.2831853;
+        float radialIn = smoothstep(0.0, 0.28, vUv.y);
+        float radialOut = 1.0 - smoothstep(0.72, 1.0, vUv.y);
+        float radialBand = radialIn * radialOut;
+
+        float runeTicks = 0.5 + 0.5 * sin(ang * 24.0 + uTime * 1.35 + uPhase);
+        float runeBreaks = smoothstep(0.28, 0.72, 0.5 + 0.5 * sin(ang * 12.0 - uTime * 0.85 + uPhase));
+        float pulse = 0.72 + 0.28 * sin(uTime * 2.4 + uPhase);
+
+        vec3 violetCol = vec3(0.62, 0.34, 1.0);
+        vec3 cyanCol = vec3(0.26, 0.94, 1.0);
+        vec3 cursedCol = mix(violetCol, cyanCol, runeTicks * 0.72 + runeBreaks * 0.28);
+
+        float alpha = radialBand * (0.36 + runeTicks * 0.38 + runeBreaks * 0.26) * pulse * (1.0 - uPurified);
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(cursedCol * 1.25, clamp(alpha, 0.0, 0.92));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+function createWaysideBaseGlowMaterial(phase: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPhase: { value: phase },
+      uPurified: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uPhase;
+      uniform float uPurified;
+      varying vec2 vUv;
+
+      void main() {
+        float radialIn = smoothstep(0.0, 0.35, vUv.y);
+        float radialOut = 1.0 - smoothstep(0.65, 1.0, vUv.y);
+        float band = radialIn * radialOut;
+        float pulse = 0.8 + 0.2 * sin(uTime * 1.6 + uPhase);
+        vec3 cursedCol = vec3(0.45, 0.32, 0.95);
+        vec3 calmCol = mix(vec3(0.42, 0.74, 0.44), vec3(0.95, 0.74, 0.36), 0.5 + 0.5 * sin(vUv.x * 18.8495 + uTime * 0.7));
+        vec3 col = mix(cursedCol, calmCol, uPurified);
+        float alpha = band * mix(0.24, 0.48, uPurified) * pulse;
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.65));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+interface WaysideSiteRenderItem {
+  def: WaysideSiteDef;
+  baseY: number;
+  phase: number;
+  yaw: number;
+  warnRingGeom: THREE.BufferGeometry;
+  baseRingGeom: THREE.BufferGeometry;
+  warnRingMat: THREE.ShaderMaterial;
+  baseRingMat: THREE.ShaderMaterial;
+  monolithGeom: THREE.BufferGeometry | null;
+}
+
+const WaysideCursedSites: React.FC<{ outlineMat: THREE.MeshBasicMaterial }> = ({ outlineMat }) => {
+  const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
+  const groupRefs = useRef<Array<THREE.Group | null>>([]);
+  const runeMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+  const runeBackMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+  const lanternMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+  const lanternFlameRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const tmpColorA = useRef(new THREE.Color());
+  const tmpColorB = useRef(new THREE.Color());
+
+  const shared = useMemo(() => {
+    const gTex = createGraniteRockTexture(2);
+    const stoneMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#c8c4b8'),
+      map: gTex,
+      bumpMap: gTex,
+      bumpScale: 0.07,
+      gradientMap: createToonGradientTexture(),
+      vertexColors: true,
+      fog: true,
+    });
+    const rubbleGeom = buildCleavedGraniteGeometry({
+      rx: 0.46,
+      ry: 0.28,
+      rz: 0.42,
+      detail: 1,
+      seed: 4409,
+      flatBottom: -0.18,
+      autoPlaneCount: 7,
+      mossThresholdY: 0.06,
+      mossStrength: 0.85,
+      uvScale: 0.9,
+    });
+    const orthostatGeom = buildCleavedGraniteGeometry({
+      rx: 0.44,
+      ry: 1.02,
+      rz: 0.34,
+      detail: 1,
+      seed: 4481,
+      flatBottom: -0.95,
+      autoPlaneCount: 8,
+      mossThresholdY: 0.24,
+      mossStrength: 0.65,
+      uvScale: 0.72,
+    });
+    const capstoneGeom = buildCleavedGraniteGeometry({
+      rx: 1.56,
+      ry: 0.38,
+      rz: 1.24,
+      detail: 2,
+      seed: 4519,
+      planes: [
+        { nx: 0, ny: 1, nz: 0, d: 0.28 },
+        { nx: 0, ny: -1, nz: 0, d: 0.24 },
+        { nx: 0.94, ny: 0.26, nz: 0.12, d: 1.38 },
+        { nx: -0.92, ny: 0.24, nz: -0.18, d: 1.35 },
+        { nx: 0.16, ny: 0.25, nz: 0.92, d: 1.08 },
+        { nx: -0.14, ny: 0.28, nz: -0.94, d: 1.1 },
+      ],
+      mossThresholdY: 0.12,
+      mossStrength: 0.92,
+      uvScale: 0.6,
+    });
+    const cairnStoneGeom = buildCleavedGraniteGeometry({
+      rx: 0.24,
+      ry: 0.12,
+      rz: 0.22,
+      detail: 1,
+      seed: 4567,
+      flatBottom: -0.1,
+      autoPlaneCount: 6,
+      mossThresholdY: 0.04,
+      mossStrength: 0.6,
+      uvScale: 1.1,
+    });
+    const mossCapGeom = buildMossBlanketGeometry(0.95, 0.76, 0.12, 0.14, 4603);
+    const mossMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#4b663f'),
+      gradientMap: createToonGradientTexture(),
+      fog: true,
+    });
+    const ironMat = new THREE.MeshToonMaterial({
+      color: new THREE.Color('#24292e'),
+      gradientMap: createToonGradientTexture(),
+      fog: true,
+    });
+    const flameGeom = new THREE.OctahedronGeometry(0.095, 0);
+    flameGeom.scale(0.68, 1.45, 0.68);
+    const glyphTex = getLoreSteleGlyphTexture();
+
+    const items: WaysideSiteRenderItem[] = WAYSIDE_SITES.map((def, idx) => {
+      const baseY = getTerrainHeight(def.x, def.z);
+      const phase = idx * 1.17;
+      return {
+        def,
+        baseY,
+        phase,
+        yaw: def.stageYaw + Math.PI * 0.5,
+        warnRingGeom: buildTerrainHuggingRingGeometry(
+          def.x,
+          def.z,
+          baseY,
+          4.65,
+          5.05,
+          64
+        ),
+        baseRingGeom: buildTerrainHuggingRingGeometry(
+          def.x,
+          def.z,
+          baseY,
+          def.kind === 'petit_dolmen' ? 1.48 : 0.92,
+          def.kind === 'petit_dolmen' ? 2.15 : 1.62,
+          36
+        ),
+        warnRingMat: createWaysideWarningRingMaterial(phase),
+        baseRingMat: createWaysideBaseGlowMaterial(phase),
+        monolithGeom:
+          def.kind === 'pierre_maudite'
+            ? buildWaysideMonolithGeometry(3100 + idx * 131)
+            : null,
+      };
+    });
+
+    return {
+      stoneMat,
+      rubbleGeom,
+      orthostatGeom,
+      capstoneGeom,
+      cairnStoneGeom,
+      mossCapGeom,
+      mossMat,
+      ironMat,
+      flameGeom,
+      glyphTex,
+      items,
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      shared.stoneMat.dispose();
+      shared.rubbleGeom.dispose();
+      shared.orthostatGeom.dispose();
+      shared.capstoneGeom.dispose();
+      shared.cairnStoneGeom.dispose();
+      shared.mossCapGeom.dispose();
+      shared.mossMat.dispose();
+      shared.ironMat.dispose();
+      shared.flameGeom.dispose();
+      shared.items.forEach((it) => {
+        it.warnRingGeom.dispose();
+        it.baseRingGeom.dispose();
+        it.warnRingMat.dispose();
+        it.baseRingMat.dispose();
+        if (it.monolithGeom) it.monolithGeom.dispose();
+      });
+    };
+  }, [shared]);
+
+  useFrame(({ clock, camera }) => {
+    const t = clock.elapsedTime;
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+
+    for (let i = 0; i < shared.items.length; i++) {
+      const it = shared.items[i];
+      const grp = groupRefs.current[i];
+      if (!grp) continue;
+
+      const dx = cx - it.def.x;
+      const dz = cz - it.def.z;
+      if (dx * dx + dz * dz > WAYSIDE_CULL_DIST_SQ) {
+        grp.visible = false;
+        continue;
+      }
+      grp.visible = true;
+
+      const isPurified = purifiedWaysides.includes(it.def.id);
+      const purVal = isPurified ? 1.0 : 0.0;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 2.6 + it.phase);
+
+      it.warnRingMat.uniforms.uTime.value = t;
+      it.warnRingMat.uniforms.uPurified.value = purVal;
+      it.baseRingMat.uniforms.uTime.value = t;
+      it.baseRingMat.uniforms.uPurified.value = purVal;
+
+      const rFront = runeMatRefs.current[i];
+      const rBack = runeBackMatRefs.current[i];
+      if (isPurified) {
+        tmpColorA.current.setHex(0x88c488);
+        tmpColorB.current.setHex(0xe8b85c);
+      } else {
+        tmpColorA.current.setHex(0x9b5cff);
+        tmpColorB.current.setHex(0x4cf2ff);
+      }
+      const emMix = isPurified ? 0.45 + pulse * 0.25 : pulse;
+      const emInt = isPurified ? 0.55 + pulse * 0.22 : 1.25 + pulse * 0.72;
+      if (rFront) {
+        rFront.color.copy(tmpColorB.current);
+        rFront.emissive.copy(tmpColorA.current).lerp(tmpColorB.current, emMix);
+        rFront.emissiveIntensity = emInt;
+      }
+      if (rBack) {
+        rBack.color.copy(tmpColorB.current);
+        rBack.emissive.copy(tmpColorA.current).lerp(tmpColorB.current, emMix);
+        rBack.emissiveIntensity = emInt;
+      }
+
+      const lMat = lanternMatRefs.current[i];
+      if (lMat) {
+        lMat.emissiveIntensity = isPurified ? 1.45 + pulse * 0.45 : 0.0;
+      }
+      const flame = lanternFlameRefs.current[i];
+      if (flame) {
+        flame.visible = isPurified;
+        if (isPurified) {
+          const sc = 0.92 + Math.sin(t * 7.5 + it.phase) * 0.14;
+          flame.scale.set(sc, sc * (1.05 + Math.cos(t * 9.2 + it.phase) * 0.12), sc);
+        }
+      }
+    }
+  });
+
+  return (
+    <group name="wayside_cursed_sites">
+      {shared.items.map((it, idx) => {
+        const isDolmen = it.def.kind === 'petit_dolmen';
+        return (
+          <group
+            key={it.def.id}
+            ref={(el) => {
+              groupRefs.current[idx] = el;
+            }}
+            position={[it.def.x, it.baseY, it.def.z]}
+            visible={false}
+          >
+            {/* Terrain-hugging 5m cursed warning rune ring */}
+            <mesh geometry={it.warnRingGeom} material={it.warnRingMat} renderOrder={2} />
+            {/* Terrain-hugging soft moss-gold base ring */}
+            <mesh geometry={it.baseRingGeom} material={it.baseRingMat} renderOrder={2} />
+
+            <group rotation={[0, it.yaw, 0]}>
+              {!isDolmen && it.monolithGeom ? (
+                /* Pierre Maudite: jagged standing runestone monolith + carved rune strips + base rubble */
+                <>
+                  <mesh geometry={it.monolithGeom} material={shared.stoneMat} castShadow receiveShadow />
+                  <mesh geometry={it.monolithGeom} material={outlineMat} scale={[1.035, 1.015, 1.045]} />
+                  {/* Front & back carved rune strips */}
+                  {[-1, 1].map((side) => (
+                    <mesh
+                      key={side}
+                      position={[0, 1.45, side * 0.36]}
+                      rotation={[side === 1 ? -0.08 : 0.08, side === 1 ? 0 : Math.PI, 0]}
+                    >
+                      <planeGeometry args={[0.28, 1.92]} />
+                      <meshStandardMaterial
+                        ref={(el) => {
+                          if (side === 1) runeMatRefs.current[idx] = el;
+                          else runeBackMatRefs.current[idx] = el;
+                        }}
+                        map={shared.glyphTex}
+                        emissiveMap={shared.glyphTex}
+                        color="#4cf2ff"
+                        emissive="#9b5cff"
+                        emissiveIntensity={1.5}
+                        transparent
+                        opacity={0.96}
+                        alphaTest={0.08}
+                        depthWrite={false}
+                        roughness={0.4}
+                      />
+                    </mesh>
+                  ))}
+                  {/* Base moss rubble stones */}
+                  {[
+                    [-0.62, 0.04, 0.32, 0.4],
+                    [0.58, 0.02, -0.28, 1.8],
+                    [0.24, 0.06, 0.56, 2.9],
+                  ].map(([rx, ry, rz, rYaw], ri) => (
+                    <mesh
+                      key={ri}
+                      geometry={shared.rubbleGeom}
+                      material={shared.stoneMat}
+                      position={[rx, ry, rz]}
+                      rotation={[0, rYaw, 0]}
+                      scale={[0.85 + ri * 0.14, 0.72 + ri * 0.12, 0.8 + ri * 0.1]}
+                      castShadow
+                      receiveShadow
+                    />
+                  ))}
+                </>
+              ) : (
+                /* Petit Dolmen: 3 mossy granite orthostats + tilted capstone slab + offering cairn + alcove lantern */
+                <>
+                  {/* Left & right upright orthostats + rear backstone */}
+                  <mesh
+                    geometry={shared.orthostatGeom}
+                    material={shared.stoneMat}
+                    position={[-0.92, 0.74, 0.08]}
+                    rotation={[0.04, 0.18, -0.05]}
+                    castShadow
+                    receiveShadow
+                  />
+                  <mesh
+                    geometry={shared.orthostatGeom}
+                    material={outlineMat}
+                    position={[-0.92, 0.74, 0.08]}
+                    rotation={[0.04, 0.18, -0.05]}
+                    scale={[1.04, 1.02, 1.05]}
+                  />
+                  <mesh
+                    geometry={shared.orthostatGeom}
+                    material={shared.stoneMat}
+                    position={[0.92, 0.7, -0.04]}
+                    rotation={[-0.03, -0.24, 0.06]}
+                    castShadow
+                    receiveShadow
+                  />
+                  <mesh
+                    geometry={shared.orthostatGeom}
+                    material={outlineMat}
+                    position={[0.92, 0.7, -0.04]}
+                    rotation={[-0.03, -0.24, 0.06]}
+                    scale={[1.04, 1.02, 1.05]}
+                  />
+                  <mesh
+                    geometry={shared.orthostatGeom}
+                    material={shared.stoneMat}
+                    position={[0.0, 0.64, -0.78]}
+                    rotation={[-0.06, Math.PI * 0.5, 0.02]}
+                    scale={[1.02, 0.92, 1.38]}
+                    castShadow
+                    receiveShadow
+                  />
+                  {/* Tilted weathered granite capstone slab + mossy blanket */}
+                  <group position={[0.0, 1.66, -0.06]} rotation={[0.09, 0.08, -0.06]}>
+                    <mesh geometry={shared.capstoneGeom} material={shared.stoneMat} castShadow receiveShadow />
+                    <mesh geometry={shared.capstoneGeom} material={outlineMat} scale={[1.028, 1.045, 1.028]} />
+                    <mesh
+                      geometry={shared.mossCapGeom}
+                      material={shared.mossMat}
+                      position={[0.08, 0.31, -0.06]}
+                      receiveShadow
+                    />
+                  </group>
+                  {/* Rune glyph plaque inside rear alcove */}
+                  <mesh position={[0, 0.88, -0.44]}>
+                    <planeGeometry args={[0.42, 0.68]} />
+                    <meshStandardMaterial
+                      ref={(el) => {
+                        runeMatRefs.current[idx] = el;
+                      }}
+                      map={shared.glyphTex}
+                      emissiveMap={shared.glyphTex}
+                      color="#4cf2ff"
+                      emissive="#9b5cff"
+                      emissiveIntensity={1.5}
+                      transparent
+                      opacity={0.95}
+                      alphaTest={0.08}
+                      depthWrite={false}
+                      roughness={0.42}
+                    />
+                  </mesh>
+                  {/* Stacked stone offering cairn beside front-right pillar */}
+                  {[0, 1, 2, 3].map((ci) => (
+                    <mesh
+                      key={ci}
+                      geometry={shared.cairnStoneGeom}
+                      material={shared.stoneMat}
+                      position={[1.18 + (ci % 2) * 0.02, 0.08 + ci * 0.14, 0.72]}
+                      rotation={[0, ci * 0.95, 0]}
+                      scale={1.1 - ci * 0.18}
+                      castShadow
+                      receiveShadow
+                    />
+                  ))}
+                  {/* Warm stone lantern alcove lit when purified (no tiny spheres) */}
+                  <group position={[0, 0.24, 0.16]}>
+                    <mesh geometry={shared.cairnStoneGeom} material={shared.stoneMat} position={[0, -0.1, 0]} scale={[1.35, 1.1, 1.35]} receiveShadow />
+                    <mesh position={[0, 0.12, 0]} material={shared.ironMat} castShadow>
+                      <boxGeometry args={[0.24, 0.28, 0.24]} />
+                    </mesh>
+                    <mesh position={[0, 0.28, 0]} material={shared.ironMat} castShadow>
+                      <coneGeometry args={[0.2, 0.14, 4]} />
+                    </mesh>
+                    <mesh
+                      ref={(el) => {
+                        lanternFlameRefs.current[idx] = el;
+                      }}
+                      geometry={shared.flameGeom}
+                      position={[0, 0.12, 0]}
+                      visible={false}
+                    >
+                      <meshStandardMaterial
+                        ref={(el) => {
+                          lanternMatRefs.current[idx] = el;
+                        }}
+                        color="#ffd678"
+                        emissive="#f59e0b"
+                        emissiveIntensity={0}
+                        roughness={0.2}
+                        toneMapped={false}
+                      />
+                    </mesh>
+                  </group>
+                </>
+              )}
+            </group>
+          </group>
+        );
+      })}
+    </group>
+  );
+};
+
+// ============================================================================
 // 6. MAIN EXPORTED COMPONENT: CrozonCountryside
 // ============================================================================
 
@@ -3868,6 +4485,8 @@ export const CrozonCountryside: React.FC = () => {
       if (Math.hypot(x - WORLD_LANDMARKS.barrowTumulus.x, z - WORLD_LANDMARKS.barrowTumulus.z) < 6.4 + pad)
         return true;
       if (Math.hypot(x - BARROW_BATTLE_STAGE.x, z - BARROW_BATTLE_STAGE.z) < 4.5 + pad) return true;
+      // Wayside Pierre Maudite des Landes (ws_crozon_moor) clearing
+      if (Math.hypot(x - 10.5, z - 60.5) < 6.2 + pad) return true;
       // Country lane centerline
       if (getDistanceToCountryLane(x, z) < 1.55 + pad * 0.5) return true;
       // All Lore Steles
@@ -4301,6 +4920,9 @@ export const CrozonCountryside: React.FC = () => {
 
       {/* 7. 2 Countryside Lore Steles (stele_hamlet & stele_barrow) */}
       <CountrysideLoreSteles outlineMat={outlineMat} />
+
+      {/* 8. V13 Wayside Cursed Stones & Miniature Dolmens (8 Finistère Sites) */}
+      <WaysideCursedSites outlineMat={outlineMat} />
     </group>
   );
 };

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
+  Award,
   BookOpen,
   ChevronDown,
   ChevronUp,
@@ -8,6 +9,7 @@ import {
   Eye,
   Feather,
   Flame,
+  FlaskConical,
   Gem,
   Map,
   Music,
@@ -22,6 +24,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
+import { CONSUMABLES_CATALOG } from '../config/consumables';
 import {
   BRIDGES,
   CAUSEWAYS,
@@ -29,6 +32,7 @@ import {
   getWorldRegion,
   LORE_STELES,
   PIERS,
+  WAYSIDE_SITES,
   WORLD_LANDMARKS,
   WORLD_MIN_X,
   WORLD_MIN_Z,
@@ -36,6 +40,7 @@ import {
   WORLD_SIZE_Z,
   WorldRegionId,
 } from '../config/crozonWorld';
+import { getRankProgress, MAX_RANK } from '../config/progression';
 import { RELIC_LIST } from '../config/relics';
 import { COTTAGE_WEST } from '../config/worldColliders';
 import { soundEngine } from '../engine/audio/soundEngine';
@@ -554,6 +559,21 @@ const CoastalMinimap: React.FC = () => {
         ctx.stroke();
       }
 
+      // Wayside Cursed Stones & Small Dolmens (8)
+      for (let i = 0; i < WAYSIDE_SITES.length; i++) {
+        const ws = WAYSIDE_SITES[i];
+        const [wx, wy] = toScreen(ws.x, ws.z);
+        if (Math.hypot(wx - half, wy - half) > half - 3) continue;
+        const purified = store.purifiedWaysides.includes(ws.id);
+        ctx.beginPath();
+        ctx.arc(wx, wy, purified ? 2.4 : 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = purified ? '#9b9652' : '#9c6ae8';
+        ctx.fill();
+        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = purified ? '#d9c98e' : '#64e6de';
+        ctx.stroke();
+      }
+
       // Yann / Chapel lantern marker
       const [yx, yy] = toScreen(WORLD_LANDMARKS.yannPos.x, WORLD_LANDMARKS.yannPos.z);
       if (Math.hypot(yx - half, yy - half) < half - 3) {
@@ -702,6 +722,11 @@ export const DiegeticHud: React.FC = () => {
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
   const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
   const relics = useGameStore((s) => s.relics);
+  const xp = useGameStore((s) => s.xp);
+  const rank = useGameStore((s) => s.rank);
+  const consumables = useGameStore((s) => s.consumables);
+  const activeRankUpBanner = useGameStore((s) => s.activeRankUpBanner);
+  const useExplorationCidre = useGameStore((s) => s.useExplorationCidre);
   const activeRegionBanner = useGameStore((s) => s.activeRegionBanner);
 
   const boatSpeedKnots = useGameStore((s) => s.boatSpeedKnots);
@@ -727,6 +752,7 @@ export const DiegeticHud: React.FC = () => {
 
   const [controlsCollapsed, setControlsCollapsed] = useState(false);
   const [regionBannerVisible, setRegionBannerVisible] = useState(false);
+  const [rankUpVisible, setRankUpVisible] = useState(false);
   const [isInland, setIsInland] = useState(() => runtimeState.player.z > 42);
   const [currentRegion, setCurrentRegion] = useState<WorldRegionId>(() =>
     getWorldRegion(runtimeState.player.x, runtimeState.player.z)
@@ -760,10 +786,27 @@ export const DiegeticHud: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [regionSeq]);
 
+  // Rank-Up celebration banner auto-fade (~3.8s)
+  const rankUpSeq = activeRankUpBanner?.seq ?? 0;
+  useEffect(() => {
+    if (!rankUpSeq) {
+      setRankUpVisible(false);
+      return;
+    }
+    setRankUpVisible(true);
+    const timer = window.setTimeout(() => {
+      setRankUpVisible(false);
+    }, 3800);
+    return () => window.clearTimeout(timer);
+  }, [rankUpSeq]);
+
   const cls = CHARACTER_CLASSES[classId];
   const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
   const stamPct = Math.max(0, Math.min(100, (stamina / Math.max(1, maxStamina)) * 100));
   const spellReady = spellReadyRatio >= 0.99;
+  const rankInfo = getRankProgress(xp);
+  const cidreCount = consumables.cidre_ker_ys ?? 0;
+  const canUseCidre = mode === 'FOOT' && hp < maxHp && cidreCount > 0;
 
   // Dynamic Finistère Open World & Cove Vertical Slice Objective Tracker
   const sealsCount =
@@ -832,6 +875,31 @@ export const DiegeticHud: React.FC = () => {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 md:p-4">
+      {/* RANK-UP CELEBRATION BANNER */}
+      {(mode === 'FOOT' || mode === 'BOAT') && activeRankUpBanner && (
+        <div
+          key={`rankup-${activeRankUpBanner.seq}`}
+          className={`pointer-events-none fixed left-1/2 top-[15%] -translate-x-1/2 z-40 transition-all duration-500 ease-out ${
+            rankUpVisible
+              ? 'opacity-100 translate-y-0 scale-100'
+              : 'opacity-0 -translate-y-2 scale-95'
+          }`}
+        >
+          <div className="px-8 md:px-12 py-2.5 bg-gradient-to-r from-transparent via-[#17120a]/95 to-transparent border-y border-[#c89b4b]/75 text-center shadow-[0_0_26px_rgba(200,155,75,0.45)]">
+            <div className="flex items-center justify-center gap-2 text-[10px] font-sans font-extrabold uppercase tracking-[0.26em] text-[#5ccbc2]">
+              <Award className="w-3.5 h-3.5 text-[#e6c47c]" />
+              <span>Rang {activeRankUpBanner.rank} atteint</span>
+            </div>
+            <div className="font-serif text-lg md:text-2xl font-extrabold uppercase tracking-[0.18em] text-[#f2d68d] whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.98)]">
+              {activeRankUpBanner.title}
+            </div>
+            <div className="text-xs font-body italic text-[#ece3d0]/90">
+              {activeRankUpBanner.subtitle}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* DARK SOULS-STYLE REGION DISCOVERY BANNER */}
       {(mode === 'FOOT' || mode === 'BOAT') && activeRegionBanner && (
         <div
@@ -874,7 +942,7 @@ export const DiegeticHud: React.FC = () => {
               <div className="pointer-events-none absolute inset-[2px] border border-[#c89b4b]/25" />
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1">
               {/* Blood-Crimson Vitality Bar */}
               <div className="flex items-center gap-2">
                 <div
@@ -897,7 +965,7 @@ export const DiegeticHud: React.FC = () => {
               <div className="flex items-center gap-2">
                 <div
                   className="relative w-[142px] sm:w-[166px] h-[7px] bg-[#0b0d0f]/95 border border-[#434a4c] ring-1 ring-[#060809] shadow-[0_2px_6px_rgba(0,0,0,0.8)] overflow-hidden"
-                  style={{ clipPath: 'polygon(0 0, 100% 0, 97% 100%, 0 100%)' }}
+                  style={{ clipPath: 'polygon(0 0, 100% 0, 97.5% 100%, 0 100%)' }}
                   title={`Souffle : ${Math.round(stamina)} / ${maxStamina}`}
                 >
                   <div
@@ -910,10 +978,40 @@ export const DiegeticHud: React.FC = () => {
                 </span>
               </div>
 
-              {/* Compact Class Name + Weathered Iron [R], [F] & Relics Pips */}
+              {/* Thin XP Bar */}
+              <div
+                className="flex items-center gap-2"
+                title={
+                  rankInfo.nextRankXp !== null
+                    ? `Expérience : ${xp} / ${rankInfo.nextRankXp} XP (Rang ${rank}/${MAX_RANK})`
+                    : `Expérience : ${xp} XP (Rang max ${MAX_RANK})`
+                }
+              >
+                <div className="relative w-[142px] sm:w-[166px] h-[3px] bg-[#090c0e]/90 border border-[#323a3d] overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#8b6826] via-[#c89b4b] to-[#5ccbc2] transition-all duration-300"
+                    style={{
+                      width: `${Math.max(3, Math.min(100, rankInfo.progressRatio * 100))}%`,
+                    }}
+                  />
+                </div>
+                <span className="text-[8.5px] font-sans font-bold uppercase tracking-wider text-[#e6c47c]/90 tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  {rankInfo.nextRankXp !== null ? `${xp}/${rankInfo.nextRankXp} XP` : 'MAX'}
+                </span>
+              </div>
+
+              {/* Compact Class Name + Rang Badge + Weathered Iron [R], [F], [C] & Relics Pips */}
               <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
-                <span className="font-serif text-[11px] font-semibold tracking-wide text-[#e0d7c5]/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] mr-0.5">
+                <span className="font-serif text-[11px] font-semibold tracking-wide text-[#e0d7c5]/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                   {cls.name}
+                </span>
+
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-[1px] bg-[#21190c]/95 border border-[#c89b4b]/70 text-[9.5px] font-sans font-extrabold uppercase text-[#f0d388] tabular-nums shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                  title={`Rang ${rank}/${MAX_RANK} · +8% PV / +6% ATQ par rang`}
+                >
+                  <Award className="w-2.5 h-2.5 text-[#c89b4b]" />
+                  Rang {rank}
                 </span>
 
                 <div
@@ -948,6 +1046,24 @@ export const DiegeticHud: React.FC = () => {
                 >
                   <Flame className="w-3 h-3" />
                   <span>[F]</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!canUseCidre}
+                  onClick={() => {
+                    if (!canUseCidre) return;
+                    useExplorationCidre();
+                  }}
+                  title={`${CONSUMABLES_CATALOG.cidre_ker_ys.name} [C] — ${CONSUMABLES_CATALOG.cidre_ker_ys.description}`}
+                  className={`px-1.5 py-[2px] border text-[10px] font-sans flex items-center gap-1 transition-colors ${
+                    canUseCidre
+                      ? 'bg-[#22190c]/95 hover:bg-[#312310] border-[#c89b4b]/75 text-[#f0d388]'
+                      : 'bg-[#0b0e10]/75 border-[#383f42] text-[#a9a396]/50 cursor-not-allowed'
+                  }`}
+                >
+                  <FlaskConical className="w-3 h-3 shrink-0" />
+                  <span className="tabular-nums">[C] Cidre ({cidreCount})</span>
                 </button>
 
                 <button
@@ -1002,7 +1118,7 @@ export const DiegeticHud: React.FC = () => {
         {/* TOP-RIGHT: Understated Dark-Iron Buttons + Scrolling Circular Minimap */}
         <div className="pointer-events-auto flex items-start gap-2.5">
           <div className="flex flex-col items-end gap-1.5 pt-0.5">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center flex-nowrap gap-1 shrink-0">
               {mode === 'FOOT' && (
                 <>
                   <button
@@ -1011,10 +1127,10 @@ export const DiegeticHud: React.FC = () => {
                       soundEngine.playUiClick();
                       startBattle('boss');
                     }}
-                    className="bd-button px-2 py-1.5 bg-[#1c0e10]/90 hover:bg-[#2d1316] text-[#e6c47c] border-[#8c2d2d] text-[11px] font-sans font-bold flex items-center gap-1"
+                    className="bd-button px-2 py-1.5 bg-[#1c0e10]/90 hover:bg-[#2d1316] text-[#e6c47c] border-[#8c2d2d] text-[11px] font-sans font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
                     title="Affronter le Boss en 2 Phases : Le Sonneur Englouti d'Ys"
                   >
-                    <Skull className="w-3.5 h-3.5 text-[#d95b5b]" />
+                    <Skull className="w-3.5 h-3.5 text-[#d95b5b] shrink-0" />
                     <span className="hidden md:inline">Boss</span>
                   </button>
 
@@ -1024,10 +1140,10 @@ export const DiegeticHud: React.FC = () => {
                       soundEngine.playUiClick();
                       startBattle('breach');
                     }}
-                    className="bd-button px-2.5 py-1.5 bg-[#0e1417]/90 hover:bg-[#172226] text-[#5ccbc2] border-[#3d4d50] text-[11px] font-sans font-semibold flex items-center gap-1.5"
+                    className="bd-button px-2.5 py-1.5 bg-[#0e1417]/90 hover:bg-[#172226] text-[#5ccbc2] border-[#3d4d50] text-[11px] font-sans font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     title="Lancer un combat tactique contre les Spectres du Voile"
                   >
-                    <Swords className="w-3.5 h-3.5 text-[#c89b4b]" />
+                    <Swords className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
                     <span className="hidden lg:inline">Défier le Voile</span>
                   </button>
                 </>
@@ -1039,10 +1155,10 @@ export const DiegeticHud: React.FC = () => {
                   soundEngine.playUiClick();
                   toggleWorldMap();
                 }}
-                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5"
+                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 title="Carte du Finistère & Voyage rapide [M]"
               >
-                <Map className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                <Map className="w-3.5 h-3.5 text-[#5ccbc2] shrink-0" />
                 <span className="hidden sm:inline">Carte</span>
                 <span className="px-1 bg-[#1e2629] border border-[#4a5458] text-[#e6c47c] font-bold text-[9px] leading-tight">
                   M
@@ -1055,10 +1171,10 @@ export const DiegeticHud: React.FC = () => {
                   soundEngine.playUiClick();
                   toggleLogbook();
                 }}
-                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5"
+                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 title="Carnet de bord & Reliques [Tab]"
               >
-                <BookOpen className="w-3.5 h-3.5 text-[#c89b4b]" />
+                <BookOpen className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
                 <span className="hidden sm:inline">Carnet</span>
                 <span className="px-1 bg-[#c89b4b] text-[#090c0e] font-bold text-[9px] leading-tight">
                   {logbookCount}
@@ -1213,6 +1329,7 @@ export const DiegeticHud: React.FC = () => {
                       <strong className="text-[#5ccbc2]">R</strong> : Sort
                     </div>
                     <div>
+                      <strong className="text-[#e6c47c]">C</strong> : Cidre de Ker-Ys •{' '}
                       <strong className="text-[#c89b4b]">M</strong> : Carte •{' '}
                       <strong className="text-[#ebe2cf]">Tab</strong> : Carnet
                     </div>

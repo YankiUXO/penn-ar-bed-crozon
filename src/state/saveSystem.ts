@@ -1,10 +1,17 @@
 import { BOUNTY_LIST, BountyId, countFinistereSeals } from '../config/bounties';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
 import {
+  ConsumableInventory,
+  createBaseConsumables,
+  sanitizeConsumables,
+} from '../config/consumables';
+import {
   FAST_TRAVEL_POINTS,
   FastTravelId,
   LORE_STELES,
   LoreSteleId,
+  WAYSIDE_SITES,
+  WaysideSiteId,
   WORLD_MAX_X,
   WORLD_MAX_Z,
   WORLD_MIN_X,
@@ -12,6 +19,7 @@ import {
   WORLD_REGIONS,
   WorldRegionId,
 } from '../config/crozonWorld';
+import { computeRankFromXp, getRankHpMultiplier } from '../config/progression';
 import { RELICS_CATALOG, RelicId } from '../config/relics';
 import type {
   DialogueMessage,
@@ -24,11 +32,12 @@ import type {
   runtimeState,
 } from './gameStore';
 
-export const SAVE_KEY = 'pab_v12_save';
-export const SAVE_VERSION = 12;
+export const SAVE_KEY = 'pab_v13_save';
+export const LEGACY_V12_SAVE_KEY = 'pab_v12_save';
+export const SAVE_VERSION = 13;
 
-export interface SaveDataV12 {
-  version: 12;
+export interface SaveDataV13 {
+  version: 13;
   savedAt: number;
   classId: ClassId;
   mode: 'FOOT' | 'BOAT';
@@ -47,6 +56,11 @@ export interface SaveDataV12 {
   hp: number;
   maxHp: number;
   stamina: number;
+  xp: number;
+  rank: number;
+  consumables: ConsumableInventory;
+  purifiedWaysides: WaysideSiteId[];
+  xpClaimedBounties: BountyId[];
   lanternOn: boolean;
   menhirActivated: boolean;
   wraithsSpawned: boolean;
@@ -86,6 +100,9 @@ export interface SaveSummary {
   regionsCount: number;
   braspartsBellRung: boolean;
   bossDefeated: boolean;
+  rank: number;
+  xp: number;
+  purifiedWaysidesCount: number;
 }
 
 const VALID_CLASS_IDS = new Set<string>(Object.keys(CHARACTER_CLASSES));
@@ -94,6 +111,7 @@ const VALID_STELE_IDS = new Set<string>(LORE_STELES.map((s) => s.id));
 const VALID_REGION_IDS = new Set<string>(Object.keys(WORLD_REGIONS));
 const VALID_FAST_TRAVEL_IDS = new Set<string>(FAST_TRAVEL_POINTS.map((p) => p.id));
 const VALID_BOUNTY_IDS = new Set<string>(BOUNTY_LIST.map((b) => b.id));
+const VALID_WAYSIDE_IDS = new Set<string>(WAYSIDE_SITES.map((w) => w.id));
 const VALID_WEATHER_STAGES = new Set<string>(['drizzle', 'squall', 'storm_break']);
 const VALID_YANN_MOODS = new Set<string>(['wary', 'guarded', 'intrigued', 'trusting', 'hostile']);
 const VALID_SECRET_STATUSES = new Set<string>(['locked', 'hinted', 'revealed']);
@@ -275,16 +293,18 @@ function sanitizeYannState(raw: unknown, classId: ClassId): YannState {
 
 export function computeEffectiveMaxHp(
   classId: ClassId,
-  relics: ReadonlyArray<RelicId>
+  relics: ReadonlyArray<RelicId>,
+  rank = 1
 ): number {
   const base = CHARACTER_CLASSES[classId].stats.maxHp;
-  return Math.round(base * (relics.includes('echo_saint_michel') ? 1.15 : 1.0));
+  const relicMult = relics.includes('echo_saint_michel') ? 1.15 : 1.0;
+  return Math.round(base * getRankHpMultiplier(rank) * relicMult);
 }
 
 export function saveExpeditionToStorage(
   store: GameStore,
   runtime: typeof runtimeState
-): SaveDataV12 | null {
+): SaveDataV13 | null {
   if (typeof window === 'undefined') return null;
 
   const savedAt = Date.now();
@@ -311,14 +331,26 @@ export function saveExpeditionToStorage(
     ? clamp(runtime.boat.waterLevel, 0, 100)
     : 0;
 
-  const maxHp = computeEffectiveMaxHp(store.classId, store.relics);
+  const xp = isFiniteNumber(store.xp) && store.xp > 0 ? Math.floor(store.xp) : 0;
+  const rank = computeRankFromXp(xp);
+  const consumables = sanitizeConsumables(store.consumables);
+  const purifiedWaysides = filterUniqueEnum<WaysideSiteId>(
+    store.purifiedWaysides,
+    VALID_WAYSIDE_IDS
+  );
+  const xpClaimedBounties = filterUniqueEnum<BountyId>(
+    store.xpClaimedBounties,
+    VALID_BOUNTY_IDS
+  );
+
+  const maxHp = computeEffectiveMaxHp(store.classId, store.relics, rank);
   const hp = Math.round(clamp(isFiniteNumber(store.hp) ? store.hp : maxHp, 1, maxHp));
   const maxStamina = CHARACTER_CLASSES[store.classId].stats.maxStamina;
   const stamina = Math.round(
     clamp(isFiniteNumber(store.stamina) ? store.stamina : maxStamina, 0, maxStamina)
   );
 
-  const payload: SaveDataV12 = {
+  const payload: SaveDataV13 = {
     version: SAVE_VERSION,
     savedAt,
     classId: store.classId,
@@ -328,6 +360,11 @@ export function saveExpeditionToStorage(
     hp,
     maxHp,
     stamina,
+    xp,
+    rank,
+    consumables,
+    purifiedWaysides,
+    xpClaimedBounties,
     lanternOn: Boolean(store.lanternOn),
     menhirActivated: Boolean(store.menhirActivated),
     wraithsSpawned: Boolean(store.wraithsSpawned),
@@ -371,122 +408,166 @@ export function saveExpeditionToStorage(
   }
 }
 
-export function loadSavedExpedition(): SaveDataV12 | null {
+function parseRawSave(
+  rawStr: string,
+  expectedVersion: 12 | 13
+): SaveDataV13 | null {
+  const raw = JSON.parse(rawStr) as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.version !== expectedVersion) return null;
+  if (typeof raw.classId !== 'string' || !VALID_CLASS_IDS.has(raw.classId)) {
+    return null;
+  }
+  if (!isFiniteNumber(raw.savedAt) || raw.savedAt <= 0) return null;
+
+  const rawPlayer = raw.player as Record<string, unknown> | undefined;
+  if (
+    !rawPlayer ||
+    !isFiniteNumber(rawPlayer.x) ||
+    !isFiniteNumber(rawPlayer.z)
+  ) {
+    return null;
+  }
+
+  const rawBoat = raw.boat as Record<string, unknown> | undefined;
+  if (!rawBoat || !isFiniteNumber(rawBoat.x) || !isFiniteNumber(rawBoat.z)) {
+    return null;
+  }
+
+  const classId = raw.classId as ClassId;
+  const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
+  const isV13 = expectedVersion === 13;
+
+  const xp =
+    isV13 && isFiniteNumber(raw.xp) && raw.xp > 0 ? Math.floor(raw.xp) : 0;
+  const rank = isV13 ? computeRankFromXp(xp) : 1;
+  const consumables = isV13
+    ? sanitizeConsumables(raw.consumables)
+    : createBaseConsumables();
+  const purifiedWaysides = isV13
+    ? filterUniqueEnum<WaysideSiteId>(raw.purifiedWaysides, VALID_WAYSIDE_IDS)
+    : [];
+  const xpClaimedBounties = isV13
+    ? filterUniqueEnum<BountyId>(raw.xpClaimedBounties, VALID_BOUNTY_IDS)
+    : [];
+
+  const maxHp = computeEffectiveMaxHp(classId, relics, rank);
+  const cls = CHARACTER_CLASSES[classId];
+
+  const mode: 'FOOT' | 'BOAT' = raw.mode === 'BOAT' ? 'BOAT' : 'FOOT';
+  const storyWeatherStage: StoryWeatherStage =
+    typeof raw.storyWeatherStage === 'string' &&
+    VALID_WEATHER_STAGES.has(raw.storyWeatherStage)
+      ? (raw.storyWeatherStage as StoryWeatherStage)
+      : 'drizzle';
+  const katellMood: 'warm' | 'ominous' =
+    raw.katellMood === 'ominous' ? 'ominous' : 'warm';
+
+  const discoveredFastTravel = filterUniqueEnum<FastTravelId>(
+    raw.discoveredFastTravel,
+    VALID_FAST_TRAVEL_IDS
+  );
+  if (!discoveredFastTravel.includes('hamlet_signpost')) {
+    discoveredFastTravel.push('hamlet_signpost');
+  }
+  if (!discoveredFastTravel.includes('pier_boarding')) {
+    discoveredFastTravel.push('pier_boarding');
+  }
+
+  return {
+    version: SAVE_VERSION,
+    savedAt: raw.savedAt,
+    classId,
+    mode,
+    player: {
+      x: clamp(rawPlayer.x, WORLD_MIN_X, WORLD_MAX_X),
+      y: isFiniteNumber(rawPlayer.y) ? clamp(rawPlayer.y, -20, 200) : 0,
+      z: clamp(rawPlayer.z, WORLD_MIN_Z, WORLD_MAX_Z),
+      yaw: isFiniteNumber(rawPlayer.yaw) ? rawPlayer.yaw : 0,
+    },
+    boat: {
+      x: clamp(rawBoat.x, WORLD_MIN_X, WORLD_MAX_X),
+      z: clamp(rawBoat.z, WORLD_MIN_Z, WORLD_MAX_Z),
+      yaw: isFiniteNumber(rawBoat.yaw) ? rawBoat.yaw : -2.5,
+      waterLevel: isFiniteNumber(rawBoat.waterLevel)
+        ? clamp(rawBoat.waterLevel, 0, 100)
+        : 0,
+    },
+    hp: Math.round(clamp(isFiniteNumber(raw.hp) ? raw.hp : maxHp, 1, maxHp)),
+    maxHp,
+    stamina: Math.round(
+      clamp(
+        isFiniteNumber(raw.stamina) ? raw.stamina : cls.stats.maxStamina,
+        0,
+        cls.stats.maxStamina
+      )
+    ),
+    xp,
+    rank,
+    consumables,
+    purifiedWaysides,
+    xpClaimedBounties,
+    lanternOn: raw.lanternOn !== false,
+    menhirActivated: Boolean(raw.menhirActivated),
+    wraithsSpawned: Boolean(raw.wraithsSpawned),
+    banishedWraiths: Boolean(raw.banishedWraiths),
+    bossDefeated: Boolean(raw.bossDefeated),
+    arrivedByBoat: Boolean(raw.arrivedByBoat),
+    waterloggedBoat: Boolean(raw.waterloggedBoat),
+    openSeaUnlocked: Boolean(raw.openSeaUnlocked),
+    breachCleared: Boolean(raw.breachCleared),
+    barrowCleared: Boolean(raw.barrowCleared),
+    penHirCleared: Boolean(raw.penHirCleared),
+    yeunElezCleared: Boolean(raw.yeunElezCleared),
+    rochRuzCleared: Boolean(raw.rochRuzCleared),
+    bountyBoardRead: Boolean(raw.bountyBoardRead),
+    acceptedBounties: filterUniqueEnum<BountyId>(
+      raw.acceptedBounties,
+      VALID_BOUNTY_IDS
+    ),
+    hermitMet: Boolean(raw.hermitMet),
+    braspartsBellRung: Boolean(raw.braspartsBellRung),
+    trueEndingArmed: Boolean(raw.trueEndingArmed),
+    storyWeatherStage,
+    inventory: filterUniqueStrings(raw.inventory, 64),
+    relics,
+    readSteles: filterUniqueEnum<LoreSteleId>(raw.readSteles, VALID_STELE_IDS),
+    discoveredRegions: filterUniqueEnum<WorldRegionId>(
+      raw.discoveredRegions,
+      VALID_REGION_IDS
+    ),
+    discoveredFastTravel,
+    logbook: sanitizeLogbook(raw.logbook),
+    yann: sanitizeYannState(raw.yann, classId),
+    dialogueHistory: sanitizeDialogueHistory(raw.dialogueHistory),
+    katellDialogueHistory: sanitizeDialogueHistory(raw.katellDialogueHistory),
+    katellMood,
+  };
+}
+
+export function loadSavedExpedition(): SaveDataV13 | null {
   if (typeof window === 'undefined') return null;
   try {
-    const rawStr = window.localStorage.getItem(SAVE_KEY);
-    if (!rawStr) return null;
-    const raw = JSON.parse(rawStr) as Record<string, unknown> | null;
-    if (!raw || typeof raw !== 'object') return null;
-    if (raw.version !== SAVE_VERSION) return null;
-    if (typeof raw.classId !== 'string' || !VALID_CLASS_IDS.has(raw.classId)) {
-      return null;
+    const rawV13 = window.localStorage.getItem(SAVE_KEY);
+    if (rawV13) {
+      const parsed = parseRawSave(rawV13, 13);
+      if (parsed) return parsed;
     }
-    if (!isFiniteNumber(raw.savedAt) || raw.savedAt <= 0) return null;
+  } catch {
+    // Fall through to legacy v12 migration check
+  }
 
-    const rawPlayer = raw.player as Record<string, unknown> | undefined;
-    if (
-      !rawPlayer ||
-      !isFiniteNumber(rawPlayer.x) ||
-      !isFiniteNumber(rawPlayer.z)
-    ) {
-      return null;
+  try {
+    const rawV12 = window.localStorage.getItem(LEGACY_V12_SAVE_KEY);
+    if (!rawV12) return null;
+    const migrated = parseRawSave(rawV12, 12);
+    if (!migrated) return null;
+    try {
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify(migrated));
+    } catch {
+      // Ignore storage quota/privacy failures during migration persist
     }
-
-    const rawBoat = raw.boat as Record<string, unknown> | undefined;
-    if (!rawBoat || !isFiniteNumber(rawBoat.x) || !isFiniteNumber(rawBoat.z)) {
-      return null;
-    }
-
-    const classId = raw.classId as ClassId;
-    const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
-    const maxHp = computeEffectiveMaxHp(classId, relics);
-    const cls = CHARACTER_CLASSES[classId];
-
-    const mode: 'FOOT' | 'BOAT' = raw.mode === 'BOAT' ? 'BOAT' : 'FOOT';
-    const storyWeatherStage: StoryWeatherStage =
-      typeof raw.storyWeatherStage === 'string' &&
-      VALID_WEATHER_STAGES.has(raw.storyWeatherStage)
-        ? (raw.storyWeatherStage as StoryWeatherStage)
-        : 'drizzle';
-    const katellMood: 'warm' | 'ominous' =
-      raw.katellMood === 'ominous' ? 'ominous' : 'warm';
-
-    const discoveredFastTravel = filterUniqueEnum<FastTravelId>(
-      raw.discoveredFastTravel,
-      VALID_FAST_TRAVEL_IDS
-    );
-    if (!discoveredFastTravel.includes('hamlet_signpost')) {
-      discoveredFastTravel.push('hamlet_signpost');
-    }
-    if (!discoveredFastTravel.includes('pier_boarding')) {
-      discoveredFastTravel.push('pier_boarding');
-    }
-
-    return {
-      version: SAVE_VERSION,
-      savedAt: raw.savedAt,
-      classId,
-      mode,
-      player: {
-        x: clamp(rawPlayer.x, WORLD_MIN_X, WORLD_MAX_X),
-        y: isFiniteNumber(rawPlayer.y) ? clamp(rawPlayer.y, -20, 200) : 0,
-        z: clamp(rawPlayer.z, WORLD_MIN_Z, WORLD_MAX_Z),
-        yaw: isFiniteNumber(rawPlayer.yaw) ? rawPlayer.yaw : 0,
-      },
-      boat: {
-        x: clamp(rawBoat.x, WORLD_MIN_X, WORLD_MAX_X),
-        z: clamp(rawBoat.z, WORLD_MIN_Z, WORLD_MAX_Z),
-        yaw: isFiniteNumber(rawBoat.yaw) ? rawBoat.yaw : -2.5,
-        waterLevel: isFiniteNumber(rawBoat.waterLevel)
-          ? clamp(rawBoat.waterLevel, 0, 100)
-          : 0,
-      },
-      hp: Math.round(clamp(isFiniteNumber(raw.hp) ? raw.hp : maxHp, 1, maxHp)),
-      maxHp,
-      stamina: Math.round(
-        clamp(
-          isFiniteNumber(raw.stamina) ? raw.stamina : cls.stats.maxStamina,
-          0,
-          cls.stats.maxStamina
-        )
-      ),
-      lanternOn: raw.lanternOn !== false,
-      menhirActivated: Boolean(raw.menhirActivated),
-      wraithsSpawned: Boolean(raw.wraithsSpawned),
-      banishedWraiths: Boolean(raw.banishedWraiths),
-      bossDefeated: Boolean(raw.bossDefeated),
-      arrivedByBoat: Boolean(raw.arrivedByBoat),
-      waterloggedBoat: Boolean(raw.waterloggedBoat),
-      openSeaUnlocked: Boolean(raw.openSeaUnlocked),
-      breachCleared: Boolean(raw.breachCleared),
-      barrowCleared: Boolean(raw.barrowCleared),
-      penHirCleared: Boolean(raw.penHirCleared),
-      yeunElezCleared: Boolean(raw.yeunElezCleared),
-      rochRuzCleared: Boolean(raw.rochRuzCleared),
-      bountyBoardRead: Boolean(raw.bountyBoardRead),
-      acceptedBounties: filterUniqueEnum<BountyId>(
-        raw.acceptedBounties,
-        VALID_BOUNTY_IDS
-      ),
-      hermitMet: Boolean(raw.hermitMet),
-      braspartsBellRung: Boolean(raw.braspartsBellRung),
-      trueEndingArmed: Boolean(raw.trueEndingArmed),
-      storyWeatherStage,
-      inventory: filterUniqueStrings(raw.inventory, 64),
-      relics,
-      readSteles: filterUniqueEnum<LoreSteleId>(raw.readSteles, VALID_STELE_IDS),
-      discoveredRegions: filterUniqueEnum<WorldRegionId>(
-        raw.discoveredRegions,
-        VALID_REGION_IDS
-      ),
-      discoveredFastTravel,
-      logbook: sanitizeLogbook(raw.logbook),
-      yann: sanitizeYannState(raw.yann, classId),
-      dialogueHistory: sanitizeDialogueHistory(raw.dialogueHistory),
-      katellDialogueHistory: sanitizeDialogueHistory(raw.katellDialogueHistory),
-      katellMood,
-    };
+    return migrated;
   } catch {
     return null;
   }
@@ -503,6 +584,9 @@ export function getSaveSummary(): SaveSummary | null {
     regionsCount: data.discoveredRegions.length,
     braspartsBellRung: data.braspartsBellRung,
     bossDefeated: data.bossDefeated,
+    rank: data.rank,
+    xp: data.xp,
+    purifiedWaysidesCount: data.purifiedWaysides.length,
   };
 }
 
@@ -510,6 +594,7 @@ export function clearSavedExpedition(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(SAVE_KEY);
+    window.localStorage.removeItem(LEGACY_V12_SAVE_KEY);
   } catch {
     // Ignore storage quota/privacy mode failures
   }

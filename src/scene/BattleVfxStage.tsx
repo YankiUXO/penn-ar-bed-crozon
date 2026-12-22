@@ -29,7 +29,11 @@ type SkillSlot =
   | 'gwerz-dissonance'
   | 'chant-apaisement'
   | 'marque-annwn'
-  | 'etreinte-ronces';
+  | 'etreinte-ronces'
+  | 'seisme-alignements'
+  | 'vague-iroise'
+  | 'requiem-ys'
+  | 'moisson-seuil';
 
 const SPARK_COUNT = 24;
 const WISP_COUNT = 12;
@@ -50,6 +54,11 @@ const BRIAR_TOTAL = BRIAR_PER_ENEMY * 2;
 const BRIAR_TUBULAR_SEGS = 34;
 const BRIAR_RADIAL_SEGS = 6;
 const ECTO_COUNT = 20;
+const ALIGN_OBELISK_COUNT = 8;
+const ALIGN_DEBRIS_COUNT = 16;
+const REQUIEM_PILLAR_COUNT = 6;
+const REQUIEM_SHARD_COUNT = 14;
+const MOISSON_WISP_COUNT = 12;
 
 const SPARK_INDICES = Array.from({ length: SPARK_COUNT }, (_, i) => i);
 const WISP_INDICES = Array.from({ length: WISP_COUNT }, (_, i) => i);
@@ -65,6 +74,11 @@ const EMBER_INDICES = Array.from({ length: EMBER_COUNT }, (_, i) => i);
 const ANNWN_WISP_INDICES = Array.from({ length: ANNWN_WISP_COUNT }, (_, i) => i);
 const BRIAR_INDICES = Array.from({ length: BRIAR_TOTAL }, (_, i) => i);
 const ECTO_INDICES = Array.from({ length: ECTO_COUNT }, (_, i) => i);
+const ALIGN_OBELISK_INDICES = Array.from({ length: ALIGN_OBELISK_COUNT }, (_, i) => i);
+const ALIGN_DEBRIS_INDICES = Array.from({ length: ALIGN_DEBRIS_COUNT }, (_, i) => i);
+const REQUIEM_PILLAR_INDICES = Array.from({ length: REQUIEM_PILLAR_COUNT }, (_, i) => i);
+const REQUIEM_SHARD_INDICES = Array.from({ length: REQUIEM_SHARD_COUNT }, (_, i) => i);
+const MOISSON_WISP_INDICES = Array.from({ length: MOISSON_WISP_COUNT }, (_, i) => i);
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const FWD_AXIS = new THREE.Vector3(0, 0, 1);
@@ -143,6 +157,18 @@ function resolveSkillSlot(skillId: string): SkillSlot {
     case 'etreinte-ronces':
     case 'etreinte_ronces':
       return 'etreinte-ronces';
+    case 'seisme-alignements':
+    case 'seisme_alignements':
+      return 'seisme-alignements';
+    case 'vague-iroise':
+    case 'vague_iroise':
+      return 'vague-iroise';
+    case 'requiem-ys':
+    case 'requiem_ys':
+      return 'requiem-ys';
+    case 'moisson-seuil':
+    case 'moisson_seuil':
+      return 'moisson-seuil';
     default:
       return 'none';
   }
@@ -867,14 +893,14 @@ function createSlashRibbonShaderMaterial(map: THREE.Texture): THREE.ShaderMateri
       void main() {
         vec4 tex = texture2D(uMap, vUv);
         // Sweeping front-to-back clip window driven by uProgress (0..1.35)
-        float sweepFront = smoothstep(uProgress + 0.06, uProgress - 0.05, vUv.x);
+        float sweepFront = 1.0 - smoothstep(uProgress - 0.05, uProgress + 0.06, vUv.x);
         float sweepTail = smoothstep(uProgress - 0.92, uProgress - 0.16, vUv.x);
         float sweepMask = sweepFront * sweepTail;
 
         // Inked steel core -> vivid glowing edge -> white-hot razor crest
         float edgeGrad = smoothstep(0.32, 0.86, vUv.y);
         float razorHot = smoothstep(0.76, 0.96, vUv.y) * smoothstep(uProgress - 0.48, uProgress - 0.02, vUv.x);
-        float inkStrike = smoothstep(0.62, 0.20, tex.r);
+        float inkStrike = 1.0 - smoothstep(0.20, 0.62, tex.r);
 
         vec3 col = mix(uCoreColor, uEdgeColor * 1.45, edgeGrad);
         col = mix(col, uCoreColor * 0.55, inkStrike * (1.0 - razorHot) * 0.65);
@@ -921,7 +947,7 @@ function createVortexConeShaderMaterial(): THREE.ShaderMaterial {
         float spiralB = sin(vUv.x * 31.4159 - vUv.y * 11.0 + uTime * 8.0);
         float ribbon = smoothstep(0.15, 0.92, spiralA * 0.65 + spiralB * 0.35);
         float inkStreak = smoothstep(0.45, 0.88, -spiralA * 0.7 + spiralB * 0.3);
-        float endFade = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
+        float endFade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
 
         vec3 col = mix(uColorA * 1.1, uColorB * 1.65, ribbon);
         col = mix(col, uInkColor, inkStreak * 0.42);
@@ -964,9 +990,9 @@ function createHelixRibbonShaderMaterial(): THREE.ShaderMaterial {
 
       void main() {
         float wave = 0.5 + 0.5 * sin(vUv.x * 16.0 - uTime * 6.5);
-        float riseWindow = smoothstep(uProgress + 0.25, uProgress - 0.12, vUv.x)
+        float riseWindow = (1.0 - smoothstep(uProgress - 0.12, uProgress + 0.25, vUv.x))
           * smoothstep(uProgress - 0.95, uProgress - 0.22, vUv.x);
-        float ends = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.85, vUv.x);
+        float ends = smoothstep(0.0, 0.12, vUv.x) * (1.0 - smoothstep(0.85, 1.0, vUv.x));
 
         vec3 col = mix(uColorA * 1.35, uColorB * 1.9, wave);
         float alpha = (0.35 + wave * 0.65) * max(riseWindow, 0.32) * ends * uOpacity;
@@ -1007,11 +1033,138 @@ function createAcousticPillarShaderMaterial(): THREE.ShaderMaterial {
       void main() {
         float bands = 0.5 + 0.5 * sin(vUv.y * 28.0 - uTime * 9.5 + sin(vUv.x * 12.566) * 2.0);
         float stripes = 0.5 + 0.5 * sin(vUv.x * 25.132);
-        float vertFade = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
+        float vertFade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.22, 1.0, vUv.y));
         vec3 col = mix(uCyanColor * 1.35, uGoldColor * 1.55, bands * 0.72 + stripes * 0.28);
         float alpha = (0.22 + bands * 0.55) * vertFade * uOpacity;
         if (alpha < 0.015) discard;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+function buildTidalWaveCrestGeometry(): THREE.BufferGeometry {
+  const segU = 30;
+  const segV = 12;
+  const cols = segU + 1;
+  const rows = segV + 1;
+  const positions = new Float32Array(cols * rows * 3);
+  const uvs = new Float32Array(cols * rows * 2);
+  const indices: number[] = [];
+
+  for (let iv = 0; iv <= segV; iv++) {
+    const v = iv / segV; // 0 = base trough, 1 = curling crest lip
+    const archH = Math.sin(v * Math.PI * 0.78) * 2.55;
+    const curlZ = (v - 0.5) * 1.1 + Math.pow(v, 2.2) * 1.25;
+    for (let iu = 0; iu <= segU; iu++) {
+      const u = iu / segU; // 0..1 across width
+      const span = (u - 0.5) * 6.4;
+      const bow = Math.cos((u - 0.5) * Math.PI) * 0.85;
+      const heightMod = 0.55 + 0.45 * Math.cos((u - 0.5) * Math.PI * 0.92);
+      const idx = iv * cols + iu;
+      positions[idx * 3] = span;
+      positions[idx * 3 + 1] = archH * heightMod;
+      positions[idx * 3 + 2] = curlZ + bow;
+      uvs[idx * 2] = u;
+      uvs[idx * 2 + 1] = v;
+    }
+  }
+
+  for (let iv = 0; iv < segV; iv++) {
+    for (let iu = 0; iu < segU; iu++) {
+      const a = iv * cols + iu;
+      const b = a + 1;
+      const c = (iv + 1) * cols + iu;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const raw = new THREE.BufferGeometry();
+  raw.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  raw.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  raw.setIndex(indices);
+  raw.computeVertexNormals();
+  return raw;
+}
+
+function createTidalWaveShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uDeepColor: { value: new THREE.Color('#0c4f66') },
+      uTealColor: { value: new THREE.Color('#2ad4d8') },
+      uFoamColor: { value: new THREE.Color('#ecfbff') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uDeepColor;
+      uniform vec3 uTealColor;
+      uniform vec3 uFoamColor;
+      varying vec2 vUv;
+
+      void main() {
+        float sideFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+        float baseFade = smoothstep(0.0, 0.16, vUv.y);
+        float streak = 0.5 + 0.5 * sin(vUv.x * 26.0 + vUv.y * 10.0 - uTime * 8.0);
+        float crest = smoothstep(0.58, 0.94, vUv.y + streak * 0.12);
+        vec3 col = mix(uDeepColor, uTealColor * 1.2, smoothstep(0.18, 0.72, vUv.y));
+        col = mix(col, uFoamColor * 1.55, crest);
+        float alpha = sideFade * baseFade * (0.48 + crest * 0.5) * uOpacity;
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+function createRequiemPillarShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uGoldColor: { value: new THREE.Color('#f7c95c') },
+      uVioletColor: { value: new THREE.Color('#a45cff') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uGoldColor;
+      uniform vec3 uVioletColor;
+      varying vec2 vUv;
+
+      void main() {
+        float bands = 0.5 + 0.5 * sin(vUv.y * 22.0 + uTime * 11.0);
+        float vertFade = smoothstep(0.0, 0.14, vUv.y) * (1.0 - smoothstep(0.28, 1.0, vUv.y));
+        vec3 col = mix(uVioletColor * 1.35, uGoldColor * 1.6, bands);
+        float alpha = (0.3 + bands * 0.55) * vertFade * uOpacity;
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
       }
     `,
     transparent: true,
@@ -1112,6 +1265,31 @@ export const BattleVfxStage: React.FC = () => {
   const roncesCrack1Ref = useRef<THREE.Mesh>(null);
   const roncesEctoRefs = useRef<(THREE.Mesh | null)[]>([]);
   const roncesThornRefs = useRef<(THREE.Mesh | null)[]>([]);
+
+  // 3i. Séisme des Alignements (Garde-Menhir Rank 3)
+  const alignGroupRef = useRef<THREE.Group>(null);
+  const alignObeliskRefs = useRef<(THREE.Group | null)[]>([]);
+  const alignRingInnerRef = useRef<THREE.Mesh>(null);
+  const alignRingOuterRef = useRef<THREE.Mesh>(null);
+  const alignDebrisRefs = useRef<(THREE.Mesh | null)[]>([]);
+
+  // 3j. Vague d'Iroise (Passeur d'Écume Rank 3)
+  const vagueGroupRef = useRef<THREE.Group>(null);
+  const vagueCrestRef = useRef<THREE.Mesh>(null);
+  const vagueArcRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const vagueHeroRingRef = useRef<THREE.Mesh>(null);
+
+  // 3k. Requiem d'Ys (Barde-Tisseur Rank 3)
+  const requiemGroupRef = useRef<THREE.Group>(null);
+  const requiemRingRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const requiemPillarRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const requiemShardRefs = useRef<(THREE.Mesh | null)[]>([]);
+
+  // 3l. Moisson du Seuil (Ombrier du Yeun Rank 3)
+  const moissonGroupRef = useRef<THREE.Group>(null);
+  const moissonScytheARef = useRef<THREE.Mesh>(null);
+  const moissonScytheBRef = useRef<THREE.Mesh>(null);
+  const moissonWispRefs = useRef<(THREE.Mesh | null)[]>([]);
 
   // ===========================================================================
   // PRE-ALLOCATED TEXTURES, GEOMETRIES, MATERIALS & METADATA (ZERO GC)
@@ -1560,6 +1738,131 @@ export const BattleVfxStage: React.FC = () => {
       toneMapped: false,
     });
 
+    // V13 Rank-3: Séisme des Alignements (8 jagged alignment obelisks + dual shockwave rings + stone shatter)
+    const randAlign = createPrng(61903);
+    const alignObeliskGeos: THREE.BufferGeometry[] = [];
+    const alignObeliskConfigs: Array<{
+      xOff: number;
+      zOff: number;
+      height: number;
+      delay: number;
+      tiltZ: number;
+      yaw: number;
+    }> = [];
+    for (let i = 0; i < ALIGN_OBELISK_COUNT; i++) {
+      const side = i < 4 ? -1 : 1;
+      const rank = i % 4;
+      const h = 2.1 + randAlign() * 1.15;
+      const baseR = 0.25 + randAlign() * 0.1;
+      alignObeliskGeos.push(buildJaggedSpireGeometry(7100 + i * 211, h, baseR));
+      alignObeliskConfigs.push({
+        xOff: side * (2.15 + (rank % 2) * 0.35),
+        zOff: (rank - 1.5) * 1.35,
+        height: h,
+        delay: rank * 0.085 + (side === 1 ? 0.02 : 0),
+        tiltZ: -side * (0.14 + randAlign() * 0.08),
+        yaw: randAlign() * Math.PI * 2,
+      });
+    }
+    const alignRingInnerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f7d06b'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const alignRingOuterMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#64f5ea'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const alignObeliskRuneMat = new THREE.MeshBasicMaterial({
+      map: runeSlabTex,
+      color: new THREE.Color('#ffdf7e'),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    // V13 Rank-3: Vague d'Iroise (Atlantic tidal-wave crest + 3 sea-foam slash arcs + hero shimmer)
+    const vagueCrestGeo = buildTidalWaveCrestGeometry();
+    const vagueCrestMat = createTidalWaveShaderMaterial();
+    const vagueArcGeo = buildCrescentSlashGeometry(1.15, 2.55, Math.PI * 1.25, 32);
+    const vagueArcMat = createSlashRibbonShaderMaterial(slashTex);
+    vagueArcMat.uniforms.uCoreColor.value.set('#0e3c4c');
+    vagueArcMat.uniforms.uEdgeColor.value.set('#4de6e8');
+    vagueArcMat.uniforms.uHotColor.value.set('#f0fdff');
+    const vagueHeroRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#7cf6f2'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    // V13 Rank-3: Requiem d'Ys (3 concentric bell-chord rings + 6 pillars + 14 shattering sigil shards)
+    const requiemRingGeo = new THREE.TorusGeometry(1.0, 0.048, 8, 48);
+    requiemRingGeo.rotateX(Math.PI * 0.5);
+    const requiemRingGoldMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f6cb64'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const requiemRingVioletMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#b46aff'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const requiemPillarMat = createRequiemPillarShaderMaterial();
+    const requiemShardGeo = new THREE.OctahedronGeometry(0.11, 0);
+    requiemShardGeo.scale(0.36, 1.85, 0.42);
+    const requiemShardMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f8dc8c'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    // V13 Rank-3: Moisson du Seuil (twin emerald-obsidian scythe crescents + 12 soul-shard wisps)
+    const moissonScytheGeo = buildCrescentSlashGeometry(1.0, 2.38, Math.PI * 1.32, 34);
+    const moissonScytheMatA = createSlashRibbonShaderMaterial(slashTex);
+    moissonScytheMatA.uniforms.uCoreColor.value.set('#0a1512');
+    moissonScytheMatA.uniforms.uEdgeColor.value.set('#22e294');
+    moissonScytheMatA.uniforms.uHotColor.value.set('#d2ffeb');
+    const moissonScytheMatB = createSlashRibbonShaderMaterial(slashTex);
+    moissonScytheMatB.uniforms.uCoreColor.value.set('#0c1b18');
+    moissonScytheMatB.uniforms.uEdgeColor.value.set('#3cf7b4');
+    moissonScytheMatB.uniforms.uHotColor.value.set('#eafff5');
+    const moissonWispGeo = new THREE.OctahedronGeometry(0.11, 0);
+    moissonWispGeo.scale(0.45, 1.75, 0.45);
+    const moissonWispMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#42f5aa'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
     // Deterministic static phase arrays for particles/pillars/rays
     const parryRayAngles = new Float32Array(PARRY_RAY_COUNT);
     const parryRayLens = new Float32Array(PARRY_RAY_COUNT);
@@ -1695,6 +1998,28 @@ export const BattleVfxStage: React.FC = () => {
       thornMat,
       roncesCrackMat,
       ectoMat,
+      // V13 Rank-3 geometries
+      alignObeliskGeos,
+      alignObeliskConfigs,
+      alignRingInnerMat,
+      alignRingOuterMat,
+      alignObeliskRuneMat,
+      vagueCrestGeo,
+      vagueCrestMat,
+      vagueArcGeo,
+      vagueArcMat,
+      vagueHeroRingMat,
+      requiemRingGeo,
+      requiemRingGoldMat,
+      requiemRingVioletMat,
+      requiemPillarMat,
+      requiemShardGeo,
+      requiemShardMat,
+      moissonScytheGeo,
+      moissonScytheMatA,
+      moissonScytheMatB,
+      moissonWispGeo,
+      moissonWispMat,
       // Precomputed static arrays
       parryRayAngles,
       parryRayLens,
@@ -1791,6 +2116,30 @@ export const BattleVfxStage: React.FC = () => {
       assets.thornMat.dispose();
       assets.roncesCrackMat.dispose();
       assets.ectoMat.dispose();
+
+      // V13 Rank-3 disposals
+      for (let i = 0; i < assets.alignObeliskGeos.length; i++) {
+        assets.alignObeliskGeos[i].dispose();
+      }
+      assets.alignRingInnerMat.dispose();
+      assets.alignRingOuterMat.dispose();
+      assets.alignObeliskRuneMat.dispose();
+      assets.vagueCrestGeo.dispose();
+      assets.vagueCrestMat.dispose();
+      assets.vagueArcGeo.dispose();
+      assets.vagueArcMat.dispose();
+      assets.vagueHeroRingMat.dispose();
+      assets.requiemRingGeo.dispose();
+      assets.requiemRingGoldMat.dispose();
+      assets.requiemRingVioletMat.dispose();
+      assets.requiemPillarMat.dispose();
+      assets.requiemShardGeo.dispose();
+      assets.requiemShardMat.dispose();
+      assets.moissonScytheGeo.dispose();
+      assets.moissonScytheMatA.dispose();
+      assets.moissonScytheMatB.dispose();
+      assets.moissonWispGeo.dispose();
+      assets.moissonWispMat.dispose();
     };
   }, [assets]);
 
@@ -1811,6 +2160,8 @@ export const BattleVfxStage: React.FC = () => {
     sparksFired: false,
     debrisFired: false,
     sprayFired: false,
+    alignDebrisFired: false,
+    requiemShardsFired: false,
     aoeSlot0Active: true,
     aoeSlot1Active: true,
 
@@ -1835,6 +2186,19 @@ export const BattleVfxStage: React.FC = () => {
     debrisAngVel: new Float32Array(DEBRIS_COUNT * 3),
     debrisScale: new Float32Array(DEBRIS_COUNT),
     debrisActive: false,
+
+    // 16 Séisme des Alignements stone shatter debris chunks
+    alignDebrisPos: new Float32Array(ALIGN_DEBRIS_COUNT * 3),
+    alignDebrisVel: new Float32Array(ALIGN_DEBRIS_COUNT * 3),
+    alignDebrisRot: new Float32Array(ALIGN_DEBRIS_COUNT * 3),
+    alignDebrisScale: new Float32Array(ALIGN_DEBRIS_COUNT),
+    alignDebrisActive: false,
+
+    // 14 Requiem d'Ys shattering sigil shards
+    reqShardPos: new Float32Array(REQUIEM_SHARD_COUNT * 3),
+    reqShardVel: new Float32Array(REQUIEM_SHARD_COUNT * 3),
+    reqShardRot: new Float32Array(REQUIEM_SHARD_COUNT * 3),
+    reqShardActive: false,
 
     // 36 Estoc d'Écume swirling sea-spray droplets
     sprayPos: new Float32Array(SPRAY_COUNT * 3),
@@ -1954,8 +2318,12 @@ export const BattleVfxStage: React.FC = () => {
       sim.sparksFired = false;
       sim.debrisFired = false;
       sim.sprayFired = false;
+      sim.alignDebrisFired = false;
+      sim.requiemShardsFired = false;
       sim.debrisActive = false;
       sim.sprayActive = false;
+      sim.alignDebrisActive = false;
+      sim.reqShardActive = false;
       const alive0 = enemies[0]?.alive ?? true;
       const alive1 = enemies[1]?.alive ?? true;
       sim.aoeSlot0Active = alive0 || (!alive0 && !alive1);
@@ -2022,6 +2390,10 @@ export const BattleVfxStage: React.FC = () => {
     if (healGroupRef.current) healGroupRef.current.visible = false;
     if (marqueGroupRef.current) marqueGroupRef.current.visible = false;
     if (roncesGroupRef.current) roncesGroupRef.current.visible = false;
+    if (alignGroupRef.current) alignGroupRef.current.visible = false;
+    if (vagueGroupRef.current) vagueGroupRef.current.visible = false;
+    if (requiemGroupRef.current) requiemGroupRef.current.visible = false;
+    if (moissonGroupRef.current) moissonGroupRef.current.visible = false;
 
     let impactLightIntensity = 0;
     let impactLightColorHex = 0x6ef7eb;
@@ -3129,16 +3501,46 @@ export const BattleVfxStage: React.FC = () => {
     }
 
     // =========================================================================
-    // 3. CHANT D'APAISEMENT & LANTERN HEAL — RISING CATHEDRAL CANDLELIGHT HELICES
+    // 3. CHANT D'APAISEMENT, LANTERN HEAL & CONSUMABLES — RISING AURA HELICES
     // =========================================================================
     if (
       (kind === 'skill' && skillSlot === 'chant-apaisement') ||
-      kind === 'lantern_heal'
+      kind === 'lantern_heal' ||
+      kind === 'consumable'
     ) {
       const isLantern = kind === 'lantern_heal';
+      const isConsumable = kind === 'consumable';
+      const itemId = isConsumable && cin ? cin.skillId : '';
+      const isSelIroise = itemId === 'sel_iroise';
+      const colA = isSelIroise
+        ? 0x7dd3fc
+        : itemId === 'baume_tourbe'
+          ? 0x34d399
+          : itemId === 'huile_lanterne'
+            ? 0x38bdf8
+            : itemId === 'cidre_ker_ys'
+              ? 0xf59e0b
+              : isLantern
+                ? 0xf59d36
+                : 0xf4c55a;
+      const colB = isSelIroise
+        ? 0xf8fafc
+        : itemId === 'baume_tourbe'
+          ? 0xc6f6d5
+          : itemId === 'huile_lanterne'
+            ? 0xfef08a
+            : itemId === 'cidre_ker_ys'
+              ? 0xffebad
+              : isLantern
+                ? 0xfff0c4
+                : 0xcdfce8;
+      const anchorX = isSelIroise ? targetX : heroX;
+      const anchorY = isSelIroise ? targetY : heroGroundY;
+      const anchorZ = isSelIroise ? targetZ : heroZ;
+
       if (healGroupRef.current) {
         healGroupRef.current.visible = true;
-        healGroupRef.current.position.set(heroX, heroGroundY, heroZ);
+        healGroupRef.current.position.set(anchorX, anchorY, anchorZ);
 
         const riseEnv =
           subPhase === 'windup'
@@ -3154,24 +3556,24 @@ export const BattleVfxStage: React.FC = () => {
         assets.healHelixMat.uniforms.uTime.value = vt;
         assets.healHelixMat.uniforms.uProgress.value = prog * 1.25;
         assets.healHelixMat.uniforms.uOpacity.value = clamp01(riseEnv * 0.94);
-        assets.healHelixMat.uniforms.uColorA.value.setHex(isLantern ? 0xf59d36 : 0xf4c55a);
-        assets.healHelixMat.uniforms.uColorB.value.setHex(isLantern ? 0xfff0c4 : 0xcdfce8);
+        assets.healHelixMat.uniforms.uColorA.value.setHex(colA);
+        assets.healHelixMat.uniforms.uColorB.value.setHex(colB);
 
-        assets.healChimeMat.color.setHex(isLantern ? 0xffd074 : 0xffe494);
+        assets.healChimeMat.color.setHex(colB);
         assets.healChimeMat.opacity = clamp01(riseEnv * 0.88);
-        assets.healEmberMat.color.setHex(isLantern ? 0xffbb4a : 0xffe38c);
+        assets.healEmberMat.color.setHex(colA);
         assets.healEmberMat.opacity = clamp01(riseEnv * 0.95);
 
         if (healHelixGroupRef.current) {
-          healHelixGroupRef.current.rotation.y = vt * 1.45;
+          healHelixGroupRef.current.rotation.y = vt * (isSelIroise ? 2.4 : 1.45);
           healHelixGroupRef.current.scale.set(
-            0.88 + riseEnv * 0.22,
+            (isSelIroise ? 1.05 : 0.88) + riseEnv * 0.25,
             0.55 + riseEnv * 0.55,
-            0.88 + riseEnv * 0.22
+            (isSelIroise ? 1.05 : 0.88) + riseEnv * 0.25
           );
         }
 
-        // 4 delicate arcane chime rings ascending gracefully around the hero
+        // 4 delicate arcane chime rings ascending gracefully around the anchor
         for (let i = 0; i < 4; i++) {
           const chime = healChimeRefs.current[i];
           if (!chime) continue;
@@ -3183,7 +3585,7 @@ export const BattleVfxStage: React.FC = () => {
           chime.scale.setScalar(rad * riseEnv);
         }
 
-        // 24 warm golden cathedral candlelight embers rising in helical currents
+        // 24 rising embers in helical currents
         for (let i = 0; i < EMBER_COUNT; i++) {
           const ember = healEmberRefs.current[i];
           if (!ember) continue;
@@ -3196,12 +3598,338 @@ export const BattleVfxStage: React.FC = () => {
           ember.scale.setScalar(es);
         }
 
+        if (isSelIroise && impactJustTriggered && !sim.sparksFired) {
+          sim.sparksFired = true;
+          triggerImpactSparkBurst(targetX, targetChestY, targetZ, 0xe0f7ff, 0x7dd3fc, 1.05);
+        }
+
         castLightIntensity = 6.8 * riseEnv;
-        castLightColorHex = isLantern ? 0xffb648 : 0xffd778;
-        castLightX = heroX;
-        castLightY = heroGroundY + 1.45;
-        castLightZ = heroZ;
+        castLightColorHex = colA;
+        castLightX = anchorX;
+        castLightY = anchorY + 1.45;
+        castLightZ = anchorZ;
       }
+    }
+
+    // =========================================================================
+    // 3i. SÉISME DES ALIGNEMENTS — 8 ALIGNMENT OBELISKS + DUAL RINGS + DEBRIS
+    // =========================================================================
+    if (kind === 'skill' && skillSlot === 'seisme-alignements' && alignGroupRef.current) {
+      alignGroupRef.current.visible = true;
+      alignGroupRef.current.position.set(enemyMidX, enemyMidY, enemyMidZ);
+      alignGroupRef.current.rotation.y = stageYaw;
+
+      const eruptEnv =
+        subPhase === 'windup'
+          ? 0
+          : subPhase === 'approach'
+            ? smoothstep01(phProg)
+            : subPhase === 'impact_slowmo'
+              ? 1.0
+              : subPhase === 'follow_through'
+                ? 1.0 - smoothstep01(phProg) * 0.28
+                : Math.max(0, 0.72 * (1 - smoothstep01(phProg)));
+
+      for (let i = 0; i < ALIGN_OBELISK_COUNT; i++) {
+        const ob = alignObeliskRefs.current[i];
+        if (!ob) continue;
+        const cfg = assets.alignObeliskConfigs[i];
+        const seqProg = clamp01((prog - 0.14 - cfg.delay) / 0.28);
+        const rise = subPhase === 'return'
+          ? Math.max(0, 1 - smoothstep01(phProg))
+          : easeOutBack(seqProg);
+        ob.visible = seqProg > 0.01 && rise > 0.01;
+        ob.position.set(cfg.xOff, -cfg.height * (1 - clamp01(rise)) * 0.92, cfg.zOff);
+        ob.rotation.set(0, cfg.yaw, cfg.tiltZ * clamp01(rise));
+        ob.scale.set(1.0, Math.max(0.05, rise), 1.0);
+      }
+
+      assets.alignObeliskRuneMat.opacity = clamp01(eruptEnv * 0.92);
+
+      // Dual golden-cyan shockwave rings expanding across both enemies
+      const ringT = clamp01((prog - 0.24) / 0.62);
+      const innerR = 0.55 + easeOutCubic(ringT) * 4.8;
+      const outerR = 0.9 + easeOutCubic(clamp01(ringT * 1.15 - 0.08)) * 6.4;
+      if (alignRingInnerRef.current) {
+        alignRingInnerRef.current.visible = ringT > 0.01 && ringT < 0.99;
+        alignRingInnerRef.current.scale.set(innerR, innerR, 1);
+      }
+      if (alignRingOuterRef.current) {
+        alignRingOuterRef.current.visible = ringT > 0.05 && ringT < 0.99;
+        alignRingOuterRef.current.scale.set(outerR, outerR, 1);
+      }
+      assets.alignRingInnerMat.opacity = clamp01((1 - ringT) * 0.94);
+      assets.alignRingOuterMat.opacity = clamp01((1 - ringT) * 0.85);
+
+      if (impactJustTriggered && !sim.alignDebrisFired) {
+        sim.alignDebrisFired = true;
+        sim.alignDebrisActive = true;
+        if (!sim.sparksFired) {
+          sim.sparksFired = true;
+          triggerImpactSparkBurst(enemyMidX, enemyMidY + 1.25, enemyMidZ, 0xffdc78, 0x6ef7eb, 1.35);
+        }
+        for (let i = 0; i < ALIGN_DEBRIS_COUNT; i++) {
+          const i3 = i * 3;
+          const ang = (i / ALIGN_DEBRIS_COUNT) * Math.PI * 2 + nextRand() * 0.35;
+          const r0 = 0.8 + nextRand() * 2.0;
+          const spd = 2.6 + nextRand() * 3.8;
+          sim.alignDebrisPos[i3] = Math.cos(ang) * r0;
+          sim.alignDebrisPos[i3 + 1] = 0.25 + nextRand() * 0.4;
+          sim.alignDebrisPos[i3 + 2] = Math.sin(ang) * r0;
+          sim.alignDebrisVel[i3] = Math.cos(ang) * spd;
+          sim.alignDebrisVel[i3 + 1] = 4.2 + nextRand() * 4.4;
+          sim.alignDebrisVel[i3 + 2] = Math.sin(ang) * spd;
+          sim.alignDebrisRot[i3] = nextRand() * 6.28;
+          sim.alignDebrisRot[i3 + 1] = nextRand() * 6.28;
+          sim.alignDebrisRot[i3 + 2] = nextRand() * 6.28;
+          sim.alignDebrisScale[i] = 0.72 + nextRand() * 0.85;
+        }
+      }
+
+      for (let i = 0; i < ALIGN_DEBRIS_COUNT; i++) {
+        const dm = alignDebrisRefs.current[i];
+        if (!dm) continue;
+        if (!sim.alignDebrisActive) {
+          dm.visible = false;
+          continue;
+        }
+        const i3 = i * 3;
+        sim.alignDebrisVel[i3 + 1] -= 10.5 * simDt;
+        sim.alignDebrisPos[i3] += sim.alignDebrisVel[i3] * simDt;
+        sim.alignDebrisPos[i3 + 1] += sim.alignDebrisVel[i3 + 1] * simDt;
+        sim.alignDebrisPos[i3 + 2] += sim.alignDebrisVel[i3 + 2] * simDt;
+        if (sim.alignDebrisPos[i3 + 1] < 0.08) {
+          sim.alignDebrisPos[i3 + 1] = 0.08;
+          sim.alignDebrisVel[i3 + 1] *= -0.32;
+          sim.alignDebrisVel[i3] *= 0.65;
+          sim.alignDebrisVel[i3 + 2] *= 0.65;
+        }
+        sim.alignDebrisRot[i3] += 4.2 * simDt;
+        sim.alignDebrisRot[i3 + 1] += 3.5 * simDt;
+        dm.visible = true;
+        dm.position.set(sim.alignDebrisPos[i3], sim.alignDebrisPos[i3 + 1], sim.alignDebrisPos[i3 + 2]);
+        dm.rotation.set(sim.alignDebrisRot[i3], sim.alignDebrisRot[i3 + 1], sim.alignDebrisRot[i3 + 2]);
+        dm.scale.setScalar(sim.alignDebrisScale[i] * Math.max(0.2, eruptEnv));
+      }
+
+      impactLightIntensity = 9.5 * eruptEnv;
+      impactLightColorHex = 0xffd56a;
+      impactLightX = enemyMidX;
+      impactLightY = enemyMidY + 1.8;
+      impactLightZ = enemyMidZ;
+    }
+
+    // =========================================================================
+    // 3j. VAGUE D'IROISE — TIDAL CREST + 3 SEA-FOAM ARCS + HERO SHIMMER
+    // =========================================================================
+    if (kind === 'skill' && skillSlot === 'vague-iroise' && vagueGroupRef.current) {
+      vagueGroupRef.current.visible = true;
+      vagueGroupRef.current.position.set(heroX, heroGroundY, heroZ);
+      vagueGroupRef.current.rotation.y = stageYaw;
+
+      const waveProg = clamp01((prog - 0.14) / 0.68);
+      const waveAlpha = Math.sin(waveProg * Math.PI);
+      assets.vagueCrestMat.uniforms.uTime.value = vt;
+      assets.vagueCrestMat.uniforms.uOpacity.value = clamp01(waveAlpha * 1.15);
+
+      if (vagueCrestRef.current) {
+        vagueCrestRef.current.visible = waveProg > 0.01 && waveProg < 0.99;
+        // Local -Z points toward enemies from hero along stage yaw; rotate Y by PI so crest curls forward
+        const sweepZ = -0.8 - easeOutCubic(waveProg) * 7.6;
+        const crestH = 0.65 + Math.sin(waveProg * Math.PI) * 0.65;
+        vagueCrestRef.current.position.set(0, 0.05, sweepZ);
+        vagueCrestRef.current.rotation.y = Math.PI;
+        vagueCrestRef.current.scale.set(0.85 + waveProg * 0.35, crestH, 0.95);
+      }
+
+      // 3 layered sea-foam slash arcs sweeping across both enemies
+      const arcSweep = clamp01((prog - 0.22) / 0.56);
+      assets.vagueArcMat.uniforms.uProgress.value = arcSweep * 1.32;
+      assets.vagueArcMat.uniforms.uOpacity.value = clamp01(Math.sin(arcSweep * Math.PI) * 1.1);
+      for (let i = 0; i < 3; i++) {
+        const arc = vagueArcRefs.current[i];
+        if (!arc) continue;
+        arc.visible = arcSweep > 0.01 && arcSweep < 0.99;
+        arc.position.set((i - 1) * 0.55, 0.95 + i * 0.42, -BATTLE_HALF_SPAN * 2.0 + (i - 1) * 0.35);
+        arc.rotation.set(Math.PI * 0.5 + (i - 1) * 0.18, (i - 1) * 0.22, vt * 0.5 + i * 0.4);
+        arc.scale.setScalar(1.0 + i * 0.16);
+      }
+
+      // Cleansing hero shimmer ring rising softly from hero base
+      const cleanT = clamp01(prog / 0.72);
+      assets.vagueHeroRingMat.opacity = clamp01(Math.sin(cleanT * Math.PI) * 0.85);
+      if (vagueHeroRingRef.current) {
+        vagueHeroRingRef.current.visible = cleanT > 0.01 && cleanT < 0.99;
+        vagueHeroRingRef.current.position.set(0, 0.18 + cleanT * 2.0, 0);
+        vagueHeroRingRef.current.scale.setScalar(0.8 + Math.sin(cleanT * Math.PI) * 0.75);
+      }
+
+      if (impactJustTriggered && !sim.sparksFired) {
+        sim.sparksFired = true;
+        triggerImpactSparkBurst(enemyMidX, enemyMidY + 1.4, enemyMidZ, 0xcffafe, 0x2dd4bf, 1.25);
+      }
+
+      impactLightIntensity = 8.8 * waveAlpha;
+      impactLightColorHex = 0x38e4e8;
+      impactLightX = enemyMidX;
+      impactLightY = enemyMidY + 1.65;
+      impactLightZ = enemyMidZ;
+    }
+
+    // =========================================================================
+    // 3k. REQUIEM D'YS — 3 BELL-CHORD RINGS + 6 PILLARS + 14 SIGIL SHARDS
+    // =========================================================================
+    if (kind === 'skill' && skillSlot === 'requiem-ys' && requiemGroupRef.current) {
+      requiemGroupRef.current.visible = true;
+      requiemGroupRef.current.position.set(targetX, targetY, targetZ);
+
+      const env =
+        subPhase === 'windup'
+          ? smoothstep01(phProg) * 0.65
+          : subPhase === 'return'
+            ? Math.max(0, 1 - smoothstep01(phProg))
+            : 1.0;
+
+      // 3 concentric golden-violet bell-chord rings descending onto target
+      for (let i = 0; i < 3; i++) {
+        const ring = requiemRingRefs.current[i];
+        if (!ring) continue;
+        const dropT = clamp01((prog - i * 0.11) / 0.52);
+        const yPos = THREE.MathUtils.lerp(5.2 + i * 0.6, 0.45 + i * 0.55, easeOutCubic(dropT));
+        const rad = THREE.MathUtils.lerp(2.85 + i * 0.55, 0.9 + i * 0.28, easeOutCubic(dropT));
+        ring.visible = dropT > 0.01 && env > 0.02;
+        ring.position.set(0, yPos, 0);
+        ring.rotation.set(Math.sin(vt * 2 + i) * 0.08, vt * (i % 2 === 0 ? 1.6 : -1.6), 0);
+        ring.scale.setScalar(rad);
+      }
+      assets.requiemRingGoldMat.opacity = clamp01(env * 0.94);
+      assets.requiemRingVioletMat.opacity = clamp01(env * 0.88);
+
+      // 6 vertical acoustic light pillars converging inward
+      assets.requiemPillarMat.uniforms.uTime.value = vt;
+      assets.requiemPillarMat.uniforms.uOpacity.value = clamp01(env * 0.86);
+      const convergeR = THREE.MathUtils.lerp(2.45, 0.62, easeOutCubic(clamp01(prog * 1.15)));
+      for (let i = 0; i < REQUIEM_PILLAR_COUNT; i++) {
+        const pil = requiemPillarRefs.current[i];
+        if (!pil) continue;
+        const ang = (i / REQUIEM_PILLAR_COUNT) * Math.PI * 2 + vt * 0.85;
+        pil.visible = env > 0.02;
+        pil.position.set(Math.cos(ang) * convergeR, 0, Math.sin(ang) * convergeR);
+        pil.scale.set(0.85 + env * 0.35, 1.0 + env * 0.35, 0.85 + env * 0.35);
+      }
+
+      // 14 shattering sigil shards bursting radially on impact_slowmo
+      if (impactJustTriggered && !sim.requiemShardsFired) {
+        sim.requiemShardsFired = true;
+        sim.reqShardActive = true;
+        if (!sim.sparksFired) {
+          sim.sparksFired = true;
+          triggerImpactSparkBurst(targetX, targetChestY, targetZ, 0xf8d778, 0xb46aff, 1.3);
+        }
+        for (let i = 0; i < REQUIEM_SHARD_COUNT; i++) {
+          const i3 = i * 3;
+          const ang = (i / REQUIEM_SHARD_COUNT) * Math.PI * 2;
+          const spd = 3.2 + nextRand() * 3.4;
+          sim.reqShardPos[i3] = Math.cos(ang) * 0.45;
+          sim.reqShardPos[i3 + 1] = 1.45 + (nextRand() - 0.5) * 0.6;
+          sim.reqShardPos[i3 + 2] = Math.sin(ang) * 0.45;
+          sim.reqShardVel[i3] = Math.cos(ang) * spd;
+          sim.reqShardVel[i3 + 1] = 1.2 + nextRand() * 3.0;
+          sim.reqShardVel[i3 + 2] = Math.sin(ang) * spd;
+          sim.reqShardRot[i3] = nextRand() * 6.28;
+          sim.reqShardRot[i3 + 1] = nextRand() * 6.28;
+          sim.reqShardRot[i3 + 2] = nextRand() * 6.28;
+        }
+      }
+      assets.requiemShardMat.opacity = clamp01(env * 0.95);
+      for (let i = 0; i < REQUIEM_SHARD_COUNT; i++) {
+        const sh = requiemShardRefs.current[i];
+        if (!sh) continue;
+        if (!sim.reqShardActive) {
+          sh.visible = false;
+          continue;
+        }
+        const i3 = i * 3;
+        sim.reqShardPos[i3] += sim.reqShardVel[i3] * simDt;
+        sim.reqShardPos[i3 + 1] += sim.reqShardVel[i3 + 1] * simDt;
+        sim.reqShardPos[i3 + 2] += sim.reqShardVel[i3 + 2] * simDt;
+        sim.reqShardVel[i3 + 1] -= 3.8 * simDt;
+        sim.reqShardRot[i3] += 6.2 * simDt;
+        sim.reqShardRot[i3 + 1] += 4.8 * simDt;
+        sh.visible = env > 0.02;
+        sh.position.set(sim.reqShardPos[i3], Math.max(0.15, sim.reqShardPos[i3 + 1]), sim.reqShardPos[i3 + 2]);
+        sh.rotation.set(sim.reqShardRot[i3], sim.reqShardRot[i3 + 1], sim.reqShardRot[i3 + 2]);
+      }
+
+      impactLightIntensity = 9.2 * env;
+      impactLightColorHex = 0xd8a8ff;
+      impactLightX = targetX;
+      impactLightY = targetChestY + 0.5;
+      impactLightZ = targetZ;
+    }
+
+    // =========================================================================
+    // 3l. MOISSON DU SEUIL — TWIN SCYTHE CRESCENTS + 12 SOUL-SHARD WISPS
+    // =========================================================================
+    if (kind === 'skill' && skillSlot === 'moisson-seuil' && moissonGroupRef.current) {
+      moissonGroupRef.current.visible = true;
+      moissonGroupRef.current.position.set(0, 0, 0);
+
+      const sProgA = clamp01((prog - 0.16) / 0.42);
+      const sProgB = clamp01((prog - 0.28) / 0.42);
+      assets.moissonScytheMatA.uniforms.uProgress.value = sProgA * 1.35;
+      assets.moissonScytheMatA.uniforms.uOpacity.value = clamp01(Math.sin(sProgA * Math.PI) * 1.2);
+      assets.moissonScytheMatB.uniforms.uProgress.value = sProgB * 1.35;
+      assets.moissonScytheMatB.uniforms.uOpacity.value = clamp01(Math.sin(sProgB * Math.PI) * 1.15);
+
+      if (moissonScytheARef.current) {
+        moissonScytheARef.current.visible = sProgA > 0.01 && sProgA < 0.99;
+        moissonScytheARef.current.position.set(targetX, targetChestY + 0.15, targetZ);
+        moissonScytheARef.current.rotation.set(0.32, stageYaw + 0.35, -0.58 + sProgA * 0.55);
+      }
+      if (moissonScytheBRef.current) {
+        moissonScytheBRef.current.visible = sProgB > 0.01 && sProgB < 0.99;
+        moissonScytheBRef.current.position.set(targetX, targetChestY - 0.08, targetZ);
+        moissonScytheBRef.current.rotation.set(-0.28, stageYaw - 0.35, Math.PI * 0.85 - sProgB * 0.6);
+      }
+
+      if (impactJustTriggered && !sim.sparksFired) {
+        sim.sparksFired = true;
+        triggerImpactSparkBurst(targetX, targetChestY, targetZ, 0x42f5aa, 0x10b981, 1.2);
+      }
+
+      // 12 emerald soul-shard wisps arcing along quadratic Bezier back from target to hero
+      const drainAlpha = clamp01(Math.sin(clamp01((prog - 0.25) / 0.72) * Math.PI) * 1.15);
+      assets.moissonWispMat.opacity = drainAlpha;
+      const midX = (targetX + heroX) * 0.5;
+      const midZ = (targetZ + heroZ) * 0.5;
+      for (let i = 0; i < MOISSON_WISP_COUNT; i++) {
+        const w = moissonWispRefs.current[i];
+        if (!w) continue;
+        const tLocal = clamp01((prog - 0.26 - i * 0.032) / 0.48);
+        if (tLocal <= 0.01 || tLocal >= 0.99) {
+          w.visible = false;
+          continue;
+        }
+        const inv = 1 - tLocal;
+        const arcSide = (i % 2 === 0 ? 1 : -1) * (0.9 + (i % 3) * 0.42);
+        const ctrlX = midX + rightX * arcSide;
+        const ctrlY = Math.max(targetChestY, heroY + 1.35) + 0.85 + (i % 4) * 0.28;
+        const ctrlZ = midZ + rightZ * arcSide;
+        const wx = inv * inv * targetX + 2 * inv * tLocal * ctrlX + tLocal * tLocal * heroX;
+        const wy = inv * inv * targetChestY + 2 * inv * tLocal * ctrlY + tLocal * tLocal * (heroY + 1.25);
+        const wz = inv * inv * targetZ + 2 * inv * tLocal * ctrlZ + tLocal * tLocal * heroZ;
+        w.visible = true;
+        w.position.set(wx, wy, wz);
+        w.rotation.set(vt * 4 + i, vt * 3, i * 0.5);
+        w.scale.setScalar(Math.sin(tLocal * Math.PI) * 1.15);
+      }
+
+      impactLightIntensity = 8.4 * drainAlpha;
+      impactLightColorHex = 0x2ee89a;
+      impactLightX = targetX;
+      impactLightY = targetChestY;
+      impactLightZ = targetZ;
     }
 
     // =========================================================================
@@ -3881,6 +4609,170 @@ export const BattleVfxStage: React.FC = () => {
             }}
             geometry={assets.wispDiamondGeo}
             material={assets.ectoMat}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+      </group>
+
+      {/* 3i. SÉISME DES ALIGNEMENTS — 8 ALIGNMENT OBELISKS + DUAL RINGS + DEBRIS */}
+      <group ref={alignGroupRef} visible={false}>
+        {ALIGN_OBELISK_INDICES.map((i) => (
+          <group
+            key={`al-ob-${i}`}
+            ref={(el) => {
+              alignObeliskRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            <mesh
+              geometry={assets.alignObeliskGeos[i]}
+              material={assets.graniteSpireMat}
+              castShadow
+              receiveShadow
+              frustumCulled={false}
+            />
+            <mesh
+              geometry={assets.alignObeliskGeos[i]}
+              material={assets.inkOutlineMat}
+              scale={[1.045, 1.015, 1.045]}
+              frustumCulled={false}
+            />
+            <mesh
+              geometry={assets.spireRuneStripGeo}
+              material={assets.alignObeliskRuneMat}
+              position={[0, assets.alignObeliskConfigs[i].height * 0.45, 0.24]}
+              frustumCulled={false}
+            />
+          </group>
+        ))}
+        <mesh
+          ref={alignRingInnerRef}
+          geometry={assets.shockRingGeo}
+          material={assets.alignRingInnerMat}
+          position={[0, 0.14, 0]}
+          rotation={[-Math.PI * 0.5, 0, 0]}
+          visible={false}
+          frustumCulled={false}
+        />
+        <mesh
+          ref={alignRingOuterRef}
+          geometry={assets.shockThinRingGeo}
+          material={assets.alignRingOuterMat}
+          position={[0, 0.18, 0]}
+          rotation={[-Math.PI * 0.5, 0, 0]}
+          visible={false}
+          frustumCulled={false}
+        />
+        {ALIGN_DEBRIS_INDICES.map((i) => (
+          <mesh
+            key={`al-deb-${i}`}
+            ref={(el) => {
+              alignDebrisRefs.current[i] = el;
+            }}
+            geometry={assets.debrisGeo}
+            material={assets.graniteSpireMat}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+      </group>
+
+      {/* 3j. VAGUE D'IROISE — TIDAL CREST + 3 SEA-FOAM ARCS + HERO SHIMMER */}
+      <group ref={vagueGroupRef} visible={false}>
+        <mesh
+          ref={vagueCrestRef}
+          geometry={assets.vagueCrestGeo}
+          material={assets.vagueCrestMat}
+          visible={false}
+          frustumCulled={false}
+        />
+        {[0, 1, 2].map((i) => (
+          <mesh
+            key={`vg-arc-${i}`}
+            ref={(el) => {
+              vagueArcRefs.current[i] = el;
+            }}
+            geometry={assets.vagueArcGeo}
+            material={assets.vagueArcMat}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        <mesh
+          ref={vagueHeroRingRef}
+          geometry={assets.shockThinRingGeo}
+          material={assets.vagueHeroRingMat}
+          rotation={[-Math.PI * 0.5, 0, 0]}
+          visible={false}
+          frustumCulled={false}
+        />
+      </group>
+
+      {/* 3k. REQUIEM D'YS — 3 BELL-CHORD RINGS + 6 PILLARS + 14 SIGIL SHARDS */}
+      <group ref={requiemGroupRef} visible={false}>
+        {[0, 1, 2].map((i) => (
+          <mesh
+            key={`rq-ring-${i}`}
+            ref={(el) => {
+              requiemRingRefs.current[i] = el;
+            }}
+            geometry={assets.requiemRingGeo}
+            material={i % 2 === 0 ? assets.requiemRingGoldMat : assets.requiemRingVioletMat}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        {REQUIEM_PILLAR_INDICES.map((i) => (
+          <mesh
+            key={`rq-pil-${i}`}
+            ref={(el) => {
+              requiemPillarRefs.current[i] = el;
+            }}
+            geometry={assets.acousticPillarGeo}
+            material={assets.requiemPillarMat}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        {REQUIEM_SHARD_INDICES.map((i) => (
+          <mesh
+            key={`rq-sh-${i}`}
+            ref={(el) => {
+              requiemShardRefs.current[i] = el;
+            }}
+            geometry={assets.requiemShardGeo}
+            material={assets.requiemShardMat}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+      </group>
+
+      {/* 3l. MOISSON DU SEUIL — TWIN SCYTHE CRESCENTS + 12 SOUL-SHARD WISPS */}
+      <group ref={moissonGroupRef} visible={false}>
+        <mesh
+          ref={moissonScytheARef}
+          geometry={assets.moissonScytheGeo}
+          material={assets.moissonScytheMatA}
+          visible={false}
+          frustumCulled={false}
+        />
+        <mesh
+          ref={moissonScytheBRef}
+          geometry={assets.moissonScytheGeo}
+          material={assets.moissonScytheMatB}
+          visible={false}
+          frustumCulled={false}
+        />
+        {MOISSON_WISP_INDICES.map((i) => (
+          <mesh
+            key={`ms-w-${i}`}
+            ref={(el) => {
+              moissonWispRefs.current[i] = el;
+            }}
+            geometry={assets.moissonWispGeo}
+            material={assets.moissonWispMat}
             visible={false}
             frustumCulled={false}
           />

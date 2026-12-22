@@ -1,13 +1,26 @@
 import { create } from 'zustand';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
 import {
+  CONSUMABLES_CATALOG,
+  ConsumableId,
+  ConsumableInventory,
+  LANTERN_HEAL_MAX_CHARGES,
+  addConsumable,
+  createBaseConsumables,
+  restockConsumablesToBase,
+} from '../config/consumables';
+import {
+  EnemyArchetypeId,
   FAST_TRAVEL_POINTS,
   FastTravelId,
   getWalkableHeight,
+  getWaysideSiteById,
   LORE_STELES,
   LoreSteleDef,
   LoreSteleId,
   PierId,
+  WaysideSiteDef,
+  WaysideSiteId,
   WORLD_LANDMARKS,
   WORLD_REGIONS,
   WorldRegionId,
@@ -18,7 +31,12 @@ import {
   BountyId,
   countFinistereSeals,
 } from '../config/bounties';
-import { RELICS_CATALOG, RelicId } from '../config/relics';
+import {
+  CLASS_MASTERIES,
+  XP_REWARDS,
+  computeRankFromXp,
+} from '../config/progression';
+import { AfflictionId, RELICS_CATALOG, RelicId } from '../config/relics';
 import { eventBus } from './eventBus';
 import {
   clearSavedExpedition,
@@ -44,6 +62,7 @@ export type StoryWeatherStage = 'drizzle' | 'squall' | 'storm_break';
 export type BattleAttackKind = 'parryable' | 'crimson_unblockable';
 
 export type BattleEncounterKind =
+  | 'wayside'
   | 'breach'
   | 'boss'
   | 'barrow'
@@ -105,6 +124,9 @@ export interface BattleEnemyState {
   slotIndex: number;
   alive: boolean;
   isBoss?: boolean;
+  archetypeId?: EnemyArchetypeId;
+  armorKind?: 'carapace_quartz' | 'voile_airain' | null;
+  armorActive?: boolean;
 }
 
 export type BattleCinematicKind =
@@ -113,7 +135,8 @@ export type BattleCinematicKind =
   | 'skill'
   | 'parry_counter'
   | 'enemy_lunge'
-  | 'lantern_heal';
+  | 'lantern_heal'
+  | 'consumable';
 
 export type BattleCinematicSubPhase =
   | 'none'
@@ -168,11 +191,21 @@ export function createIdleBattleCinematic(): BattleCinematicRuntime {
   };
 }
 
+export interface BattleVictoryRewards {
+  xpGained: number;
+  rankedUpFrom: number | null;
+  rankedUpTo: number | null;
+  droppedConsumables: ConsumableId[];
+  firstClear: boolean;
+}
+
 export interface BattleState {
   active: boolean;
   isStoryEncounter: boolean;
   isBossEncounter: boolean;
   encounterKind: BattleEncounterKind;
+  waysideSiteId: WaysideSiteId | null;
+  encounterTier: 'wayside' | 'shrine' | 'boss';
   bossPhase: 1 | 2;
   phase: BattlePhase;
   turnNumber: number;
@@ -181,10 +214,15 @@ export interface BattleState {
   selectedTargetIndex: number;
   guardActive: boolean;
   shieldHp: number;
+  lanternHealChargesLeft: number;
+  playerAfflictions: AfflictionId[];
+  lanternOilBoostTurns: number;
+  lastVictoryRewards: BattleVictoryRewards | null;
   enemies: BattleEnemyState[];
   pendingAction: {
-    type: 'attack' | 'skill' | 'guard' | 'heal';
+    type: 'attack' | 'skill' | 'guard' | 'heal' | 'consumable';
     skillId?: string;
+    consumableId?: ConsumableId;
     label: string;
   } | null;
   attackQte: {
@@ -213,6 +251,10 @@ export interface BattleState {
     beatResolved: boolean;
     beatOutcome: '' | 'parry' | 'dodge' | 'hit';
     parriesLanded: number;
+    feintBeat: boolean;
+    feintStutterActive: boolean;
+    strikeFlashActive: boolean;
+    tierLabel: string;
   } | null;
   callout: {
     text: string;
@@ -265,6 +307,7 @@ export interface InteractPrompt {
     | 'barrow_tumulus'
     | 'chapel_altar'
     | LoreSteleId
+    | WaysideSiteId
     | 'calvaire_pen_hir'
     | 'calvaire_yeun'
     | 'calvaire_brasparts'
@@ -321,6 +364,8 @@ export function createInitialBattleState(): BattleState {
     isStoryEncounter: false,
     isBossEncounter: false,
     encounterKind: 'breach',
+    waysideSiteId: null,
+    encounterTier: 'shrine',
     bossPhase: 1,
     phase: 'INTRO',
     turnNumber: 1,
@@ -329,6 +374,10 @@ export function createInitialBattleState(): BattleState {
     selectedTargetIndex: 0,
     guardActive: false,
     shieldHp: 0,
+    lanternHealChargesLeft: LANTERN_HEAL_MAX_CHARGES,
+    playerAfflictions: [],
+    lanternOilBoostTurns: 0,
+    lastVictoryRewards: null,
     enemies: [],
     pendingAction: null,
     attackQte: null,
@@ -410,6 +459,7 @@ export const runtimeState = {
   },
   menhirPulseTimer: 0,
   braspartsBellPulseTimer: 0,
+  waysideAmbushGraceTimer: 0,
   lastSavedPlayerPos: {
     x: WORLD_LANDMARKS.playerSpawn.x as number,
     z: WORLD_LANDMARKS.playerSpawn.z as number,
@@ -484,7 +534,7 @@ export interface GameStore {
     difficulty: number;
   } | null;
 
-  // V8 / V11 / V12 Finistère Region, Fast Travel, Bounties, Brasparts & Save Progression
+  // V8 / V11 / V12 / V13 Finistère Region, Fast Travel, Bounties, Brasparts, Waysides, Rank & Save Progression
   discoveredRegions: WorldRegionId[];
   discoveredFastTravel: FastTravelId[];
   activeRegionBanner: {
@@ -506,6 +556,17 @@ export interface GameStore {
   braspartsBellCutsceneActive: boolean;
   trueEndingArmed: boolean;
   lastSavedAt: number | null;
+  xp: number;
+  rank: number;
+  consumables: ConsumableInventory;
+  purifiedWaysides: WaysideSiteId[];
+  xpClaimedBounties: BountyId[];
+  activeRankUpBanner: {
+    rank: number;
+    title: string;
+    subtitle: string;
+    seq: number;
+  } | null;
 
   // Actions
   selectClass: (classId: ClassId) => void;
@@ -527,6 +588,12 @@ export interface GameStore {
   setBraspartsBellCutsceneActive: (v: boolean) => void;
   ringBraspartsBell: () => void;
   grantRelic: (id: RelicId) => void;
+  grantXp: (
+    amount: number,
+    sourceLabel?: string
+  ) => { rankedUp: boolean; prevRank: number; nextRank: number };
+  useExplorationCidre: () => boolean;
+  consumeBattleItem: (id: ConsumableId) => boolean;
   markSteleRead: (id: LoreSteleDef['id']) => void;
   discoverRegion: (id: WorldRegionId) => void;
   discoverFastTravel: (id: FastTravelId) => void;
@@ -552,7 +619,8 @@ export interface GameStore {
   markWraithBanished: (remaining: number) => void;
 
   // Battle actions
-  startBattle: (arg: boolean | BattleEncounterKind) => void;
+  startBattle: (arg: boolean | BattleEncounterKind, waysideSiteId?: WaysideSiteId) => void;
+  startWaysideBattle: (siteId: WaysideSiteId) => void;
   endBattle: (victory: boolean) => void;
   setBattleState: (
     patch: Partial<BattleState> | ((prev: BattleState) => BattleState)
@@ -576,6 +644,8 @@ export interface GameStore {
   addDialogueMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
   addKatellMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
   setKatellMood: (mood: 'warm' | 'ominous') => void;
+  restAtSanctuary: (source: 'katell' | 'tavern' | 'ronan') => void;
+  blessFromHermitRonan: () => void;
   healFromKatell: () => void;
   setPendingTensionChoice: (choice: GameStore['pendingTensionChoice']) => void;
   updateYannState: (updater: (prev: YannState) => YannState) => void;
@@ -583,7 +653,7 @@ export interface GameStore {
   inspectTavernSeaChart: () => void;
   talkToTavernPatron: (patron: 'sailor' | 'keeper') => void;
 
-  // V12 Persistence actions
+  // V12/V13 Persistence actions
   saveExpedition: (manual?: boolean) => void;
   resumeSavedExpedition: () => boolean;
   clearSaveAndReset: () => void;
@@ -594,9 +664,125 @@ let beaconCutsceneTimeoutId: number | null = null;
 let braspartsBellTimeoutId: number | null = null;
 let regionBannerSeq = 0;
 let regionBannerTimeoutId: number | null = null;
+let rankUpBannerSeq = 0;
+let rankUpBannerTimeoutId: number | null = null;
 let tavernChartLoreIdx = 0;
 let tavernSailorLineIdx = 0;
 let tavernKeeperLineIdx = 0;
+
+const SANCTUARY_RESPAWNS: ReadonlyArray<{
+  id: 'katell' | 'tavern' | 'ronan';
+  x: number;
+  z: number;
+  yaw: number;
+  label: string;
+}> = [
+  { id: 'katell', x: 2.0, z: 97.5, yaw: 0.25, label: 'le foyer de Katell (Ker-Ys)' },
+  { id: 'tavern', x: -13.2, z: 98.2, yaw: 0.0, label: "l'âtre de L'Ancre d'Ys" },
+  { id: 'ronan', x: 225.5, z: 264.5, yaw: -0.9, label: 'le parvis de Frère Ronan (Brasparts)' },
+];
+
+function buildWaysideEnemy(
+  archetypeId: EnemyArchetypeId,
+  slotIndex: number,
+  site: WaysideSiteDef
+): BattleEnemyState {
+  const tierBonus = Math.max(0, Math.round((site.xpReward - 35) * 0.4));
+  const quartzFromSite =
+    site.afflictionId === 'carapace_quartz' &&
+    (slotIndex === 0 || archetypeId === 'garde_cairn');
+
+  if (archetypeId === 'hurleur_voile') {
+    return {
+      id: `${site.id}-${slotIndex}`,
+      name: 'Hurleur du Voile',
+      hp: 74 + tierBonus,
+      maxHp: 74 + tierBonus,
+      breakGauge: 0,
+      maxBreak: 70,
+      broken: false,
+      intentName: 'Crissement du Voile',
+      intentBeats: 2,
+      damagePerBeat: 11,
+      markedByVeil: false,
+      hitFlash: 0,
+      slotIndex,
+      alive: true,
+      isBoss: false,
+      archetypeId: 'hurleur_voile',
+      armorKind: quartzFromSite ? 'carapace_quartz' : null,
+      armorActive: quartzFromSite,
+    };
+  }
+
+  if (archetypeId === 'garde_cairn') {
+    return {
+      id: `${site.id}-${slotIndex}`,
+      name: 'Garde-Cairn',
+      hp: 96 + tierBonus,
+      maxHp: 96 + tierBonus,
+      breakGauge: 0,
+      maxBreak: 86,
+      broken: false,
+      intentName: 'Heurt de Granit',
+      intentBeats: 1,
+      damagePerBeat: 15,
+      markedByVeil: false,
+      hitFlash: 0,
+      slotIndex,
+      alive: true,
+      isBoss: false,
+      archetypeId: 'garde_cairn',
+      armorKind: 'carapace_quartz',
+      armorActive: true,
+    };
+  }
+
+  if (archetypeId === 'lame_brume') {
+    return {
+      id: `${site.id}-${slotIndex}`,
+      name: 'Lame-Brume',
+      hp: 68 + tierBonus,
+      maxHp: 68 + tierBonus,
+      breakGauge: 0,
+      maxBreak: 64,
+      broken: false,
+      intentName: 'Entaille de Brume',
+      intentBeats: 2,
+      damagePerBeat: 12,
+      markedByVeil: false,
+      hitFlash: 0,
+      slotIndex,
+      alive: true,
+      isBoss: false,
+      archetypeId: 'lame_brume',
+      armorKind: quartzFromSite ? 'carapace_quartz' : null,
+      armorActive: quartzFromSite,
+    };
+  }
+
+  const isOmbre = archetypeId === 'standard_ombre';
+  return {
+    id: `${site.id}-${slotIndex}`,
+    name: isOmbre ? "Ombre d'Ys" : 'Spectre du Voile',
+    hp: (isOmbre ? 72 : 82) + tierBonus,
+    maxHp: (isOmbre ? 72 : 82) + tierBonus,
+    breakGauge: 0,
+    maxBreak: isOmbre ? 68 : 74,
+    broken: false,
+    intentName: isOmbre ? "Faux d'Ys" : 'Griffe du Voile',
+    intentBeats: isOmbre ? 2 : 1,
+    damagePerBeat: isOmbre ? 11 : 13,
+    markedByVeil: false,
+    hitFlash: 0,
+    slotIndex,
+    alive: true,
+    isBoss: false,
+    archetypeId,
+    armorKind: quartzFromSite ? 'carapace_quartz' : null,
+    armorActive: quartzFromSite,
+  };
+}
 
 function createInitialYann(classId: ClassId): YannState {
   const cls = CHARACTER_CLASSES[classId];
@@ -699,6 +885,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
   braspartsBellCutsceneActive: false,
   trueEndingArmed: false,
   lastSavedAt: INITIAL_SAVED_AT,
+  xp: 0,
+  rank: 1,
+  consumables: createBaseConsumables(),
+  purifiedWaysides: [],
+  xpClaimedBounties: [],
+  activeRankUpBanner: null,
 
   selectClass: (classId) => {
     const cls = CHARACTER_CLASSES[classId];
@@ -713,6 +905,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(regionBannerTimeoutId);
       regionBannerTimeoutId = null;
+    }
+    if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(rankUpBannerTimeoutId);
+      rankUpBannerTimeoutId = null;
     }
 
     // Spawn cleanly in Hameau de Ker-Ys (-2.0, 9.2, 100.5) facing North down the country lane!
@@ -767,18 +963,26 @@ export const useGameStore = create<GameStore>((set, get) => ({
     };
     runtimeState.menhirPulseTimer = 0;
     runtimeState.braspartsBellPulseTimer = 0;
+    runtimeState.waysideAmbushGraceTimer = 0;
     runtimeState.lastSavedPlayerPos = {
       x: WORLD_LANDMARKS.playerSpawn.x,
       z: WORLD_LANDMARKS.playerSpawn.z,
     };
 
+    const initialMaxHp = computeEffectiveMaxHp(classId, [], 1);
     set({
       classId,
       mode: 'FOOT',
-      hp: cls.stats.maxHp,
-      maxHp: cls.stats.maxHp,
+      hp: initialMaxHp,
+      maxHp: initialMaxHp,
       stamina: cls.stats.maxStamina,
       maxStamina: cls.stats.maxStamina,
+      xp: 0,
+      rank: 1,
+      consumables: createBaseConsumables(),
+      purifiedWaysides: [],
+      xpClaimedBounties: [],
+      activeRankUpBanner: null,
       lanternOn: true,
       spellReadyRatio: 1,
       counterWindowActive: false,
@@ -1062,6 +1266,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
 
     get().grantRelic('echo_saint_michel');
+    if (!get().xpClaimedBounties.includes('quest_brasparts')) {
+      set((s) => ({
+        xpClaimedBounties: s.xpClaimedBounties.includes('quest_brasparts')
+          ? s.xpClaimedBounties
+          : [...s.xpClaimedBounties, 'quest_brasparts'],
+      }));
+      get().grantXp(XP_REWARDS.bountyCompleted, "L'Appel de Brasparts");
+    }
     get().addLogbookEntry({
       id: 'brasparts_bell_climax',
       title: 'Le Glas de Saint-Michel de Brasparts',
@@ -1096,7 +1308,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const nextRelics = [...state.relics, id];
     const isEcho = id === 'echo_saint_michel';
     const nextMaxHp = isEcho
-      ? computeEffectiveMaxHp(state.classId, nextRelics)
+      ? computeEffectiveMaxHp(state.classId, nextRelics, state.rank)
       : state.maxHp;
 
     set((s) => ({
@@ -1124,6 +1336,116 @@ export const useGameStore = create<GameStore>((set, get) => ({
     get().saveExpedition(false);
   },
 
+  grantXp: (amount, sourceLabel) => {
+    const state = get();
+    const safeGain = Math.max(0, Math.floor(Number.isFinite(amount) ? amount : 0));
+    const prevRank = state.rank;
+    if (safeGain <= 0) {
+      return { rankedUp: false, prevRank, nextRank: prevRank };
+    }
+
+    const nextXp = state.xp + safeGain;
+    const nextRank = computeRankFromXp(nextXp);
+    const rankedUp = nextRank > prevRank;
+
+    const nextMaxHp = computeEffectiveMaxHp(state.classId, state.relics, nextRank);
+    const hpDelta = rankedUp ? Math.max(0, nextMaxHp - state.maxHp) : 0;
+    const nextHp = rankedUp
+      ? Math.min(nextMaxHp, Math.max(1, state.hp + hpDelta))
+      : state.hp;
+
+    set({
+      xp: nextXp,
+      rank: nextRank,
+      maxHp: nextMaxHp,
+      hp: nextHp,
+    });
+
+    if (rankedUp) {
+      const cls = CHARACTER_CLASSES[state.classId];
+      const rank3Skill = cls.battleSkills[2];
+      const mastery = CLASS_MASTERIES[state.classId];
+      let title = `RANG ${nextRank} ATTEINT`;
+      let subtitle = `+8% PV max · +6% Puissance`;
+      if (prevRank < 3 && nextRank >= 3 && rank3Skill) {
+        subtitle = `Compétence débloquée : ${rank3Skill.name} !`;
+      } else if (prevRank < 5 && nextRank >= 5) {
+        subtitle = `Maîtrise éveillée : ${mastery.name} !`;
+      }
+
+      rankUpBannerSeq += 1;
+      const seq = rankUpBannerSeq;
+      if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(rankUpBannerTimeoutId);
+        rankUpBannerTimeoutId = null;
+      }
+      set({
+        activeRankUpBanner: {
+          rank: nextRank,
+          title,
+          subtitle,
+          seq,
+        },
+      });
+      if (typeof window !== 'undefined') {
+        rankUpBannerTimeoutId = window.setTimeout(() => {
+          rankUpBannerTimeoutId = null;
+          if (useGameStore.getState().activeRankUpBanner?.seq === seq) {
+            useGameStore.setState({ activeRankUpBanner: null });
+          }
+        }, 4800);
+      }
+
+      eventBus.emit('RANK_UP', { prevRank, nextRank, title });
+      get().pushToast(`${title} — ${subtitle}`, 'amber');
+    } else if (sourceLabel) {
+      get().pushToast(`+${safeGain} XP (${sourceLabel})`, 'cyan');
+    }
+
+    return { rankedUp, prevRank, nextRank };
+  },
+
+  useExplorationCidre: () => {
+    const state = get();
+    if (state.mode !== 'FOOT') return false;
+    if (state.consumables.cidre_ker_ys <= 0) {
+      get().pushToast('Plus de Cidre de Ker-Ys — reposez-vous à un sanctuaire.', 'info');
+      return false;
+    }
+    if (state.hp >= state.maxHp) {
+      get().pushToast('Votre vitalité est déjà à son maximum.', 'info');
+      return false;
+    }
+
+    const healAmt = Math.round(state.maxHp * 0.45);
+    const nextHp = Math.min(state.maxHp, state.hp + healAmt);
+    const nextConsumables: ConsumableInventory = {
+      ...state.consumables,
+      cidre_ker_ys: Math.max(0, state.consumables.cidre_ker_ys - 1),
+    };
+
+    set({ hp: nextHp, consumables: nextConsumables });
+    eventBus.emit('CONSUMABLE_USED', { id: 'cidre_ker_ys', inBattle: false });
+    get().pushToast(
+      `Cidre de Ker-Ys bu (+${nextHp - state.hp} PV) · ${nextConsumables.cidre_ker_ys} restant(s).`,
+      'amber'
+    );
+    get().saveExpedition(false);
+    return true;
+  },
+
+  consumeBattleItem: (id) => {
+    const state = get();
+    if ((state.consumables[id] ?? 0) <= 0) return false;
+    const nextConsumables: ConsumableInventory = {
+      ...state.consumables,
+      [id]: Math.max(0, state.consumables[id] - 1),
+    };
+    set({ consumables: nextConsumables });
+    eventBus.emit('CONSUMABLE_USED', { id, inBattle: true });
+    return true;
+  },
+
   markSteleRead: (id) => {
     const state = get();
     if (state.readSteles.includes(id)) return;
@@ -1140,6 +1462,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
     eventBus.emit('LORE_STELE_READ', { steleId: stele.id, title: stele.title });
     get().pushToast(`Stèle déchiffrée : ${stele.title}`, 'cyan');
+    get().grantXp(XP_REWARDS.loreStele, 'Stèle ancienne');
     get().saveExpedition(false);
   },
 
@@ -1234,6 +1557,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.player.actionTimer = 0;
     runtimeState.camera.yaw = pt.yaw;
     runtimeState.camera.pitch = 0.22;
+    runtimeState.waysideAmbushGraceTimer = 3.0;
 
     if (pt.kind === 'pier' && pt.boatX !== undefined && pt.boatZ !== undefined) {
       runtimeState.boat.x = pt.boatX;
@@ -1274,6 +1598,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.player.yaw = 0.12;
     runtimeState.camera.yaw = 0.12;
     runtimeState.camera.pitch = 0.22;
+    runtimeState.waysideAmbushGraceTimer = 3.0;
 
     set((s) => ({
       interactPrompt: null,
@@ -1373,68 +1698,88 @@ export const useGameStore = create<GameStore>((set, get) => ({
     get().startBattle(true);
   },
 
-  startBattle: (arg) => {
+  startWaysideBattle: (siteId) => {
+    get().startBattle('wayside', siteId);
+  },
+
+  startBattle: (arg, waysideSiteId) => {
     const state = get();
     const encounterKind: BattleEncounterKind =
       arg === true || arg === 'boss'
         ? 'boss'
-        : arg === 'barrow' ||
-            arg === 'pen_hir' ||
-            arg === 'yeun_elez' ||
-            arg === 'roch_ruz'
-          ? arg
-          : 'breach';
+        : arg === 'wayside' && waysideSiteId
+          ? 'wayside'
+          : arg === 'barrow' ||
+              arg === 'pen_hir' ||
+              arg === 'yeun_elez' ||
+              arg === 'roch_ruz'
+            ? arg
+            : 'breach';
+    const isWayside = encounterKind === 'wayside';
+    const waysideSite = isWayside && waysideSiteId ? getWaysideSiteById(waysideSiteId) : undefined;
+    if (isWayside && !waysideSite) return;
+
     const isBoss = encounterKind === 'boss';
     const isBarrow = encounterKind === 'barrow';
     const isPenHir = encounterKind === 'pen_hir';
     const isYeunElez = encounterKind === 'yeun_elez';
     const isRochRuz = encounterKind === 'roch_ruz';
     const isStoryEncounter = isBoss;
+    const encounterTier: 'wayside' | 'shrine' | 'boss' = isBoss
+      ? 'boss'
+      : isWayside
+        ? 'wayside'
+        : 'shrine';
 
     if (typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
 
     // Tabletop-flat, raycast-verified unobstructed battle stages:
-    // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22, 0.10m spread, Menhir left & cove behind)
-    // - Barrow: Tumulus Moorland clearing (-8.0, 56.5, yaw 1.35, 0.00m spread, Stone Circle behind Wraiths)
-    // - Breach: Open coastal meadow (-10.8, 19.2, yaw 1.18, Spectral Breach Dolmen behind Wraiths)
-    // - Pen-Hir: Cliffside overlook plateau (0.00m spread, facing West toward Tas de Pois)
-    // - Yeun Elez: Youdig central islet (0.00m spread, inside 9.2m stone ring)
-    // - Roc'h Ruz: Quartzite summit ridge (0.55m gentle spread, clear of cairn walls)
-    const stageCenterX = isBoss
-      ? -24.5
-      : isBarrow
-        ? -8.0
-        : isPenHir
-          ? WORLD_LANDMARKS.penHirEncounter.x
-          : isYeunElez
-            ? WORLD_LANDMARKS.yeunEncounter.x
-            : isRochRuz
-              ? WORLD_LANDMARKS.rochRuzEncounter.x
-              : -10.8;
-    const stageCenterZ = isBoss
-      ? 9.5
-      : isBarrow
-        ? 56.5
-        : isPenHir
-          ? WORLD_LANDMARKS.penHirEncounter.z
-          : isYeunElez
-            ? WORLD_LANDMARKS.yeunEncounter.z
-            : isRochRuz
-              ? WORLD_LANDMARKS.rochRuzEncounter.z
-              : 19.2;
-    const stageYaw = isBoss
-      ? -1.22
-      : isBarrow
-        ? 1.35
-        : isPenHir
-          ? 1.38
-          : isYeunElez
-            ? 0.0
-            : isRochRuz
-              ? -0.8
-              : 1.18;
+    // - Wayside: offset cleanly 5.2m beside each Pierre Maudite / Petit Dolmen
+    // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22)
+    // - Barrow: Tumulus Moorland clearing (-8.0, 56.5, yaw 1.35)
+    // - Breach: Open coastal meadow (-10.8, 19.2, yaw 1.18)
+    // - Pen-Hir / Yeun Elez / Roc'h Ruz: dedicated sanctuary rings
+    const stageCenterX = isWayside && waysideSite
+      ? waysideSite.x + Math.cos(waysideSite.stageYaw) * 5.2
+      : isBoss
+        ? -24.5
+        : isBarrow
+          ? -8.0
+          : isPenHir
+            ? WORLD_LANDMARKS.penHirEncounter.x
+            : isYeunElez
+              ? WORLD_LANDMARKS.yeunEncounter.x
+              : isRochRuz
+                ? WORLD_LANDMARKS.rochRuzEncounter.x
+                : -10.8;
+    const stageCenterZ = isWayside && waysideSite
+      ? waysideSite.z - Math.sin(waysideSite.stageYaw) * 5.2
+      : isBoss
+        ? 9.5
+        : isBarrow
+          ? 56.5
+          : isPenHir
+            ? WORLD_LANDMARKS.penHirEncounter.z
+            : isYeunElez
+              ? WORLD_LANDMARKS.yeunEncounter.z
+              : isRochRuz
+                ? WORLD_LANDMARKS.rochRuzEncounter.z
+                : 19.2;
+    const stageYaw = isWayside && waysideSite
+      ? waysideSite.stageYaw
+      : isBoss
+        ? -1.22
+        : isBarrow
+          ? 1.35
+          : isPenHir
+            ? 1.38
+            : isYeunElez
+              ? 0.0
+              : isRochRuz
+                ? -0.8
+                : 1.18;
     const stageY = getWalkableHeight(stageCenterX, stageCenterZ).height;
 
     const fwdX = -Math.sin(stageYaw);
@@ -1479,227 +1824,283 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cinematic: createIdleBattleCinematic(),
     };
 
-    const enemies: BattleEnemyState[] = isBoss
-      ? [
-          {
-            id: 'boss-sonneur',
-            name: "Le Sonneur Englouti d'Ys",
-            hp: 240,
-            maxHp: 240,
-            breakGauge: 0,
-            maxBreak: 130,
-            broken: false,
-            intentName: "Glas d'Airain",
-            intentBeats: 2,
-            damagePerBeat: 17,
-            markedByVeil: false,
-            hitFlash: 0,
-            slotIndex: 0,
-            alive: true,
-            isBoss: true,
-          },
-          {
-            id: 'wraith-2',
-            name: "Ombre d'Ys",
-            hp: 95,
-            maxHp: 95,
-            breakGauge: 0,
-            maxBreak: 85,
-            broken: false,
-            intentName: "Faux d'Ys",
-            intentBeats: 2,
-            damagePerBeat: 13,
-            markedByVeil: false,
-            hitFlash: 0,
-            slotIndex: 1,
-            alive: true,
-            isBoss: false,
-          },
-        ]
-      : isPenHir
+    const enemies: BattleEnemyState[] =
+      isWayside && waysideSite
         ? [
-            {
-              id: 'penhir-1',
-              name: 'Revenant de Pen-Hir',
-              hp: 150,
-              maxHp: 150,
-              breakGauge: 0,
-              maxBreak: 110,
-              broken: false,
-              intentName: 'Lame de Saumure',
-              intentBeats: 1,
-              damagePerBeat: 19,
-              markedByVeil: false,
-              hitFlash: 0,
-              slotIndex: 0,
-              alive: true,
-              isBoss: false,
-            },
-            {
-              id: 'penhir-2',
-              name: 'Guetteur des Falaises',
-              hp: 115,
-              maxHp: 115,
-              breakGauge: 0,
-              maxBreak: 95,
-              broken: false,
-              intentName: 'Embruns Tranchants',
-              intentBeats: 2,
-              damagePerBeat: 15,
-              markedByVeil: false,
-              hitFlash: 0,
-              slotIndex: 1,
-              alive: true,
-              isBoss: false,
-            },
+            buildWaysideEnemy(waysideSite.enemies[0], 0, waysideSite),
+            buildWaysideEnemy(waysideSite.enemies[1], 1, waysideSite),
           ]
-        : isYeunElez
+        : isBoss
           ? [
               {
-                id: 'yeun-1',
-                name: 'Noyé du Youdig',
-                hp: 165,
-                maxHp: 165,
+                id: 'boss-sonneur',
+                name: "Le Sonneur Englouti d'Ys",
+                hp: 340,
+                maxHp: 340,
                 breakGauge: 0,
-                maxBreak: 115,
+                maxBreak: 155,
                 broken: false,
-                intentName: 'Souffle du Youdig',
+                intentName: "Glas d'Airain",
                 intentBeats: 2,
-                damagePerBeat: 16,
+                damagePerBeat: 23,
                 markedByVeil: false,
                 hitFlash: 0,
                 slotIndex: 0,
                 alive: true,
-                isBoss: false,
+                isBoss: true,
+                archetypeId: 'boss_sonneur',
+                armorKind: null,
+                armorActive: false,
               },
               {
-                id: 'yeun-2',
-                name: 'Feu du Marais',
-                hp: 125,
-                maxHp: 125,
+                id: 'wraith-2',
+                name: "Ombre d'Ys",
+                hp: 128,
+                maxHp: 128,
                 breakGauge: 0,
-                maxBreak: 95,
+                maxBreak: 100,
                 broken: false,
-                intentName: 'Feu-Follet Écarlate',
+                intentName: "Faux d'Ys",
                 intentBeats: 2,
-                damagePerBeat: 15,
+                damagePerBeat: 17,
                 markedByVeil: false,
                 hitFlash: 0,
                 slotIndex: 1,
                 alive: true,
                 isBoss: false,
+                archetypeId: 'standard_ombre',
+                armorKind: null,
+                armorActive: false,
               },
             ]
-          : isRochRuz
+          : isPenHir
             ? [
                 {
-                  id: 'rochruz-1',
-                  name: 'Sentinelle de Quartz',
-                  hp: 185,
-                  maxHp: 185,
+                  id: 'penhir-1',
+                  name: 'Revenant de Pen-Hir',
+                  hp: 182,
+                  maxHp: 182,
                   breakGauge: 0,
-                  maxBreak: 125,
+                  maxBreak: 124,
                   broken: false,
-                  intentName: 'Éclat de Quartz',
+                  intentName: 'Lame de Saumure',
                   intentBeats: 1,
-                  damagePerBeat: 21,
+                  damagePerBeat: 22,
                   markedByVeil: false,
                   hitFlash: 0,
                   slotIndex: 0,
                   alive: true,
                   isBoss: false,
+                  archetypeId: 'standard_spectre',
+                  armorKind: null,
+                  armorActive: false,
                 },
                 {
-                  id: 'rochruz-2',
-                  name: "Ombre de l'Arrée",
-                  hp: 140,
-                  maxHp: 140,
+                  id: 'penhir-2',
+                  name: 'Guetteur des Falaises',
+                  hp: 142,
+                  maxHp: 142,
                   breakGauge: 0,
-                  maxBreak: 105,
+                  maxBreak: 106,
                   broken: false,
-                  intentName: 'Givre de Quartzite',
+                  intentName: 'Embruns Tranchants',
                   intentBeats: 2,
-                  damagePerBeat: 16,
+                  damagePerBeat: 18,
                   markedByVeil: false,
                   hitFlash: 0,
                   slotIndex: 1,
                   alive: true,
                   isBoss: false,
+                  archetypeId: 'standard_ombre',
+                  armorKind: null,
+                  armorActive: false,
                 },
               ]
-            : isBarrow
+            : isYeunElez
               ? [
                   {
-                    id: 'wraith-1',
-                    name: 'Spectre du Voile',
-                    hp: 110,
-                    maxHp: 110,
+                    id: 'yeun-1',
+                    name: 'Noyé du Youdig',
+                    hp: 198,
+                    maxHp: 198,
                     breakGauge: 0,
-                    maxBreak: 95,
+                    maxBreak: 130,
                     broken: false,
-                    intentName: 'Griffe du Voile',
-                    intentBeats: 1,
-                    damagePerBeat: 17,
+                    intentName: 'Souffle du Youdig',
+                    intentBeats: 2,
+                    damagePerBeat: 21,
                     markedByVeil: false,
                     hitFlash: 0,
                     slotIndex: 0,
                     alive: true,
                     isBoss: false,
+                    archetypeId: 'standard_spectre',
+                    armorKind: null,
+                    armorActive: false,
                   },
                   {
-                    id: 'wraith-2',
-                    name: "Ombre d'Ys",
-                    hp: 90,
-                    maxHp: 90,
+                    id: 'yeun-2',
+                    name: 'Feu du Marais',
+                    hp: 152,
+                    maxHp: 152,
                     breakGauge: 0,
-                    maxBreak: 85,
+                    maxBreak: 108,
                     broken: false,
-                    intentName: "Faux d'Ys",
+                    intentName: 'Feu-Follet Écarlate',
                     intentBeats: 2,
-                    damagePerBeat: 13,
+                    damagePerBeat: 19,
                     markedByVeil: false,
                     hitFlash: 0,
                     slotIndex: 1,
                     alive: true,
                     isBoss: false,
+                    archetypeId: 'standard_ombre',
+                    armorKind: null,
+                    armorActive: false,
                   },
                 ]
-              : [
-                  {
-                    id: 'wraith-1',
-                    name: 'Spectre du Voile',
-                    hp: 115,
-                    maxHp: 115,
-                    breakGauge: 0,
-                    maxBreak: 100,
-                    broken: false,
-                    intentName: 'Griffe du Voile',
-                    intentBeats: 1,
-                    damagePerBeat: 18,
-                    markedByVeil: false,
-                    hitFlash: 0,
-                    slotIndex: 0,
-                    alive: true,
-                    isBoss: false,
-                  },
-                  {
-                    id: 'wraith-2',
-                    name: "Ombre d'Ys",
-                    hp: 100,
-                    maxHp: 100,
-                    breakGauge: 0,
-                    maxBreak: 90,
-                    broken: false,
-                    intentName: "Faux d'Ys",
-                    intentBeats: 2,
-                    damagePerBeat: 14,
-                    markedByVeil: false,
-                    hitFlash: 0,
-                    slotIndex: 1,
-                    alive: true,
-                    isBoss: false,
-                  },
-                ];
+              : isRochRuz
+                ? [
+                    {
+                      id: 'rochruz-1',
+                      name: 'Sentinelle de Quartz',
+                      hp: 218,
+                      maxHp: 218,
+                      breakGauge: 0,
+                      maxBreak: 138,
+                      broken: false,
+                      intentName: 'Éclat de Quartz',
+                      intentBeats: 1,
+                      damagePerBeat: 24,
+                      markedByVeil: false,
+                      hitFlash: 0,
+                      slotIndex: 0,
+                      alive: true,
+                      isBoss: false,
+                      archetypeId: 'standard_spectre',
+                      armorKind: 'carapace_quartz',
+                      armorActive: true,
+                    },
+                    {
+                      id: 'rochruz-2',
+                      name: "Ombre de l'Arrée",
+                      hp: 168,
+                      maxHp: 168,
+                      breakGauge: 0,
+                      maxBreak: 116,
+                      broken: false,
+                      intentName: 'Givre de Quartzite',
+                      intentBeats: 2,
+                      damagePerBeat: 20,
+                      markedByVeil: false,
+                      hitFlash: 0,
+                      slotIndex: 1,
+                      alive: true,
+                      isBoss: false,
+                      archetypeId: 'standard_ombre',
+                      armorKind: 'carapace_quartz',
+                      armorActive: true,
+                    },
+                  ]
+                : isBarrow
+                  ? [
+                      {
+                        id: 'wraith-1',
+                        name: 'Spectre du Voile',
+                        hp: 128,
+                        maxHp: 128,
+                        breakGauge: 0,
+                        maxBreak: 104,
+                        broken: false,
+                        intentName: 'Griffe du Voile',
+                        intentBeats: 1,
+                        damagePerBeat: 19,
+                        markedByVeil: false,
+                        hitFlash: 0,
+                        slotIndex: 0,
+                        alive: true,
+                        isBoss: false,
+                        archetypeId: 'standard_spectre',
+                        armorKind: null,
+                        armorActive: false,
+                      },
+                      {
+                        id: 'wraith-2',
+                        name: "Ombre d'Ys",
+                        hp: 105,
+                        maxHp: 105,
+                        breakGauge: 0,
+                        maxBreak: 92,
+                        broken: false,
+                        intentName: "Faux d'Ys",
+                        intentBeats: 2,
+                        damagePerBeat: 15,
+                        markedByVeil: false,
+                        hitFlash: 0,
+                        slotIndex: 1,
+                        alive: true,
+                        isBoss: false,
+                        archetypeId: 'standard_ombre',
+                        armorKind: null,
+                        armorActive: false,
+                      },
+                    ]
+                  : [
+                      {
+                        id: 'wraith-1',
+                        name: 'Spectre du Voile',
+                        hp: 135,
+                        maxHp: 135,
+                        breakGauge: 0,
+                        maxBreak: 108,
+                        broken: false,
+                        intentName: 'Griffe du Voile',
+                        intentBeats: 1,
+                        damagePerBeat: 20,
+                        markedByVeil: false,
+                        hitFlash: 0,
+                        slotIndex: 0,
+                        alive: true,
+                        isBoss: false,
+                        archetypeId: 'standard_spectre',
+                        armorKind: null,
+                        armorActive: false,
+                      },
+                      {
+                        id: 'wraith-2',
+                        name: "Ombre d'Ys",
+                        hp: 112,
+                        maxHp: 112,
+                        breakGauge: 0,
+                        maxBreak: 94,
+                        broken: false,
+                        intentName: "Faux d'Ys",
+                        intentBeats: 2,
+                        damagePerBeat: 16,
+                        markedByVeil: false,
+                        hitFlash: 0,
+                        slotIndex: 1,
+                        alive: true,
+                        isBoss: false,
+                        archetypeId: 'standard_ombre',
+                        armorKind: null,
+                        armorActive: false,
+                      },
+                    ];
+
+    const playerAfflictions: AfflictionId[] = [];
+    if (isPenHir) {
+      playerAfflictions.push('brulure_sel');
+    } else if (isYeunElez) {
+      playerAfflictions.push('froid_marais');
+    } else if (isWayside && waysideSite) {
+      if (
+        waysideSite.afflictionId === 'brulure_sel' ||
+        waysideSite.afflictionId === 'froid_marais'
+      ) {
+        playerAfflictions.push(waysideSite.afflictionId);
+      }
+    }
 
     runtimeState.wraiths = [
       {
@@ -1732,9 +2133,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       },
     ];
 
-    const battleHp = isBoss
-      ? Math.max(state.hp, Math.round(state.maxHp * 0.85))
-      : state.maxHp;
+    // Persistent HP: carry current HP directly into combat (clamped [1, maxHp]).
+    const battleHp = Math.max(1, Math.min(state.maxHp, state.hp));
 
     const nextWeather: StoryWeatherStage =
       state.storyWeatherStage === 'storm_break'
@@ -1753,29 +2153,33 @@ export const useGameStore = create<GameStore>((set, get) => ({
       regionBannerTimeoutId = null;
     }
 
-    const introCallout = isBoss
-      ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
-      : isPenHir
-        ? 'LES VEILLEURS DE PEN-HIR SURGISSENT !'
-        : isYeunElez
-          ? "LES ÂMES DU YOUDIG S'ÉLÈVENT !"
-          : isRochRuz
-            ? "LA VIGIE DE QUARTZ S'ÉVEILLE !"
-            : isBarrow
-              ? 'LES GARDIENS DU TUMULUS SURGISSENT !'
-              : "FAILLE DE L'ANNWN OUVERTE !";
+    const introCallout = isWayside && waysideSite
+      ? `${waysideSite.name.toUpperCase()} — EN GARDE !`
+      : isBoss
+        ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
+        : isPenHir
+          ? 'LES VEILLEURS DE PEN-HIR SURGISSENT !'
+          : isYeunElez
+            ? "LES ÂMES DU YOUDIG S'ÉLÈVENT !"
+            : isRochRuz
+              ? "LA VIGIE DE QUARTZ S'ÉVEILLE !"
+              : isBarrow
+                ? 'LES GARDIENS DU TUMULUS SURGISSENT !'
+                : "FAILLE DE L'ANNWN OUVERTE !";
 
-    const introTitle = isBoss
-      ? "LE SONNEUR ENGLOUTI D'YS"
-      : isPenHir
-        ? 'POINTE DE PEN-HIR'
-        : isYeunElez
-          ? 'GOUFFRE DU YOUDIG'
-          : isRochRuz
-            ? "SOMMET DE ROC'H RUZ"
-            : isBarrow
-              ? 'TUMULUS DES LANDES'
-              : null;
+    const introTitle = isWayside && waysideSite
+      ? waysideSite.name.toUpperCase()
+      : isBoss
+        ? "LE SONNEUR ENGLOUTI D'YS"
+        : isPenHir
+          ? 'POINTE DE PEN-HIR'
+          : isYeunElez
+            ? 'GOUFFRE DU YOUDIG'
+            : isRochRuz
+              ? "SOMMET DE ROC'H RUZ"
+              : isBarrow
+                ? 'TUMULUS DES LANDES'
+                : null;
 
     set({
       mode: 'BATTLE',
@@ -1794,6 +2198,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         isStoryEncounter,
         isBossEncounter: isBoss,
         encounterKind,
+        waysideSiteId: isWayside && waysideSite ? waysideSite.id : null,
+        encounterTier,
         bossPhase: 1,
         phase: 'INTRO',
         turnNumber: 1,
@@ -1802,6 +2208,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
         selectedTargetIndex: 0,
         guardActive: false,
         shieldHp: startShieldHp,
+        lanternHealChargesLeft: LANTERN_HEAL_MAX_CHARGES,
+        playerAfflictions,
+        lanternOilBoostTurns: 0,
+        lastVictoryRewards: null,
         enemies,
         pendingAction: null,
         attackQte: null,
@@ -1828,6 +2238,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const isStory = state.battle.isStoryEncounter;
     const isBoss = state.battle.isBossEncounter;
     const encounterKind = state.battle.encounterKind;
+    const waysideSiteId = state.battle.waysideSiteId;
+    const waysideSite =
+      encounterKind === 'wayside' && waysideSiteId
+        ? getWaysideSiteById(waysideSiteId)
+        : undefined;
 
     runtimeState.battle.heroAnim = 'idle';
     runtimeState.battle.heroAnimTimer = 0;
@@ -1838,15 +2253,28 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.wraiths = [];
     runtimeState.camera.yaw = runtimeState.player.yaw;
     runtimeState.camera.pitch = 0.22;
+    runtimeState.waysideAmbushGraceTimer = 3.0;
 
     if (victory) {
-      const recoveredHp = isBoss
-        ? Math.min(state.maxHp, Math.max(state.hp, Math.round(state.maxHp * 0.85)))
-        : state.maxHp;
+      const persistentHp = Math.max(1, Math.min(state.maxHp, state.hp));
+      const alreadyCleared =
+        encounterKind === 'wayside' && waysideSiteId
+          ? state.purifiedWaysides.includes(waysideSiteId)
+          : encounterKind === 'boss'
+            ? state.bossDefeated
+            : encounterKind === 'barrow'
+              ? state.barrowCleared
+              : encounterKind === 'pen_hir'
+                ? state.penHirCleared
+                : encounterKind === 'yeun_elez'
+                  ? state.yeunElezCleared
+                  : encounterKind === 'roch_ruz'
+                    ? state.rochRuzCleared
+                    : state.breachCleared;
 
       set({
         mode: 'FOOT',
-        hp: recoveredHp,
+        hp: persistentHp,
         activeWraithCount: 0,
         banishedWraiths: isBoss ? true : state.banishedWraiths,
         bossDefeated: isBoss ? true : state.bossDefeated,
@@ -1855,11 +2283,42 @@ export const useGameStore = create<GameStore>((set, get) => ({
         penHirCleared: encounterKind === 'pen_hir' ? true : state.penHirCleared,
         yeunElezCleared: encounterKind === 'yeun_elez' ? true : state.yeunElezCleared,
         rochRuzCleared: encounterKind === 'roch_ruz' ? true : state.rochRuzCleared,
+        purifiedWaysides:
+          encounterKind === 'wayside' &&
+          waysideSiteId &&
+          !state.purifiedWaysides.includes(waysideSiteId)
+            ? [...state.purifiedWaysides, waysideSiteId]
+            : state.purifiedWaysides,
         battle: createInitialBattleState(),
         interactPrompt: null,
       });
 
-      if (isBoss) {
+      if (encounterKind === 'wayside' && waysideSite) {
+        if (!alreadyCleared) {
+          let nextConsumables = get().consumables;
+          for (const itemId of waysideSite.dropConsumables) {
+            nextConsumables = addConsumable(nextConsumables, itemId, 1);
+          }
+          set({ consumables: nextConsumables });
+          eventBus.emit('WAYSIDE_PURIFIED', {
+            siteId: waysideSite.id,
+            name: waysideSite.name,
+          });
+          const dropText = waysideSite.dropConsumables
+            .map((id) => CONSUMABLES_CATALOG[id].shortLabel)
+            .join(', ');
+          state.pushToast(
+            `${waysideSite.name} purifiée ! Butin : ${dropText}.`,
+            'cyan'
+          );
+          get().grantXp(waysideSite.xpReward, waysideSite.name);
+        } else {
+          state.pushToast(
+            `${waysideSite.name} apaisée (rejouable · XP déjà acquis).`,
+            'info'
+          );
+        }
+      } else if (isBoss) {
         state.addLogbookEntry({
           id: 'wraiths_banished',
           title: "Le Sonneur Englouti d'Ys vaincu",
@@ -1870,6 +2329,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         });
         get().grantRelic('eclat_menhir');
         eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
+        if (!alreadyCleared) {
+          get().grantXp(XP_REWARDS.bossSonneur, "Le Sonneur Englouti d'Ys");
+        }
         state.pushToast(
           "Le Sonneur Englouti est banni ! Rejoignez la barque au ponton pour gagner la chapelle.",
           'cyan'
@@ -1884,6 +2346,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
           artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
         });
         get().grantRelic('torc_tumulus');
+        if (!alreadyCleared) {
+          get().grantXp(XP_REWARDS.shrineBarrow, 'Tumulus des Landes');
+        }
         state.pushToast(
           'Tumulus des Landes purifié ! Continuez au Nord vers le Belvédère de Crozon.',
           'cyan'
@@ -1898,6 +2363,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
           artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
         });
         get().grantRelic('ecaille_pen_hir');
+        if (!alreadyCleared) {
+          get().grantXp(XP_REWARDS.shrinePenHir, 'Pointe de Pen-Hir');
+        }
+        if (!get().xpClaimedBounties.includes('bounty_pen_hir')) {
+          set((s) => ({
+            xpClaimedBounties: s.xpClaimedBounties.includes('bounty_pen_hir')
+              ? s.xpClaimedBounties
+              : [...s.xpClaimedBounties, 'bounty_pen_hir'],
+          }));
+          get().grantXp(XP_REWARDS.bountyCompleted, 'Contrat : Pen-Hir');
+        }
         state.pushToast(
           "Pointe de Pen-Hir purifiée ! Les falaises s'apaisent face aux Tas de Pois.",
           'cyan'
@@ -1912,6 +2388,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
           artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
         });
         get().grantRelic('tourbe_yeun');
+        if (!alreadyCleared) {
+          get().grantXp(XP_REWARDS.shrineYeunElez, 'Gouffre du Youdig');
+        }
+        if (!get().xpClaimedBounties.includes('bounty_yeun_elez')) {
+          set((s) => ({
+            xpClaimedBounties: s.xpClaimedBounties.includes('bounty_yeun_elez')
+              ? s.xpClaimedBounties
+              : [...s.xpClaimedBounties, 'bounty_yeun_elez'],
+          }));
+          get().grantXp(XP_REWARDS.bountyCompleted, 'Contrat : Youdig');
+        }
         state.pushToast(
           'Gouffre du Youdig apaisé ! Les brumes du Yeun Elez retombent.',
           'cyan'
@@ -1926,30 +2413,69 @@ export const useGameStore = create<GameStore>((set, get) => ({
           artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
         });
         get().grantRelic('quartz_roch_ruz');
+        if (!alreadyCleared) {
+          get().grantXp(XP_REWARDS.shrineRochRuz, "Sommet de Roc'h Ruz");
+        }
+        if (!get().xpClaimedBounties.includes('bounty_roch_ruz')) {
+          set((s) => ({
+            xpClaimedBounties: s.xpClaimedBounties.includes('bounty_roch_ruz')
+              ? s.xpClaimedBounties
+              : [...s.xpClaimedBounties, 'bounty_roch_ruz'],
+          }));
+          get().grantXp(XP_REWARDS.bountyCompleted, "Contrat : Roc'h Ruz");
+        }
         state.pushToast(
           "Sommet de Roc'h Ruz purifié ! La crête des Monts d'Arrée rayonne.",
           'cyan'
         );
       } else {
         get().grantRelic('goutte_annwn');
+        if (!alreadyCleared) {
+          get().grantXp(XP_REWARDS.shrineBreach, 'Faille Spectrale');
+        }
         state.pushToast(
-          'Faille spectrale refermée ! Votre vitalité est restaurée.',
+          'Faille spectrale refermée ! Pensez au Cidre [C] ou à un sanctuaire pour soigner vos blessures.',
           'cyan'
         );
       }
     } else {
-      const restoredHp = isBoss ? Math.round(state.maxHp * 0.85) : state.maxHp;
+      // Defeat: clean respawn at the nearest sanctuary (75% HP, full stamina, base provisions refilled, zero XP/relic loss)
+      let nearest = SANCTUARY_RESPAWNS[0];
+      let bestDist = Infinity;
+      for (const s of SANCTUARY_RESPAWNS) {
+        const d = Math.hypot(runtimeState.player.x - s.x, runtimeState.player.z - s.z);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = s;
+        }
+      }
+      const groundY = getWalkableHeight(nearest.x, nearest.z).height;
+      runtimeState.player.x = nearest.x;
+      runtimeState.player.y = groundY;
+      runtimeState.player.z = nearest.z;
+      runtimeState.player.vx = 0;
+      runtimeState.player.vz = 0;
+      runtimeState.player.speed = 0;
+      runtimeState.player.yaw = nearest.yaw;
+      runtimeState.player.action = 'idle';
+      runtimeState.player.actionTimer = 0;
+      runtimeState.player.invulnTimer = 2.0;
+      runtimeState.camera.yaw = nearest.yaw;
+      runtimeState.camera.pitch = 0.22;
+
+      const { next: restocked } = restockConsumablesToBase(state.consumables);
+      const restoredHp = Math.max(1, Math.round(state.maxHp * 0.75));
       set({
         mode: 'FOOT',
         hp: restoredHp,
+        stamina: state.maxStamina,
+        consumables: restocked,
         activeWraithCount: 0,
         battle: createInitialBattleState(),
         interactPrompt: null,
       });
       state.pushToast(
-        isBoss
-          ? "Votre lanterne vous arrache au Glas — touchez le Menhir ou la Faille Spectrale pour retenter l'épreuve."
-          : 'Votre lanterne dissipe les ombres — vitalité restaurée.',
+        `Votre lanterne vous ramène vers ${nearest.label} (75% PV, provisions rechargées, aucun XP perdu).`,
         'amber'
       );
     }
@@ -2395,15 +2921,33 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setKatellMood: (mood) => set({ katellMood: mood }),
 
-  healFromKatell: () => {
+  restAtSanctuary: (source) => {
     const state = get();
-    set({ hp: state.maxHp });
+    const { next: restocked, refilledAny } = restockConsumablesToBase(state.consumables);
+    set({
+      hp: state.maxHp,
+      stamina: state.maxStamina,
+      consumables: restocked,
+    });
     eventBus.emit('KATELL_HEALED', undefined);
-    get().pushToast(
-      "Katell vous tend une tisane brûlante de bruyère et d'armoise — vitalité entièrement restaurée !",
-      'amber'
-    );
+
+    const restockNote = refilledAny ? ' Provisions de base rechargées.' : '';
+    const msg =
+      source === 'katell'
+        ? `Katell vous tend une tisane brûlante de bruyère et d'armoise — vitalité restaurée !${restockNote}`
+        : source === 'tavern'
+          ? `L'âtre de L'Ancre d'Ys réchauffe vos membres — vitalité et endurance restaurées !${restockNote}`
+          : `Bénédiction de Frère Ronan — vitalité et souffle restaurés au sanctuaire de Brasparts !${restockNote}`;
+    get().pushToast(msg, 'amber');
     get().saveExpedition(false);
+  },
+
+  blessFromHermitRonan: () => {
+    get().restAtSanctuary('ronan');
+  },
+
+  healFromKatell: () => {
+    get().restAtSanctuary('katell');
   },
 
   setPendingTensionChoice: (choice) => set({ pendingTensionChoice: choice }),
@@ -2413,14 +2957,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   restAtTavernHearth: () => {
-    const state = get();
-    set({ hp: state.maxHp, stamina: state.maxStamina });
-    eventBus.emit('KATELL_HEALED', undefined);
-    get().pushToast(
-      "L'âtre de L'Ancre d'Ys réchauffe vos membres — vitalité et endurance entièrement restaurées !",
-      'amber'
-    );
-    get().saveExpedition(false);
+    get().restAtSanctuary('tavern');
   },
 
   inspectTavernSeaChart: () => {
@@ -2505,9 +3042,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       window.clearTimeout(regionBannerTimeoutId);
       regionBannerTimeoutId = null;
     }
+    if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(rankUpBannerTimeoutId);
+      rankUpBannerTimeoutId = null;
+    }
 
     const cls = CHARACTER_CLASSES[save.classId];
-    const maxHp = computeEffectiveMaxHp(save.classId, save.relics);
+    const maxHp = computeEffectiveMaxHp(save.classId, save.relics, save.rank);
     const maxStamina = cls.stats.maxStamina;
     const playerY =
       save.mode === 'FOOT'
@@ -2570,6 +3111,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     };
     runtimeState.menhirPulseTimer = 0;
     runtimeState.braspartsBellPulseTimer = 0;
+    runtimeState.waysideAmbushGraceTimer = 3.0;
     runtimeState.lastSavedPlayerPos = {
       x: save.player.x,
       z: save.player.z,
@@ -2590,6 +3132,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       maxHp,
       stamina: Math.min(maxStamina, Math.max(0, save.stamina)),
       maxStamina,
+      xp: save.xp,
+      rank: save.rank,
+      consumables: save.consumables,
+      purifiedWaysides: save.purifiedWaysides,
+      xpClaimedBounties: save.xpClaimedBounties,
+      activeRankUpBanner: null,
       lanternOn: save.lanternOn,
       spellReadyRatio: 1,
       counterWindowActive: false,
@@ -2638,7 +3186,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
 
     get().pushToast(
-      `Expédition reprise (${cls.name}) — Bon retour en Finistère.`,
+      `Expédition reprise (${cls.name} · Rang ${save.rank}) — Bon retour en Finistère.`,
       'cyan'
     );
     return true;
@@ -2664,6 +3212,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       window.clearTimeout(regionBannerTimeoutId);
       regionBannerTimeoutId = null;
     }
+    if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(rankUpBannerTimeoutId);
+      rankUpBannerTimeoutId = null;
+    }
     runtimeState.battle = {
       stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
       stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
@@ -2679,8 +3231,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
     };
     runtimeState.wraiths = [];
     runtimeState.braspartsBellPulseTimer = 0;
+    runtimeState.waysideAmbushGraceTimer = 0;
+    const baseMaxHp = computeEffectiveMaxHp(get().classId, [], 1);
     set({
       mode: 'CLASS_SELECT',
+      hp: baseMaxHp,
+      maxHp: baseMaxHp,
+      xp: 0,
+      rank: 1,
+      consumables: createBaseConsumables(),
+      purifiedWaysides: [],
+      xpClaimedBounties: [],
+      activeRankUpBanner: null,
       battle: createInitialBattleState(),
       relics: [],
       readSteles: [],

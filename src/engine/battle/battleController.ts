@@ -1,4 +1,12 @@
 import { BattleSkillDef, CHARACTER_CLASSES } from '../../config/classes';
+import { CONSUMABLES_CATALOG, ConsumableId } from '../../config/consumables';
+import { getWaysideSiteById } from '../../config/crozonWorld';
+import {
+  XP_REWARDS,
+  computeRankFromXp,
+  getRankAtkMultiplier,
+} from '../../config/progression';
+import { AfflictionId } from '../../config/relics';
 import { eventBus } from '../../state/eventBus';
 import {
   BattleAttackKind,
@@ -19,6 +27,8 @@ type ExtendedSoundEngine = typeof soundEngine & {
   playSlowMoImpact?: (heavy?: boolean) => void;
   playSpellCharge?: (classId: string) => void;
   playCrimsonTelegraph?: () => void;
+  playFeintStutterCue?: () => void;
+  playStrikeImpactCue?: (isCrimson?: boolean) => void;
 };
 
 const sfx = soundEngine as ExtendedSoundEngine;
@@ -28,20 +38,23 @@ export interface EnemyIntentDef {
   beats: number;
   damage: number;
   beatKinds: BattleAttackKind[];
+  beatTempos?: ReadonlyArray<'normal' | 'feint'>;
 }
 
 const BOSS_PHASE1_INTENTS: EnemyIntentDef[] = [
   {
     name: "Glas d'Airain",
     beats: 2,
-    damage: 17,
+    damage: 22,
     beatKinds: ['parryable', 'parryable'],
+    beatTempos: ['normal', 'feint'],
   },
   {
     name: 'Chaînes du Fond',
     beats: 2,
-    damage: 18,
+    damage: 23,
     beatKinds: ['parryable', 'crimson_unblockable'],
+    beatTempos: ['normal', 'normal'],
   },
 ];
 
@@ -49,85 +62,192 @@ const BOSS_PHASE2_INTENTS: EnemyIntentDef[] = [
   {
     name: 'Onde du Glas Écarlate',
     beats: 2,
-    damage: 20,
+    damage: 25,
     beatKinds: ['crimson_unblockable', 'parryable'],
+    beatTempos: ['normal', 'feint'],
   },
   {
     name: "Carillon de l'Abîme",
     beats: 3,
-    damage: 16,
+    damage: 21,
     beatKinds: ['parryable', 'parryable', 'crimson_unblockable'],
+    beatTempos: ['normal', 'feint', 'normal'],
   },
   {
     name: 'Déchirure du Voile',
     beats: 3,
-    damage: 18,
+    damage: 23,
     beatKinds: ['parryable', 'crimson_unblockable', 'parryable'],
+    beatTempos: ['feint', 'normal', 'normal'],
+  },
+];
+
+export const HURLEUR_INTENTS: EnemyIntentDef[] = [
+  {
+    name: 'Crissement du Voile',
+    beats: 2,
+    damage: 11,
+    beatKinds: ['parryable', 'parryable'],
+    beatTempos: ['normal', 'normal'],
+  },
+  {
+    name: 'Plainte Écarlate',
+    beats: 2,
+    damage: 12,
+    beatKinds: ['parryable', 'crimson_unblockable'],
+    beatTempos: ['normal', 'normal'],
+  },
+  {
+    name: 'Lamentation Glacée',
+    beats: 1,
+    damage: 13,
+    beatKinds: ['parryable'],
+    beatTempos: ['normal'],
+  },
+];
+
+export const GARDE_CAIRN_INTENTS: EnemyIntentDef[] = [
+  {
+    name: 'Heurt de Granit',
+    beats: 1,
+    damage: 15,
+    beatKinds: ['parryable'],
+    beatTempos: ['feint'],
+  },
+  {
+    name: 'Chute du Dolmen',
+    beats: 2,
+    damage: 13,
+    beatKinds: ['parryable', 'parryable'],
+    beatTempos: ['normal', 'feint'],
+  },
+  {
+    name: 'Fissure de Quartz',
+    beats: 2,
+    damage: 14,
+    beatKinds: ['parryable', 'crimson_unblockable'],
+    beatTempos: ['normal', 'normal'],
+  },
+];
+
+export const LAME_BRUME_INTENTS: EnemyIntentDef[] = [
+  {
+    name: 'Entaille de Brume',
+    beats: 2,
+    damage: 12,
+    beatKinds: ['parryable', 'parryable'],
+    beatTempos: ['normal', 'normal'],
+  },
+  {
+    name: 'Faux-Pas du Suroît',
+    beats: 2,
+    damage: 13,
+    beatKinds: ['parryable', 'parryable'],
+    beatTempos: ['feint', 'normal'],
+  },
+  {
+    name: 'Estoc Écarlate',
+    beats: 2,
+    damage: 13,
+    beatKinds: ['crimson_unblockable', 'parryable'],
+    beatTempos: ['normal', 'normal'],
   },
 ];
 
 const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
   [
-    { name: 'Griffe du Voile', beats: 1, damage: 18, beatKinds: ['parryable'] },
+    {
+      name: 'Griffe du Voile',
+      beats: 1,
+      damage: 20,
+      beatKinds: ['parryable'],
+      beatTempos: ['normal'],
+    },
     {
       name: "Souffle de l'Annwn",
       beats: 2,
-      damage: 14,
+      damage: 17,
       beatKinds: ['parryable', 'parryable'],
+      beatTempos: ['normal', 'feint'],
     },
     {
       name: "Faux d'Ys",
       beats: 2,
-      damage: 15,
+      damage: 18,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
   ],
   [
     {
       name: "Faux d'Ys",
       beats: 2,
-      damage: 14,
+      damage: 16,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
-    { name: 'Griffe du Voile', beats: 1, damage: 17, beatKinds: ['parryable'] },
+    {
+      name: 'Griffe du Voile',
+      beats: 1,
+      damage: 19,
+      beatKinds: ['parryable'],
+      beatTempos: ['normal'],
+    },
     {
       name: "Souffle de l'Annwn",
       beats: 2,
-      damage: 13,
+      damage: 15,
       beatKinds: ['crimson_unblockable', 'parryable'],
+      beatTempos: ['normal', 'feint'],
     },
   ],
 ];
 
 export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
   [
-    { name: 'Lame de Saumure', beats: 1, damage: 19, beatKinds: ['parryable'] },
+    {
+      name: 'Lame de Saumure',
+      beats: 1,
+      damage: 22,
+      beatKinds: ['parryable'],
+      beatTempos: ['feint'],
+    },
     {
       name: 'Assaut des Tas de Pois',
       beats: 2,
-      damage: 16,
+      damage: 19,
       beatKinds: ['parryable', 'parryable'],
+      beatTempos: ['normal', 'normal'],
     },
     {
       name: 'Bourrasque de Falaise',
       beats: 2,
-      damage: 17,
+      damage: 20,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
   ],
   [
     {
       name: 'Embruns Tranchants',
       beats: 2,
-      damage: 15,
+      damage: 18,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
-    { name: 'Griffe de Grès', beats: 1, damage: 18, beatKinds: ['parryable'] },
+    {
+      name: 'Griffe de Grès',
+      beats: 1,
+      damage: 21,
+      beatKinds: ['parryable'],
+      beatTempos: ['normal'],
+    },
     {
       name: "Ressac d'Iroise",
       beats: 2,
-      damage: 15,
+      damage: 18,
       beatKinds: ['crimson_unblockable', 'parryable'],
+      beatTempos: ['normal', 'feint'],
     },
   ],
 ];
@@ -137,71 +257,107 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
     {
       name: 'Souffle du Youdig',
       beats: 2,
-      damage: 16,
+      damage: 19,
       beatKinds: ['parryable', 'parryable'],
+      beatTempos: ['normal', 'feint'],
     },
-    { name: 'Vase Noyée', beats: 1, damage: 20, beatKinds: ['parryable'] },
+    {
+      name: 'Vase Noyée',
+      beats: 1,
+      damage: 22,
+      beatKinds: ['parryable'],
+      beatTempos: ['normal'],
+    },
     {
       name: 'Étreinte de Tourbe',
       beats: 2,
-      damage: 17,
+      damage: 20,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
   ],
   [
     {
       name: 'Feu-Follet Écarlate',
       beats: 2,
-      damage: 15,
+      damage: 18,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
-    { name: 'Ronce des Marais', beats: 1, damage: 19, beatKinds: ['parryable'] },
+    {
+      name: 'Ronce des Marais',
+      beats: 1,
+      damage: 21,
+      beatKinds: ['parryable'],
+      beatTempos: ['feint'],
+    },
     {
       name: "Miasme de l'Annwn",
       beats: 2,
-      damage: 16,
+      damage: 19,
       beatKinds: ['crimson_unblockable', 'parryable'],
+      beatTempos: ['normal', 'normal'],
     },
   ],
 ];
 
 export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
   [
-    { name: 'Éclat de Quartz', beats: 1, damage: 21, beatKinds: ['parryable'] },
+    {
+      name: 'Éclat de Quartz',
+      beats: 1,
+      damage: 24,
+      beatKinds: ['parryable'],
+      beatTempos: ['feint'],
+    },
     {
       name: "Rafale de l'Arrée",
       beats: 2,
-      damage: 17,
+      damage: 20,
       beatKinds: ['parryable', 'parryable'],
+      beatTempos: ['normal', 'feint'],
     },
     {
       name: 'Foudre des Cimes',
       beats: 2,
-      damage: 19,
+      damage: 22,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
   ],
   [
     {
       name: 'Givre de Quartzite',
       beats: 2,
-      damage: 16,
+      damage: 19,
       beatKinds: ['parryable', 'crimson_unblockable'],
+      beatTempos: ['normal', 'normal'],
     },
-    { name: 'Lame du Cairn', beats: 1, damage: 20, beatKinds: ['parryable'] },
+    {
+      name: 'Lame du Cairn',
+      beats: 1,
+      damage: 23,
+      beatKinds: ['parryable'],
+      beatTempos: ['feint'],
+    },
     {
       name: "Tempête de Roc'h Ruz",
       beats: 2,
-      damage: 18,
+      damage: 21,
       beatKinds: ['crimson_unblockable', 'parryable'],
+      beatTempos: ['normal', 'normal'],
     },
   ],
 ];
 
 function getEnemyIntentPool(
   slotIndex: number,
-  encounterKind: BattleEncounterKind
+  encounterKind: BattleEncounterKind,
+  archetypeId?: BattleEnemyState['archetypeId']
 ): EnemyIntentDef[] {
+  if (archetypeId === 'hurleur_voile') return HURLEUR_INTENTS;
+  if (archetypeId === 'garde_cairn') return GARDE_CAIRN_INTENTS;
+  if (archetypeId === 'lame_brume') return LAME_BRUME_INTENTS;
   const source =
     encounterKind === 'pen_hir'
       ? PEN_HIR_INTENT_POOLS
@@ -219,17 +375,20 @@ const QTE_RESOLVE_PAUSE = 0.16;
 const BASIC_ATTACK_DURATION = 1.95;
 const SKILL_CINEMATIC_DURATION = 3.15;
 const LANTERN_HEAL_DURATION = 1.75;
+const CONSUMABLE_DURATION = 1.15;
 const GUARD_ANIM_DURATION = 0.85;
 const ENEMY_INTRO_DURATION = 0.65;
 const ENEMY_BROKEN_SKIP_DURATION = 0.95;
-const TELEGRAPH_BEAT_DURATION = 1.35;
+const TELEGRAPH_BEAT_DURATION = 1.18;
 const TELEGRAPH_BEAT_PAUSE = 0.24;
+const FEINT_STUTTER_DURATION = 0.34;
 const COUNTER_ANIM_DURATION = 2.5;
 const POPUP_TTL_SEC = 1.65;
 
 interface PendingPlayerResolution {
-  kind: 'basic_attack' | 'skill' | 'lantern_heal' | 'guard';
+  kind: 'basic_attack' | 'skill' | 'lantern_heal' | 'guard' | 'consumable';
   skill?: BattleSkillDef;
+  consumableId?: ConsumableId;
   targetIndex: number;
   perfects: number;
   hits: number;
@@ -260,7 +419,7 @@ function isMeleeLeapSkill(skillId: string): boolean {
 }
 
 function isMeleeDashSkill(skillId: string): boolean {
-  return skillId === 'estoc-ecume';
+  return skillId === 'estoc-ecume' || skillId === 'moisson-seuil';
 }
 
 function enemyPopupTarget(index: number): 'enemy0' | 'enemy1' {
@@ -279,7 +438,7 @@ function resolveEnemyIntentDef(
     if (byName) return byName;
     return pool[(Math.max(0, turnNumber - 1)) % pool.length];
   }
-  const pool = getEnemyIntentPool(enemy.slotIndex, encounterKind);
+  const pool = getEnemyIntentPool(enemy.slotIndex, encounterKind, enemy.archetypeId);
   const byName = pool.find((p) => p.name === enemy.intentName);
   if (byName) return byName;
   return pool[(Math.max(0, turnNumber - 1) + enemy.slotIndex) % pool.length];
@@ -297,10 +456,16 @@ class BattleController {
   private spellMidSfxFired = false;
 
   private qtePauseTimer = 0;
+  private currentQteBeatDuration = QTE_BEAT_DURATION;
   private telegraphPauseTimer = 0;
   private telegraphPingPlayed = false;
   private telegraphImpactApplied = false;
   private telegraphAttemptUsed = false;
+  private currentBeatDuration = TELEGRAPH_BEAT_DURATION;
+  private currentBeatSlowMo = 0.78;
+  private feintStutterDone = false;
+  private feintStutterTimer = 0;
+  private strikeFlashFired = false;
   private currentEnemyHitLanded = false;
   private currentEnemyParryableBeats = 0;
 
@@ -340,10 +505,16 @@ class BattleController {
     this.pendingResolution = null;
     this.popupTimers.clear();
     this.qtePauseTimer = 0;
+    this.currentQteBeatDuration = QTE_BEAT_DURATION;
     this.telegraphPauseTimer = 0;
     this.telegraphPingPlayed = false;
     this.telegraphImpactApplied = false;
     this.telegraphAttemptUsed = false;
+    this.currentBeatDuration = TELEGRAPH_BEAT_DURATION;
+    this.currentBeatSlowMo = 0.78;
+    this.feintStutterDone = false;
+    this.feintStutterTimer = 0;
+    this.strikeFlashFired = false;
     this.currentEnemyHitLanded = false;
     this.currentEnemyParryableBeats = 0;
     this.counterBonusActive = false;
@@ -378,9 +549,47 @@ class BattleController {
     }
   }
 
+  private computeAttackQteSettings(): { tolerance: number; beatDuration: number } {
+    const store = useGameStore.getState();
+    const { battle } = store;
+
+    let tolerance =
+      battle.encounterTier === 'wayside'
+        ? 0.115
+        : battle.encounterTier === 'boss'
+          ? 0.092
+          : 0.095;
+    let beatDuration =
+      battle.encounterTier === 'wayside'
+        ? 0.96
+        : battle.encounterTier === 'boss'
+          ? 0.84
+          : 0.88;
+
+    if (store.relics.includes('compas_amers')) {
+      tolerance *= 1.18;
+    }
+    if (battle.lanternOilBoostTurns > 0) {
+      tolerance *= 1.22;
+    }
+    const coldUncountered =
+      battle.playerAfflictions.includes('froid_marais') &&
+      !store.relics.includes('torc_tumulus') &&
+      !store.relics.includes('goutte_annwn');
+    if (coldUncountered) {
+      tolerance *= 0.9;
+      beatDuration *= 1.14;
+    }
+
+    return {
+      tolerance: Math.max(0.065, Math.min(0.18, tolerance)),
+      beatDuration: Math.max(0.72, Math.min(1.22, beatDuration)),
+    };
+  }
+
   /**
    * Relic `eclat_menhir`: whenever an enemy is broken, unleashes an AoE granite
-   * shockwave dealing 28 damage to all living enemies.
+   * shockwave dealing 28 damage to all living enemies and shattering Carapace de Quartz.
    */
   private applyMenhirBreakShockwave(
     enemies: BattleEnemyState[],
@@ -394,6 +603,12 @@ class BattleController {
       const target = enemies[i];
       if (!target.alive) continue;
       hitAny = true;
+      if (target.armorActive && target.armorKind === 'carapace_quartz') {
+        target.armorActive = false;
+        popups.push(
+          this.createPopup('CARAPACE FENDUE !', 'break', enemyPopupTarget(i))
+        );
+      }
       target.hp = Math.max(0, target.hp - 28);
       target.hitFlash = Math.max(target.hitFlash, 0.35);
       popups.push(
@@ -418,6 +633,7 @@ class BattleController {
 
   /**
    * 2-Phase Climax Boss transition when Le Sonneur Englouti d'Ys drops <= 55% HP.
+   * Activates `voile_airain` armor — or shatters it instantly (+65 sacred Break) with `echo_saint_michel`.
    */
   private checkAndTriggerBossPhaseTwo(
     enemies: BattleEnemyState[],
@@ -437,9 +653,43 @@ class BattleController {
     boss.intentName = p2Intent.name;
     boss.intentBeats = p2Intent.beats;
     boss.damagePerBeat = p2Intent.damage;
+    boss.armorKind = 'voile_airain';
 
-    runtimeState.battle.enemyAnims[bossIdx] = 'roar';
-    runtimeState.battle.enemyAnimTimers[bossIdx] = 1.6;
+    const hasEcho = store.relics.includes('echo_saint_michel');
+    if (hasEcho) {
+      boss.armorActive = false;
+      boss.breakGauge = Math.min(boss.maxBreak, boss.breakGauge + 65);
+      if (boss.breakGauge >= boss.maxBreak) {
+        boss.broken = true;
+        runtimeState.battle.enemyAnims[bossIdx] = 'stagger';
+        runtimeState.battle.enemyAnimTimers[bossIdx] = 1.4;
+        popups.push(
+          this.createPopup(
+            "ÉCHO BRISÉ · +65 BRISURE !",
+            'break',
+            enemyPopupTarget(bossIdx)
+          )
+        );
+      } else {
+        runtimeState.battle.enemyAnims[bossIdx] = 'roar';
+        runtimeState.battle.enemyAnimTimers[bossIdx] = 1.6;
+        popups.push(
+          this.createPopup(
+            "VOILE D'AIRAIN BRISÉ · +65",
+            'break',
+            enemyPopupTarget(bossIdx)
+          )
+        );
+      }
+      soundEngine.playBraspartsSanctuaryBell();
+    } else {
+      boss.armorActive = true;
+      runtimeState.battle.enemyAnims[bossIdx] = 'roar';
+      runtimeState.battle.enemyAnimTimers[bossIdx] = 1.6;
+      popups.push(
+        this.createPopup("VOILE D'AIRAIN ACTIF", 'crit', enemyPopupTarget(bossIdx))
+      );
+    }
 
     const wBoss = runtimeState.wraiths[bossIdx];
     runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.65);
@@ -449,7 +699,7 @@ class BattleController {
       x: wBoss ? wBoss.x : runtimeState.battle.stageCenterX,
       y: (wBoss ? wBoss.y : runtimeState.battle.stageY) + 1.2,
       z: wBoss ? wBoss.z : runtimeState.battle.stageCenterZ,
-      color: '#dc2626',
+      color: hasEcho ? '#f59e0b' : '#dc2626',
     };
 
     popups.push(
@@ -458,35 +708,121 @@ class BattleController {
 
     store.setBattleState({
       bossPhase: 2,
-      callout: this.nextCallout("PHASE II — LE GLAS D'YS !", 'crimson'),
+      callout: this.nextCallout(
+        hasEcho
+          ? "PHASE II — L'ÉCHO DE SAINT-MICHEL BRISE LE VOILE !"
+          : "PHASE II — LE GLAS D'YS !",
+        hasEcho ? 'gold' : 'crimson'
+      ),
     });
     eventBus.emit('BOSS_PHASE_TWO', undefined);
     return true;
   }
 
-  private computeDefenseWindows(guardActive: boolean): {
+  private computeDefenseWindows(
+    guardActive: boolean,
+    enemy: BattleEnemyState | undefined
+  ): {
     dodgeStart: number;
     dodgeEnd: number;
     parryStart: number;
     parryEnd: number;
+    beatDuration: number;
+    slowMoFactor: number;
+    tierLabel: string;
   } {
-    const cls = CHARACTER_CLASSES[useGameStore.getState().classId];
-    const dodgeBonus = Math.max(0, (cls.stats.dodgeDistance - 4.4) * 0.032);
-    const dodgeStart = Math.max(0.48, 0.6 - dodgeBonus * 0.6);
-    const dodgeEnd = Math.min(0.94, 0.88 + dodgeBonus * 0.4);
+    const store = useGameStore.getState();
+    const { battle } = store;
+    const cls = CHARACTER_CLASSES[store.classId];
 
-    const parryBonus = Math.max(0, (cls.stats.parryWindowSec - 0.25) * 0.44);
-    const guardBonus = guardActive ? 0.045 : 0;
-    const parryStart = Math.max(
-      dodgeStart + 0.03,
-      0.7 - (parryBonus + guardBonus) * 0.55
-    );
-    const parryEnd = Math.min(
-      dodgeEnd - 0.01,
-      0.84 + (parryBonus + guardBonus) * 0.45
-    );
+    let beatDuration = 1.02;
+    let slowMoFactor = 0.85;
+    let parrySpan = 0.121;
+    let dodgeSpan = 0.217;
+    let tierLabel = 'SANCTUAIRE';
 
-    return { dodgeStart, dodgeEnd, parryStart, parryEnd };
+    if (battle.encounterTier === 'wayside') {
+      beatDuration =
+        enemy?.archetypeId === 'lame_brume'
+          ? 1.06
+          : enemy?.archetypeId === 'garde_cairn'
+            ? 1.28
+            : 1.18;
+      slowMoFactor = 0.78;
+      parrySpan = 0.132;
+      dodgeSpan = 0.238;
+      tierLabel =
+        enemy?.archetypeId === 'lame_brume'
+          ? 'ÉPREUVE · BRUME'
+          : enemy?.archetypeId === 'garde_cairn'
+            ? 'ÉPREUVE · CAIRN'
+            : enemy?.archetypeId === 'hurleur_voile'
+              ? 'ÉPREUVE · VOILE'
+              : 'ÉPREUVE';
+    } else if (battle.encounterTier === 'boss') {
+      if (battle.bossPhase === 2) {
+        beatDuration = 0.88;
+        slowMoFactor = 0.92;
+        parrySpan = 0.124;
+        dodgeSpan = 0.224;
+        tierLabel = 'BOSS · PHASE II';
+      } else {
+        beatDuration = 0.94;
+        slowMoFactor = 0.92;
+        parrySpan = 0.118;
+        dodgeSpan = 0.21;
+        tierLabel = 'BOSS · PHASE I';
+      }
+    }
+
+    // Subtle class perks (capped so high tiers stay demanding)
+    const parryPerk = Math.min(
+      0.025,
+      Math.max(0, (cls.stats.parryWindowSec - 0.25) * 0.14)
+    );
+    const dodgePerk = Math.min(
+      0.032,
+      Math.max(0, (cls.stats.dodgeDistance - 4.4) * 0.02)
+    );
+    parrySpan += parryPerk;
+    dodgeSpan += dodgePerk;
+
+    if (guardActive) {
+      parrySpan += 0.028;
+      dodgeSpan += 0.025;
+    }
+    if (battle.lanternOilBoostTurns > 0) {
+      parrySpan *= 1.18;
+      dodgeSpan *= 1.18;
+    }
+    if (
+      battle.isBossEncounter &&
+      battle.bossPhase === 2 &&
+      store.relics.includes('echo_saint_michel')
+    ) {
+      parrySpan *= 1.15;
+      dodgeSpan *= 1.15;
+    }
+
+    dodgeSpan = Math.min(0.42, Math.max(0.16, dodgeSpan));
+    parrySpan = Math.min(dodgeSpan - 0.03, Math.max(0.09, parrySpan));
+
+    const parryCenter = 0.77;
+    const dodgeCenter = 0.76;
+    const dodgeStart = Math.max(0.46, dodgeCenter - dodgeSpan * 0.5);
+    const dodgeEnd = Math.min(0.95, dodgeStart + dodgeSpan);
+    const parryStart = Math.max(dodgeStart + 0.015, parryCenter - parrySpan * 0.5);
+    const parryEnd = Math.min(dodgeEnd - 0.01, parryStart + parrySpan);
+
+    return {
+      dodgeStart,
+      dodgeEnd,
+      parryStart,
+      parryEnd,
+      beatDuration,
+      slowMoFactor,
+      tierLabel,
+    };
   }
 
   public chooseBasicAttack(): void {
@@ -500,7 +836,9 @@ class BattleController {
       store.battle.selectedTargetIndex
     );
     const nextAp = Math.min(store.battle.maxAp, store.battle.ap + 1);
+    const { tolerance, beatDuration } = this.computeAttackQteSettings();
     this.qtePauseTimer = 0;
+    this.currentQteBeatDuration = beatDuration;
 
     store.setBattleState({
       phase: 'PLAYER_QTE',
@@ -514,7 +852,7 @@ class BattleController {
         active: true,
         progress: 0,
         targetPos: 0.72,
-        tolerance: 0.11,
+        tolerance,
         beatIndex: 0,
         totalBeats: 1,
         hits: 0,
@@ -535,6 +873,15 @@ class BattleController {
     const skill = cls.battleSkills.find((s) => s.id === skillId);
     if (!skill) return;
 
+    const requiredRank = skill.unlockRank ?? 1;
+    if (store.rank < requiredRank) {
+      soundEngine.playUiClick();
+      store.setBattleState({
+        callout: this.nextCallout(`RANG ${requiredRank} REQUIS`, 'neutral'),
+      });
+      return;
+    }
+
     if (store.battle.ap < skill.apCost) {
       soundEngine.playUiClick();
       store.setBattleState({
@@ -548,7 +895,9 @@ class BattleController {
       store.battle.enemies,
       store.battle.selectedTargetIndex
     );
+    const { tolerance, beatDuration } = this.computeAttackQteSettings();
     this.qtePauseTimer = 0;
+    this.currentQteBeatDuration = beatDuration;
 
     store.setBattleState({
       phase: 'PLAYER_QTE',
@@ -563,7 +912,7 @@ class BattleController {
         active: true,
         progress: 0,
         targetPos: 0.72,
-        tolerance: 0.11,
+        tolerance,
         beatIndex: 0,
         totalBeats: Math.max(1, skill.qteBeats),
         hits: 0,
@@ -621,6 +970,14 @@ class BattleController {
     if (store.mode !== 'BATTLE' || !store.battle.active) return;
     if (store.battle.phase !== 'PLAYER_MENU') return;
 
+    if (store.battle.lanternHealChargesLeft <= 0) {
+      soundEngine.playUiClick();
+      store.setBattleState({
+        callout: this.nextCallout('LANTERNE ÉPUISÉE (0/2)', 'neutral'),
+      });
+      return;
+    }
+
     if (store.battle.ap < 1) {
       soundEngine.playUiClick();
       store.setBattleState({
@@ -658,6 +1015,7 @@ class BattleController {
     store.setBattleState({
       phase: 'PLAYER_ANIM',
       ap: Math.max(0, store.battle.ap - 1),
+      lanternHealChargesLeft: Math.max(0, store.battle.lanternHealChargesLeft - 1),
       pendingAction: {
         type: 'heal',
         label: "Lanterne d'Ys",
@@ -666,6 +1024,79 @@ class BattleController {
       callout: this.nextCallout("LANTERNE D'YS", 'gold'),
       cameraCue: 'action_closeup',
       cinematicTitle: "LANTERNE D'YS",
+      letterboxActive: false,
+    });
+  }
+
+  public chooseConsumable(id: ConsumableId): void {
+    const store = useGameStore.getState();
+    if (store.mode !== 'BATTLE' || !store.battle.active) return;
+    if (store.battle.phase !== 'PLAYER_MENU') return;
+
+    const def = CONSUMABLES_CATALOG[id];
+    if (!def || !def.usableInBattle) return;
+
+    if ((store.consumables[id] ?? 0) <= 0) {
+      soundEngine.playUiClick();
+      store.setBattleState({
+        callout: this.nextCallout('PROVISION ÉPUISÉE', 'neutral'),
+      });
+      return;
+    }
+
+    if (id === 'cidre_ker_ys' && store.hp >= store.maxHp) {
+      soundEngine.playUiClick();
+      store.setBattleState({
+        callout: this.nextCallout('PV DÉJÀ AU MAXIMUM', 'neutral'),
+      });
+      return;
+    }
+
+    const consumed = store.consumeBattleItem(id);
+    if (!consumed) return;
+
+    const targetIdx = this.getLivingTargetIndex(
+      store.battle.enemies,
+      store.battle.selectedTargetIndex
+    );
+    this.resetCinematic();
+    this.pendingResolution = {
+      kind: 'consumable',
+      consumableId: id,
+      targetIndex: targetIdx,
+      perfects: 0,
+      hits: 1,
+      totalBeats: 1,
+      isCrit: false,
+    };
+
+    const cin = runtimeState.battle.cinematic;
+    cin.kind = 'consumable';
+    cin.skillId = id;
+    cin.subPhase = 'windup';
+    cin.progress = 0;
+    cin.phaseProgress = 0;
+    cin.targetIndex = targetIdx;
+    cin.timeScale = 1.0;
+    cin.impactTriggered = false;
+
+    runtimeState.battle.heroAnim = 'cast';
+    runtimeState.battle.heroAnimTimer = CONSUMABLE_DURATION;
+    this.cinematicElapsed = 0;
+    this.cinematicDuration = CONSUMABLE_DURATION;
+    this.phaseTimer = CONSUMABLE_DURATION;
+
+    store.setBattleState({
+      phase: 'PLAYER_ANIM',
+      pendingAction: {
+        type: 'consumable',
+        consumableId: id,
+        label: def.name,
+      },
+      attackQte: null,
+      callout: this.nextCallout(def.name.toUpperCase(), 'gold'),
+      cameraCue: id === 'sel_iroise' ? 'enemy_focus' : 'action_closeup',
+      cinematicTitle: def.name.toUpperCase(),
       letterboxActive: false,
     });
   }
@@ -748,6 +1179,7 @@ class BattleController {
           ...tel,
           beatResolved: true,
           beatOutcome: 'hit',
+          strikeFlashActive: false,
         },
         callout: this.nextCallout(
           'ATTAQUE DU VOILE — ESQUIVE REQUISE !',
@@ -769,6 +1201,8 @@ class BattleController {
           nextParries >= Math.max(1, this.currentEnemyParryableBeats) &&
           tel.beatIndex + 1 >= tel.totalBeats;
         const nextAp = Math.min(battle.maxAp, battle.ap + 1);
+        const masteryShield =
+          store.rank >= 5 && store.classId === 'garde-menhir' ? 18 : 0;
 
         runtimeState.battle.heroAnim = 'parry';
         runtimeState.battle.heroAnimTimer = 0.48;
@@ -777,23 +1211,31 @@ class BattleController {
         eventBus.emit('BATTLE_PARRY', { counterTriggered: willCounter });
 
         const popup = this.createPopup(
-          willCounter ? 'PARADE PARFAITE !' : 'PARADE +1 ÉLAN',
+          masteryShield > 0
+            ? `PARADE · +${masteryShield} BOUCLIER`
+            : willCounter
+              ? 'PARADE PARFAITE !'
+              : 'PARADE +1 ÉLAN',
           'parry',
           'hero'
         );
 
         store.setBattleState({
           ap: nextAp,
+          shieldHp: battle.shieldHp + masteryShield,
           enemyTelegraph: {
             ...tel,
             beatResolved: true,
             beatOutcome: 'parry',
             parriesLanded: nextParries,
+            strikeFlashActive: false,
           },
           callout: this.nextCallout(
             willCounter
               ? 'PARADE PARFAITE — CONTRE !'
-              : 'PARADE PARFAITE ! (+1 ÉLAN)',
+              : masteryShield > 0
+                ? `PARADE PARFAITE ! (+1 ÉLAN · +${masteryShield} BOUCLIER)`
+                : 'PARADE PARFAITE ! (+1 ÉLAN)',
             'gold'
           ),
           floatingPopups: [...battle.floatingPopups, popup].slice(-6),
@@ -805,6 +1247,7 @@ class BattleController {
             ...tel,
             beatResolved: true,
             beatOutcome: 'hit',
+            strikeFlashActive: false,
           },
           callout: this.nextCallout(
             tel.progress < tel.parryWindowStart ? 'PARADE TROP TÔT !' : 'TROP TARD !',
@@ -825,14 +1268,19 @@ class BattleController {
       eventBus.emit('BATTLE_DODGE', undefined);
 
       const hasGoutteAnnwn = store.relics.includes('goutte_annwn');
-      const nextAp = hasGoutteAnnwn
-        ? Math.min(battle.maxAp, battle.ap + 1)
-        : battle.ap;
+      const hasPasseurMastery =
+        store.rank >= 5 && store.classId === 'passeur-ecume';
+      const apBonus = (hasGoutteAnnwn ? 1 : 0) + (hasPasseurMastery ? 1 : 0);
+      const nextAp = Math.min(battle.maxAp, battle.ap + apBonus);
 
       const isCrimson = tel.attackKind === 'crimson_unblockable';
       const popup = this.createPopup(
-        hasGoutteAnnwn ? 'ESQUIVE +1 ÉLAN' : isCrimson ? 'ESQUIVE PARFAITE !' : 'ESQUIVE !',
-        hasGoutteAnnwn ? 'parry' : 'break',
+        apBonus > 0
+          ? `ESQUIVE +${apBonus} ÉLAN`
+          : isCrimson
+            ? 'ESQUIVE PARFAITE !'
+            : 'ESQUIVE !',
+        apBonus > 0 ? 'parry' : 'break',
         'hero'
       );
 
@@ -842,14 +1290,15 @@ class BattleController {
           ...tel,
           beatResolved: true,
           beatOutcome: 'dodge',
+          strikeFlashActive: false,
         },
         callout: this.nextCallout(
-          hasGoutteAnnwn
-            ? "ESQUIVE PARFAITE ! (+1 ÉLAN · GOUTTE)"
+          apBonus > 0
+            ? `ESQUIVE PARFAITE ! (+${apBonus} ÉLAN)`
             : isCrimson
               ? 'ESQUIVE PARFAITE !'
               : 'ESQUIVE !',
-          hasGoutteAnnwn ? 'gold' : 'cyan'
+          apBonus > 0 ? 'gold' : 'cyan'
         ),
         floatingPopups: [...battle.floatingPopups, popup].slice(-6),
       });
@@ -860,6 +1309,7 @@ class BattleController {
           ...tel,
           beatResolved: true,
           beatOutcome: 'hit',
+          strikeFlashActive: false,
         },
         callout: this.nextCallout(
           tel.progress < tel.dodgeWindowStart ? 'ESQUIVE TROP TÔT !' : 'TROP TARD !',
@@ -1005,9 +1455,62 @@ class BattleController {
 
     let nextShieldHp = battle.shieldHp;
     let nextAp = battle.ap;
+    let nextAfflictions: AfflictionId[] = [...battle.playerAfflictions];
+    let nextOilTurns = battle.lanternOilBoostTurns;
     let calloutText = '';
     let calloutTone: 'gold' | 'cyan' | 'crimson' | 'neutral' = 'cyan';
     let anyBroke = false;
+
+    const rankAtkMult = getRankAtkMultiplier(store.rank);
+    const hasOmbrierMastery = store.rank >= 5 && store.classId === 'ombrier-yeun';
+    const hasPasseurMastery = store.rank >= 5 && store.classId === 'passeur-ecume';
+    const hasBardeMastery = store.rank >= 5 && store.classId === 'barde-tisseur';
+    const hasEcaille = store.relics.includes('ecaille_pen_hir');
+
+    const applyBreakToEnemy = (
+      idx: number,
+      breakGain: number,
+      stripArmorKind?: 'carapace_quartz' | 'voile_airain' | 'any'
+    ): boolean => {
+      const target = enemies[idx];
+      if (!target || !target.alive) return false;
+      const pTarget = enemyPopupTarget(idx);
+
+      if (
+        stripArmorKind &&
+        target.armorActive &&
+        (stripArmorKind === 'any' || target.armorKind === stripArmorKind)
+      ) {
+        const label =
+          target.armorKind === 'voile_airain'
+            ? "VOILE D'AIRAIN BRISÉ !"
+            : 'CARAPACE FENDUE !';
+        target.armorActive = false;
+        newPopups.push(this.createPopup(label, 'break', pTarget));
+      }
+
+      if (target.broken || breakGain <= 0) return false;
+
+      let scaledBreak = breakGain * rankAtkMult;
+      if (hasEcaille) {
+        scaledBreak *= target.armorActive ? 1.25 : 1.18;
+      }
+      const finalBreak = Math.max(1, Math.round(scaledBreak));
+      target.breakGauge = Math.min(target.maxBreak, target.breakGauge + finalBreak);
+      if (target.breakGauge >= target.maxBreak) {
+        target.broken = true;
+        anyBroke = true;
+        if (target.armorActive) {
+          target.armorActive = false;
+          newPopups.push(this.createPopup('ARMURE BRISÉE !', 'break', pTarget));
+        }
+        runtimeState.battle.enemyAnims[idx] = 'stagger';
+        runtimeState.battle.enemyAnimTimers[idx] = 1.1;
+        newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
+        return true;
+      }
+      return false;
+    };
 
     const applyDamageToEnemy = (
       idx: number,
@@ -1018,17 +1521,32 @@ class BattleController {
       const target = enemies[idx];
       if (!target || !target.alive) return 0;
 
-      let dmg = rawDmg;
+      let dmg = rawDmg * rankAtkMult;
+      let extraBreakFromMark = 0;
       if (isCritHit && store.relics.includes('quartz_roch_ruz')) {
         dmg *= 1.2;
       }
+      if (isCritHit && hasPasseurMastery) {
+        dmg *= 1.15;
+      }
       if (target.markedByVeil) {
-        dmg *= 1.5;
+        dmg *= hasOmbrierMastery ? 1.75 : 1.5;
+        if (hasOmbrierMastery) {
+          extraBreakFromMark = 18;
+        }
         target.markedByVeil = false;
       }
       if (target.broken) {
         dmg *= 1.35;
       }
+      if (target.armorActive) {
+        if (target.armorKind === 'carapace_quartz') {
+          dmg *= hasEcaille ? 0.72 : 0.55;
+        } else if (target.armorKind === 'voile_airain') {
+          dmg *= store.relics.length >= 4 ? 0.8 : 0.6;
+        }
+      }
+
       const finalDmg = Math.max(1, Math.round(dmg));
       target.hp = Math.max(0, target.hp - finalDmg);
       target.hitFlash = 0.42;
@@ -1045,34 +1563,112 @@ class BattleController {
       if (target.hp <= 0) {
         target.alive = false;
         target.broken = false;
+        target.armorActive = false;
         runtimeState.battle.enemyAnims[idx] = 'dead';
         runtimeState.battle.enemyAnimTimers[idx] = 1.25;
         const remaining = enemies.filter((e) => e.alive).length;
         eventBus.emit('WRAITH_BANISHED', { wraithId: target.id, remaining });
-      } else if (!target.broken && breakGain > 0) {
-        const scaledBreak = store.relics.includes('ecaille_pen_hir')
-          ? Math.round(breakGain * 1.18)
-          : breakGain;
-        target.breakGauge = Math.min(target.maxBreak, target.breakGauge + scaledBreak);
-        if (target.breakGauge >= target.maxBreak) {
-          target.broken = true;
-          anyBroke = true;
-          runtimeState.battle.enemyAnims[idx] = 'stagger';
-          runtimeState.battle.enemyAnimTimers[idx] = 1.1;
-          newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
-        } else {
+      } else {
+        const brokeNow = applyBreakToEnemy(idx, breakGain + extraBreakFromMark);
+        if (!brokeNow && !target.broken) {
           runtimeState.battle.enemyAnims[idx] = 'hurt';
           runtimeState.battle.enemyAnimTimers[idx] = 0.55;
         }
-      } else if (!target.broken) {
-        runtimeState.battle.enemyAnims[idx] = 'hurt';
-        runtimeState.battle.enemyAnimTimers[idx] = 0.55;
       }
 
       return finalDmg;
     };
 
-    if (res.kind === 'basic_attack') {
+    if (res.kind === 'consumable' && res.consumableId) {
+      const id = res.consumableId;
+      if (id === 'cidre_ker_ys') {
+        const healAmt = Math.round(store.maxHp * 0.45);
+        store.healPlayer(healAmt);
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 0.95,
+          x: runtimeState.player.x,
+          y: runtimeState.player.y + 0.9,
+          z: runtimeState.player.z,
+          color: '#e5a93c',
+        };
+        newPopups.push(this.createPopup(`+${healAmt} PV`, 'heal', 'hero'));
+        calloutText = `CIDRE DE KER-YS (+${healAmt} PV)`;
+        calloutTone = 'gold';
+      } else if (id === 'baume_tourbe') {
+        const cleansed = nextAfflictions.length > 0;
+        nextAfflictions = [];
+        nextShieldHp += 30;
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 0.95,
+          x: runtimeState.player.x,
+          y: runtimeState.player.y + 0.9,
+          z: runtimeState.player.z,
+          color: '#4ec9a0',
+        };
+        newPopups.push(
+          this.createPopup(
+            cleansed ? 'PURGÉ · +30 BOUCLIER' : '+30 BOUCLIER',
+            'heal',
+            'hero'
+          )
+        );
+        calloutText = cleansed
+          ? 'BAUME DE TOURBE — PURGÉ & +30 BOUCLIER'
+          : 'BAUME DE TOURBE (+30 BOUCLIER)';
+        calloutTone = 'cyan';
+      } else if (id === 'huile_lanterne') {
+        nextAp = Math.min(battle.maxAp, nextAp + 2);
+        nextOilTurns = 2;
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 0.95,
+          x: runtimeState.player.x,
+          y: runtimeState.player.y + 0.9,
+          z: runtimeState.player.z,
+          color: '#68d8f8',
+        };
+        newPopups.push(this.createPopup('+2 ÉLAN · FOCUS', 'break', 'hero'));
+        calloutText = 'HUILE DE LANTERNE (+2 ÉLAN · FENÊTRES ÉLARGIES)';
+        calloutTone = 'gold';
+      } else if (id === 'sel_iroise') {
+        for (let i = 0; i < enemies.length; i++) {
+          if (!enemies[i].alive) continue;
+          const isPrimary = i === targetIdx;
+          const brk = isPrimary ? 75 : 35;
+          applyBreakToEnemy(i, brk, isPrimary ? 'any' : 'carapace_quartz');
+          enemies[i].hitFlash = 0.42;
+          if (!enemies[i].broken) {
+            runtimeState.battle.enemyAnims[i] = 'hurt';
+            runtimeState.battle.enemyAnimTimers[i] = 0.55;
+          }
+          newPopups.push(
+            this.createPopup(
+              `SEL · +${Math.round(brk * rankAtkMult)} BRISURE`,
+              'break',
+              enemyPopupTarget(i)
+            )
+          );
+        }
+        soundEngine.playHit();
+        sfx.playSlowMoImpact?.(true);
+        runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.36);
+        const wTarget = runtimeState.wraiths[targetIdx];
+        runtimeState.spellVfx = {
+          active: true,
+          timer: 0.95,
+          x: wTarget ? wTarget.x : runtimeState.battle.stageCenterX,
+          y: (wTarget ? wTarget.y : runtimeState.battle.stageY) + 1.0,
+          z: wTarget ? wTarget.z : runtimeState.battle.stageCenterZ,
+          color: '#d9b8ff',
+        };
+        calloutText = anyBroke
+          ? "SEL D'IROISE — ARMURE & POSTURE BRISÉES !"
+          : "SEL D'IROISE — ARMURES DISSIPÉES !";
+        calloutTone = 'gold';
+      }
+    } else if (res.kind === 'basic_attack') {
       const isPerfect = res.perfects > 0;
       const isGood = res.hits > 0;
       const mult = isPerfect ? 1.45 : isGood ? 1.15 : 0.9;
@@ -1148,8 +1744,25 @@ class BattleController {
         calloutTone = 'gold';
       } else if (skill.target === 'all') {
         let totalDealt = 0;
+        let cleansedAny = false;
+        if (skill.effect === 'iroise_wave' && nextAfflictions.length > 0) {
+          nextAfflictions = [];
+          nextShieldHp += 14;
+          cleansedAny = true;
+          newPopups.push(this.createPopup('PURIFIÉ · +14', 'heal', 'hero'));
+        }
         for (let i = 0; i < enemies.length; i++) {
           if (!enemies[i].alive) continue;
+          if (
+            skill.effect === 'alignment_quake' &&
+            enemies[i].armorActive &&
+            enemies[i].armorKind === 'carapace_quartz'
+          ) {
+            enemies[i].armorActive = false;
+            newPopups.push(
+              this.createPopup('CARAPACE FENDUE !', 'break', enemyPopupTarget(i))
+            );
+          }
           totalDealt += applyDamageToEnemy(
             i,
             baseSkillPower,
@@ -1171,11 +1784,20 @@ class BattleController {
         };
         calloutText = anyBroke
           ? `POSTURE BRISÉE ! (${totalDealt} DÉGÂTS)`
-          : `${skill.name.toUpperCase()} ! (${totalDealt} DÉGÂTS)`;
-        calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
+          : cleansedAny
+            ? `${skill.name.toUpperCase()} ! (${totalDealt} DÉGÂTS · PURIFIÉ)`
+            : `${skill.name.toUpperCase()} ! (${totalDealt} DÉGÂTS)`;
+        calloutTone = anyBroke || perfects > 0 || cleansedAny ? 'gold' : 'cyan';
       } else {
+        const wasMarked = Boolean(enemies[targetIdx]?.markedByVeil);
+        const targetRef = enemies[targetIdx];
         const extraCrit =
-          skill.effect === 'harpoon_pierce' && perfects > 0 ? 1.2 : 1.0;
+          skill.effect === 'harpoon_pierce' && perfects > 0
+            ? 1.2
+            : skill.effect === 'ys_requiem' &&
+                (targetRef?.broken || targetRef?.armorActive)
+              ? 1.25
+              : 1.0;
         const dealt = applyDamageToEnemy(
           targetIdx,
           baseSkillPower * extraCrit,
@@ -1191,10 +1813,22 @@ class BattleController {
           }
         }
 
+        if (skill.effect === 'ys_requiem' && perfects > 0) {
+          nextAp = Math.min(battle.maxAp, nextAp + 1);
+          newPopups.push(this.createPopup('+1 ÉLAN · REQUIEM', 'break', 'hero'));
+        }
+
+        if (skill.effect === 'threshold_harvest' && dealt > 0) {
+          const siphon = Math.max(4, Math.round(dealt * (wasMarked ? 0.3 : 0.22)));
+          store.healPlayer(siphon);
+          newPopups.push(this.createPopup(`+${siphon} PV DRAIN`, 'heal', 'hero'));
+        }
+
         if (skill.effect === 'veil_mark' && enemies[targetIdx]?.alive) {
           enemies[targetIdx].markedByVeil = true;
+          const pctLabel = hasOmbrierMastery ? '+75%' : '+50%';
           newPopups.push(
-            this.createPopup('MARQUÉ +50%', 'break', enemyPopupTarget(targetIdx))
+            this.createPopup(`MARQUÉ ${pctLabel}`, 'break', enemyPopupTarget(targetIdx))
           );
         }
 
@@ -1214,7 +1848,8 @@ class BattleController {
         };
 
         if (skill.effect === 'veil_mark') {
-          calloutText = `MARQUE DE L'ANNWN (-${dealt} PV · +50% PROCHAIN COUP)`;
+          const pctLabel = hasOmbrierMastery ? '+75%' : '+50%';
+          calloutText = `MARQUE DE L'ANNWN (-${dealt} PV · ${pctLabel} PROCHAIN COUP)`;
           calloutTone = 'cyan';
         } else {
           calloutText = anyBroke
@@ -1222,6 +1857,16 @@ class BattleController {
             : `${skill.name.toUpperCase()} ! (-${dealt} PV)`;
           calloutTone = anyBroke || perfects > 0 ? 'gold' : 'cyan';
         }
+      }
+
+      // Rank 5 Mastery: `barde-tisseur` (Cantique du Sanctuaire) — every skill heals +10% Max HP & grants +14 Shield!
+      if (hasBardeMastery) {
+        const mHeal = Math.round(store.maxHp * 0.1);
+        store.healPlayer(mHeal);
+        nextShieldHp += 14;
+        newPopups.push(
+          this.createPopup(`+${mHeal} PV · +14 BOUCLIER`, 'heal', 'hero')
+        );
       }
     }
 
@@ -1240,6 +1885,8 @@ class BattleController {
     store.setBattleState({
       ap: nextAp,
       shieldHp: nextShieldHp,
+      playerAfflictions: nextAfflictions,
+      lanternOilBoostTurns: nextOilTurns,
       enemies,
       selectedTargetIndex: nextTarget,
       callout: phaseTwoTriggered
@@ -1396,21 +2043,21 @@ class BattleController {
         cin.heroJumpY =
           isLeap || isDash ? Math.sin(cin.phaseProgress * Math.PI) * 0.5 : 0;
       }
-    } else if (res.kind === 'lantern_heal') {
-      const wEnd = 0.3;
-      const aEnd = 0.48;
-      const sEnd = 0.78;
+    } else if (res.kind === 'lantern_heal' || res.kind === 'consumable') {
+      const wEnd = 0.28;
+      const aEnd = 0.45;
+      const sEnd = 0.76;
       const fEnd = 0.9;
       if (prog < wEnd) {
         cin.subPhase = 'windup';
         cin.phaseProgress = clamp01(prog / wEnd);
         cin.timeScale = 1.0;
-        cin.heroOffsetFwd = lerp(0, 0.45, easeOutCubic(cin.phaseProgress));
+        cin.heroOffsetFwd = lerp(0, 0.38, easeOutCubic(cin.phaseProgress));
       } else if (prog < aEnd) {
         cin.subPhase = 'approach';
         cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
-        cin.timeScale = 0.85;
-        cin.heroOffsetFwd = 0.45;
+        cin.timeScale = 0.9;
+        cin.heroOffsetFwd = 0.38;
       } else if (prog < sEnd) {
         cin.subPhase = 'impact_slowmo';
         cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
@@ -1418,17 +2065,17 @@ class BattleController {
           cin.impactTriggered = true;
           this.triggerPlayerCinematicImpact();
         }
-        cin.timeScale = 0.45;
-        cin.heroOffsetFwd = 0.45;
+        cin.timeScale = res.kind === 'consumable' ? 0.65 : 0.45;
+        cin.heroOffsetFwd = 0.38;
       } else if (prog < fEnd) {
         cin.subPhase = 'follow_through';
         cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
-        cin.timeScale = lerp(0.5, 1.0, cin.phaseProgress);
+        cin.timeScale = lerp(0.65, 1.0, cin.phaseProgress);
       } else {
         cin.subPhase = 'return';
         cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
         cin.timeScale = 1.0;
-        cin.heroOffsetFwd = lerp(0.45, 0, easeInOutQuad(cin.phaseProgress));
+        cin.heroOffsetFwd = lerp(0.38, 0, easeInOutQuad(cin.phaseProgress));
       }
     }
 
@@ -1470,7 +2117,11 @@ class BattleController {
             battle.bossPhase === 2 ? BOSS_PHASE2_INTENTS : BOSS_PHASE1_INTENTS;
           intent = pool[(nextTurn - 1) % pool.length];
         } else {
-          const pool = getEnemyIntentPool(e.slotIndex, battle.encounterKind);
+          const pool = getEnemyIntentPool(
+            e.slotIndex,
+            battle.encounterKind,
+            e.archetypeId
+          );
           intent = pool[(nextTurn - 1 + e.slotIndex) % pool.length];
         }
         return {
@@ -1481,7 +2132,52 @@ class BattleController {
         };
       });
 
-      const nextAp = Math.min(battle.maxAp, battle.ap + 1);
+      const coldUncountered =
+        battle.playerAfflictions.includes('froid_marais') &&
+        !store.relics.includes('torc_tumulus') &&
+        !store.relics.includes('goutte_annwn');
+      const apRegen = coldUncountered ? 0 : 1;
+      const nextAp = Math.min(battle.maxAp, battle.ap + apRegen);
+      const nextOilTurns = Math.max(0, battle.lanternOilBoostTurns - 1);
+
+      let nextShieldHp = battle.shieldHp;
+      const turnPopups: BattleFloatingPopup[] = [];
+      let turnCallout = `TOUR ${nextTurn} — À VOUS`;
+      let turnTone: 'gold' | 'cyan' | 'crimson' | 'neutral' = 'cyan';
+
+      if (battle.playerAfflictions.includes('brulure_sel')) {
+        let dot = Math.max(4, Math.round(store.maxHp * 0.06));
+        if (store.relics.includes('tourbe_yeun')) dot = Math.round(dot * 0.5);
+        if (store.relics.includes('medaillon_sainte_marine')) dot = Math.round(dot * 0.5);
+        dot = Math.max(2, dot);
+
+        let remainingDot = dot;
+        if (nextShieldHp > 0) {
+          const absorbed = Math.min(nextShieldHp, remainingDot);
+          nextShieldHp -= absorbed;
+          remainingDot -= absorbed;
+        }
+        if (remainingDot > 0) {
+          const safeLoss = Math.min(Math.max(0, store.hp - 1), remainingDot);
+          if (safeLoss > 0) {
+            store.damagePlayer(safeLoss);
+          }
+          turnPopups.push(
+            this.createPopup(`BRÛLURE -${dot}`, 'damage', 'hero')
+          );
+        } else {
+          turnPopups.push(
+            this.createPopup(`SEL ABSORBÉ (-${dot})`, 'break', 'hero')
+          );
+        }
+        turnCallout = `TOUR ${nextTurn} — BRÛLURE DE SEL (-${dot})`;
+        turnTone = 'crimson';
+      } else if (coldUncountered) {
+        turnPopups.push(this.createPopup('FROID · 0 ÉLAN', 'damage', 'hero'));
+        turnCallout = `TOUR ${nextTurn} — FROID DU MARAIS (0 ÉLAN)`;
+        turnTone = 'neutral';
+      }
+
       const nextTarget = this.getLivingTargetIndex(
         updatedEnemies,
         battle.selectedTargetIndex
@@ -1499,17 +2195,23 @@ class BattleController {
         phase: 'PLAYER_MENU',
         turnNumber: nextTurn,
         ap: nextAp,
+        shieldHp: nextShieldHp,
+        lanternOilBoostTurns: nextOilTurns,
         guardActive: false,
         enemies: updatedEnemies,
         selectedTargetIndex: nextTarget,
         pendingAction: null,
         attackQte: null,
         enemyTelegraph: null,
-        callout: this.nextCallout(`TOUR ${nextTurn} — À VOUS`, 'cyan'),
+        callout: this.nextCallout(turnCallout, turnTone),
         cameraCue: 'hero_shoulder',
         slowMoFactor: 1,
         cinematicTitle: null,
         letterboxActive: false,
+        floatingPopups:
+          turnPopups.length > 0
+            ? [...battle.floatingPopups, ...turnPopups].slice(-6)
+            : battle.floatingPopups,
       });
       return;
     }
@@ -1585,14 +2287,27 @@ class BattleController {
     );
     const attackKind: BattleAttackKind =
       intentDef.beatKinds[beatIndex] ?? 'parryable';
+    const feintBeat = (intentDef.beatTempos?.[beatIndex] ?? 'normal') === 'feint';
 
-    const { dodgeStart, dodgeEnd, parryStart, parryEnd } =
-      this.computeDefenseWindows(battle.guardActive);
+    const {
+      dodgeStart,
+      dodgeEnd,
+      parryStart,
+      parryEnd,
+      beatDuration,
+      slowMoFactor,
+      tierLabel,
+    } = this.computeDefenseWindows(battle.guardActive, enemy);
 
     this.telegraphPingPlayed = false;
     this.telegraphImpactApplied = false;
     this.telegraphAttemptUsed = false;
     this.telegraphPauseTimer = 0;
+    this.currentBeatDuration = beatDuration;
+    this.currentBeatSlowMo = slowMoFactor;
+    this.feintStutterDone = false;
+    this.feintStutterTimer = 0;
+    this.strikeFlashFired = false;
 
     const cin = runtimeState.battle.cinematic;
     cin.kind = 'enemy_lunge';
@@ -1609,7 +2324,7 @@ class BattleController {
 
     runtimeState.battle.activeEnemyIndex = enemyIndex;
     runtimeState.battle.enemyAnims[enemyIndex] = 'windup';
-    runtimeState.battle.enemyAnimTimers[enemyIndex] = TELEGRAPH_BEAT_DURATION;
+    runtimeState.battle.enemyAnimTimers[enemyIndex] = beatDuration;
 
     store.setBattleState({
       phase: 'ENEMY_TELEGRAPH',
@@ -1628,6 +2343,10 @@ class BattleController {
         beatResolved: false,
         beatOutcome: '',
         parriesLanded,
+        feintBeat,
+        feintStutterActive: false,
+        strikeFlashActive: false,
+        tierLabel,
       },
       cameraCue: 'enemy_focus',
     });
@@ -1688,16 +2407,33 @@ class BattleController {
 
     if (!target || !target.alive) return;
 
+    const rankAtkMult = getRankAtkMultiplier(store.rank);
+    const hasGardeMastery = store.rank >= 5 && store.classId === 'garde-menhir';
+    const hasOmbrierMastery = store.rank >= 5 && store.classId === 'ombrier-yeun';
+    const hasEcaille = store.relics.includes('ecaille_pen_hir');
+
     const graniteBoost = this.counterBonusActive ? 1.35 : 1.0;
     this.counterBonusActive = false;
+    const masteryMult = hasGardeMastery ? 1.3 : 1.0;
 
-    let dmg = cls.stats.heavyDamage * 1.85 * graniteBoost;
+    let dmg = cls.stats.heavyDamage * 1.85 * graniteBoost * rankAtkMult * masteryMult;
+    let extraBreakFromMark = 0;
     if (target.markedByVeil) {
-      dmg *= 1.5;
+      dmg *= hasOmbrierMastery ? 1.75 : 1.5;
+      if (hasOmbrierMastery) {
+        extraBreakFromMark = 18;
+      }
       target.markedByVeil = false;
     }
     if (target.broken) {
       dmg *= 1.3;
+    }
+    if (target.armorActive) {
+      if (target.armorKind === 'carapace_quartz') {
+        dmg *= hasEcaille ? 0.72 : 0.55;
+      } else if (target.armorKind === 'voile_airain') {
+        dmg *= store.relics.length >= 4 ? 0.8 : 0.6;
+      }
     }
 
     const finalDmg = Math.max(1, Math.round(dmg));
@@ -1722,18 +2458,27 @@ class BattleController {
     if (target.hp <= 0) {
       target.alive = false;
       target.broken = false;
+      target.armorActive = false;
       runtimeState.battle.enemyAnims[idx] = 'dead';
       runtimeState.battle.enemyAnimTimers[idx] = 1.25;
       const remaining = enemies.filter((e) => e.alive).length;
       eventBus.emit('WRAITH_BANISHED', { wraithId: target.id, remaining });
     } else if (!target.broken) {
-      const counterBreak = store.relics.includes('ecaille_pen_hir')
-        ? Math.round(50 * 1.18)
-        : 50;
-      target.breakGauge = Math.min(target.maxBreak, target.breakGauge + counterBreak);
+      let counterBreak = (50 + extraBreakFromMark) * rankAtkMult * masteryMult;
+      if (hasEcaille) {
+        counterBreak *= target.armorActive ? 1.25 : 1.18;
+      }
+      target.breakGauge = Math.min(
+        target.maxBreak,
+        target.breakGauge + Math.max(1, Math.round(counterBreak))
+      );
       if (target.breakGauge >= target.maxBreak) {
         target.broken = true;
         brokeTarget = true;
+        if (target.armorActive) {
+          target.armorActive = false;
+          newPopups.push(this.createPopup('ARMURE BRISÉE !', 'break', pTarget));
+        }
         newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
         runtimeState.battle.enemyAnims[idx] = 'stagger';
         runtimeState.battle.enemyAnimTimers[idx] = 1.1;
@@ -1788,7 +2533,71 @@ class BattleController {
 
   private enterVictory(): void {
     const store = useGameStore.getState();
-    const isBoss = store.battle.isBossEncounter;
+    const { battle } = store;
+    const isBoss = battle.isBossEncounter;
+    const encounterKind = battle.encounterKind;
+    const waysideSite =
+      encounterKind === 'wayside' && battle.waysideSiteId
+        ? getWaysideSiteById(battle.waysideSiteId)
+        : undefined;
+
+    const firstClear =
+      encounterKind === 'wayside' && battle.waysideSiteId
+        ? !store.purifiedWaysides.includes(battle.waysideSiteId)
+        : encounterKind === 'boss'
+          ? !store.bossDefeated
+          : encounterKind === 'barrow'
+            ? !store.barrowCleared
+            : encounterKind === 'pen_hir'
+              ? !store.penHirCleared
+              : encounterKind === 'yeun_elez'
+                ? !store.yeunElezCleared
+                : encounterKind === 'roch_ruz'
+                  ? !store.rochRuzCleared
+                  : !store.breachCleared;
+
+    let xpGained = 0;
+    let droppedConsumables: ConsumableId[] = [];
+    if (firstClear) {
+      if (encounterKind === 'wayside' && waysideSite) {
+        xpGained = waysideSite.xpReward;
+        droppedConsumables = [...waysideSite.dropConsumables];
+      } else if (encounterKind === 'boss') {
+        xpGained = XP_REWARDS.bossSonneur;
+      } else if (encounterKind === 'barrow') {
+        xpGained = XP_REWARDS.shrineBarrow;
+      } else if (encounterKind === 'pen_hir') {
+        xpGained = XP_REWARDS.shrinePenHir;
+      } else if (encounterKind === 'yeun_elez') {
+        xpGained = XP_REWARDS.shrineYeunElez;
+      } else if (encounterKind === 'roch_ruz') {
+        xpGained = XP_REWARDS.shrineRochRuz;
+      } else {
+        xpGained = XP_REWARDS.shrineBreach;
+      }
+    }
+
+    if (
+      encounterKind === 'pen_hir' &&
+      !store.xpClaimedBounties.includes('bounty_pen_hir')
+    ) {
+      xpGained += XP_REWARDS.bountyCompleted;
+    } else if (
+      encounterKind === 'yeun_elez' &&
+      !store.xpClaimedBounties.includes('bounty_yeun_elez')
+    ) {
+      xpGained += XP_REWARDS.bountyCompleted;
+    } else if (
+      encounterKind === 'roch_ruz' &&
+      !store.xpClaimedBounties.includes('bounty_roch_ruz')
+    ) {
+      xpGained += XP_REWARDS.bountyCompleted;
+    }
+
+    const projectedRank = computeRankFromXp(store.xp + xpGained);
+    const rankedUpFrom = projectedRank > store.rank ? store.rank : null;
+    const rankedUpTo = projectedRank > store.rank ? projectedRank : null;
+
     this.resetCinematic();
     runtimeState.battle.heroAnim = 'idle';
     soundEngine.playRuneChime(5, true);
@@ -1797,10 +2606,19 @@ class BattleController {
       phase: 'VICTORY',
       attackQte: null,
       enemyTelegraph: null,
+      lastVictoryRewards: {
+        xpGained,
+        rankedUpFrom,
+        rankedUpTo,
+        droppedConsumables,
+        firstClear,
+      },
       callout: this.nextCallout(
         isBoss
           ? "VICTOIRE — LE SONNEUR ENGLOUTI EST BANNI !"
-          : 'VICTOIRE — SPECTRES BANNIS !',
+          : waysideSite
+            ? `VICTOIRE — ${waysideSite.name.toUpperCase()} !`
+            : 'VICTOIRE — SPECTRES BANNIS !',
         'gold'
       ),
       cameraCue: 'wide_dramatic',
@@ -1962,7 +2780,10 @@ class BattleController {
           break;
         }
 
-        const nextProgress = Math.min(1, qte.progress + dt / QTE_BEAT_DURATION);
+        const nextProgress = Math.min(
+          1,
+          qte.progress + dt / Math.max(0.4, this.currentQteBeatDuration)
+        );
         if (nextProgress >= 1) {
           musicEngine.playQteTimingHit(false);
           eventBus.emit('BATTLE_QTE_HIT', { perfect: false });
@@ -2075,18 +2896,57 @@ class BattleController {
           break;
         }
 
-        // Pre-Parry / Pre-Dodge tactile micro-slowmo (0.68x right across the defense sweet spot!)
+        // Feint stutter hitch: hold cursor at progress = 0.45 for 0.34s with amber warning cue!
+        if (this.feintStutterTimer > 0) {
+          this.feintStutterTimer = Math.max(0, this.feintStutterTimer - dt);
+          cin.timeScale = 0.14;
+          runtimeState.battle.slowMoFactor = 0.14;
+          cin.enemyLungeFwd =
+            0.35 + Math.sin(this.feintStutterTimer * 44) * 0.08;
+          if (this.feintStutterTimer <= 0) {
+            store.setBattleState({
+              enemyTelegraph: {
+                ...tel,
+                progress: 0.45,
+                feintStutterActive: false,
+              },
+            });
+          }
+          break;
+        }
+
+        if (tel.feintBeat && !this.feintStutterDone && tel.progress >= 0.45) {
+          this.feintStutterDone = true;
+          this.feintStutterTimer = FEINT_STUTTER_DURATION;
+          cin.timeScale = 0.14;
+          runtimeState.battle.slowMoFactor = 0.14;
+          sfx.playFeintStutterCue?.();
+          store.setBattleState({
+            enemyTelegraph: {
+              ...tel,
+              progress: 0.45,
+              feintStutterActive: true,
+            },
+            callout: this.nextCallout('FEINTE — RETARD !', 'gold'),
+          });
+          break;
+        }
+
+        // Per-tier tactile micro-slowmo across defense sweet-spot; snap 1.22x after feint stutter!
         const inMicroSlowMo =
           !tel.beatResolved &&
           tel.progress >= tel.dodgeWindowStart - 0.05 &&
           tel.progress <= tel.parryWindowEnd;
-        const beatRateScale = inMicroSlowMo ? 0.68 : 1.0;
-        cin.timeScale = beatRateScale;
-        runtimeState.battle.slowMoFactor = beatRateScale;
+        const postFeintSnap = tel.feintBeat && this.feintStutterDone ? 1.22 : 1.0;
+        const beatRateScale = inMicroSlowMo
+          ? this.currentBeatSlowMo * postFeintSnap
+          : postFeintSnap;
+        cin.timeScale = inMicroSlowMo ? this.currentBeatSlowMo : 1.0;
+        runtimeState.battle.slowMoFactor = cin.timeScale;
 
         const nextProgress = Math.min(
           1,
-          tel.progress + (dt * beatRateScale) / TELEGRAPH_BEAT_DURATION
+          tel.progress + (dt * beatRateScale) / Math.max(0.5, this.currentBeatDuration)
         );
         cin.kind = 'enemy_lunge';
         cin.targetIndex = tel.enemyIndex;
@@ -2135,6 +2995,19 @@ class BattleController {
           }
         }
 
+        // Sharp strike flash + audio cue right at sweet-spot entry!
+        let nextStrikeFlash = tel.strikeFlashActive;
+        if (!this.strikeFlashFired && nextProgress >= tel.dodgeWindowStart) {
+          this.strikeFlashFired = true;
+          nextStrikeFlash = true;
+          sfx.playStrikeImpactCue?.(tel.attackKind === 'crimson_unblockable');
+        } else if (
+          nextStrikeFlash &&
+          (tel.beatResolved || nextProgress >= tel.dodgeWindowEnd + 0.03)
+        ) {
+          nextStrikeFlash = false;
+        }
+
         if (
           nextProgress >= 0.72 &&
           runtimeState.battle.enemyAnims[tel.enemyIndex] === 'windup'
@@ -2151,9 +3024,18 @@ class BattleController {
             this.currentEnemyHitLanded = true;
             const enemy = activeBattle.enemies[tel.enemyIndex];
             const rawDmg = enemy ? enemy.damagePerBeat : 15;
-            // Crimson unblockable strikes pierce normal guard (only 20% mitigation vs 50%)
-            const guardFactor =
+            // Crimson unblockable strikes pierce normal guard (only 20% mitigation vs 50%).
+            // Active `brulure_sel` weakens guard (+15% damage taken unless mitigated by relics).
+            let guardFactor =
               tel.attackKind === 'crimson_unblockable' ? 0.8 : 0.5;
+            if (activeBattle.playerAfflictions.includes('brulure_sel')) {
+              const brinePenalty =
+                store.relics.includes('tourbe_yeun') ||
+                store.relics.includes('medaillon_sainte_marine')
+                  ? 0.06
+                  : 0.15;
+              guardFactor = Math.min(0.95, guardFactor + brinePenalty);
+            }
             const guardedDmg = activeBattle.guardActive
               ? Math.max(1, Math.round(rawDmg * guardFactor))
               : rawDmg;
@@ -2166,17 +3048,42 @@ class BattleController {
               remainingDmg -= absorbed;
             }
 
-            let heroPopup: BattleFloatingPopup;
+            const newHeroPopups: BattleFloatingPopup[] = [];
             if (remainingDmg > 0) {
               store.damagePlayer(remainingDmg);
               runtimeState.battle.heroAnim = 'hurt';
               runtimeState.battle.heroAnimTimer = 0.45;
-              heroPopup = this.createPopup(`-${remainingDmg}`, 'damage', 'hero');
+              newHeroPopups.push(
+                this.createPopup(`-${remainingDmg}`, 'damage', 'hero')
+              );
             } else {
               soundEngine.playRuneChime(1, false);
               runtimeState.battle.heroAnim = 'parry';
               runtimeState.battle.heroAnimTimer = 0.4;
-              heroPopup = this.createPopup('BLOQUÉ !', 'break', 'hero');
+              newHeroPopups.push(this.createPopup('BLOQUÉ !', 'break', 'hero'));
+            }
+
+            // `hurleur_voile` applies regional affliction (or -1 Élan drain if already afflicted) on hit
+            let nextAp = activeBattle.ap;
+            let nextAfflictions = activeBattle.playerAfflictions;
+            if (enemy?.archetypeId === 'hurleur_voile') {
+              const desiredAff: AfflictionId =
+                activeBattle.encounterKind === 'pen_hir' || enemy.slotIndex === 0
+                  ? 'brulure_sel'
+                  : 'froid_marais';
+              if (!nextAfflictions.includes(desiredAff)) {
+                nextAfflictions = [...nextAfflictions, desiredAff];
+                newHeroPopups.push(
+                  this.createPopup(
+                    desiredAff === 'brulure_sel' ? 'BRÛLURE DE SEL' : 'FROID DU MARAIS',
+                    'crit',
+                    'hero'
+                  )
+                );
+              } else if (nextAp > 0) {
+                nextAp = Math.max(0, nextAp - 1);
+                newHeroPopups.push(this.createPopup('-1 ÉLAN', 'damage', 'hero'));
+              }
             }
 
             const hitCallout =
@@ -2189,18 +3096,24 @@ class BattleController {
                     : `TOUCHÉ ! (-${remainingDmg} PV)`;
 
             store.setBattleState({
+              ap: nextAp,
               shieldHp: nextShield,
+              playerAfflictions: nextAfflictions,
               enemyTelegraph: {
                 ...tel,
                 progress: nextProgress,
                 beatResolved: true,
                 beatOutcome: 'hit',
+                strikeFlashActive: false,
               },
               callout: this.nextCallout(
                 hitCallout,
                 remainingDmg <= 0 ? 'cyan' : 'crimson'
               ),
-              floatingPopups: [...activeBattle.floatingPopups, heroPopup].slice(-6),
+              floatingPopups: [
+                ...activeBattle.floatingPopups,
+                ...newHeroPopups,
+              ].slice(-6),
             });
 
             if (useGameStore.getState().hp <= 0) {
@@ -2218,6 +3131,7 @@ class BattleController {
             enemyTelegraph: {
               ...tel,
               progress: 1,
+              strikeFlashActive: false,
             },
           });
         } else {
@@ -2225,6 +3139,7 @@ class BattleController {
             enemyTelegraph: {
               ...tel,
               progress: nextProgress,
+              strikeFlashActive: nextStrikeFlash,
             },
           });
         }

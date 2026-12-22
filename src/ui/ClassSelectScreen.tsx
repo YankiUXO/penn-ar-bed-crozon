@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   Anchor,
+  Award,
   Clock,
   Compass,
   Eye,
   Feather,
   Gem,
+  Lock,
   Play,
   Shield,
   Sparkles,
@@ -13,7 +15,12 @@ import {
   Wind,
 } from 'lucide-react';
 import { CHARACTER_CLASSES, CLASS_LIST, ClassId } from '../config/classes';
-import { getWorldRegion, WORLD_REGIONS } from '../config/crozonWorld';
+import {
+  getWorldRegion,
+  WAYSIDE_SITES,
+  WORLD_REGIONS,
+} from '../config/crozonWorld';
+import { CLASS_MASTERIES } from '../config/progression';
 import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useGameStore } from '../state/gameStore';
@@ -129,6 +136,9 @@ export const ClassSelectScreen: React.FC = () => {
 
   const activeClass = CHARACTER_CLASSES[selectedId];
   const activeIdentity = CLASS_VISUAL_IDENTITY[selectedId];
+  const startingSkills = activeClass.battleSkills.slice(0, 2);
+  const rank3Skill = activeClass.battleSkills[2];
+  const classMastery = CLASS_MASTERIES[selectedId];
 
   const handlePreviewClass = (id: ClassId) => {
     soundEngine.init();
@@ -168,7 +178,7 @@ export const ClassSelectScreen: React.FC = () => {
       />
 
       {/* LEFT SIDEBAR: Title + 4 Compact Dark-Iron Class Cards + Lore/Skills + Embark CTA */}
-      <aside className="pointer-events-auto w-full md:w-[475px] lg:w-[515px] h-full flex flex-col justify-between px-3.5 sm:px-4 py-2.5 overflow-y-auto gap-2">
+      <aside className="pointer-events-auto w-full md:w-[475px] lg:w-[515px] h-full flex flex-col justify-between px-3.5 sm:px-4 py-2 overflow-y-auto gap-1.5">
         {/* Title Header */}
         <header className="space-y-0.5">
           <div className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#c89b4b]/45 bg-[#090c0e]/90 text-[9.5px] font-sans uppercase tracking-[0.2em] text-[#c89b4b]">
@@ -179,7 +189,7 @@ export const ClassSelectScreen: React.FC = () => {
             PENN-AR-BED :{' '}
             <span className="text-[#c89b4b]">LE VOILE D&apos;YS</span>
           </h1>
-          <p className="font-body italic text-[11.5px] text-parchment/75 leading-tight">
+          <p className="font-body italic text-[11px] text-parchment/75 leading-tight">
             Choisissez votre lignée — votre héros se tient vivant sur la lande battue par la pluie.
           </p>
         </header>
@@ -232,8 +242,8 @@ export const ClassSelectScreen: React.FC = () => {
           })}
         </div>
 
-        {/* Active Class Details, 2 Signature Runic Skills & Compact Stats */}
-        <section className="bd-panel-parchment px-2.5 py-2 space-y-1.5">
+        {/* Active Class Details, 2 Starting Runic Skills, Rank 3/5 Unlocks & Compact Stats */}
+        <section className="bd-panel-parchment px-2.5 py-1.5 space-y-1">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-serif text-sm font-bold text-[#c89b4b] leading-tight">
               {activeClass.name}
@@ -248,9 +258,9 @@ export const ClassSelectScreen: React.FC = () => {
             <span>{activeIdentity.silhouette}</span>
           </p>
 
-          {/* 2 Signature Battle Runic Skills */}
+          {/* 2 Starting Signature Battle Runic Skills */}
           <div className="space-y-1">
-            {activeClass.battleSkills.map((skill) => {
+            {startingSkills.map((skill) => {
               const targetTag =
                 skill.target === 'all'
                   ? 'Zone'
@@ -276,12 +286,36 @@ export const ClassSelectScreen: React.FC = () => {
                       </span>
                     </div>
                   </div>
-                  <p className="text-[10px] font-body text-parchment/75 leading-tight">
+                  <p className="text-[9.5px] font-body text-parchment/75 leading-tight">
                     {skill.description}
                   </p>
                 </div>
               );
             })}
+
+            {/* Compact Rank 3 Skill & Rank 5 Mastery Strip */}
+            <div className="grid grid-cols-2 gap-1">
+              {rank3Skill && (
+                <div
+                  className="px-2 py-1 bg-[#0b1113]/90 border border-[#34464a] flex items-center gap-1.5 min-w-0"
+                  title={rank3Skill.description}
+                >
+                  <Lock className="w-2.5 h-2.5 text-[#5ccbc2] shrink-0" />
+                  <span className="text-[9.5px] font-sans text-[#9ce3dc] truncate">
+                    <strong>R3 :</strong> {rank3Skill.name}
+                  </span>
+                </div>
+              )}
+              <div
+                className="px-2 py-1 bg-[#16120b]/90 border border-[#c89b4b]/40 flex items-center gap-1.5 min-w-0"
+                title={classMastery.description}
+              >
+                <Award className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
+                <span className="text-[9.5px] font-sans text-[#e6c47c] truncate">
+                  <strong>R5 :</strong> {classMastery.name}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* 2x2 Compact Stat Bars */}
@@ -322,7 +356,7 @@ export const ClassSelectScreen: React.FC = () => {
         </section>
 
         {/* Resume Saved Expedition CTA + Primary Fresh Start CTA + Controls Footer */}
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {saveInfo && (
             <button
               type="button"
@@ -340,14 +374,22 @@ export const ClassSelectScreen: React.FC = () => {
                     {formatSaveTimestamp(saveInfo.summary.savedAt)}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 text-[11.5px] leading-tight mt-0.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-tight mt-0.5">
                   <span className="font-serif font-bold text-[#ece3d0] truncate">
                     {CHARACTER_CLASSES[saveInfo.summary.classId].name} ·{' '}
                     <span className="text-[#e6c47c] font-normal italic">
                       {saveInfo.regionTitle}
                     </span>
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-sans text-parchment/75 tabular-nums shrink-0">
+                  <span className="inline-flex items-center gap-1 text-[9.5px] font-sans font-bold text-[#f0d388] tabular-nums shrink-0">
+                    <Award className="w-2.5 h-2.5 text-[#c89b4b]" />
+                    Rang {saveInfo.summary.rank}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[9.5px] font-sans text-[#9ce3dc] tabular-nums shrink-0">
+                    <Sparkles className="w-2.5 h-2.5 text-[#a78bfa]" />
+                    Pierres {saveInfo.summary.purifiedWaysidesCount}/{WAYSIDE_SITES.length}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[9.5px] font-sans text-parchment/75 tabular-nums shrink-0">
                     <Gem className="w-2.5 h-2.5 text-[#c89b4b]" />
                     {saveInfo.summary.relicsCount}/{RELIC_LIST.length}
                   </span>
@@ -368,7 +410,7 @@ export const ClassSelectScreen: React.FC = () => {
             <span>{saveInfo ? 'Nouvelle expédition' : 'Embarquer vers Crozon'}</span>
           </button>
           <div className="text-center text-[9.5px] font-sans text-parchment/50 tracking-wide leading-tight">
-            ZQSD Déplacement • Souris / Flèches Caméra • E Interagir • Combat : 1-4, Espace, E
+            ZQSD Déplacement • E Interagir • C Cidre • Combat : 1-5, Espace, E
           </div>
         </div>
       </aside>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
+  Award,
   Bell,
   Compass,
   Gem,
@@ -10,6 +11,7 @@ import {
   Pin,
   ScrollText,
   Signpost,
+  Sparkles,
   Swords,
   X,
 } from 'lucide-react';
@@ -20,6 +22,8 @@ import {
   getTerrainHeight,
   getWorldRegion,
   LORE_STELES,
+  WAYSIDE_SITES,
+  WaysideSiteDef,
   WORLD_LANDMARKS,
   WORLD_MIN_X,
   WORLD_MIN_Z,
@@ -227,17 +231,21 @@ export const WorldMapModal: React.FC = () => {
   const acceptedBounties = useGameStore((s) => s.acceptedBounties);
   const hermitMet = useGameStore((s) => s.hermitMet);
   const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
+  const rank = useGameStore((s) => s.rank);
+  const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
 
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerMarkerRef = useRef<HTMLDivElement | null>(null);
   const boatMarkerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredPoint, setHoveredPoint] = useState<FastTravelPoint | null>(null);
+  const [hoveredWayside, setHoveredWayside] = useState<WaysideSiteDef | null>(null);
   const [mapLoadError, setMapLoadError] = useState(false);
 
   // Clear stale hover card when closing the modal
   useEffect(() => {
     if (!worldMapOpen) {
       setHoveredPoint(null);
+      setHoveredWayside(null);
     }
   }, [worldMapOpen]);
 
@@ -412,6 +420,21 @@ export const WorldMapModal: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="px-2 py-1 bg-[#1f170c] border border-[#c89b4b]/55 text-[10.5px] font-sans flex items-center gap-1.5 text-[#f0d388]">
+              <Award className="w-3 h-3 text-[#c89b4b]" />
+              <strong className="tabular-nums">Rang {rank}</strong>
+            </div>
+
+            <div className="px-2 py-1 bg-[#12101a] border border-[#9c6ae8]/55 text-[10.5px] font-sans flex items-center gap-1.5 text-[#dfd6c3]">
+              <Sparkles className="w-3 h-3 text-[#a78bfa]" />
+              <span className="uppercase tracking-wider text-[#cfc6b4]/70 hidden sm:inline">
+                Pierres
+              </span>
+              <strong className="tabular-nums text-[#c4b5fd]">
+                {purifiedWaysides.length}/{WAYSIDE_SITES.length}
+              </strong>
+            </div>
+
             <div className="px-2 py-1 bg-[#0e1214] border border-[#323a3d] text-[10.5px] font-sans flex items-center gap-1.5 text-[#dfd6c3]">
               <MapPin className="w-3 h-3 text-[#c89b4b]" />
               <span className="uppercase tracking-wider text-[#cfc6b4]/70 hidden sm:inline">
@@ -593,6 +616,72 @@ export const WorldMapModal: React.FC = () => {
                   title={`${enc.title} (${enc.cleared ? 'Purifié' : 'Épreuve active'})`}
                 >
                   <Swords className="w-2.5 h-2.5" />
+                </div>
+              );
+            })}
+
+            {/* Wayside Cursed Stones & Small Dolmens (all 8) */}
+            {WAYSIDE_SITES.map((ws) => {
+              const purified = purifiedWaysides.includes(ws.id);
+              const isHovered = hoveredWayside?.id === ws.id;
+              const [wx, wz] = worldToNorm(ws.x, ws.z);
+              const xPct = wx * 100;
+              const yPct = wz * 100;
+              const alignClass =
+                xPct > 64 ? 'right-0' : xPct < 36 ? 'left-0' : 'left-1/2 -translate-x-1/2';
+              const vertClass = yPct < 32 ? 'top-full mt-2' : 'bottom-full mb-2';
+              return (
+                <div
+                  key={ws.id}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                    isHovered ? 'z-30' : 'z-[11]'
+                  }`}
+                  style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                >
+                  <button
+                    type="button"
+                    onMouseEnter={() => setHoveredWayside(ws)}
+                    onMouseLeave={() =>
+                      setHoveredWayside((prev) => (prev?.id === ws.id ? null : prev))
+                    }
+                    onFocus={() => setHoveredWayside(ws)}
+                    onBlur={() =>
+                      setHoveredWayside((prev) => (prev?.id === ws.id ? null : prev))
+                    }
+                    aria-label={`${ws.name} (${purified ? 'Purifiée' : 'Maudite'})`}
+                    className={`block rounded-full border transition-transform hover:scale-150 focus:scale-150 focus:outline-none ${
+                      purified
+                        ? 'w-[9px] h-[9px] bg-[#9b9652] border-[#e6d8a2] shadow-[0_0_5px_rgba(200,180,100,0.45)]'
+                        : 'w-[10px] h-[10px] bg-[#9c6ae8] border-[#64e6de] shadow-[0_0_8px_rgba(156,106,232,0.85)]'
+                    }`}
+                  />
+                  {isHovered && (
+                    <div
+                      className={`pointer-events-none absolute ${alignClass} ${vertClass} w-[196px] p-2 bg-[#0a0d0f]/95 border ${
+                        purified ? 'border-[#b9b06e]/70' : 'border-[#9c6ae8]/80'
+                      } shadow-[0_8px_22px_rgba(0,0,0,0.92)] text-left z-40`}
+                    >
+                      <div className="font-serif text-[12px] font-bold text-[#efe5d0] leading-tight">
+                        {ws.name}
+                      </div>
+                      <div className="text-[10px] font-body italic text-[#cfc6b4]/75 mt-0.5">
+                        {ws.kind === 'petit_dolmen' ? 'Petit Dolmen' : 'Pierre Maudite'} ·{' '}
+                        {WORLD_REGIONS[ws.regionId].title}
+                      </div>
+                      <div className="mt-1.5 pt-1 border-t border-parchment/15 flex items-center justify-between text-[9.5px] font-sans">
+                        <span
+                          className={`uppercase font-bold ${
+                            purified ? 'text-[#d9c98e]' : 'text-[#c4b5fd]'
+                          }`}
+                        >
+                          {purified ? 'Purifiée' : 'Maudite · Actif'}
+                        </span>
+                        <span className="text-[#e6c47c] font-semibold tabular-nums">
+                          {purified ? 'Rejouable (0 XP)' : `+${ws.xpReward} XP`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -845,6 +934,14 @@ export const WorldMapModal: React.FC = () => {
                 <Swords className="w-2 h-2 text-[#f0a3a3]" />
               </span>
               Épreuve
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#9c6ae8] border border-[#64e6de]" />
+              Pierre maudite
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#9b9652] border border-[#e6d8a2]" />
+              Purifiée
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-3.5 h-3.5 rounded-full bg-[#7a2222] border border-[#f0e4c8]/85 flex items-center justify-center">

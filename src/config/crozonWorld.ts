@@ -1131,3 +1131,54 @@ export function checkBoatCollision(
 
   return { blocked: false, pushX: 0, pushZ: 0 };
 }
+
+export type WaysideSiteId =
+  | 'ws_crozon_moor'
+  | 'ws_penhir_west_road'
+  | 'ws_penhir_cliff_cairn'
+  | 'ws_brasparts_lower_trail'
+  | 'ws_brasparts_ridge_stone'
+  | 'ws_yeun_west_approach'
+  | 'ws_yeun_north_approach'
+  | 'ws_arree_quartz_dolmen';
+
+export type WaysideSiteKind = 'pierre_maudite' | 'petit_dolmen';
+
+export type EnemyArchetypeId =
+  | 'standard_spectre'
+  | 'standard_ombre'
+  | 'boss_sonneur'
+  | 'hurleur_voile'
+  | 'garde_cairn'
+  | 'lame_brume';
+
+export interface WaysideSiteDef {
+  id: WaysideSiteId;
+  name: string;
+  kind: WaysideSiteKind;
+  regionId: WorldRegionId;
+  x: number;
+  z: number;
+  stageYaw: number;
+  ringRadius: number;
+  xpReward: number;
+  enemies: readonly [EnemyArchetypeId, EnemyArchetypeId];
+  dropConsumables: ReadonlyArray<'cidre_ker_ys' | 'baume_tourbe' | 'huile_lanterne' | 'sel_iroise'>;
+  afflictionId: 'brulure_sel' | 'froid_marais' | 'carapace_quartz' | null;
+}
+
+export const WAYSIDE_SITES: ReadonlyArray<WaysideSiteDef> = [
+  { id: 'ws_crozon_moor', name: 'Pierre Maudite des Landes', kind: 'pierre_maudite', regionId: 'barrow', x: 10.5, z: 60.5, stageYaw: 1.5, ringRadius: 5.0, xpReward: 35, enemies: ['lame_brume', 'hurleur_voile'], dropConsumables: ['cidre_ker_ys', 'huile_lanterne'], afflictionId: null },
+  { id: 'ws_penhir_west_road', name: 'Petit Dolmen du Suroît', kind: 'petit_dolmen', regionId: 'hamlet', x: -84.0, z: 118.0, stageYaw: 1.2, ringRadius: 5.0, xpReward: 40, enemies: ['garde_cairn', 'lame_brume'], dropConsumables: ['cidre_ker_ys', 'baume_tourbe'], afflictionId: null },
+  { id: 'ws_penhir_cliff_cairn', name: "Pierre Maudite d'Iroise", kind: 'pierre_maudite', regionId: 'pen_hir', x: -206.0, z: 74.0, stageYaw: 1.3, ringRadius: 5.0, xpReward: 45, enemies: ['hurleur_voile', 'lame_brume'], dropConsumables: ['baume_tourbe', 'sel_iroise'], afflictionId: 'brulure_sel' },
+  { id: 'ws_brasparts_lower_trail', name: 'Petit Dolmen de la Bruyère', kind: 'petit_dolmen', regionId: 'hamlet', x: 66.0, z: 172.0, stageYaw: -0.7, ringRadius: 5.0, xpReward: 40, enemies: ['garde_cairn', 'hurleur_voile'], dropConsumables: ['cidre_ker_ys', 'huile_lanterne'], afflictionId: null },
+  { id: 'ws_brasparts_ridge_stone', name: 'Pierre Maudite du Versant Est', kind: 'pierre_maudite', regionId: 'brasparts', x: 132.0, z: 218.0, stageYaw: -0.6, ringRadius: 5.0, xpReward: 45, enemies: ['lame_brume', 'garde_cairn'], dropConsumables: ['huile_lanterne', 'sel_iroise'], afflictionId: null },
+  { id: 'ws_yeun_west_approach', name: 'Petit Dolmen des Tourbières', kind: 'petit_dolmen', regionId: 'yeun_elez', x: 156.0, z: 418.0, stageYaw: -0.4, ringRadius: 5.0, xpReward: 50, enemies: ['hurleur_voile', 'garde_cairn'], dropConsumables: ['huile_lanterne', 'baume_tourbe'], afflictionId: 'froid_marais' },
+  { id: 'ws_yeun_north_approach', name: 'Pierre Maudite du Seuil Nord', kind: 'pierre_maudite', regionId: 'brasparts', x: 252.0, z: 320.0, stageYaw: 0.2, ringRadius: 5.0, xpReward: 50, enemies: ['lame_brume', 'hurleur_voile'], dropConsumables: ['cidre_ker_ys', 'huile_lanterne'], afflictionId: 'froid_marais' },
+  { id: 'ws_arree_quartz_dolmen', name: 'Petit Dolmen des Arrée', kind: 'petit_dolmen', regionId: 'roch_ruz', x: 418.0, z: 296.0, stageYaw: -1.1, ringRadius: 5.0, xpReward: 55, enemies: ['garde_cairn', 'lame_brume'], dropConsumables: ['sel_iroise', 'cidre_ker_ys'], afflictionId: 'carapace_quartz' },
+];
+
+export function getWaysideSiteById(id: WaysideSiteId): WaysideSiteDef | undefined {
+  return WAYSIDE_SITES.find((s) => s.id === id);
+}
+

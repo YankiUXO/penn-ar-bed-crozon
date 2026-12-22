@@ -8,6 +8,8 @@ import {
   getWorldRegion,
   LORE_STELES,
   type LoreSteleId,
+  WAYSIDE_SITES,
+  type WaysideSiteId,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
 import {
@@ -267,6 +269,8 @@ export function useTpsController(): void {
       store.grantRelic('medaillon_sainte_marine');
     } else if (prompt.id === 'breach') {
       store.startBattle('breach');
+    } else if (WAYSIDE_SITES.some((w) => w.id === prompt.id)) {
+      store.startWaysideBattle(prompt.id as WaysideSiteId);
     } else if (LORE_STELES.some((s) => s.id === prompt.id)) {
       store.markSteleRead(prompt.id as LoreSteleId);
     } else if (prompt.id === 'boat') {
@@ -592,6 +596,12 @@ export function useTpsController(): void {
     if (p.counterWindowTimer > 0) p.counterWindowTimer = Math.max(0, p.counterWindowTimer - dt);
     if (p.spellCooldownTimer > 0) p.spellCooldownTimer = Math.max(0, p.spellCooldownTimer - dt);
     if (p.veilVisionTimer > 0) p.veilVisionTimer = Math.max(0, p.veilVisionTimer - dt);
+    if (runtimeState.waysideAmbushGraceTimer > 0) {
+      runtimeState.waysideAmbushGraceTimer = Math.max(
+        0,
+        runtimeState.waysideAmbushGraceTimer - dt
+      );
+    }
     if (manualOrbitCooldownRef.current > 0) {
       manualOrbitCooldownRef.current = Math.max(0, manualOrbitCooldownRef.current - dt);
     }
@@ -871,6 +881,28 @@ export function useTpsController(): void {
       }
     }
 
+    // Wayside cursed stones & miniature dolmens: <5.0m triggers ambush when unpurified
+    let nearWayside: (typeof WAYSIDE_SITES)[number] | null = null;
+    let nearWaysidePurified = false;
+    let bestWaysideDist = 999;
+    const graceActive = runtimeState.waysideAmbushGraceTimer > 0;
+    for (let i = 0; i < WAYSIDE_SITES.length; i++) {
+      const site = WAYSIDE_SITES[i];
+      const d = Math.hypot(p.x - site.x, p.z - site.z);
+      const isPurified = store.purifiedWaysides.includes(site.id);
+      if (!isPurified && !graceActive && !controlsBlocked && d < site.ringRadius) {
+        store.pushToast(`Embuscade : ${site.name} !`, 'danger');
+        store.startWaysideBattle(site.id);
+        return;
+      }
+      const promptLimit = isPurified ? 5.2 : 7.4;
+      if (d < promptLimit && d < bestWaysideDist) {
+        bestWaysideDist = d;
+        nearWayside = site;
+        nearWaysidePurified = isPurified;
+      }
+    }
+
     const insideTavern = isInsideTavern(p.x, p.z);
     let tavernPromptSelected = false;
     if (insideTavern) {
@@ -929,7 +961,7 @@ export function useTpsController(): void {
         store.setInteractPrompt({
           id: 'tavern_hearth',
           label: "[E] Se réchauffer à l'âtre",
-          sublabel: "L'Ancre d'Ys · Vitalité & endurance",
+          sublabel: "L'Ancre d'Ys · Vitalité & provisions",
         });
       } else if (bestId === 'tavern_sea_chart') {
         tavernPromptSelected = true;
@@ -970,7 +1002,7 @@ export function useTpsController(): void {
       store.setInteractPrompt({
         id: 'katell',
         label: '[E] Parler à Katell la Guérisseuse',
-        sublabel: 'Hameau de Ker-Ys · Soin & Rumeurs',
+        sublabel: 'Hameau de Ker-Ys · Vitalité & provisions',
       });
     } else if (distBraspartsBell < 3.0) {
       store.setInteractPrompt({
@@ -1029,6 +1061,18 @@ export function useTpsController(): void {
         sublabel: store.rochRuzCleared
           ? "Duel rejouable · Monts d'Arrée"
           : "Relique : Quartz de Roc'h Ruz",
+      });
+    } else if (nearWayside) {
+      store.setInteractPrompt({
+        id: nearWayside.id,
+        label: nearWaysidePurified
+          ? `[E] Raviver : ${nearWayside.name} (Rejouable · sans XP)`
+          : `[E] Défier : ${nearWayside.name}`,
+        sublabel: nearWaysidePurified
+          ? 'Monument purifié · Entraînement sans XP'
+          : nearWayside.kind === 'petit_dolmen'
+            ? 'Petit Dolmen maudit · Embuscade à 5 m'
+            : 'Pierre Maudite · Embuscade à 5 m',
       });
     } else if (nearCalvaire) {
       store.setInteractPrompt({

@@ -20,8 +20,13 @@ export interface BattleSkillDef {
     | 'dissonance_stun'
     | 'soothing_ballad'
     | 'veil_mark'
-    | 'briar_bind';
+    | 'briar_bind'
+    | 'alignment_quake'
+    | 'iroise_wave'
+    | 'ys_requiem'
+    | 'threshold_harvest';
   qteBeats: number;
+  unlockRank?: number;
 }
 
 export interface CharacterClassConfig {
@@ -64,7 +69,7 @@ export interface CharacterClassConfig {
     /** Menhir ritual QTE alignment tolerance in radians */
     ritualToleranceRad: number;
   };
-  battleSkills: [BattleSkillDef, BattleSkillDef];
+  battleSkills: [BattleSkillDef, BattleSkillDef, BattleSkillDef];
   /** Initial attitude modifiers for Yann le Veilleur */
   yannInitialTrust: number;
   yannInitialSuspicion: number;
@@ -132,6 +137,19 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         effect: 'granite_shield',
         qteBeats: 1,
       },
+      {
+        id: 'seisme-alignements',
+        name: 'Séisme des Alignements',
+        apCost: 3,
+        description:
+          'Fait surgir des obélisques de granit sur tous les ennemis, brisant leur posture et fendant la Carapace de Quartz.',
+        target: 'all',
+        damageMultiplier: 1.65,
+        breakPower: 68,
+        effect: 'alignment_quake',
+        qteBeats: 2,
+        unlockRank: 3,
+      },
     ],
     yannInitialTrust: 5,
     yannInitialSuspicion: 30,
@@ -197,6 +215,19 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 62,
         effect: 'harpoon_pierce',
         qteBeats: 2,
+      },
+      {
+        id: 'vague-iroise',
+        name: "Vague d'Iroise",
+        apCost: 2,
+        description:
+          "Balaye tous les spectres d'une lame d'écume purificatrice qui dissipe Brûlure de Sel et les afflictions actives.",
+        target: 'all',
+        damageMultiplier: 1.45,
+        breakPower: 42,
+        effect: 'iroise_wave',
+        qteBeats: 2,
+        unlockRank: 3,
       },
     ],
     yannInitialTrust: 18,
@@ -264,6 +295,19 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         effect: 'soothing_ballad',
         qteBeats: 1,
       },
+      {
+        id: 'requiem-ys',
+        name: "Requiem d'Ys",
+        apCost: 3,
+        description:
+          'Accord funèbre en 3 temps digne du glas de la cité engloutie ; inflige +25% aux cibles brisées ou cuirassées et rend +1 Élan sur critique.',
+        target: 'single',
+        damageMultiplier: 2.15,
+        breakPower: 56,
+        effect: 'ys_requiem',
+        qteBeats: 3,
+        unlockRank: 3,
+      },
     ],
     yannInitialTrust: 8,
     yannInitialSuspicion: 35,
@@ -329,6 +373,19 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 52,
         effect: 'briar_bind',
         qteBeats: 2,
+      },
+      {
+        id: 'moisson-seuil',
+        name: 'Moisson du Seuil',
+        apCost: 2,
+        description:
+          "Fauche l'énergie spectrale de la cible et draine 22% des dégâts infligés en PV (30% si elle porte la Marque de l'Annwn).",
+        target: 'single',
+        damageMultiplier: 1.65,
+        breakPower: 40,
+        effect: 'threshold_harvest',
+        qteBeats: 2,
+        unlockRank: 3,
       },
     ],
     yannInitialTrust: -12,

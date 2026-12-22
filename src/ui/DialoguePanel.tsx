@@ -404,7 +404,7 @@ export const DialoguePanel: React.FC = () => {
             >
               <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
               <span>
-                Boire la tisane (Soin complet · {Math.round(hp)}/{maxHp} PV)
+                Boire la tisane (100% PV &amp; Provisions · {Math.round(hp)}/{maxHp} PV)
               </span>
             </button>
           </div>

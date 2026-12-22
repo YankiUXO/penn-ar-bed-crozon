@@ -4,6 +4,7 @@ import {
   CHUNK_SIZE,
   LORE_STELES,
   PIERS,
+  WAYSIDE_SITES,
   WORLD_LANDMARKS,
   WORLD_MIN_X,
   WORLD_MIN_Z,
@@ -95,6 +96,7 @@ const LANDMARK_EXCLUSIONS: ReadonlyArray<readonly [number, number, number]> = [
   [WORLD_LANDMARKS.rochRuzEncounter.x, WORLD_LANDMARKS.rochRuzEncounter.z, 13.5],
   [WORLD_LANDMARKS.rochRuzCalvaire.x, WORLD_LANDMARKS.rochRuzCalvaire.z, 5.5],
   [WORLD_LANDMARKS.rochTrevezelPeak.x, WORLD_LANDMARKS.rochTrevezelPeak.z, 7.5],
+  ...WAYSIDE_SITES.map((ws): readonly [number, number, number] => [ws.x, ws.z, 8.5]),
 ];
 
 const scatterCache = new Map<string, ChunkScatterData>();

@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   ChevronLeft,
   Crosshair,
   Flame,
+  FlaskConical,
   Gem,
+  Lock,
   Music,
   Settings,
   Shield,
+  ShieldCheck,
   ShieldOff,
   Skull,
   Sparkles,
@@ -18,16 +22,59 @@ import {
   Zap,
 } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
-import { RELICS_CATALOG } from '../config/relics';
+import {
+  CONSUMABLE_LIST,
+  CONSUMABLE_MAX_CARRY,
+  CONSUMABLES_CATALOG,
+  ConsumableId,
+  LANTERN_HEAL_MAX_CHARGES,
+} from '../config/consumables';
+import { CLASS_MASTERIES, getRankProgress } from '../config/progression';
+import {
+  AFFLICTIONS_CATALOG,
+  AfflictionId,
+  RelicId,
+  RELICS_CATALOG,
+} from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { battleController } from '../engine/battle/battleController';
 import { useGameStore } from '../state/gameStore';
+
+function getAfflictionCounterStatus(
+  id: AfflictionId,
+  heldRelics: ReadonlyArray<RelicId>
+): { active: boolean; label: string; relicName: string | null; tooltip: string } {
+  const def = AFFLICTIONS_CATALOG[id];
+  const matched = def.counterRelics.find((r) => heldRelics.includes(r)) ?? null;
+  const relicName = matched ? RELICS_CATALOG[matched].name : null;
+  let active = Boolean(matched);
+  let label = matched ? (id === 'voile_airain' ? 'Brisé' : 'Mitigé') : '';
+  if (!matched && id === 'voile_airain' && heldRelics.length >= 4) {
+    active = true;
+    label = 'Atténué';
+  }
+  const suffix = relicName
+    ? ` (Relique active : ${relicName})`
+    : active && id === 'voile_airain'
+    ? ' (4+ reliques : DR divisée par 2)'
+    : '';
+  return {
+    active,
+    label,
+    relicName,
+    tooltip: `${def.name} — ${def.shortEffect} · Contre : ${def.counterHint}${suffix}`,
+  };
+}
 
 export const BattleHud: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const classId = useGameStore((s) => s.classId);
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
+  const xp = useGameStore((s) => s.xp);
+  const rank = useGameStore((s) => s.rank);
+  const consumables = useGameStore((s) => s.consumables);
+  const activeRankUpBanner = useGameStore((s) => s.activeRankUpBanner);
   const battle = useGameStore((s) => s.battle);
   const relics = useGameStore((s) => s.relics);
   const musicMuted = useGameStore((s) => s.musicMuted);
@@ -40,18 +87,35 @@ export const BattleHud: React.FC = () => {
   const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
 
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [consumablesOpen, setConsumablesOpen] = useState(false);
   const [calloutVisible, setCalloutVisible] = useState(false);
+  const [rankUpVisible, setRankUpVisible] = useState(false);
   const resultEnteredAtRef = useRef<number>(0);
 
-  // Reset skill submenu whenever leaving PLAYER_MENU; record timestamp on victory/defeat
+  // Reset submenus whenever leaving PLAYER_MENU; record timestamp on victory/defeat
   useEffect(() => {
     if (battle.phase !== 'PLAYER_MENU') {
       setSkillsOpen(false);
+      setConsumablesOpen(false);
     }
     if (battle.phase === 'VICTORY' || battle.phase === 'DEFEAT') {
       resultEnteredAtRef.current = performance.now();
     }
   }, [battle.phase]);
+
+  // Auto-fade Rank-Up banner after ~3.8s
+  const rankUpSeq = activeRankUpBanner?.seq ?? 0;
+  useEffect(() => {
+    if (!rankUpSeq) {
+      setRankUpVisible(false);
+      return;
+    }
+    setRankUpVisible(true);
+    const timer = window.setTimeout(() => {
+      setRankUpVisible(false);
+    }, 3800);
+    return () => window.clearTimeout(timer);
+  }, [rankUpSeq]);
 
   // Auto-fade dramatic callout banner after ~1.8s so it never lingers over HUD/combat
   const calloutSeq = battle.callout?.seq ?? 0;
@@ -154,7 +218,7 @@ export const BattleHud: React.FC = () => {
           cycleTarget(1);
           return;
         }
-        if ((e.code === 'KeyA' || e.code === 'KeyQ') && !skillsOpen) {
+        if ((e.code === 'KeyA' || e.code === 'KeyQ') && !skillsOpen && !consumablesOpen) {
           e.preventDefault();
           cycleTarget(-1);
           return;
@@ -179,7 +243,7 @@ export const BattleHud: React.FC = () => {
           }
           if (e.code === 'Digit1' || e.code === 'KeyA' || keyLower === 'a') {
             const sk = cls.battleSkills[0];
-            if (sk && b.ap >= sk.apCost) {
+            if (sk && state.rank >= (sk.unlockRank ?? 1) && b.ap >= sk.apCost) {
               e.preventDefault();
               soundEngine.playUiClick();
               setSkillsOpen(false);
@@ -189,7 +253,17 @@ export const BattleHud: React.FC = () => {
           }
           if (e.code === 'Digit2' || e.code === 'KeyE' || keyLower === 'e') {
             const sk = cls.battleSkills[1];
-            if (sk && b.ap >= sk.apCost) {
+            if (sk && state.rank >= (sk.unlockRank ?? 1) && b.ap >= sk.apCost) {
+              e.preventDefault();
+              soundEngine.playUiClick();
+              setSkillsOpen(false);
+              battleController.chooseSkill(sk.id);
+            }
+            return;
+          }
+          if (e.code === 'Digit3' || e.code === 'KeyZ' || keyLower === 'z') {
+            const sk = cls.battleSkills[2];
+            if (sk && state.rank >= (sk.unlockRank ?? 1) && b.ap >= sk.apCost) {
               e.preventDefault();
               soundEngine.playUiClick();
               setSkillsOpen(false);
@@ -200,7 +274,46 @@ export const BattleHud: React.FC = () => {
           return;
         }
 
+        if (consumablesOpen) {
+          if (e.code === 'Escape' || e.code === 'Backspace') {
+            e.preventDefault();
+            soundEngine.playUiClick();
+            setConsumablesOpen(false);
+            return;
+          }
+          const hotkeyOrder: ConsumableId[] = [
+            'cidre_ker_ys',
+            'baume_tourbe',
+            'huile_lanterne',
+            'sel_iroise',
+          ];
+          const digitIdx =
+            e.code === 'Digit1'
+              ? 0
+              : e.code === 'Digit2'
+              ? 1
+              : e.code === 'Digit3'
+              ? 2
+              : e.code === 'Digit4'
+              ? 3
+              : -1;
+          if (digitIdx >= 0) {
+            const cid = hotkeyOrder[digitIdx];
+            const stock = state.consumables[cid] ?? 0;
+            const cidreBlocked = cid === 'cidre_ker_ys' && state.hp >= state.maxHp;
+            if (stock > 0 && !cidreBlocked) {
+              e.preventDefault();
+              soundEngine.playUiClick();
+              setConsumablesOpen(false);
+              battleController.chooseConsumable(cid);
+            }
+            return;
+          }
+          return;
+        }
+
         // Main command hotkeys
+        const lanternCharges = b.lanternHealChargesLeft ?? LANTERN_HEAL_MAX_CHARGES;
         if (e.code === 'Digit1') {
           e.preventDefault();
           soundEngine.playUiClick();
@@ -208,17 +321,23 @@ export const BattleHud: React.FC = () => {
         } else if (e.code === 'Digit2' || e.code === 'KeyR' || keyLower === 'r') {
           e.preventDefault();
           soundEngine.playUiClick();
+          setConsumablesOpen(false);
           setSkillsOpen(true);
         } else if (e.code === 'Digit3') {
           e.preventDefault();
           soundEngine.playUiClick();
           battleController.chooseGuardFocus();
         } else if (e.code === 'Digit4') {
-          if (b.ap >= 1 && state.hp < state.maxHp) {
+          if (b.ap >= 1 && state.hp < state.maxHp && lanternCharges > 0) {
             e.preventDefault();
             soundEngine.playUiClick();
             battleController.chooseLanternHeal();
           }
+        } else if (e.code === 'Digit5') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          setSkillsOpen(false);
+          setConsumablesOpen(true);
         }
       }
     };
@@ -258,17 +377,27 @@ export const BattleHud: React.FC = () => {
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('contextmenu', onContextMenu);
     };
-  }, [mode, skillsOpen, cycleTarget, endBattle]);
+  }, [mode, skillsOpen, consumablesOpen, cycleTarget, endBattle]);
 
   if (mode !== 'BATTLE') return null;
 
   const cls = CHARACTER_CLASSES[classId];
   const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
   const livingEnemies = battle.enemies.filter((e) => e.alive);
-  const canHeal = battle.ap >= 1 && hp < maxHp;
+  const lanternChargesLeft =
+    battle.lanternHealChargesLeft ?? LANTERN_HEAL_MAX_CHARGES;
+  const canHeal = battle.ap >= 1 && hp < maxHp && lanternChargesLeft > 0;
+  const totalConsumables = CONSUMABLE_LIST.reduce(
+    (sum, def) => sum + (consumables[def.id] ?? 0),
+    0
+  );
+  const playerAfflictions = battle.playerAfflictions ?? [];
   const letterboxActive = Boolean(battle.letterboxActive);
   const cinematicTitle = battle.cinematicTitle || null;
   const floatingPopups = battle.floatingPopups ?? [];
+  const mastery = CLASS_MASTERIES[classId];
+  const rewards = battle.lastVictoryRewards ?? null;
+  const rankInfo = getRankProgress(xp);
 
   const phaseLabel =
     battle.phase === 'INTRO'
@@ -437,27 +566,61 @@ export const BattleHud: React.FC = () => {
       <div className="pointer-events-none fixed inset-x-0 top-0 h-24 bg-gradient-to-b from-[#07090b]/85 to-transparent" />
       <div className="pointer-events-none fixed inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#07090b]/90 to-transparent" />
 
+      {/* RANK-UP CELEBRATION BANNER / TOAST */}
+      {activeRankUpBanner && (
+        <div
+          key={`battle-rankup-${activeRankUpBanner.seq}`}
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[60] ${
+            battle.phase === 'VICTORY' || battle.phase === 'DEFEAT'
+              ? 'top-3'
+              : 'top-[228px]'
+          } transition-all duration-500 ease-out ${
+            rankUpVisible
+              ? 'opacity-100 translate-y-0 scale-100'
+              : 'opacity-0 -translate-y-2 scale-95'
+          }`}
+        >
+          <div className="px-7 py-2 bg-[#17120a]/95 border border-[#c89b4b] shadow-[0_0_24px_rgba(200,155,75,0.5)] text-center">
+            <div className="flex items-center justify-center gap-1.5 text-[10px] font-sans font-extrabold uppercase tracking-[0.22em] text-[#5ccbc2]">
+              <Award className="w-3.5 h-3.5 text-[#e6c47c]" />
+              <span>
+                {/rang/i.test(activeRankUpBanner.title)
+                  ? 'Montée en puissance'
+                  : `Rang ${activeRankUpBanner.rank} atteint`}
+              </span>
+            </div>
+            <div className="font-serif text-base md:text-lg font-extrabold uppercase tracking-[0.14em] text-[#f2d68d] whitespace-nowrap">
+              {activeRankUpBanner.title}
+            </div>
+            <div className="text-[11px] font-body italic text-[#ece3d0]/90">
+              {activeRankUpBanner.subtitle}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TOP BAR: Turn Counter | Enemy & Boss Status Cards | Quick Audio/Settings */}
       <div
         className={`relative z-10 flex items-start justify-between gap-3 transition-all duration-300 ${
           letterboxActive ? 'opacity-20 -translate-y-2 pointer-events-none' : 'opacity-100'
         }`}
       >
-        {/* Turn Badge */}
-        <div className="pointer-events-auto flex flex-col gap-1">
-          <div className="-skew-x-6 px-3.5 py-2 bg-[#0b0e10]/90 border border-[#c89b4b]/55 shadow-[3px_4px_12px_rgba(0,0,0,0.85)]">
+        {/* Turn Badge + Player Afflictions & Buffs */}
+        <div className="pointer-events-auto flex flex-col gap-1 max-w-[235px]">
+          <div className="-skew-x-6 px-3.5 py-1.5 bg-[#0b0e10]/90 border border-[#c89b4b]/55 shadow-[3px_4px_12px_rgba(0,0,0,0.85)] w-fit">
             <div className="skew-x-6 flex items-center gap-2.5">
               <Swords className="w-4 h-4 text-[#c89b4b] shrink-0" />
               <div>
                 <div className="font-serif text-xs font-extrabold uppercase tracking-[0.2em] text-[#c89b4b] leading-none">
                   Tour {battle.turnNumber}
                 </div>
-                <div className="text-[11px] font-sans uppercase tracking-wider text-[#dcd3c0]/80 mt-0.5">
+                <div className="text-[10.5px] font-sans uppercase tracking-wider text-[#dcd3c0]/80 mt-0.5">
                   {phaseLabel}
                 </div>
               </div>
             </div>
           </div>
+
           {battle.isBossEncounter && (
             <div
               className={`px-2 py-0.5 text-[10px] font-sans font-bold uppercase tracking-widest border w-fit flex items-center gap-1 ${
@@ -470,6 +633,53 @@ export const BattleHud: React.FC = () => {
               <span>
                 {battle.bossPhase === 2 ? 'BOSS · PHASE II' : 'BOSS · PHASE I'}
               </span>
+            </div>
+          )}
+
+          {/* Active Player Regional Affliction Badges */}
+          {playerAfflictions.length > 0 && (
+            <div className="flex flex-col gap-1 pt-0.5">
+              {playerAfflictions.map((affId) => {
+                const def = AFFLICTIONS_CATALOG[affId];
+                const status = getAfflictionCounterStatus(affId, relics);
+                return (
+                  <div
+                    key={affId}
+                    title={status.tooltip}
+                    className={`px-2 py-0.5 border text-[9.5px] font-sans flex items-center gap-1.5 w-fit shadow-[0_2px_8px_rgba(0,0,0,0.85)] ${
+                      status.active
+                        ? 'bg-[#0e2022]/95 border-[#5ccbc2]/75 text-[#9ce3dc]'
+                        : 'bg-[#1b0e12]/95 border-[#8f3842]/75 text-[#f0d8dc]'
+                    }`}
+                  >
+                    {status.active ? (
+                      <ShieldCheck className="w-3 h-3 text-[#5ccbc2] shrink-0" />
+                    ) : (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0 border border-black"
+                        style={{ backgroundColor: def.accentColor }}
+                      />
+                    )}
+                    <span className="font-bold whitespace-nowrap">{def.name}</span>
+                    {status.active && (
+                      <span className="px-1 py-[0.5px] bg-[#5ccbc2]/20 border border-[#5ccbc2]/50 text-[8.5px] uppercase font-bold text-[#7de0d8]">
+                        {status.label}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Lantern Oil Boost Pill */}
+          {(battle.lanternOilBoostTurns ?? 0) > 0 && (
+            <div
+              title="Huile de Lanterne active : fenêtres de QTE & Parade élargies."
+              className="px-2 py-0.5 bg-[#241b0b]/95 border border-[#c89b4b]/70 text-[9.5px] font-sans font-bold text-[#f0d388] flex items-center gap-1 w-fit"
+            >
+              <Flame className="w-3 h-3 text-[#c89b4b] shrink-0" />
+              <span>Huile · {battle.lanternOilBoostTurns}t</span>
             </div>
           )}
         </div>
@@ -493,6 +703,14 @@ export const BattleHud: React.FC = () => {
                   (enemy.breakGauge / Math.max(1, enemy.maxBreak)) * 100
                 )
               );
+              const armorDef =
+                enemy.alive && enemy.armorActive && enemy.armorKind
+                  ? AFFLICTIONS_CATALOG[enemy.armorKind]
+                  : null;
+              const armorCounter =
+                enemy.alive && enemy.armorActive && enemy.armorKind
+                  ? getAfflictionCounterStatus(enemy.armorKind, relics)
+                  : null;
 
               return (
                 <button
@@ -508,7 +726,7 @@ export const BattleHud: React.FC = () => {
                     isBossCard
                       ? 'min-w-[270px] max-w-[355px] flex-[1.45]'
                       : 'min-w-[205px] max-w-[260px] flex-1'
-                  } px-3 py-2 border transition-all duration-150 ${
+                  } px-3 py-1.5 border transition-all duration-150 ${
                     !enemy.alive
                       ? 'bg-[#090c0e]/65 border-[#1e2326] opacity-35 grayscale cursor-default'
                       : isBossP2
@@ -522,7 +740,7 @@ export const BattleHud: React.FC = () => {
                 >
                   {/* Boss Phase Ribbon */}
                   {isBossCard && enemy.alive && (
-                    <div className="flex items-center justify-between gap-2 mb-1 pb-1 border-b border-[#c89b4b]/25">
+                    <div className="flex items-center justify-between gap-2 mb-1 pb-0.5 border-b border-[#c89b4b]/25">
                       <span
                         className={`text-[9.5px] font-sans font-extrabold uppercase tracking-[0.2em] flex items-center gap-1 ${
                           isBossP2 ? 'text-[#f87171]' : 'text-[#e6c47c]'
@@ -537,7 +755,7 @@ export const BattleHud: React.FC = () => {
                   )}
 
                   {/* Header row */}
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-0.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {isSelected && (
                         <Crosshair
@@ -548,7 +766,7 @@ export const BattleHud: React.FC = () => {
                       )}
                       <span
                         className={`font-serif font-bold truncate ${
-                          isBossCard ? 'text-[15px] text-[#f0e5d0]' : 'text-sm text-[#e2d9c6]'
+                          isBossCard ? 'text-[14.5px] text-[#f0e5d0]' : 'text-sm text-[#e2d9c6]'
                         }`}
                       >
                         {enemy.name}
@@ -574,8 +792,34 @@ export const BattleHud: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Enemy Regional Armor / Trait Badge */}
+                  {armorDef && armorCounter && (
+                    <div className="mb-1">
+                      <span
+                        title={armorCounter.tooltip}
+                        className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9px] font-sans font-bold ${
+                          armorCounter.active
+                            ? 'bg-[#0e2224]/95 border-[#5ccbc2]/70 text-[#86ded6]'
+                            : 'bg-[#1c1310]/95 border-[#c89b4b]/60 text-[#f0d388]'
+                        }`}
+                      >
+                        {armorCounter.active ? (
+                          <ShieldCheck className="w-2.5 h-2.5 text-[#5ccbc2] shrink-0" />
+                        ) : (
+                          <Shield className="w-2.5 h-2.5 shrink-0" style={{ color: armorDef.accentColor }} />
+                        )}
+                        <span className="whitespace-nowrap">{armorDef.name}</span>
+                        {armorCounter.active && (
+                          <span className="text-[8px] uppercase text-[#5ccbc2]">
+                            · {armorCounter.label}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Deep Blood-Crimson HP Bar */}
-                  <div className="space-y-0.5 mb-1.5">
+                  <div className="space-y-0.5 mb-1">
                     <div className="flex justify-between text-[10px] font-sans text-[#cfc6b4]/70">
                       <span>Essence</span>
                       <span className="tabular-nums">
@@ -584,7 +828,7 @@ export const BattleHud: React.FC = () => {
                     </div>
                     <div
                       className={`${
-                        isBossCard ? 'h-3' : 'h-2.5'
+                        isBossCard ? 'h-2.5' : 'h-2'
                       } w-full bg-[#07090b] border border-[#2d3336] overflow-hidden`}
                     >
                       <div
@@ -620,7 +864,7 @@ export const BattleHud: React.FC = () => {
 
                   {/* Intent preview */}
                   {enemy.alive && (
-                    <div className="mt-1.5 pt-1 border-t border-parchment/10 flex items-center justify-between text-[10px] font-sans text-[#c4bcab]/65">
+                    <div className="mt-1 pt-1 border-t border-parchment/10 flex items-center justify-between text-[10px] font-sans text-[#c4bcab]/65">
                       <span className="truncate">
                         {enemy.broken
                           ? 'Étourdi — passe son tour'
@@ -802,8 +1046,14 @@ export const BattleHud: React.FC = () => {
       {battle.phase === 'ENEMY_TELEGRAPH' && tele && tele.active && (
         <div className="pointer-events-auto fixed left-1/2 bottom-28 md:bottom-32 -translate-x-1/2 z-30 w-[92vw] max-w-lg">
           <div
-            className={`px-4 py-3.5 border space-y-2.5 transition-colors ${
-              isCrimsonUnblockable
+            className={`px-4 py-3 border space-y-2 transition-all duration-100 ${
+              tele.strikeFlashActive
+                ? isCrimsonUnblockable
+                  ? 'bg-[#2a0a0d]/95 border-[#fef2f2] shadow-[0_0_38px_rgba(255,90,90,0.95),inset_0_0_16px_rgba(254,202,202,0.35)]'
+                  : 'bg-[#1a150b]/95 border-[#fef08a] shadow-[0_0_32px_rgba(254,240,138,0.85),inset_0_0_14px_rgba(254,240,138,0.28)]'
+                : tele.feintStutterActive
+                ? 'bg-[#1a1308]/95 border-[#f59e0b] shadow-[0_0_30px_rgba(245,158,11,0.65),0_8px_28px_rgba(4,6,8,0.95)]'
+                : isCrimsonUnblockable
                 ? 'bg-[#1a080a]/95 border-[#dc2626] shadow-[0_0_32px_rgba(220,38,38,0.55),0_8px_28px_rgba(4,6,8,0.96)]'
                 : 'bg-[#0b0e10]/95 border-[#c89b4b]/65 shadow-[0_8px_28px_rgba(4,6,8,0.94)]'
             }`}
@@ -818,20 +1068,38 @@ export const BattleHud: React.FC = () => {
 
             {/* Attack Header & Beat Pips */}
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <div
-                  className={`text-[10px] font-sans uppercase tracking-[0.2em] font-semibold ${
-                    isCrimsonUnblockable ? 'text-[#f87171]' : 'text-[#cf6969]'
-                  }`}
-                >
-                  Assaut de {teleEnemy?.name ?? 'Spectre'}
+              <div className="min-w-0">
+                <div className="flex items-center flex-wrap gap-1.5">
+                  <span
+                    className={`text-[10px] font-sans uppercase tracking-[0.18em] font-semibold ${
+                      isCrimsonUnblockable ? 'text-[#f87171]' : 'text-[#cf6969]'
+                    }`}
+                  >
+                    Assaut de {teleEnemy?.name ?? 'Spectre'}
+                  </span>
+                  {tele.tierLabel && (
+                    <span className="px-1.5 py-[0.5px] bg-[#14181b] border border-[#4a5256] text-[8.5px] font-sans uppercase tracking-wider font-bold text-[#d8cfbe]/85">
+                      {tele.tierLabel}
+                    </span>
+                  )}
+                  {tele.feintBeat && (
+                    <span
+                      className={`px-1.5 py-[0.5px] border text-[8.5px] font-sans font-extrabold uppercase tracking-wider ${
+                        tele.feintStutterActive
+                          ? 'bg-amber-500 text-[#090c0e] border-amber-200 animate-pulse shadow-[0_0_12px_rgba(245,158,11,0.9)]'
+                          : 'bg-[#2a1d09]/95 text-amber-300 border-amber-500/75 animate-pulse'
+                      }`}
+                    >
+                      FEINTE · RETARD
+                    </span>
+                  )}
                 </div>
                 <div className="font-serif text-base font-bold text-[#e6dcc8] leading-tight">
                   {tele.attackName}
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {Array.from({ length: tele.totalBeats }).map((_, i) => {
                   const isCurrent = i === tele.beatIndex;
                   const isDone = i < tele.beatIndex;
@@ -845,7 +1113,7 @@ export const BattleHud: React.FC = () => {
                             : 'bg-[#c89b4b]'
                           : isCurrent
                           ? isCrimsonUnblockable
-                            ? 'bg-[#ef4444] scale-115 shadow-[0_0_12px_#ef4444]'
+                            ? 'bg-[#ef4444] scale-110 shadow-[0_0_12px_#ef4444]'
                             : 'bg-[#5ccbc2] scale-110 shadow-[0_0_10px_#5ccbc2]'
                           : 'bg-[#07090b] border-[#4b5255]'
                       }`}
@@ -861,13 +1129,19 @@ export const BattleHud: React.FC = () => {
             {/* Sweeping Tension Track */}
             <div
               className={`relative h-6 w-full bg-[#07090b] border overflow-hidden ${
-                isCrimsonUnblockable ? 'border-[#dc2626]' : 'border-[#32393c]'
+                tele.feintStutterActive
+                  ? 'border-amber-400'
+                  : isCrimsonUnblockable
+                  ? 'border-[#dc2626]'
+                  : 'border-[#32393c]'
               }`}
             >
               {/* Tension fill up to cursor */}
               <div
                 className={`absolute inset-y-0 left-0 ${
-                  isCrimsonUnblockable
+                  tele.feintStutterActive
+                    ? 'bg-gradient-to-r from-[#2e1e08]/75 to-amber-500/75'
+                    : isCrimsonUnblockable
                     ? 'bg-gradient-to-r from-[#3f0a0d]/70 to-[#dc2626]/70'
                     : 'bg-gradient-to-r from-[#1a2024]/50 to-[#5e1818]/55'
                 }`}
@@ -912,10 +1186,28 @@ export const BattleHud: React.FC = () => {
                 />
               )}
 
+              {/* Amber Feint Stutter Tick at 45% */}
+              {tele.feintBeat && (
+                <div
+                  className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex items-center justify-center"
+                  style={{ left: '45%' }}
+                >
+                  <div
+                    className={`w-3.5 h-3.5 rotate-45 border border-black transition-all duration-100 ${
+                      tele.feintStutterActive
+                        ? 'bg-amber-300 scale-125 shadow-[0_0_16px_rgba(245,158,11,1)]'
+                        : 'bg-amber-500/85 shadow-[0_0_8px_rgba(245,158,11,0.6)]'
+                    }`}
+                  />
+                </div>
+              )}
+
               {/* Sweeping Cursor Needle */}
               <div
-                className={`absolute inset-y-0 w-2 -translate-x-1/2 border border-black ${
-                  teleInParry
+                className={`absolute inset-y-0 w-2 -translate-x-1/2 border border-black z-20 ${
+                  tele.feintStutterActive
+                    ? 'bg-amber-200 shadow-[0_0_14px_#f59e0b]'
+                    : teleInParry
                     ? 'bg-[#f0e6d2] shadow-[0_0_10px_#c89b4b]'
                     : teleInDodge
                     ? 'bg-[#5ccbc2] shadow-[0_0_10px_#5ccbc2]'
@@ -990,6 +1282,10 @@ export const BattleHud: React.FC = () => {
                     ? 'Esquive réussie !'
                     : 'Impact subi !'}
                 </span>
+              ) : tele.feintStutterActive ? (
+                <span className="text-amber-300 font-semibold">
+                  Feinte en cours — attendez la reprise avant de parer ou esquiver !
+                </span>
               ) : isCrimsonUnblockable ? (
                 <span className="text-[#fca5a5]">
                   L&apos;aura <strong className="text-[#ef4444]">écarlate</strong> brise toute garde —{' '}
@@ -1011,8 +1307,8 @@ export const BattleHud: React.FC = () => {
       {/* VICTORY / DEFEAT BANNER */}
       {(battle.phase === 'VICTORY' || battle.phase === 'DEFEAT') && (
         <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/65 backdrop-blur-[2px] p-4">
-          <div className="bd-panel-parchment w-full max-w-md px-6 py-6 text-center space-y-4 border-[#c89b4b]/75">
-            <div className="text-[11px] font-sans uppercase tracking-[0.28em] text-[#c89b4b]">
+          <div className="bd-panel-parchment w-full max-w-md px-6 py-5 text-center space-y-3.5 border-[#c89b4b]/75">
+            <div className="text-[11px] font-sans uppercase tracking-[0.26em] text-[#c89b4b]">
               {battle.phase === 'VICTORY'
                 ? battle.isBossEncounter
                   ? "Le Glas d'Ys s'apaise"
@@ -1020,7 +1316,7 @@ export const BattleHud: React.FC = () => {
                 : 'Rappel de la Lanterne'}
             </div>
             <h2
-              className={`font-serif text-3xl font-extrabold uppercase tracking-wider ${
+              className={`font-serif text-2xl sm:text-3xl font-extrabold uppercase tracking-wider ${
                 battle.phase === 'VICTORY'
                   ? 'text-[#d8b16a] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]'
                   : 'text-[#cf6969] drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]'
@@ -1032,13 +1328,97 @@ export const BattleHud: React.FC = () => {
                   : 'Victoire sur le Voile'
                 : 'Souffle Rompu'}
             </h2>
-            <p className="text-sm font-body text-[#ddd4c1]/85 leading-relaxed">
+            <p className="text-sm font-body text-[#ddd4c1]/85 leading-snug">
               {battle.phase === 'VICTORY'
                 ? battle.isBossEncounter
                   ? "La cloche d'airain s'effondre dans la brume de Crozon. L'Éclat du Menhir pulse désormais dans votre besace."
                   : "Les Spectres de l'Annwn se dissolvent dans la bruine de Crozon. Votre maîtrise du rythme runique a brisé l'emprise d'Ys."
-                : "La lueur de votre lanterne repousse l'obscurité au dernier instant. Vous reprenez pied sur la lande bretonne."}
+                : "La lueur de votre lanterne vous ramène au sanctuaire le plus proche (Katell, Taverne ou Frère Ronan)."}
             </p>
+
+            {/* Victory Rewards Summary */}
+            {battle.phase === 'VICTORY' && rewards && (
+              <div className="bg-[#0b0e10]/90 border border-[#c89b4b]/45 p-3 space-y-2 text-left">
+                <div className="flex items-center justify-between gap-2 text-xs font-sans">
+                  <span className="uppercase tracking-wider text-parchment/70 font-semibold">
+                    {rewards.firstClear ? 'Première purification' : 'Épreuve rejouée'}
+                  </span>
+                  <span
+                    className={`font-extrabold tabular-nums ${
+                      rewards.xpGained > 0 ? 'text-[#5ccbc2]' : 'text-parchment/55'
+                    }`}
+                  >
+                    {rewards.xpGained > 0 ? `+${rewards.xpGained} XP` : '0 XP (déjà purifié)'}
+                  </span>
+                </div>
+
+                {rewards.rankedUpFrom !== null &&
+                  rewards.rankedUpTo !== null &&
+                  rewards.rankedUpTo > rewards.rankedUpFrom && (
+                    <div className="px-2.5 py-1.5 bg-[#241b0c]/95 border border-[#c89b4b] flex items-center justify-between gap-2 text-xs font-sans text-[#f2d68d]">
+                      <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider">
+                        <Award className="w-4 h-4 text-[#e6c47c] shrink-0" />
+                        Rang {rewards.rankedUpFrom} → Rang {rewards.rankedUpTo} !
+                      </span>
+                      <span className="text-[10px] text-[#7de0d8]">
+                        {rewards.rankedUpTo >= 5 && rewards.rankedUpFrom < 5
+                          ? 'Maîtrise débloquée !'
+                          : rewards.rankedUpTo >= 3 && rewards.rankedUpFrom < 3
+                          ? '3e compétence débloquée !'
+                          : '+8% PV · +6% ATQ'}
+                      </span>
+                    </div>
+                  )}
+
+                {rewards.droppedConsumables.length > 0 && (
+                  <div className="space-y-1 pt-0.5">
+                    <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60">
+                      Provisions récupérées
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {rewards.droppedConsumables.map((cid, i) => {
+                        const def = CONSUMABLES_CATALOG[cid];
+                        return (
+                          <span
+                            key={`${cid}-${i}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#121619] border border-[#3e484d] text-[10.5px] font-sans text-[#ece3d0]"
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: def.accentColor }}
+                            />
+                            {def.name}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-1 border-t border-parchment/10 flex items-center justify-between text-[10.5px] font-sans text-parchment/65 tabular-nums">
+                  <span>Vitalité conservée : {Math.max(1, Math.round(hp))}/{maxHp} PV</span>
+                  <span>
+                    {rankInfo.nextRankXp !== null
+                      ? `Rang ${rank} · ${rankInfo.xp}/${rankInfo.nextRankXp} XP`
+                      : `Rang ${rank} (MAX)`}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Defeat Clean Respawn Notice */}
+            {battle.phase === 'DEFEAT' && (
+              <div className="bg-[#120b0d]/90 border border-[#8f3842]/60 p-3 text-xs font-sans text-[#e6d6d8] space-y-1">
+                <div className="font-bold uppercase tracking-wider text-[#f2b3b8] text-[10.5px]">
+                  Retour au sanctuaire le plus proche
+                </div>
+                <p className="text-[11.5px] font-body text-parchment/80 leading-snug">
+                  75% de vos PV restaurés · Provisions de base rechargées · Aucune perte d&apos;XP ni
+                  de relique.
+                </p>
+              </div>
+            )}
+
             <div className="pt-1">
               <button
                 type="button"
@@ -1062,7 +1442,7 @@ export const BattleHud: React.FC = () => {
         }`}
       >
         {/* BOTTOM-LEFT: Player Vitals, Shield, 6 Élan Pips & Earned Relics d'Ys Strip */}
-        <div className="pointer-events-auto w-full max-w-[315px] space-y-1.5">
+        <div className="pointer-events-auto w-full max-w-[460px] space-y-1.5">
           {/* Miniature Relics d'Ys Strip */}
           {relics.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 pl-1">
@@ -1072,17 +1452,17 @@ export const BattleHud: React.FC = () => {
                   <span
                     key={rid}
                     title={`${def.name} — ${def.shortEffect}`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#12100b]/90 border border-[#c89b4b]/55 text-[10px] font-sans font-semibold text-[#e6c47c] shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#12100b]/90 border border-[#c89b4b]/55 text-[10px] font-sans font-semibold text-[#e6c47c] shadow-[0_2px_6px_rgba(0,0,0,0.85)] whitespace-nowrap"
                   >
                     <Gem className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
-                    <span className="truncate max-w-[130px]">{def.name}</span>
+                    <span className="whitespace-nowrap">{def.name}</span>
                   </span>
                 );
               })}
             </div>
           )}
 
-          <div className="-skew-x-3 px-4 py-3 space-y-2.5 bg-[#0b0e10]/90 border border-[#3e4548] shadow-[4px_5px_14px_rgba(4,6,8,0.9)]">
+          <div className="-skew-x-3 w-full max-w-[315px] px-4 py-3 space-y-2.5 bg-[#0b0e10]/90 border border-[#3e4548] shadow-[4px_5px_14px_rgba(4,6,8,0.9)]">
             <div className="skew-x-3 space-y-2.5">
               {/* Hero Header */}
               <div className="flex items-center justify-between gap-2">
@@ -1097,8 +1477,11 @@ export const BattleHud: React.FC = () => {
                     <div className="font-serif text-sm font-bold text-[#e2d9c6] truncate leading-tight">
                       {cls.name}
                     </div>
-                    <div className="text-[10px] font-sans uppercase tracking-wider text-[#bfb7a6]/60 truncate">
-                      {cls.subtitle}
+                    <div className="flex items-center gap-1.5 text-[10px] font-sans uppercase tracking-wider text-[#bfb7a6]/60 truncate">
+                      <span className="truncate">{cls.subtitle}</span>
+                      <span className="px-1 py-[0.5px] bg-[#21190c] border border-[#c89b4b]/60 text-[8.5px] font-bold text-[#f0d388] tabular-nums shrink-0">
+                        Rang {rank}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1166,9 +1549,9 @@ export const BattleHud: React.FC = () => {
         </div>
 
         {/* BOTTOM-RIGHT: Angled Expedition 33 Command Menu */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2 min-w-[270px] sm:min-w-[320px]">
-          {battle.phase === 'PLAYER_MENU' && !skillsOpen && (
-            <div className="flex flex-col items-end gap-2 w-full">
+        <div className="pointer-events-auto flex flex-col items-end gap-1.5 min-w-[270px] sm:min-w-[330px]">
+          {battle.phase === 'PLAYER_MENU' && !skillsOpen && !consumablesOpen && (
+            <div className="flex flex-col items-end gap-1.5 w-full">
               {/* [1] Basic Attack */}
               <button
                 type="button"
@@ -1176,7 +1559,7 @@ export const BattleHud: React.FC = () => {
                   soundEngine.playUiClick();
                   battleController.chooseBasicAttack();
                 }}
-                className="bd-button group -skew-x-6 w-[290px] sm:w-[315px] px-4 py-2.5 bg-gradient-to-r from-[#0d1114]/95 to-[#161c1f]/95 hover:from-[#1f1911] hover:to-[#2d2316] border-[#c89b4b]/65 text-left"
+                className="bd-button group -skew-x-6 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#0d1114]/95 to-[#161c1f]/95 hover:from-[#1f1911] hover:to-[#2d2316] border-[#c89b4b]/65 text-left"
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -1184,10 +1567,10 @@ export const BattleHud: React.FC = () => {
                       1
                     </span>
                     <div>
-                      <div className="font-serif text-sm font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#dfc083] leading-tight">
+                      <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#dfc083] leading-tight">
                         Attaque
                       </div>
-                      <div className="text-[11px] font-sans text-[#c4bcab]/70">
+                      <div className="text-[10.5px] font-sans text-[#c4bcab]/70 leading-tight">
                         +1 Élan · QTE d&apos;impact critique
                       </div>
                     </div>
@@ -1201,9 +1584,10 @@ export const BattleHud: React.FC = () => {
                 type="button"
                 onClick={() => {
                   soundEngine.playUiClick();
+                  setConsumablesOpen(false);
                   setSkillsOpen(true);
                 }}
-                className="bd-button group -skew-x-6 mr-2 w-[290px] sm:w-[315px] px-4 py-2.5 bg-gradient-to-r from-[#0b1114]/95 to-[#102024]/95 hover:from-[#13262a] hover:to-[#183338] border-[#5ccbc2]/65 text-left"
+                className="bd-button group -skew-x-6 mr-1.5 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#0b1114]/95 to-[#102024]/95 hover:from-[#13262a] hover:to-[#183338] border-[#5ccbc2]/65 text-left"
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -1211,11 +1595,16 @@ export const BattleHud: React.FC = () => {
                       2
                     </span>
                     <div className="min-w-0">
-                      <div className="font-serif text-sm font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#86ded6] leading-tight">
+                      <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#86ded6] leading-tight">
                         Compétences Runiques
                       </div>
-                      <div className="text-[11px] font-sans text-[#5ccbc2]/80 truncate">
-                        {cls.battleSkills.map((sk) => sk.name).join(' · ')}
+                      <div className="text-[10.5px] font-sans text-[#5ccbc2]/80 truncate leading-tight">
+                        {cls.battleSkills.length} arts ·{' '}
+                        {rank >= 5
+                          ? `Maîtrise ${mastery.name}`
+                          : rank >= 3
+                          ? '3e art débloqué'
+                          : '3e art au Rang 3'}
                       </div>
                     </div>
                   </div>
@@ -1230,7 +1619,7 @@ export const BattleHud: React.FC = () => {
                   soundEngine.playUiClick();
                   battleController.chooseGuardFocus();
                 }}
-                className="bd-button group -skew-x-6 mr-4 w-[290px] sm:w-[315px] px-4 py-2.5 bg-[#0c1013]/95 hover:bg-[#171e22] border-[#424a4d] text-left"
+                className="bd-button group -skew-x-6 mr-3 w-[290px] sm:w-[320px] px-3.5 py-2 bg-[#0c1013]/95 hover:bg-[#171e22] border-[#424a4d] text-left"
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -1238,10 +1627,10 @@ export const BattleHud: React.FC = () => {
                       3
                     </span>
                     <div>
-                      <div className="font-serif text-sm font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#c89b4b] leading-tight">
+                      <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#c89b4b] leading-tight">
                         Garde &amp; Focus
                       </div>
-                      <div className="text-[11px] font-sans text-[#c4bcab]/70">
+                      <div className="text-[10.5px] font-sans text-[#c4bcab]/70 leading-tight">
                         +2 Élan · Défense renforcée
                       </div>
                     </div>
@@ -1250,7 +1639,7 @@ export const BattleHud: React.FC = () => {
                 </div>
               </button>
 
-              {/* [4] Lanterne de Soin */}
+              {/* [4] Lanterne d'Ys */}
               <button
                 type="button"
                 disabled={!canHeal}
@@ -1259,7 +1648,7 @@ export const BattleHud: React.FC = () => {
                   soundEngine.playUiClick();
                   battleController.chooseLanternHeal();
                 }}
-                className={`bd-button group -skew-x-6 mr-6 w-[290px] sm:w-[315px] px-4 py-2.5 text-left ${
+                className={`bd-button group -skew-x-6 mr-4 w-[290px] sm:w-[320px] px-3.5 py-2 text-left ${
                   canHeal
                     ? 'bg-[#0e1112]/95 hover:bg-[#221a10] border-[#c89b4b]/45'
                     : 'bg-[#090c0e]/75 border-[#1e2326] opacity-40 cursor-not-allowed'
@@ -1271,43 +1660,85 @@ export const BattleHud: React.FC = () => {
                       4
                     </span>
                     <div>
-                      <div className="font-serif text-sm font-extrabold uppercase tracking-wider text-[#e2d9c6] leading-tight">
-                        Lanterne de Soin
+                      <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] leading-tight">
+                        Lanterne d&apos;Ys
                       </div>
-                      <div className="text-[11px] font-sans text-[#c4bcab]/70">
-                        -1 Élan · Restaure la vitalité
+                      <div className="text-[10.5px] font-sans text-[#c4bcab]/70 leading-tight tabular-nums">
+                        -1 Élan · {lanternChargesLeft}/{LANTERN_HEAL_MAX_CHARGES} charges
                       </div>
                     </div>
                   </div>
                   <Flame className="w-4 h-4 text-[#c89b4b] shrink-0" />
                 </div>
               </button>
+
+              {/* [5] Provisions */}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setSkillsOpen(false);
+                  setConsumablesOpen(true);
+                }}
+                className="bd-button group -skew-x-6 mr-5 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#10110f]/95 to-[#1f1910]/95 hover:from-[#1d1c16] hover:to-[#2e2416] border-[#a88242]/65 text-left"
+              >
+                <div className="skew-x-6 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 bg-[#b08742] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
+                      5
+                    </span>
+                    <div>
+                      <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#f0d388] leading-tight">
+                        Provisions
+                      </div>
+                      <div className="text-[10.5px] font-sans text-[#dfc083]/85 leading-tight tabular-nums">
+                        0 Élan · {totalConsumables} objet{totalConsumables > 1 ? 's' : ''} en besace
+                      </div>
+                    </div>
+                  </div>
+                  <FlaskConical className="w-4 h-4 text-[#e6c47c] shrink-0" />
+                </div>
+              </button>
             </div>
           )}
 
-          {/* EXPANDED RUNIC SKILLS SUB-MENU */}
+          {/* EXPANDED RUNIC SKILLS SUB-MENU (3 Skills + Rank 5 Mastery Header) */}
           {battle.phase === 'PLAYER_MENU' && skillsOpen && (
-            <div className="flex flex-col items-end gap-2 w-full max-w-[360px]">
-              <div className="flex items-center justify-between gap-2 w-full">
-                <span className="bg-[#0b0e10]/95 border border-[#3d4d50] px-2.5 py-1 shadow-[2px_3px_8px_rgba(4,6,8,0.92)] text-[10px] font-sans uppercase tracking-[0.2em] text-[#5ccbc2] font-bold">
-                  Compétences · {cls.name}
-                </span>
+            <div className="flex flex-col items-end gap-1.5 w-full max-w-[375px]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 w-full">
+                <div className="flex items-center gap-1.5">
+                  <span className="bg-[#0b0e10]/95 border border-[#3d4d50] px-2 py-1 shadow-[2px_3px_8px_rgba(4,6,8,0.92)] text-[9.5px] font-sans uppercase tracking-[0.16em] text-[#5ccbc2] font-bold whitespace-nowrap">
+                    Compétences · {cls.name}
+                  </span>
+                  {rank >= 5 && (
+                    <span
+                      title={mastery.description}
+                      className="inline-flex items-center gap-1 px-1.5 py-1 bg-[#241b0c]/95 border border-[#c89b4b] text-[9px] font-sans font-bold uppercase text-[#f2d68d] whitespace-nowrap"
+                    >
+                      <Award className="w-3 h-3 text-[#e6c47c] shrink-0" />
+                      {mastery.name}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playUiClick();
                     setSkillsOpen(false);
                   }}
-                  className="bd-button px-2 py-0.5 bg-[#0e1215] hover:bg-[#1a2125] text-[#d5ccb8]/85 text-[10px] font-sans uppercase flex items-center gap-1"
+                  className="bd-button px-2 py-0.5 bg-[#0e1215] hover:bg-[#1a2125] text-[#d5ccb8]/85 text-[10px] font-sans uppercase flex items-center gap-1 shrink-0"
                 >
                   <ChevronLeft className="w-3 h-3" />
-                  <span>Retour [Échap]</span>
+                  <span>Retour</span>
                 </button>
               </div>
 
               {cls.battleSkills.map((skill, idx) => {
+                const requiredRank = skill.unlockRank ?? 1;
+                const unlocked = rank >= requiredRank;
                 const affordable = battle.ap >= skill.apCost;
-                const hotkeyLabel = idx === 0 ? '1 / A' : '2 / E';
+                const canCast = unlocked && affordable;
+                const hotkeyLabel = idx === 0 ? '1 / A' : idx === 1 ? '2 / E' : '3 / Z';
                 const targetTag =
                   skill.target === 'all'
                     ? 'Zone'
@@ -1319,37 +1750,46 @@ export const BattleHud: React.FC = () => {
                   <button
                     key={skill.id}
                     type="button"
-                    disabled={!affordable}
+                    disabled={!canCast}
                     onClick={() => {
-                      if (!affordable) return;
+                      if (!canCast) return;
                       soundEngine.playUiClick();
                       setSkillsOpen(false);
                       battleController.chooseSkill(skill.id);
                     }}
-                    className={`bd-button -skew-x-3 w-full px-4 py-3 text-left transition-all ${
-                      affordable
+                    className={`bd-button -skew-x-3 w-full px-3.5 py-2 text-left transition-all ${
+                      canCast
                         ? 'bg-gradient-to-r from-[#0b1013]/95 to-[#102226]/95 hover:from-[#12272c] hover:to-[#18353b] border-[#5ccbc2]/70'
-                        : 'bg-[#090c0e]/80 border-[#1e2326] opacity-40 cursor-not-allowed'
+                        : 'bg-[#090c0e]/80 border-[#1e2326] opacity-50 cursor-not-allowed'
                     }`}
                   >
-                    <div className="skew-x-3 space-y-1">
+                    <div className="skew-x-3 space-y-0.5">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-1.5 py-0.5 bg-[#5ccbc2] text-[#090c0e] font-sans font-extrabold text-[10px] border border-black shrink-0">
-                            {hotkeyLabel}
-                          </span>
-                          <span className="font-serif text-sm font-extrabold text-[#e4dbc8] truncate">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {unlocked ? (
+                            <span className="px-1.5 py-[1px] bg-[#5ccbc2] text-[#090c0e] font-sans font-extrabold text-[9.5px] border border-black shrink-0">
+                              {hotkeyLabel}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] bg-[#261c12] text-[#e6c47c] font-sans font-bold text-[9.5px] border border-[#c89b4b]/60 shrink-0">
+                              <Lock className="w-2.5 h-2.5" />
+                              Rang {requiredRank}
+                            </span>
+                          )}
+                          <span className="font-serif text-[13px] font-extrabold text-[#e4dbc8] truncate">
                             {skill.name}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="px-1.5 py-0.5 bg-[#07090b] border border-[#3d4548] text-[10px] font-sans uppercase text-[#cfc6b4]/75">
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="px-1 py-[1px] bg-[#07090b] border border-[#3d4548] text-[9px] font-sans uppercase text-[#cfc6b4]/75">
                             {targetTag}
                           </span>
                           <span
-                            className={`px-2 py-0.5 border border-black font-sans font-extrabold text-[11px] ${
-                              affordable
+                            className={`px-1.5 py-[1px] border border-black font-sans font-extrabold text-[10px] ${
+                              canCast
                                 ? 'bg-[#c89b4b] text-[#090c0e]'
+                                : !unlocked
+                                ? 'bg-[#2a2c30] text-parchment/60'
                                 : 'bg-[#401212] text-red-200'
                             }`}
                           >
@@ -1357,12 +1797,12 @@ export const BattleHud: React.FC = () => {
                           </span>
                         </div>
                       </div>
-                      <p className="text-[11px] font-body text-[#d5ccb8]/80 leading-snug">
+                      <p className="text-[10.5px] font-body text-[#d5ccb8]/80 leading-tight">
                         {skill.description}
                       </p>
                       {skill.qteBeats > 0 && (
-                        <div className="text-[10px] font-sans text-[#c89b4b]/85">
-                          QTE d&apos;impact : {skill.qteBeats}{' '}
+                        <div className="text-[9.5px] font-sans text-[#c89b4b]/85 leading-tight">
+                          QTE : {skill.qteBeats}{' '}
                           {skill.qteBeats > 1 ? 'frappes' : 'frappe'} · Brisure{' '}
                           {skill.breakPower}
                         </div>
@@ -1371,6 +1811,88 @@ export const BattleHud: React.FC = () => {
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* EXPANDED PROVISIONS / CONSUMABLES SUB-MENU */}
+          {battle.phase === 'PLAYER_MENU' && consumablesOpen && (
+            <div className="flex flex-col items-end gap-1.5 w-full max-w-[375px]">
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="bg-[#12100b]/95 border border-[#c89b4b]/55 px-2.5 py-1 shadow-[2px_3px_8px_rgba(4,6,8,0.92)] text-[10px] font-sans uppercase tracking-[0.18em] text-[#e6c47c] font-bold">
+                  Provisions · 0 Élan
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setConsumablesOpen(false);
+                  }}
+                  className="bd-button px-2 py-0.5 bg-[#0e1215] hover:bg-[#1a2125] text-[#d5ccb8]/85 text-[10px] font-sans uppercase flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-3 h-3" />
+                  <span>Retour [Échap]</span>
+                </button>
+              </div>
+
+              {(['cidre_ker_ys', 'baume_tourbe', 'huile_lanterne', 'sel_iroise'] as const).map(
+                (cid, idx) => {
+                  const def = CONSUMABLES_CATALOG[cid];
+                  const stock = consumables[cid] ?? 0;
+                  const cidreFull = cid === 'cidre_ker_ys' && hp >= maxHp;
+                  const usable = stock > 0 && !cidreFull;
+
+                  return (
+                    <button
+                      key={cid}
+                      type="button"
+                      disabled={!usable}
+                      onClick={() => {
+                        if (!usable) return;
+                        soundEngine.playUiClick();
+                        setConsumablesOpen(false);
+                        battleController.chooseConsumable(cid);
+                      }}
+                      className={`bd-button -skew-x-3 w-full px-3 py-1.5 text-left transition-all ${
+                        usable
+                          ? 'bg-gradient-to-r from-[#101210]/95 to-[#1f1910]/95 hover:from-[#1d1c16] hover:to-[#2e2416] border-[#c89b4b]/60'
+                          : 'bg-[#090c0e]/80 border-[#1e2326] opacity-45 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="skew-x-3 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-5 h-5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10px] border border-black flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0 border border-black"
+                                style={{ backgroundColor: def.accentColor }}
+                              />
+                              <span className="font-serif text-[12.5px] font-bold text-[#ece3d0] truncate">
+                                {def.name}
+                              </span>
+                            </div>
+                            <p className="text-[10px] font-body text-[#d5ccb8]/80 leading-tight">
+                              {def.description}
+                              {cidreFull ? ' (PV pleins)' : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-sans font-bold tabular-nums border shrink-0 ${
+                            stock > 0
+                              ? 'bg-[#17130d] border-[#c89b4b]/60 text-[#f0d388]'
+                              : 'bg-[#0c1013] border-[#2e3539] text-parchment/45'
+                          }`}
+                        >
+                          {stock}/{CONSUMABLE_MAX_CARRY}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                }
+              )}
             </div>
           )}
 

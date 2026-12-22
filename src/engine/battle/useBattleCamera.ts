@@ -30,7 +30,10 @@ function isRangedOrAoeSkill(skillId: string): boolean {
     skillId === 'harpon-abysses' ||
     skillId === 'gwerz-dissonance' ||
     skillId === 'marque-annwn' ||
-    skillId === 'etreinte-ronces'
+    skillId === 'etreinte-ronces' ||
+    skillId === 'seisme-alignements' ||
+    skillId === 'vague-iroise' ||
+    skillId === 'requiem-ys'
   );
 }
 
@@ -438,15 +441,34 @@ export function useBattleCamera(): void {
           lerpSpeed = 6.0;
         }
       } else if (
-        (cin.kind === 'skill' || cin.kind === 'lantern_heal') &&
+        (cin.kind === 'skill' || cin.kind === 'lantern_heal' || cin.kind === 'consumable') &&
         cin.subPhase !== 'none'
       ) {
         const skillId = cin.skillId;
-        const selfOrbital = cin.kind === 'lantern_heal' || isSelfOrbitalSkill(skillId);
+        const isOffensiveConsumable =
+          cin.kind === 'consumable' && skillId === 'sel_iroise';
+        const selfOrbital =
+          cin.kind === 'lantern_heal' ||
+          (cin.kind === 'consumable' && !isOffensiveConsumable) ||
+          isSelfOrbitalSkill(skillId);
         const rangedAoe = isRangedOrAoeSkill(skillId);
         const isBriseMenhir = skillId === 'brise-menhir';
 
-        if (selfOrbital) {
+        if (isOffensiveConsumable) {
+          tp.set(
+            heroHomeX - fwdX * 1.95 + rightX * 2.15,
+            heroHomeY + 1.48,
+            heroHomeZ - fwdZ * 1.95 + rightZ * 2.15
+          );
+          tl.set(
+            enemyHomeX * 0.72 + heroHomeX * 0.28,
+            enemyHomeY + enemyFocusHeight * 0.9,
+            enemyHomeZ * 0.72 + heroHomeZ * 0.28
+          );
+          targetFov = cin.subPhase === 'impact_slowmo' ? 41 : 45;
+          targetRoll = 0.024;
+          lerpSpeed = 7.4;
+        } else if (selfOrbital) {
           const arcAngle = -0.45 + cin.progress * 1.45;
           const dist = 3.35 - Math.sin(cin.progress * Math.PI) * 0.25;
           const cosA = Math.cos(arcAngle);
@@ -504,11 +526,15 @@ export function useBattleCamera(): void {
             rb.stageCenterZ + Math.cos(orbAng) * radius
           );
           const lookFocusX =
-            skillId === 'harpon-abysses' || skillId === 'marque-annwn'
+            skillId === 'harpon-abysses' ||
+            skillId === 'marque-annwn' ||
+            skillId === 'requiem-ys'
               ? (rb.stageCenterX + enemyHomeX) * 0.5
               : rb.stageCenterX + fwdX * 1.65;
           const lookFocusZ =
-            skillId === 'harpon-abysses' || skillId === 'marque-annwn'
+            skillId === 'harpon-abysses' ||
+            skillId === 'marque-annwn' ||
+            skillId === 'requiem-ys'
               ? (rb.stageCenterZ + enemyHomeZ) * 0.5
               : rb.stageCenterZ + fwdZ * 1.65;
           tl.set(lookFocusX, rb.stageY + 1.5, lookFocusZ);

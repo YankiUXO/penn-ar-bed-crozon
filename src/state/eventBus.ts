@@ -33,6 +33,9 @@ export type GameEventMap = {
   BRASPARTS_BELL_RUNG: undefined;
   BOUNTY_ACCEPTED: { bountyId: string; title: string };
   GAME_SAVED: { manual: boolean };
+  RANK_UP: { prevRank: number; nextRank: number; title: string };
+  CONSUMABLE_USED: { id: string; inBattle: boolean };
+  WAYSIDE_PURIFIED: { siteId: string; name: string };
 };
 
 type Listener<T> = (payload: T) => void;

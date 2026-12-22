@@ -8,6 +8,7 @@ import {
   LORE_STELES,
   PIERS,
   PierId,
+  WAYSIDE_SITES,
   WORLD_LANDMARKS,
   YEUN_WATER_LEVEL,
   getCreekCenterZ,
@@ -440,6 +441,15 @@ export function getInlandBoulderTransforms(): ReadonlyArray<BoulderTransform> {
     if (Math.hypot(x - WORLD_LANDMARKS.barrowTumulus.x, z - WORLD_LANDMARKS.barrowTumulus.z) < 7.8) continue;
     if (Math.hypot(x - BARROW_PORTAL.x, z - BARROW_PORTAL.z) < 3.2) continue;
     if (Math.hypot(x - BARROW_BATTLE_STAGE.x, z - BARROW_BATTLE_STAGE.z) < 5.9) continue;
+    // Wayside cursed stone clearing (keeps ws_crozon_moor and any inland wayside clear)
+    let nearWayside = false;
+    for (let w = 0; w < WAYSIDE_SITES.length; w++) {
+      if (Math.hypot(x - WAYSIDE_SITES[w].x, z - WAYSIDE_SITES[w].z) < 6.5) {
+        nearWayside = true;
+        break;
+      }
+    }
+    if (nearWayside) continue;
     // Country lane clearance (keeps boulders cleanly off road even at max boulder radius)
     if (getDistanceToCountryLane(x, z) < 2.65) continue;
     // Keep away from Lore Steles
@@ -1042,6 +1052,14 @@ function buildStaticWorldColliders(): ColliderStats {
   for (let i = 0; i < LORE_STELES.length; i++) {
     const st = LORE_STELES[i];
     addCircle('megalith', st.id, st.x, st.z, 0.45, 1.4, false);
+  }
+
+  // 3E2. V13 Wayside Cursed Stones & Miniature Dolmens (8 static megalith colliders)
+  for (let i = 0; i < WAYSIDE_SITES.length; i++) {
+    const site = WAYSIDE_SITES[i];
+    const r = site.kind === 'petit_dolmen' ? 1.45 : 0.95;
+    const height = site.kind === 'petit_dolmen' ? 2.4 : 3.1;
+    addCircle('megalith', `wayside_${site.id}`, site.x, site.z, r, height, true);
   }
 
   // 3F. V11 Finistère Permanent Landmarks

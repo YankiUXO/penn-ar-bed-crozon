@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import {
+  Award,
   Backpack,
   Bell,
   BookOpen,
   CheckCircle2,
   Circle,
   Compass,
+  FlaskConical,
   Gem,
   Lock,
   ScrollText,
@@ -18,7 +20,13 @@ import {
   countFinistereSeals,
   getBountyStatus,
 } from '../config/bounties';
-import { LORE_STELES, WORLD_REGIONS } from '../config/crozonWorld';
+import { CHARACTER_CLASSES } from '../config/classes';
+import {
+  CONSUMABLE_LIST,
+  CONSUMABLE_MAX_CARRY,
+} from '../config/consumables';
+import { LORE_STELES, WAYSIDE_SITES, WORLD_REGIONS } from '../config/crozonWorld';
+import { CLASS_MASTERIES, getRankProgress, MAX_RANK } from '../config/progression';
 import { RELIC_LIST, RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { LogbookEntry, useGameStore } from '../state/gameStore';
@@ -62,6 +70,15 @@ const BOUNTY_STATUS_META: Record<
 export const LogbookDrawer: React.FC = () => {
   const logbookOpen = useGameStore((s) => s.logbookOpen);
   const toggleLogbook = useGameStore((s) => s.toggleLogbook);
+  const mode = useGameStore((s) => s.mode);
+  const classId = useGameStore((s) => s.classId);
+  const hp = useGameStore((s) => s.hp);
+  const maxHp = useGameStore((s) => s.maxHp);
+  const xp = useGameStore((s) => s.xp);
+  const rank = useGameStore((s) => s.rank);
+  const consumables = useGameStore((s) => s.consumables);
+  const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
+  const useExplorationCidre = useGameStore((s) => s.useExplorationCidre);
   const logbook = useGameStore((s) => s.logbook);
   const inventory = useGameStore((s) => s.inventory);
   const relics = useGameStore((s) => s.relics);
@@ -89,6 +106,12 @@ export const LogbookDrawer: React.FC = () => {
   const sealsCount = countFinistereSeals(bountyProgress);
   const regionalBounties = BOUNTY_LIST.filter((b) => !b.isMainCall);
   const bellReady = sealsCount >= 3 && !braspartsBellRung;
+  const rankInfo = getRankProgress(xp);
+  const cls = CHARACTER_CLASSES[classId];
+  const rank3Skill = cls.battleSkills[2];
+  const mastery = CLASS_MASTERIES[classId];
+  const canDrinkCidre =
+    mode === 'FOOT' && hp < maxHp && (consumables.cidre_ker_ys ?? 0) > 0;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#06080a]/65 backdrop-blur-[2px]">
@@ -158,9 +181,175 @@ export const LogbookDrawer: React.FC = () => {
         </nav>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {activeTab === 'quests' && (
             <>
+              {/* Rang, XP & Maîtrise */}
+              <section className="p-3 border border-[#c89b4b]/50 bg-[#12100b]/90 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Award className="w-4 h-4 text-[#c89b4b] shrink-0" />
+                    <h3 className="font-serif text-sm font-bold text-[#ece3d0]">
+                      Rang, XP &amp; Maîtrise
+                    </h3>
+                  </div>
+                  <span className="px-2 py-0.5 bg-[#231b0d] border border-[#c89b4b]/65 text-[10px] font-sans font-bold uppercase text-[#f0d388] tabular-nums shrink-0">
+                    Rang {rank} / {MAX_RANK}
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] font-sans text-parchment/75 tabular-nums">
+                    <span>
+                      Expérience : <strong className="text-[#e6c47c]">{xp} XP</strong>
+                    </span>
+                    <span>
+                      {rankInfo.nextRankXp !== null
+                        ? `Prochain rang : ${rankInfo.nextRankXp} XP`
+                        : 'Rang maximal atteint'}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-[#07090b] border border-[#343c40] overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#8b6826] via-[#c89b4b] to-[#5ccbc2] transition-all duration-300"
+                      style={{
+                        width: `${Math.max(4, Math.min(100, rankInfo.progressRatio * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-sans text-parchment/60 tabular-nums">
+                    <span>
+                      +8% PV / +6% ATQ par rang (×{rankInfo.hpMultiplier.toFixed(2)} PV · ×
+                      {rankInfo.atkMultiplier.toFixed(2)} ATQ)
+                    </span>
+                    <span className="text-[#9ce3dc]">
+                      Pierres &amp; Dolmens : {purifiedWaysides.length}/{WAYSIDE_SITES.length}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-parchment/10">
+                  <div
+                    className={`p-2 border text-[10px] font-sans ${
+                      rank >= 3
+                        ? 'bg-[#0d2224]/85 border-[#5ccbc2]/55 text-[#9ce3dc]'
+                        : 'bg-[#0a0d0f]/80 border-[#2b3236] text-parchment/55'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-bold uppercase tracking-wider text-[9px]">
+                      <span>Comp. Rang 3</span>
+                      {rank >= 3 ? (
+                        <CheckCircle2 className="w-3 h-3 text-[#5ccbc2] shrink-0" />
+                      ) : (
+                        <Lock className="w-3 h-3 text-parchment/40 shrink-0" />
+                      )}
+                    </div>
+                    <div className="font-serif text-[11px] font-bold mt-0.5 text-[#e6dcc8]">
+                      {rank3Skill ? rank3Skill.name : 'Technique ultime'}
+                    </div>
+                  </div>
+                  <div
+                    className={`p-2 border text-[10px] font-sans ${
+                      rank >= 5
+                        ? 'bg-[#221a0c]/90 border-[#c89b4b]/65 text-[#f0d388]'
+                        : 'bg-[#0a0d0f]/80 border-[#2b3236] text-parchment/55'
+                    }`}
+                    title={mastery.description}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-bold uppercase tracking-wider text-[9px]">
+                      <span>Maîtrise Rang 5</span>
+                      {rank >= 5 ? (
+                        <CheckCircle2 className="w-3 h-3 text-[#c89b4b] shrink-0" />
+                      ) : (
+                        <Lock className="w-3 h-3 text-parchment/40 shrink-0" />
+                      )}
+                    </div>
+                    <div className="font-serif text-[11px] font-bold mt-0.5 text-[#e6dcc8]">
+                      {mastery.name}
+                    </div>
+                    <div className="text-[9.5px] font-body leading-tight mt-0.5 opacity-85">
+                      {mastery.description}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Besace de Provisions */}
+              <section className="p-3 border border-[#3a4a4e]/80 bg-[#0d1114]/90 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-[0.16em] text-[#5ccbc2] font-semibold">
+                    <FlaskConical className="w-4 h-4" />
+                    <span>Besace de Provisions</span>
+                  </div>
+                  <span className="text-[10px] font-sans text-parchment/60 tabular-nums">
+                    Max {CONSUMABLE_MAX_CARRY} / type
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {CONSUMABLE_LIST.map((def) => {
+                    const count = consumables[def.id] ?? 0;
+                    const isCidre = def.id === 'cidre_ker_ys';
+                    return (
+                      <div
+                        key={def.id}
+                        className="px-2.5 py-1.5 bg-[#090c0e]/90 border border-[#2c3438] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0 border border-black"
+                              style={{ backgroundColor: def.accentColor }}
+                            />
+                            <span className="font-serif text-xs font-bold text-[#e6dcc8]">
+                              {def.name}
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] font-body text-parchment/70 leading-tight mt-0.5">
+                            {def.description}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-sans font-bold tabular-nums border ${
+                              count > 0
+                                ? 'bg-[#17130d] border-[#c89b4b]/55 text-[#e6c47c]'
+                                : 'bg-[#0a0d0f] border-[#293034] text-parchment/40'
+                            }`}
+                          >
+                            {count}/{CONSUMABLE_MAX_CARRY}
+                          </span>
+                          {isCidre && (
+                            <button
+                              type="button"
+                              disabled={!canDrinkCidre}
+                              onClick={() => {
+                                if (!canDrinkCidre) return;
+                                soundEngine.playUiClick();
+                                useExplorationCidre();
+                              }}
+                              title={
+                                mode !== 'FOOT'
+                                  ? 'Utilisable à pied'
+                                  : hp >= maxHp
+                                  ? 'Vitalité déjà pleine'
+                                  : count <= 0
+                                  ? 'Plus de Cidre en besace'
+                                  : 'Boire un Cidre de Ker-Ys (+45% PV)'
+                              }
+                              className="bd-button px-2 py-0.5 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-sans font-bold text-[10px] uppercase disabled:bg-[#1a1f22] disabled:text-parchment/40 disabled:border-[#2c3438] disabled:cursor-not-allowed"
+                            >
+                              Boire
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* L'Appel de Brasparts Tracker */}
               <section
                 className={`p-3.5 border space-y-3 ${

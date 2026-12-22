@@ -160,6 +160,20 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (e.code === 'KeyC' && !e.repeat && !isTyping) {
+        if (
+          state.mode === 'FOOT' &&
+          !overlayBlockingHotkeys &&
+          !state.settingsOpen &&
+          !state.worldMapOpen &&
+          !state.logbookOpen
+        ) {
+          e.preventDefault();
+          state.useExplorationCidre();
+        }
+        return;
+      }
+
       if (e.code === 'Escape') {
         if (state.settingsOpen) {
           e.preventDefault();

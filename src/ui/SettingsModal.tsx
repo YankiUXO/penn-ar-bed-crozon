@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
-import { WORLD_REGIONS } from '../config/crozonWorld';
+import { WAYSIDE_SITES, WORLD_REGIONS } from '../config/crozonWorld';
 import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { GraphicsQuality, useGameStore } from '../state/gameStore';
@@ -287,9 +287,10 @@ export const SettingsModal: React.FC = () => {
                       {CHARACTER_CLASSES[saveSummary.classId].name}
                     </div>
                     <div className="text-[11px] text-parchment/65 tabular-nums">
-                      Reliques {saveSummary.relicsCount}/{RELIC_LIST.length} · Sceaux{' '}
-                      {saveSummary.sealsCount}/3 · Régions {saveSummary.regionsCount}/
-                      {Object.keys(WORLD_REGIONS).length}
+                      Rang {saveSummary.rank} · Pierres {saveSummary.purifiedWaysidesCount}/
+                      {WAYSIDE_SITES.length} · Reliques {saveSummary.relicsCount}/
+                      {RELIC_LIST.length} · Sceaux {saveSummary.sealsCount}/3 · Régions{' '}
+                      {saveSummary.regionsCount}/{Object.keys(WORLD_REGIONS).length}
                       {saveSummary.braspartsBellRung ? ' · Cloche sonnée' : ''}
                     </div>
                   </div>
@@ -433,8 +434,8 @@ export const SettingsModal: React.FC = () => {
                 ['Flèches / Souris', 'Caméra libre (clic) ou orbite douce (Clic D)'],
                 ['Espace (Explo)', 'Esquive / Ramer en rythme / QTE'],
                 ['E (Explo)', 'Interagir (Menhir, Autel, Stèles, Faille, Yann)'],
-                ['F / R', 'Lanterne de ceinture / Sort runique'],
-                ['1 · 2 · 3 · 4 (Combat)', 'Attaque, Compétences, Garde, Lanterne'],
+                ['F / R / C', 'Lanterne / Sort runique / Cidre de Ker-Ys'],
+                ['1–5 (Combat)', 'Attaque, Compétences, Garde, Lanterne, Provisions'],
                 ['Espace (Combat)', 'QTE Critique · Esquive (Or & Écarlate)'],
                 ['E / Clic D (Combat)', 'Parade Parfaite (Attaques Or uniquement)'],
                 ['Tab / Q · D (Combat)', 'Changer de cible spectrale'],
