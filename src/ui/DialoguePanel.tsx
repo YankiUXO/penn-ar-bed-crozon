@@ -77,6 +77,13 @@ export const DialoguePanel: React.FC = () => {
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
   const relics = useGameStore((s) => s.relics);
   const classId = useGameStore((s) => s.classId);
+  const penHirCleared = useGameStore((s) => s.penHirCleared);
+  const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
+  const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
+  const hermitMet = useGameStore((s) => s.hermitMet);
+  const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
+  const acceptedBounties = useGameStore((s) => s.acceptedBounties);
+  const discoveredRegions = useGameStore((s) => s.discoveredRegions);
 
   const [customText, setCustomText] = useState('');
   const [attachSangFroid, setAttachSangFroid] = useState(false);
@@ -164,11 +171,53 @@ export const DialoguePanel: React.FC = () => {
       });
     }
 
-    return choices.slice(0, 4);
-  }, [banishedWraiths, classId, menhirActivated, openSeaUnlocked, yann.secrets]);
+    const sealsCount =
+      (penHirCleared ? 1 : 0) + (yeunElezCleared ? 1 : 0) + (rochRuzCleared ? 1 : 0);
+    const hasFinistereProgress =
+      sealsCount > 0 ||
+      hermitMet ||
+      acceptedBounties.length > 0 ||
+      discoveredRegions.some(
+        (r) => r === 'pen_hir' || r === 'yeun_elez' || r === 'roch_ruz' || r === 'brasparts'
+      );
+
+    if (braspartsBellRung) {
+      choices.push({
+        id: 'ask_brasparts_bell_rung',
+        label: 'Annoncer que le Glas de Brasparts a fendu le Voile',
+        playerText:
+          "J'ai sonné la grande cloche de Mont Saint-Michel de Brasparts auprès de Frère Ronan. L'airain a répondu au glas englouti d'Ys — le sens-tu jusqu'ici ?",
+      });
+    } else if (hasFinistereProgress) {
+      choices.push({
+        id: 'ask_finistere_seals',
+        label: hermitMet
+          ? 'Parler de Frère Ronan et de la Cloche de Brasparts'
+          : 'Interroger Yann sur les 3 sceaux du Finistère',
+        playerText: hermitMet
+          ? `J'ai rencontré Frère Ronan au Mont Saint-Michel de Brasparts (${sealsCount}/3 sceaux brisés). Que sais-tu de la cloche d'airain qui répond à Ys ?`
+          : `On parle de trois sceaux — Pen-Hir, le Gouffre du Youdig et Roc'h Ruz (${sealsCount}/3 brisés). Que sait le veilleur de Crozon de ces hauts-lieux ?`,
+      });
+    }
+
+    return choices.slice(0, 5);
+  }, [
+    acceptedBounties.length,
+    banishedWraiths,
+    braspartsBellRung,
+    classId,
+    discoveredRegions,
+    hermitMet,
+    menhirActivated,
+    openSeaUnlocked,
+    penHirCleared,
+    rochRuzCleared,
+    yann.secrets,
+    yeunElezCleared,
+  ]);
 
   const katellChoices = useMemo<QuickChoice[]>(() => {
-    return [
+    const choices: QuickChoice[] = [
       {
         id: 'katell_barrow',
         label: barrowCleared
@@ -197,7 +246,50 @@ export const DialoguePanel: React.FC = () => {
           'Tu m’observes depuis mon arrivée près du foyer, Katell. Que disent les vieux signes sur ma voie ?',
       },
     ];
-  }, [barrowCleared]);
+
+    const sealsCount =
+      (penHirCleared ? 1 : 0) + (yeunElezCleared ? 1 : 0) + (rochRuzCleared ? 1 : 0);
+    const hasRegionalBounty = acceptedBounties.some((b) => b !== 'quest_brasparts');
+    const foundOuterRegion = discoveredRegions.some(
+      (r) => r === 'pen_hir' || r === 'yeun_elez' || r === 'roch_ruz' || r === 'brasparts'
+    );
+
+    if (braspartsBellRung) {
+      choices.push({
+        id: 'katell_brasparts_bell',
+        label: 'Évoquer le Glas de Brasparts qui a retenti sur les landes',
+        playerText:
+          "La cloche de Saint-Michel de Brasparts a sonné par-delà le brouillard, Katell. L'entends-tu apaiser la tourbe et les flots ?",
+      });
+    } else if (hermitMet || acceptedBounties.includes('quest_brasparts') || discoveredRegions.includes('brasparts')) {
+      choices.push({
+        id: 'katell_ronan',
+        label: 'Interroger Katell sur Frère Ronan et Brasparts',
+        playerText:
+          `Que racontent les anciens du hameau au sujet de Frère Ronan et du Mont Saint-Michel de Brasparts (${sealsCount}/3 sceaux brisés) ?`,
+      });
+    } else if (hasRegionalBounty || sealsCount > 0 || foundOuterRegion) {
+      choices.push({
+        id: 'katell_finistere',
+        label: 'Parler des avis de la taverne et des terres du Finistère',
+        playerText:
+          `Des avis scellés évoquent Pen-Hir, le Youdig et Roc'h Ruz (${sealsCount}/3 sceaux brisés). Quel danger guette les routes hors du hameau ?`,
+      });
+    }
+
+    return choices;
+  }, [
+    acceptedBounties,
+    barrowCleared,
+    braspartsBellRung,
+    discoveredRegions,
+    hermitMet,
+    penHirCleared,
+    rochRuzCleared,
+    yeunElezCleared,
+  ]);
+
+  if (activeNpc === 'ronan') return null;
 
   const activeChoices = isKatell ? katellChoices : yannChoices;
 
@@ -267,7 +359,7 @@ export const DialoguePanel: React.FC = () => {
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between p-3 md:p-4 select-none">
       {/* Subtle bottom atmospheric gradient only — upper ~56% stays 100% open to the live 3D NPC Dialogue Camera! */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[44%] -z-10 bg-gradient-to-t from-[#06080a]/95 via-[#07090b]/72 to-transparent" />
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[44%] -z-10 bg-gradient-to-t from-[#06080a]/95 via-[#07090b]/70 to-transparent" />
 
       {/* TOP BAR: Compact Dark-Iron NPC Status Strip (Left) + Leave/Journal (Right) */}
       <div className="flex items-start justify-between gap-3">
@@ -308,7 +400,7 @@ export const DialoguePanel: React.FC = () => {
                 soundEngine.playUiClick();
                 healFromKatell();
               }}
-              className="bd-button w-full px-3 py-1.5 bg-[#1b150c]/92 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5"
+              className="bd-button w-full px-3 py-1.5 bg-[#1b150c]/90 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5"
             >
               <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
               <span>
@@ -413,7 +505,7 @@ export const DialoguePanel: React.FC = () => {
         {/* Top-Right Compact Actions */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           {!isKatell && openSeaUnlocked && (
-            <span className="px-2.5 py-1.5 text-[10.5px] font-sans font-semibold bg-[#0e2326]/92 border border-[#5ccbc2]/50 text-[#7de0d8] shadow-[0_3px_10px_rgba(0,0,0,0.8)]">
+            <span className="px-2.5 py-1.5 text-[10.5px] font-sans font-semibold bg-[#0e2326]/90 border border-[#5ccbc2]/50 text-[#7de0d8] shadow-[0_3px_10px_rgba(0,0,0,0.8)]">
               Passe du Large ouverte
             </span>
           )}
@@ -423,7 +515,7 @@ export const DialoguePanel: React.FC = () => {
               soundEngine.playUiClick();
               setHistoryOpen((v) => !v);
             }}
-            className="bd-button px-2.5 py-1.5 bg-[#0e1215]/92 hover:bg-[#1a2126] text-[#d6ccb8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
+            className="bd-button px-2.5 py-1.5 bg-[#0e1215]/90 hover:bg-[#1a2126] text-[#d6ccb8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
           >
             <History className="w-3.5 h-3.5 text-[#c89b4b]" />
             <span>Journal ({activeHistory.length})</span>
@@ -439,7 +531,7 @@ export const DialoguePanel: React.FC = () => {
               soundEngine.playUiClick();
               closeDialogue();
             }}
-            className="bd-button px-3 py-1.5 bg-[#12171b]/92 hover:bg-[#22292f] text-[#e6dcc8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
+            className="bd-button px-3 py-1.5 bg-[#12171b]/90 hover:bg-[#22292f] text-[#e6dcc8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5 text-[#c89b4b]" />
             <span>Prendre congé [Échap]</span>
@@ -570,8 +662,8 @@ export const DialoguePanel: React.FC = () => {
                       onClick={() => handleSelectChoice(choice)}
                       className={`bd-button text-left px-3 py-1.5 text-xs md:text-[13px] leading-snug transition-colors disabled:opacity-50 ${
                         choice.tension
-                          ? 'bg-[#221a10]/92 hover:bg-[#312516] text-[#ece3d0] border-[#c89b4b]/55'
-                          : 'bg-[#101518]/92 hover:bg-[#1a2227] text-[#dfd6c3]'
+                          ? 'bg-[#221a10]/90 hover:bg-[#312516] text-[#ece3d0] border-[#c89b4b]/55'
+                          : 'bg-[#101518]/90 hover:bg-[#1a2227] text-[#dfd6c3]'
                       }`}
                     >
                       {choice.tension && (
@@ -601,7 +693,7 @@ export const DialoguePanel: React.FC = () => {
                           ? 'Parlez librement à Katell en français (tumulus, tisane, Yann, Ys…)'
                           : 'Parlez librement à Yann en français (Ys, menhir, passe, chapelle…)'
                       }
-                      className="flex-1 px-3 py-1.5 bg-[#07090b]/95 border border-[#343c40] text-xs sm:text-sm text-[#e6dcc8] placeholder:text-parchment/38 focus:outline-none focus:border-[#c89b4b]"
+                      className="flex-1 px-3 py-1.5 bg-[#07090b]/95 border border-[#343c40] text-xs sm:text-sm text-[#e6dcc8] placeholder:text-parchment/40 focus:outline-none focus:border-[#c89b4b]"
                     />
                     <button
                       type="submit"

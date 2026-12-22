@@ -1,18 +1,28 @@
 import React, { useEffect, useState } from 'react';
 import {
   Cpu,
+  HardDrive,
   Keyboard,
   KeyRound,
   Monitor,
   Music,
+  RotateCcw,
   Save,
   Trash2,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { CHARACTER_CLASSES } from '../config/classes';
+import { WORLD_REGIONS } from '../config/crozonWorld';
+import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { GraphicsQuality, useGameStore } from '../state/gameStore';
+import {
+  formatSaveTimestamp,
+  getSaveSummary,
+  SaveSummary,
+} from '../state/saveSystem';
 
 const QUALITY_OPTIONS: Array<{
   id: GraphicsQuality;
@@ -25,12 +35,16 @@ const QUALITY_OPTIONS: Array<{
 ];
 
 export const SettingsModal: React.FC = () => {
+  const mode = useGameStore((s) => s.mode);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const toggleSettings = useGameStore((s) => s.toggleSettings);
   const geminiApiKey = useGameStore((s) => s.geminiApiKey);
   const llmMode = useGameStore((s) => s.llmMode);
   const setGeminiApiKey = useGameStore((s) => s.setGeminiApiKey);
   const pushToast = useGameStore((s) => s.pushToast);
+  const lastSavedAt = useGameStore((s) => s.lastSavedAt);
+  const saveExpedition = useGameStore((s) => s.saveExpedition);
+  const clearSaveAndReset = useGameStore((s) => s.clearSaveAndReset);
 
   const musicVolume = useGameStore((s) => s.musicVolume);
   const sfxVolume = useGameStore((s) => s.sfxVolume);
@@ -45,10 +59,25 @@ export const SettingsModal: React.FC = () => {
   const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
 
   const [draftKey, setDraftKey] = useState(geminiApiKey);
+  const [saveSummary, setSaveSummary] = useState<SaveSummary | null>(() => getSaveSummary());
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     setDraftKey(geminiApiKey);
   }, [geminiApiKey, settingsOpen]);
+
+  useEffect(() => {
+    setSaveSummary(getSaveSummary());
+    if (!settingsOpen) {
+      setConfirmReset(false);
+    }
+  }, [settingsOpen, lastSavedAt]);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const t = window.setTimeout(() => setConfirmReset(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [confirmReset]);
 
   if (!settingsOpen) return null;
 
@@ -76,7 +105,7 @@ export const SettingsModal: React.FC = () => {
     QUALITY_OPTIONS.find((q) => q.id === graphicsQuality) ?? QUALITY_OPTIONS[2];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/78 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/80 backdrop-blur-sm p-4">
       <div className="bd-panel w-full max-w-xl overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#343c40] bg-[#090c0e]/85 flex items-center justify-between">
@@ -232,6 +261,102 @@ export const SettingsModal: React.FC = () => {
                   onChange={(e) => setSfxVolume(Number(e.target.value) / 100)}
                   className="w-full accent-[#5ccbc2] cursor-pointer"
                 />
+              </div>
+            </div>
+          </section>
+
+          {/* Expedition Save (localStorage) */}
+          <section className="pt-4 border-t border-parchment/15 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
+                <HardDrive className="w-4 h-4" />
+                <span>Sauvegarde de l&apos;Expédition (localStorage)</span>
+              </div>
+              {saveSummary && (
+                <span className="text-[10.5px] font-sans text-[#5ccbc2] tabular-nums">
+                  {formatSaveTimestamp(saveSummary.savedAt)}
+                </span>
+              )}
+            </div>
+
+            <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3.5 space-y-3">
+              {saveSummary ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
+                  <div>
+                    <div className="font-serif font-bold text-[#e6dcc8]">
+                      {CHARACTER_CLASSES[saveSummary.classId].name}
+                    </div>
+                    <div className="text-[11px] text-parchment/65 tabular-nums">
+                      Reliques {saveSummary.relicsCount}/{RELIC_LIST.length} · Sceaux{' '}
+                      {saveSummary.sealsCount}/3 · Régions {saveSummary.regionsCount}/
+                      {Object.keys(WORLD_REGIONS).length}
+                      {saveSummary.braspartsBellRung ? ' · Cloche sonnée' : ''}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs italic text-parchment/60">Aucune sauvegarde</p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={mode === 'CLASS_SELECT'}
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    saveExpedition(true);
+                  }}
+                  title={
+                    mode === 'CLASS_SELECT'
+                      ? 'Démarrez une expédition avant de sauvegarder'
+                      : "Enregistrer l'avancée actuelle"
+                  }
+                  className="bd-button px-4 py-2 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Sauvegarder</span>
+                </button>
+
+                {confirmReset ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        clearSaveAndReset();
+                        setConfirmReset(false);
+                        toggleSettings(false);
+                      }}
+                      className="bd-button px-3.5 py-2 bg-[#7a1e1e] hover:bg-[#992626] border-[#d95b5b] text-red-100 font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Confirmer la suppression</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setConfirmReset(false);
+                      }}
+                      className="bd-button px-3 py-2 bg-[#14191d] hover:bg-[#1f262c] text-parchment/80 font-sans text-xs uppercase tracking-wider"
+                    >
+                      Annuler
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!saveSummary && mode === 'CLASS_SELECT'}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setConfirmReset(true);
+                    }}
+                    className="bd-button px-3.5 py-2 bg-[#171d20] hover:bg-[#4f1414]/80 border-[#5b3030] text-parchment/85 font-sans text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#cf6969]" />
+                    <span>Réinitialiser</span>
+                  </button>
+                )}
               </div>
             </div>
           </section>

@@ -86,12 +86,25 @@ const BearingCompass: React.FC = () => {
 
       const region = getWorldRegion(actorX, actorZ);
 
+      const allSealsCleared =
+        store.penHirCleared && store.yeunElezCleared && store.rochRuzCleared;
+
       let objX: number = WORLD_LANDMARKS.coveOverlook.x;
       let objZ: number = WORLD_LANDMARKS.coveOverlook.z;
       let objName = 'Crique de Crozon';
       let objColor = '#c89b4b';
 
-      if (region === 'pen_hir' && !store.penHirCleared) {
+      if (allSealsCleared && !store.braspartsBellRung) {
+        objX = WORLD_LANDMARKS.braspartsChapel.x;
+        objZ = WORLD_LANDMARKS.braspartsChapel.z;
+        objName = 'Cloche · Brasparts';
+        objColor = '#e6c47c';
+      } else if (store.braspartsBellRung && store.openSeaUnlocked) {
+        objX = WORLD_LANDMARKS.openSeaGate.x;
+        objZ = WORLD_LANDMARKS.openSeaGate.z;
+        objName = 'Passe · Fin V.';
+        objColor = '#e6c47c';
+      } else if (region === 'pen_hir' && !store.penHirCleared) {
         objX = WORLD_LANDMARKS.penHirEncounter.x;
         objZ = WORLD_LANDMARKS.penHirEncounter.z;
         objName = 'Pen-Hir';
@@ -687,6 +700,7 @@ export const DiegeticHud: React.FC = () => {
   const penHirCleared = useGameStore((s) => s.penHirCleared);
   const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
+  const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
   const relics = useGameStore((s) => s.relics);
   const activeRegionBanner = useGameStore((s) => s.activeRegionBanner);
 
@@ -752,9 +766,19 @@ export const DiegeticHud: React.FC = () => {
   const spellReady = spellReadyRatio >= 0.99;
 
   // Dynamic Finistère Open World & Cove Vertical Slice Objective Tracker
+  const sealsCount =
+    (penHirCleared ? 1 : 0) + (yeunElezCleared ? 1 : 0) + (rochRuzCleared ? 1 : 0);
+  const allSealsCleared = sealsCount >= 3;
+
   let currentObjective = '';
   let objectiveSub = '';
-  if (currentRegion === 'pen_hir' && !penHirCleared) {
+  if (allSealsCleared && !braspartsBellRung) {
+    currentObjective = 'Mont Saint-Michel de Brasparts — Sonner la Cloche du Sanctuaire';
+    objectiveSub = 'Les 3 sceaux du Finistère sont brisés · Faites retentir l’airain pour fendre le Voile';
+  } else if (braspartsBellRung && openSeaUnlocked) {
+    currentObjective = 'Passe du Large — Fin Véritable';
+    objectiveSub = 'Reprenez la barque vers le Nord : le glas de Brasparts a déchiré le Voile d’Ys';
+  } else if (currentRegion === 'pen_hir' && !penHirCleared) {
     currentObjective = 'Briser le gardien de la Pointe de Pen-Hir';
     objectiveSub = 'Longez la falaise face aux Tas de Pois ou rejoignez la cale en barque';
   } else if (currentRegion === 'pen_hir') {
@@ -768,7 +792,9 @@ export const DiegeticHud: React.FC = () => {
     objectiveSub = 'La passerelle est mène vers Roc’h Ruz ; Carte [M] pour le voyage rapide';
   } else if (currentRegion === 'brasparts') {
     currentObjective = 'Veiller sur le Mont Saint-Michel de Brasparts';
-    objectiveSub = 'La chapelle domine Pen-Hir, le Yeun Elez et Roc’h Ruz · Carte [M]';
+    objectiveSub = braspartsBellRung
+      ? 'L’écho de la cloche résonne encore · Cap vers la Crique de Crozon'
+      : `Parlez à Frère Ronan · ${sealsCount}/3 sceaux brisés avant de sonner la cloche`;
   } else if (currentRegion === 'roch_ruz' && !rochRuzCleared) {
     currentObjective = 'Affronter la Vigie au sommet de Roc’h Ruz';
     objectiveSub = 'Grimpez les crêtes de quartzite des Monts d’Arrée';
@@ -792,7 +818,7 @@ export const DiegeticHud: React.FC = () => {
     objectiveSub = 'Parlez à Yann devant la chapelle et explorez la nef éclairée à la bougie';
   } else {
     currentObjective = 'Prendre la mer vers le Nord au-delà des balises';
-    objectiveSub = 'Reprenez la barque et franchissez la Passe du Large vers les Flèches d’Ys';
+    objectiveSub = `Franchissez la Passe du Large · Optionnel : ${sealsCount}/3 sceaux pour la Fin Véritable`;
   }
 
   const relicRowBonus = relics.includes('compas_amers') ? 1.25 : 1.0;

@@ -1,0 +1,535 @@
+import { BOUNTY_LIST, BountyId, countFinistereSeals } from '../config/bounties';
+import { CHARACTER_CLASSES, ClassId } from '../config/classes';
+import {
+  FAST_TRAVEL_POINTS,
+  FastTravelId,
+  LORE_STELES,
+  LoreSteleId,
+  WORLD_MAX_X,
+  WORLD_MAX_Z,
+  WORLD_MIN_X,
+  WORLD_MIN_Z,
+  WORLD_REGIONS,
+  WorldRegionId,
+} from '../config/crozonWorld';
+import { RELICS_CATALOG, RelicId } from '../config/relics';
+import type {
+  DialogueMessage,
+  GameStore,
+  LogbookEntry,
+  StoryWeatherStage,
+  YannMood,
+  YannSecret,
+  YannState,
+  runtimeState,
+} from './gameStore';
+
+export const SAVE_KEY = 'pab_v12_save';
+export const SAVE_VERSION = 12;
+
+export interface SaveDataV12 {
+  version: 12;
+  savedAt: number;
+  classId: ClassId;
+  mode: 'FOOT' | 'BOAT';
+  player: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+  };
+  boat: {
+    x: number;
+    z: number;
+    yaw: number;
+    waterLevel: number;
+  };
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  lanternOn: boolean;
+  menhirActivated: boolean;
+  wraithsSpawned: boolean;
+  banishedWraiths: boolean;
+  bossDefeated: boolean;
+  arrivedByBoat: boolean;
+  waterloggedBoat: boolean;
+  openSeaUnlocked: boolean;
+  breachCleared: boolean;
+  barrowCleared: boolean;
+  penHirCleared: boolean;
+  yeunElezCleared: boolean;
+  rochRuzCleared: boolean;
+  bountyBoardRead: boolean;
+  acceptedBounties: BountyId[];
+  hermitMet: boolean;
+  braspartsBellRung: boolean;
+  trueEndingArmed: boolean;
+  storyWeatherStage: StoryWeatherStage;
+  inventory: string[];
+  relics: RelicId[];
+  readSteles: LoreSteleId[];
+  discoveredRegions: WorldRegionId[];
+  discoveredFastTravel: FastTravelId[];
+  logbook: LogbookEntry[];
+  yann: YannState;
+  dialogueHistory: DialogueMessage[];
+  katellDialogueHistory: DialogueMessage[];
+  katellMood: 'warm' | 'ominous';
+}
+
+export interface SaveSummary {
+  savedAt: number;
+  classId: ClassId;
+  sealsCount: number;
+  relicsCount: number;
+  regionsCount: number;
+  braspartsBellRung: boolean;
+  bossDefeated: boolean;
+}
+
+const VALID_CLASS_IDS = new Set<string>(Object.keys(CHARACTER_CLASSES));
+const VALID_RELIC_IDS = new Set<string>(Object.keys(RELICS_CATALOG));
+const VALID_STELE_IDS = new Set<string>(LORE_STELES.map((s) => s.id));
+const VALID_REGION_IDS = new Set<string>(Object.keys(WORLD_REGIONS));
+const VALID_FAST_TRAVEL_IDS = new Set<string>(FAST_TRAVEL_POINTS.map((p) => p.id));
+const VALID_BOUNTY_IDS = new Set<string>(BOUNTY_LIST.map((b) => b.id));
+const VALID_WEATHER_STAGES = new Set<string>(['drizzle', 'squall', 'storm_break']);
+const VALID_YANN_MOODS = new Set<string>(['wary', 'guarded', 'intrigued', 'trusting', 'hostile']);
+const VALID_SECRET_STATUSES = new Set<string>(['locked', 'hinted', 'revealed']);
+const VALID_LOGBOOK_CATEGORIES = new Set<string>([
+  'exploration',
+  'ritual',
+  'navigation',
+  'yann',
+  'combat',
+]);
+const VALID_DIALOGUE_SENDERS = new Set<string>(['player', 'yann', 'katell', 'system']);
+const DEFAULT_SECRET_DEFS: ReadonlyArray<{ id: YannSecret['id']; title: string }> = [
+  { id: 'ys_bell_location', title: 'Le Glas englouti de la Baie' },
+  { id: 'open_sea_passage', title: 'La Passe des Écueils vers le Large' },
+  { id: 'chapel_relic', title: 'Le Médaillon de Sainte-Marine' },
+];
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function filterUniqueEnum<T extends string>(raw: unknown, allowed: Set<string>): T[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && allowed.has(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item as T);
+    }
+  }
+  return out;
+}
+
+function filterUniqueStrings(raw: unknown, maxLen = 64): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+        if (out.length >= maxLen) break;
+      }
+    }
+  }
+  return out;
+}
+
+function sanitizeLogbook(raw: unknown): LogbookEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LogbookEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.id !== 'string' ||
+      typeof obj.title !== 'string' ||
+      typeof obj.summary !== 'string' ||
+      typeof obj.timestamp !== 'string' ||
+      typeof obj.category !== 'string' ||
+      !VALID_LOGBOOK_CATEGORIES.has(obj.category)
+    ) {
+      continue;
+    }
+    const entry: LogbookEntry = {
+      id: obj.id,
+      title: obj.title,
+      summary: obj.summary,
+      timestamp: obj.timestamp,
+      category: obj.category as LogbookEntry['category'],
+    };
+    if (typeof obj.artImage === 'string') {
+      entry.artImage = obj.artImage;
+    }
+    out.push(entry);
+    if (out.length >= 64) break;
+  }
+  return out;
+}
+
+function sanitizeDialogueHistory(raw: unknown): DialogueMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DialogueMessage[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.id !== 'string' ||
+      typeof obj.sender !== 'string' ||
+      !VALID_DIALOGUE_SENDERS.has(obj.sender) ||
+      typeof obj.text !== 'string'
+    ) {
+      continue;
+    }
+    const msg: DialogueMessage = {
+      id: obj.id,
+      sender: obj.sender as DialogueMessage['sender'],
+      text: obj.text,
+    };
+    if (
+      obj.tensionTag === '[SUCCÈS_SANG_FROID]' ||
+      obj.tensionTag === '[ÉCHEC_SANG_FROID]'
+    ) {
+      msg.tensionTag = obj.tensionTag;
+    }
+    if (Array.isArray(obj.toolEffects)) {
+      msg.toolEffects = obj.toolEffects.filter((e): e is string => typeof e === 'string');
+    }
+    out.push(msg);
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
+function sanitizeYannState(raw: unknown, classId: ClassId): YannState {
+  const cls = CHARACTER_CLASSES[classId];
+  const fallback: YannState = {
+    trust: cls.yannInitialTrust,
+    suspicion: cls.yannInitialSuspicion,
+    mood: cls.yannInitialSuspicion >= 45 ? 'wary' : 'guarded',
+    secrets: DEFAULT_SECRET_DEFS.map((d) => ({ ...d, status: 'locked' })),
+    episodicMemory: [],
+    turnCount: 0,
+  };
+  if (!raw || typeof raw !== 'object') return fallback;
+  const obj = raw as Record<string, unknown>;
+
+  const trust = isFiniteNumber(obj.trust)
+    ? Math.round(clamp(obj.trust, -100, 100))
+    : fallback.trust;
+  const suspicion = isFiniteNumber(obj.suspicion)
+    ? Math.round(clamp(obj.suspicion, 0, 100))
+    : fallback.suspicion;
+  const mood: YannMood =
+    typeof obj.mood === 'string' && VALID_YANN_MOODS.has(obj.mood)
+      ? (obj.mood as YannMood)
+      : fallback.mood;
+
+  const rawSecrets = Array.isArray(obj.secrets) ? obj.secrets : [];
+  const secrets: YannSecret[] = DEFAULT_SECRET_DEFS.map((def) => {
+    const match = rawSecrets.find(
+      (s) =>
+        s &&
+        typeof s === 'object' &&
+        (s as Record<string, unknown>).id === def.id
+    ) as Record<string, unknown> | undefined;
+    const status =
+      match && typeof match.status === 'string' && VALID_SECRET_STATUSES.has(match.status)
+        ? (match.status as YannSecret['status'])
+        : 'locked';
+    return { id: def.id, title: def.title, status };
+  });
+
+  const episodicMemory = Array.isArray(obj.episodicMemory)
+    ? obj.episodicMemory.filter((m): m is string => typeof m === 'string').slice(-16)
+    : [];
+
+  const turnCount =
+    isFiniteNumber(obj.turnCount) && obj.turnCount >= 0
+      ? Math.floor(obj.turnCount)
+      : 0;
+
+  return {
+    trust,
+    suspicion,
+    mood,
+    secrets,
+    episodicMemory,
+    turnCount,
+  };
+}
+
+export function computeEffectiveMaxHp(
+  classId: ClassId,
+  relics: ReadonlyArray<RelicId>
+): number {
+  const base = CHARACTER_CLASSES[classId].stats.maxHp;
+  return Math.round(base * (relics.includes('echo_saint_michel') ? 1.15 : 1.0));
+}
+
+export function saveExpeditionToStorage(
+  store: GameStore,
+  runtime: typeof runtimeState
+): SaveDataV12 | null {
+  if (typeof window === 'undefined') return null;
+
+  const savedAt = Date.now();
+  const mode: 'FOOT' | 'BOAT' = store.mode === 'BOAT' ? 'BOAT' : 'FOOT';
+  const rawPlayerX = isFiniteNumber(runtime.player.x)
+    ? runtime.player.x
+    : runtime.lastSavedPlayerPos.x;
+  const rawPlayerZ = isFiniteNumber(runtime.player.z)
+    ? runtime.player.z
+    : runtime.lastSavedPlayerPos.z;
+  const playerX = clamp(rawPlayerX, WORLD_MIN_X, WORLD_MAX_X);
+  const playerZ = clamp(rawPlayerZ, WORLD_MIN_Z, WORLD_MAX_Z);
+  const playerY = isFiniteNumber(runtime.player.y) ? clamp(runtime.player.y, -20, 200) : 0;
+  const playerYaw = isFiniteNumber(runtime.player.yaw) ? runtime.player.yaw : 0;
+
+  const boatX = isFiniteNumber(runtime.boat.x)
+    ? clamp(runtime.boat.x, WORLD_MIN_X, WORLD_MAX_X)
+    : 3.6;
+  const boatZ = isFiniteNumber(runtime.boat.z)
+    ? clamp(runtime.boat.z, WORLD_MIN_Z, WORLD_MAX_Z)
+    : 15.0;
+  const boatYaw = isFiniteNumber(runtime.boat.yaw) ? runtime.boat.yaw : -2.5;
+  const boatWater = isFiniteNumber(runtime.boat.waterLevel)
+    ? clamp(runtime.boat.waterLevel, 0, 100)
+    : 0;
+
+  const maxHp = computeEffectiveMaxHp(store.classId, store.relics);
+  const hp = Math.round(clamp(isFiniteNumber(store.hp) ? store.hp : maxHp, 1, maxHp));
+  const maxStamina = CHARACTER_CLASSES[store.classId].stats.maxStamina;
+  const stamina = Math.round(
+    clamp(isFiniteNumber(store.stamina) ? store.stamina : maxStamina, 0, maxStamina)
+  );
+
+  const payload: SaveDataV12 = {
+    version: SAVE_VERSION,
+    savedAt,
+    classId: store.classId,
+    mode,
+    player: { x: playerX, y: playerY, z: playerZ, yaw: playerYaw },
+    boat: { x: boatX, z: boatZ, yaw: boatYaw, waterLevel: boatWater },
+    hp,
+    maxHp,
+    stamina,
+    lanternOn: Boolean(store.lanternOn),
+    menhirActivated: Boolean(store.menhirActivated),
+    wraithsSpawned: Boolean(store.wraithsSpawned),
+    banishedWraiths: Boolean(store.banishedWraiths),
+    bossDefeated: Boolean(store.bossDefeated),
+    arrivedByBoat: Boolean(store.arrivedByBoat),
+    waterloggedBoat: Boolean(store.waterloggedBoat),
+    openSeaUnlocked: Boolean(store.openSeaUnlocked),
+    breachCleared: Boolean(store.breachCleared),
+    barrowCleared: Boolean(store.barrowCleared),
+    penHirCleared: Boolean(store.penHirCleared),
+    yeunElezCleared: Boolean(store.yeunElezCleared),
+    rochRuzCleared: Boolean(store.rochRuzCleared),
+    bountyBoardRead: Boolean(store.bountyBoardRead),
+    acceptedBounties: [...store.acceptedBounties],
+    hermitMet: Boolean(store.hermitMet),
+    braspartsBellRung: Boolean(store.braspartsBellRung),
+    trueEndingArmed: Boolean(store.trueEndingArmed),
+    storyWeatherStage: store.storyWeatherStage,
+    inventory: [...store.inventory],
+    relics: [...store.relics],
+    readSteles: filterUniqueEnum<LoreSteleId>(store.readSteles, VALID_STELE_IDS),
+    discoveredRegions: [...store.discoveredRegions],
+    discoveredFastTravel: [...store.discoveredFastTravel],
+    logbook: store.logbook.slice(0, 64),
+    yann: {
+      ...store.yann,
+      secrets: store.yann.secrets.map((s) => ({ ...s })),
+      episodicMemory: [...store.yann.episodicMemory],
+    },
+    dialogueHistory: store.dialogueHistory.slice(-60),
+    katellDialogueHistory: store.katellDialogueHistory.slice(-60),
+    katellMood: store.katellMood,
+  };
+
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function loadSavedExpedition(): SaveDataV12 | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const rawStr = window.localStorage.getItem(SAVE_KEY);
+    if (!rawStr) return null;
+    const raw = JSON.parse(rawStr) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.version !== SAVE_VERSION) return null;
+    if (typeof raw.classId !== 'string' || !VALID_CLASS_IDS.has(raw.classId)) {
+      return null;
+    }
+    if (!isFiniteNumber(raw.savedAt) || raw.savedAt <= 0) return null;
+
+    const rawPlayer = raw.player as Record<string, unknown> | undefined;
+    if (
+      !rawPlayer ||
+      !isFiniteNumber(rawPlayer.x) ||
+      !isFiniteNumber(rawPlayer.z)
+    ) {
+      return null;
+    }
+
+    const rawBoat = raw.boat as Record<string, unknown> | undefined;
+    if (!rawBoat || !isFiniteNumber(rawBoat.x) || !isFiniteNumber(rawBoat.z)) {
+      return null;
+    }
+
+    const classId = raw.classId as ClassId;
+    const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
+    const maxHp = computeEffectiveMaxHp(classId, relics);
+    const cls = CHARACTER_CLASSES[classId];
+
+    const mode: 'FOOT' | 'BOAT' = raw.mode === 'BOAT' ? 'BOAT' : 'FOOT';
+    const storyWeatherStage: StoryWeatherStage =
+      typeof raw.storyWeatherStage === 'string' &&
+      VALID_WEATHER_STAGES.has(raw.storyWeatherStage)
+        ? (raw.storyWeatherStage as StoryWeatherStage)
+        : 'drizzle';
+    const katellMood: 'warm' | 'ominous' =
+      raw.katellMood === 'ominous' ? 'ominous' : 'warm';
+
+    const discoveredFastTravel = filterUniqueEnum<FastTravelId>(
+      raw.discoveredFastTravel,
+      VALID_FAST_TRAVEL_IDS
+    );
+    if (!discoveredFastTravel.includes('hamlet_signpost')) {
+      discoveredFastTravel.push('hamlet_signpost');
+    }
+    if (!discoveredFastTravel.includes('pier_boarding')) {
+      discoveredFastTravel.push('pier_boarding');
+    }
+
+    return {
+      version: SAVE_VERSION,
+      savedAt: raw.savedAt,
+      classId,
+      mode,
+      player: {
+        x: clamp(rawPlayer.x, WORLD_MIN_X, WORLD_MAX_X),
+        y: isFiniteNumber(rawPlayer.y) ? clamp(rawPlayer.y, -20, 200) : 0,
+        z: clamp(rawPlayer.z, WORLD_MIN_Z, WORLD_MAX_Z),
+        yaw: isFiniteNumber(rawPlayer.yaw) ? rawPlayer.yaw : 0,
+      },
+      boat: {
+        x: clamp(rawBoat.x, WORLD_MIN_X, WORLD_MAX_X),
+        z: clamp(rawBoat.z, WORLD_MIN_Z, WORLD_MAX_Z),
+        yaw: isFiniteNumber(rawBoat.yaw) ? rawBoat.yaw : -2.5,
+        waterLevel: isFiniteNumber(rawBoat.waterLevel)
+          ? clamp(rawBoat.waterLevel, 0, 100)
+          : 0,
+      },
+      hp: Math.round(clamp(isFiniteNumber(raw.hp) ? raw.hp : maxHp, 1, maxHp)),
+      maxHp,
+      stamina: Math.round(
+        clamp(
+          isFiniteNumber(raw.stamina) ? raw.stamina : cls.stats.maxStamina,
+          0,
+          cls.stats.maxStamina
+        )
+      ),
+      lanternOn: raw.lanternOn !== false,
+      menhirActivated: Boolean(raw.menhirActivated),
+      wraithsSpawned: Boolean(raw.wraithsSpawned),
+      banishedWraiths: Boolean(raw.banishedWraiths),
+      bossDefeated: Boolean(raw.bossDefeated),
+      arrivedByBoat: Boolean(raw.arrivedByBoat),
+      waterloggedBoat: Boolean(raw.waterloggedBoat),
+      openSeaUnlocked: Boolean(raw.openSeaUnlocked),
+      breachCleared: Boolean(raw.breachCleared),
+      barrowCleared: Boolean(raw.barrowCleared),
+      penHirCleared: Boolean(raw.penHirCleared),
+      yeunElezCleared: Boolean(raw.yeunElezCleared),
+      rochRuzCleared: Boolean(raw.rochRuzCleared),
+      bountyBoardRead: Boolean(raw.bountyBoardRead),
+      acceptedBounties: filterUniqueEnum<BountyId>(
+        raw.acceptedBounties,
+        VALID_BOUNTY_IDS
+      ),
+      hermitMet: Boolean(raw.hermitMet),
+      braspartsBellRung: Boolean(raw.braspartsBellRung),
+      trueEndingArmed: Boolean(raw.trueEndingArmed),
+      storyWeatherStage,
+      inventory: filterUniqueStrings(raw.inventory, 64),
+      relics,
+      readSteles: filterUniqueEnum<LoreSteleId>(raw.readSteles, VALID_STELE_IDS),
+      discoveredRegions: filterUniqueEnum<WorldRegionId>(
+        raw.discoveredRegions,
+        VALID_REGION_IDS
+      ),
+      discoveredFastTravel,
+      logbook: sanitizeLogbook(raw.logbook),
+      yann: sanitizeYannState(raw.yann, classId),
+      dialogueHistory: sanitizeDialogueHistory(raw.dialogueHistory),
+      katellDialogueHistory: sanitizeDialogueHistory(raw.katellDialogueHistory),
+      katellMood,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function getSaveSummary(): SaveSummary | null {
+  const data = loadSavedExpedition();
+  if (!data) return null;
+  return {
+    savedAt: data.savedAt,
+    classId: data.classId,
+    sealsCount: countFinistereSeals(data),
+    relicsCount: data.relics.length,
+    regionsCount: data.discoveredRegions.length,
+    braspartsBellRung: data.braspartsBellRung,
+    bossDefeated: data.bossDefeated,
+  };
+}
+
+export function clearSavedExpedition(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // Ignore storage quota/privacy mode failures
+  }
+}
+
+export function formatSaveTimestamp(ms: number): string {
+  if (!isFiniteNumber(ms) || ms <= 0) return '';
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ms));
+  } catch {
+    const d = new Date(ms);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm} ${hh}:${mi}`;
+  }
+}

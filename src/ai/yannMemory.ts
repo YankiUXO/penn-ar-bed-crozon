@@ -1,4 +1,5 @@
 import { CharacterClassConfig } from '../config/classes';
+import { WorldRegionId } from '../config/crozonWorld';
 import { YannSecret, YannState } from '../state/gameStore';
 
 export type SecretId = YannSecret['id'];
@@ -61,6 +62,12 @@ export interface YannWorldFlags {
   waterloggedBoat: boolean;
   openSeaUnlocked: boolean;
   inventory: string[];
+  penHirCleared: boolean;
+  yeunElezCleared: boolean;
+  rochRuzCleared: boolean;
+  hermitMet: boolean;
+  braspartsBellRung: boolean;
+  discoveredRegions: WorldRegionId[];
 }
 
 export interface YannPromptParams {
@@ -84,6 +91,11 @@ export function buildYannSystemPrompt(params: YannPromptParams): string {
       ? yann.episodicMemory.map((m) => `- ${m}`).join('\n')
       : '- Aucun souvenir notable encore.';
 
+  const sealsCount =
+    (worldFlags.penHirCleared ? 1 : 0) +
+    (worldFlags.yeunElezCleared ? 1 : 0) +
+    (worldFlags.rochRuzCleared ? 1 : 0);
+
   const flagsSummary = [
     `Menhir runique réveillé : ${worldFlags.menhirActivated ? 'OUI (Yann a senti le granit trembler et vu l’éclair cyan)' : 'NON'}`,
     `Spectres de l’Annwn apparus : ${worldFlags.wraithsSpawned ? 'OUI' : 'NON'}`,
@@ -91,6 +103,10 @@ export function buildYannSystemPrompt(params: YannPromptParams): string {
     `Arrivé en barque à l’îlot : ${worldFlags.arrivedByBoat ? 'OUI' : 'NON'}`,
     `Barque ayant embarqué beaucoup d’eau : ${worldFlags.waterloggedBoat ? 'OUI (Yann peut s’en moquer gentiment)' : 'NON'}`,
     `Passe du Large déjà débloquée : ${worldFlags.openSeaUnlocked ? 'OUI' : 'NON'}`,
+    `Sceaux du Finistère rompus (${sealsCount}/3) : Pen-Hir=${worldFlags.penHirCleared ? 'PURIFIÉ' : 'ACTIF'}, Youdig/Yeun Elez=${worldFlags.yeunElezCleared ? 'PURIFIÉ' : 'ACTIF'}, Roc'h Ruz=${worldFlags.rochRuzCleared ? 'PURIFIÉ' : 'ACTIF'}`,
+    `Frère Ronan (ermite de Brasparts) rencontré : ${worldFlags.hermitMet ? 'OUI' : 'NON'}`,
+    `Cloche de Saint-Michel de Brasparts sonnée : ${worldFlags.braspartsBellRung ? 'OUI (un souffle sacré a fendu le Voile jusqu’à la crique)' : 'NON'}`,
+    `Régions explorées : ${worldFlags.discoveredRegions.join(', ') || 'hameau'}`,
     `Inventaire du voyageur : ${worldFlags.inventory.join(', ') || 'vide'}`,
   ].join('\n');
 

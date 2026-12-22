@@ -367,7 +367,7 @@ export const BattleHud: React.FC = () => {
               animation: 'pabTitleReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards',
             }}
           >
-            <div className="px-10 md:px-14 py-2 bg-gradient-to-r from-transparent via-[#07090b]/92 to-transparent">
+            <div className="px-10 md:px-14 py-2 bg-gradient-to-r from-transparent via-[#07090b]/90 to-transparent">
               <div className="flex items-center justify-center gap-2 mb-1">
                 <div className="h-[1px] w-14 md:w-24 bg-gradient-to-r from-transparent to-[#c89b4b]/85" />
                 <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black shadow-[0_0_8px_rgba(200,155,75,0.75)]" />
@@ -516,7 +516,7 @@ export const BattleHud: React.FC = () => {
                           isSelected ? 'border-[#ef4444]' : 'border-[#b91c1c]'
                         } shadow-[0_0_24px_rgba(220,38,38,0.45),4px_4px_12px_rgba(4,6,8,0.95)] -translate-y-0.5`
                       : isSelected
-                      ? 'bg-[#0e1215]/94 border-[#c89b4b] shadow-[0_0_18px_rgba(200,155,75,0.25),4px_4px_12px_rgba(4,6,8,0.92)] -translate-y-0.5'
+                      ? 'bg-[#0e1215]/95 border-[#c89b4b] shadow-[0_0_18px_rgba(200,155,75,0.25),4px_4px_12px_rgba(4,6,8,0.92)] -translate-y-0.5'
                       : 'bg-[#0b0e10]/90 border-[#2e3538] hover:border-[#767e80] shadow-[3px_3px_10px_rgba(4,6,8,0.85)]'
                   }`}
                 >
@@ -777,7 +777,7 @@ export const BattleHud: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-2 -skew-x-6 px-4 py-1.5 bg-[#0b0e10]/92 border border-[#c89b4b]/65 shadow-[3px_4px_12px_rgba(0,0,0,0.85)]">
+          <div className="mt-2 -skew-x-6 px-4 py-1.5 bg-[#0b0e10]/90 border border-[#c89b4b]/65 shadow-[3px_4px_12px_rgba(0,0,0,0.85)]">
             <div className="skew-x-6 flex items-center gap-3 text-xs font-sans">
               <span className="text-[#c89b4b] font-bold uppercase tracking-wider">
                 {battle.pendingAction?.label || 'Frappe Runique'}
@@ -804,8 +804,8 @@ export const BattleHud: React.FC = () => {
           <div
             className={`px-4 py-3.5 border space-y-2.5 transition-colors ${
               isCrimsonUnblockable
-                ? 'bg-[#1a080a]/96 border-[#dc2626] shadow-[0_0_32px_rgba(220,38,38,0.55),0_8px_28px_rgba(4,6,8,0.96)]'
-                : 'bg-[#0b0e10]/94 border-[#c89b4b]/65 shadow-[0_8px_28px_rgba(4,6,8,0.94)]'
+                ? 'bg-[#1a080a]/95 border-[#dc2626] shadow-[0_0_32px_rgba(220,38,38,0.55),0_8px_28px_rgba(4,6,8,0.96)]'
+                : 'bg-[#0b0e10]/95 border-[#c89b4b]/65 shadow-[0_8px_28px_rgba(4,6,8,0.94)]'
             }`}
           >
             {/* Unmistakable Crimson Unblockable Warning Header */}
@@ -882,8 +882,8 @@ export const BattleHud: React.FC = () => {
                   teleInDodge
                     ? 'bg-[#5ccbc2]/55 border-[#e6fcf9] shadow-[0_0_14px_rgba(92,203,194,0.85)]'
                     : isCrimsonUnblockable
-                    ? 'bg-[#5ccbc2]/32 border-[#5ccbc2]'
-                    : 'bg-[#5ccbc2]/18 border-[#5ccbc2]/55'
+                    ? 'bg-[#5ccbc2]/30 border-[#5ccbc2]'
+                    : 'bg-[#5ccbc2]/20 border-[#5ccbc2]/55'
                 }`}
                 style={{
                   left: `${tele.dodgeWindowStart * 100}%`,
@@ -900,7 +900,7 @@ export const BattleHud: React.FC = () => {
                   className={`absolute inset-y-0 border-x-2 transition-colors ${
                     teleInParry
                       ? 'bg-[#c89b4b]/75 border-[#ece3d0] shadow-[0_0_14px_rgba(200,155,75,0.85)]'
-                      : 'bg-[#c89b4b]/42 border-[#c89b4b]'
+                      : 'bg-[#c89b4b]/40 border-[#c89b4b]'
                   }`}
                   style={{
                     left: `${tele.parryWindowStart * 100}%`,
@@ -1072,7 +1072,7 @@ export const BattleHud: React.FC = () => {
                   <span
                     key={rid}
                     title={`${def.name} — ${def.shortEffect}`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#12100b]/92 border border-[#c89b4b]/55 text-[10px] font-sans font-semibold text-[#e6c47c] shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#12100b]/90 border border-[#c89b4b]/55 text-[10px] font-sans font-semibold text-[#e6c47c] shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
                   >
                     <Gem className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
                     <span className="truncate max-w-[130px]">{def.name}</span>
@@ -1082,7 +1082,7 @@ export const BattleHud: React.FC = () => {
             </div>
           )}
 
-          <div className="-skew-x-3 px-4 py-3 space-y-2.5 bg-[#0b0e10]/92 border border-[#3e4548] shadow-[4px_5px_14px_rgba(4,6,8,0.9)]">
+          <div className="-skew-x-3 px-4 py-3 space-y-2.5 bg-[#0b0e10]/90 border border-[#3e4548] shadow-[4px_5px_14px_rgba(4,6,8,0.9)]">
             <div className="skew-x-3 space-y-2.5">
               {/* Hero Header */}
               <div className="flex items-center justify-between gap-2">
@@ -1176,7 +1176,7 @@ export const BattleHud: React.FC = () => {
                   soundEngine.playUiClick();
                   battleController.chooseBasicAttack();
                 }}
-                className="bd-button group -skew-x-6 w-[290px] sm:w-[315px] px-4 py-2.5 bg-gradient-to-r from-[#0d1114]/94 to-[#161c1f]/94 hover:from-[#1f1911] hover:to-[#2d2316] border-[#c89b4b]/65 text-left"
+                className="bd-button group -skew-x-6 w-[290px] sm:w-[315px] px-4 py-2.5 bg-gradient-to-r from-[#0d1114]/95 to-[#161c1f]/95 hover:from-[#1f1911] hover:to-[#2d2316] border-[#c89b4b]/65 text-left"
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -1203,7 +1203,7 @@ export const BattleHud: React.FC = () => {
                   soundEngine.playUiClick();
                   setSkillsOpen(true);
                 }}
-                className="bd-button group -skew-x-6 mr-2 w-[290px] sm:w-[315px] px-4 py-2.5 bg-gradient-to-r from-[#0b1114]/94 to-[#102024]/94 hover:from-[#13262a] hover:to-[#183338] border-[#5ccbc2]/65 text-left"
+                className="bd-button group -skew-x-6 mr-2 w-[290px] sm:w-[315px] px-4 py-2.5 bg-gradient-to-r from-[#0b1114]/95 to-[#102024]/95 hover:from-[#13262a] hover:to-[#183338] border-[#5ccbc2]/65 text-left"
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -1230,7 +1230,7 @@ export const BattleHud: React.FC = () => {
                   soundEngine.playUiClick();
                   battleController.chooseGuardFocus();
                 }}
-                className="bd-button group -skew-x-6 mr-4 w-[290px] sm:w-[315px] px-4 py-2.5 bg-[#0c1013]/94 hover:bg-[#171e22] border-[#424a4d] text-left"
+                className="bd-button group -skew-x-6 mr-4 w-[290px] sm:w-[315px] px-4 py-2.5 bg-[#0c1013]/95 hover:bg-[#171e22] border-[#424a4d] text-left"
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -1261,7 +1261,7 @@ export const BattleHud: React.FC = () => {
                 }}
                 className={`bd-button group -skew-x-6 mr-6 w-[290px] sm:w-[315px] px-4 py-2.5 text-left ${
                   canHeal
-                    ? 'bg-[#0e1112]/94 hover:bg-[#221a10] border-[#c89b4b]/45'
+                    ? 'bg-[#0e1112]/95 hover:bg-[#221a10] border-[#c89b4b]/45'
                     : 'bg-[#090c0e]/75 border-[#1e2326] opacity-40 cursor-not-allowed'
                 }`}
               >
@@ -1289,7 +1289,7 @@ export const BattleHud: React.FC = () => {
           {battle.phase === 'PLAYER_MENU' && skillsOpen && (
             <div className="flex flex-col items-end gap-2 w-full max-w-[360px]">
               <div className="flex items-center justify-between gap-2 w-full">
-                <span className="bg-[#0b0e10]/94 border border-[#3d4d50] px-2.5 py-1 shadow-[2px_3px_8px_rgba(4,6,8,0.92)] text-[10px] font-sans uppercase tracking-[0.2em] text-[#5ccbc2] font-bold">
+                <span className="bg-[#0b0e10]/95 border border-[#3d4d50] px-2.5 py-1 shadow-[2px_3px_8px_rgba(4,6,8,0.92)] text-[10px] font-sans uppercase tracking-[0.2em] text-[#5ccbc2] font-bold">
                   Compétences · {cls.name}
                 </span>
                 <button

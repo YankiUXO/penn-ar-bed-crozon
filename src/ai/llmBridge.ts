@@ -446,6 +446,11 @@ export function runLocalYannBrain(params: {
   const asksChapel = /(chapelle|relique|medaillon|autel|sainte|frere|naufrage|lanterne|priere)/.test(
     norm
   );
+  const asksRonan = /(ronan|ermite|moine|sanctuaire|frere ronan)/.test(norm);
+  const asksPenHir = /(pen[- ]?hir|tas de pois|falaise|ouest)/.test(norm);
+  const asksYeun = /(yeun|elez|youdig|marais|tourbe|tourbiere|bouche)/.test(norm);
+  const asksRochRuz = /(roch|ruz|arree|trevezel|quartz|cairn|cretes?)/.test(norm);
+  const asksBrasparts = /(brasparts|saint[- ]?michel|sceaux?|bell|appel)/.test(norm);
   const offersPeace =
     /(aide|confiance|ami|respect|pardon|paix|calme|marin|serment|promets|excuse|desole|honneur)/.test(
       norm
@@ -463,6 +468,67 @@ export function runLocalYannBrain(params: {
     return {
       reply:
         "Tu lèves le ton devant l'autel de Sainte-Marine ? J'ai survécu aux brisants d'Ouessant, ce n'est pas un égaré du crachin qui va me faire plier. Rengaine ta morgue si tu veux un jour voir le large !",
+      toolCalls,
+    };
+  }
+
+  // Regional Finistère seals & sanctuary lore
+  const sealsCount =
+    (state.penHirCleared ? 1 : 0) +
+    (state.yeunElezCleared ? 1 : 0) +
+    (state.rochRuzCleared ? 1 : 0);
+
+  if (asksRonan || asksBrasparts) {
+    toolCalls.push({
+      name: 'adjust_attitude',
+      args: {
+        deltaTrust: 6,
+        deltaSuspicion: -4,
+        newMood: yann.trust + 6 >= 20 ? 'trusting' : 'intrigued',
+        memoryNote: 'A évoqué Frère Ronan et la grande cloche du Mont Saint-Michel de Brasparts.',
+      },
+    });
+    if (state.braspartsBellRung) {
+      return {
+        reply:
+          "Nom d'un grain noir… Cette cloche de Brasparts, je l'ai entendue rouler jusqu'au ras des vagues ! Frère Ronan t'a donc laissé tirer l'airain sacré ? Le Voile d'Ys tremble encore sur l'horizon.",
+        toolCalls,
+      };
+    }
+    return {
+      reply:
+        sealsCount === 3
+          ? "Les trois sceaux du Finistère sont rompus ! Ne perds plus une marée : monte chez Frère Ronan au Mont Saint-Michel de Brasparts et fais sonner la cloche d'airain."
+          : state.hermitMet
+            ? `Tu as vu le vieux Frère Ronan sur son dôme ? Un brave homme, même s'il ne sent jamais le sel. Il te reste ${3 - sealsCount} sceau${3 - sealsCount > 1 ? 'x' : ''} à briser avant que sa cloche ne réponde au glas d'Ys.`
+            : "Au loin vers l'est, par-delà l'Anse, le dôme de Mont Saint-Michel de Brasparts perce le grain. Frère Ronan y garde une vieille cloche d'airain liée aux trois sceaux : Pen-Hir, le Youdig et Roc'h Ruz.",
+      toolCalls,
+    };
+  }
+
+  if (asksPenHir) {
+    return {
+      reply: state.penHirCleared
+        ? "Les falaises de Pen-Hir ont retrouvé leur silence, à part la houle sur les Tas de Pois. Bien joué, marin : un sceau de moins qui nourrit le glas d'Ys."
+        : "Cap à l'ouest en longeant la côte avec ta barque, tu trouveras l'Anse de Pen-Hir sous les falaises de grès. Les anciens y ont dressé un feu face aux Tas de Pois, mais des revenants s'en sont emparés.",
+      toolCalls,
+    };
+  }
+
+  if (asksYeun) {
+    return {
+      reply: state.yeunElezCleared
+        ? "Même ici j'ai senti la brume noire du Yeun Elez retomber. Si tu as vraiment fermé la bouche du Youdig, tu as plus de cran que dix pilotes d'Iroise."
+        : "Le Yeun Elez ? Un marais à avaler les vivants comme les morts… Reste sur les passerelles de chêne quand tu approches du Youdig, et ne réponds jamais aux feux-follets qui s'enfuient dans la tourbe.",
+      toolCalls,
+    };
+  }
+
+  if (asksRochRuz) {
+    return {
+      reply: state.rochRuzCleared
+        ? "Alors la vigie de Roc'h Ruz s'est tue sur les hauteurs ? Les vents d'Arrée doivent enfin porter clair jusqu'à la baie."
+        : "Là-haut dans les Monts d'Arrée, Roc'h Ruz brille de quartz blanc sous la lune. Les pêcheurs disent que quand la vigie du sommet s'allume de bleu, la tempête tient tout le Finistère.",
       toolCalls,
     };
   }
@@ -924,6 +990,12 @@ export async function sendToYann(params: {
           waterloggedBoat: freshState.waterloggedBoat,
           openSeaUnlocked: freshState.openSeaUnlocked,
           inventory: freshState.inventory,
+          penHirCleared: freshState.penHirCleared,
+          yeunElezCleared: freshState.yeunElezCleared,
+          rochRuzCleared: freshState.rochRuzCleared,
+          hermitMet: freshState.hermitMet,
+          braspartsBellRung: freshState.braspartsBellRung,
+          discoveredRegions: freshState.discoveredRegions,
         },
       });
 
@@ -1003,6 +1075,12 @@ export function runLocalKatellBrain(params: {
   );
   const asksBarrow =
     /(tumulus|lande|cercle|pierre|torc|tombe|ancien|cromlech|pont|ruisseau|foret)/.test(norm);
+  const asksPenHir = /(pen[- ]?hir|tas de pois|falaise|ouest)/.test(norm);
+  const asksYeun = /(yeun|elez|youdig|marais|tourbe|tourbiere|bouche)/.test(norm);
+  const asksRochRuz = /(roch|ruz|arree|trevezel|quartz|cairn|cretes?)/.test(norm);
+  const asksBrasparts = /(brasparts|saint[- ]?michel|ronan|ermite|frere|sceaux?|appel)/.test(
+    norm
+  );
   const asksYann = /(yann|chapelle|crique|passe|large|barque|mer|route|chemin|poteau|nord)/.test(
     norm
   );
@@ -1011,12 +1089,66 @@ export function runLocalKatellBrain(params: {
       norm
     );
 
+  const sealsCount =
+    (state.penHirCleared ? 1 : 0) +
+    (state.yeunElezCleared ? 1 : 0) +
+    (state.rochRuzCleared ? 1 : 0);
+
   if (asksHeal) {
     return {
       reply:
         "Assieds-toi près des braises, mon enfant. Cette décoction de bruyère noire, de sauge et de miel de lande remettra ton sang en marche — bois jusqu'à la dernière goutte avant d'affronter le grain.",
       mood: 'warm',
       triggerHeal: true,
+    };
+  }
+
+  if (asksBrasparts) {
+    if (state.braspartsBellRung) {
+      return {
+        reply:
+          "Nous l'avons tous entendue dans nos chaumières, la grande cloche de Brasparts ! Jamais airain n'avait si bien fendu la bruine. Frère Ronan doit prier avec un cœur plus léger ce soir.",
+        mood: 'warm',
+        rumorKey: 'brasparts',
+      };
+    }
+    return {
+      reply:
+        sealsCount === 3
+          ? "Tous trois sont rompus… Pen-Hir, le Youdig et Roc'h Ruz ! Hâte-toi de gravir le Mont Saint-Michel de Brasparts : Frère Ronan garde la cloche sacrée qui saura répondre au glas d'Ys."
+          : `Sur le dôme de Mont Saint-Michel de Brasparts veille le vieux Frère Ronan. Quand les trois sceaux du Finistère seront purifiés (${sealsCount}/3 déjà rompus), sa cloche pourra enfin déchirer la brume d'Ys.`,
+      mood: sealsCount === 3 ? 'warm' : 'ominous',
+      rumorKey: 'brasparts',
+    };
+  }
+
+  if (asksPenHir) {
+    return {
+      reply: state.penHirCleared
+        ? "Le vent d'Iroise ne porte plus de plaintes depuis que tu as purifié Pen-Hir. Même les vieux pêcheurs disent que les Tas de Pois brillent d'une écume plus claire."
+        : "Les falaises de Pen-Hir, là-bas à l'ouest, sont si hautes que les nuages s'y déchirent. Prends garde aux gardiens spectraux près de la croix — et n'oublie pas ta lanterne contre le sel froid.",
+      mood: state.penHirCleared ? 'warm' : 'ominous',
+      rumorKey: 'brasparts',
+    };
+  }
+
+  if (asksYeun) {
+    return {
+      reply: state.yeunElezCleared
+        ? "Ma grand-mère disait qu'on n'apaisait jamais la bouche du Youdig… et pourtant tu y es parvenu ! Que la tourbe du Yeun Elez garde enfin le silence."
+        : "Ne quitte jamais les passerelles de bois dans le Yeun Elez, mon enfant. Les noyés tirent par la manche ceux qui s'égarent hors du sentier vers le cercle du Youdig.",
+      mood: state.yeunElezCleared ? 'warm' : 'ominous',
+      rumorKey: 'brasparts',
+    };
+  }
+
+  if (asksRochRuz) {
+    return {
+      reply: state.rochRuzCleared
+        ? "Tu as donc brisé la vigie de Roc'h Ruz ? Là-haut dans le quartz blanc, personne n'avait osé grimper par temps de grain depuis l'ancien siècle."
+        : "Roc'h Ruz domine tout notre pays des Monts d'Arrée. Ses rochers de quartz attrapent la lueur du Voile comme un miroir — prépare-toi à un combat vif si tu montes là-haut.",
+      mood: state.rochRuzCleared ? 'warm' : 'ominous',
+      rumorKey: 'brasparts',
     };
   }
 
@@ -1133,6 +1265,12 @@ export async function sendToKatell(params: { playerText: string }): Promise<void
         menhirActivated: freshState.menhirActivated,
         bossDefeated: freshState.bossDefeated,
         openSeaUnlocked: freshState.openSeaUnlocked,
+        penHirCleared: freshState.penHirCleared,
+        yeunElezCleared: freshState.yeunElezCleared,
+        rochRuzCleared: freshState.rochRuzCleared,
+        hermitMet: freshState.hermitMet,
+        braspartsBellRung: freshState.braspartsBellRung,
+        discoveredRegions: freshState.discoveredRegions,
       });
 
       const historyContents: GeminiContent[] = freshState.katellDialogueHistory

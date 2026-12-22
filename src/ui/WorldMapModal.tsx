@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
+  Bell,
   Compass,
   Gem,
   Lock,
   MapPin,
   Mountain,
+  Pin,
   ScrollText,
   Signpost,
   Swords,
   X,
 } from 'lucide-react';
+import { BOUNTY_LIST, countFinistereSeals } from '../config/bounties';
 import {
   FAST_TRAVEL_POINTS,
   FastTravelPoint,
@@ -221,6 +224,9 @@ export const WorldMapModal: React.FC = () => {
   const penHirCleared = useGameStore((s) => s.penHirCleared);
   const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
+  const acceptedBounties = useGameStore((s) => s.acceptedBounties);
+  const hermitMet = useGameStore((s) => s.hermitMet);
+  const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
 
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerMarkerRef = useRef<HTMLDivElement | null>(null);
@@ -591,6 +597,82 @@ export const WorldMapModal: React.FC = () => {
               );
             })}
 
+            {/* Accepted Regional Bounty Pins (visible even before region discovery!) */}
+            {BOUNTY_LIST.filter((b) => !b.isMainCall).map((bounty) => {
+              const cleared =
+                bounty.id === 'bounty_pen_hir'
+                  ? penHirCleared
+                  : bounty.id === 'bounty_yeun_elez'
+                  ? yeunElezCleared
+                  : rochRuzCleared;
+              if (cleared || !acceptedBounties.includes(bounty.id)) return null;
+              const [bx, bz] = worldToNorm(bounty.targetX, bounty.targetZ);
+              return (
+                <div
+                  key={bounty.id}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 z-[12] group"
+                  style={{ left: `${bx * 100}%`, top: `${bz * 100}%` }}
+                  title={`Avis accepté : ${bounty.title} (${WORLD_REGIONS[bounty.regionId].title})`}
+                >
+                  <span
+                    className="w-[22px] h-[22px] rounded-full border-[1.5px] border-[#f0e4c8]/85 ring-2 ring-[#07090b] flex items-center justify-center shadow-[0_0_12px_rgba(200,155,75,0.55)]"
+                    style={{ backgroundColor: bounty.waxColor }}
+                  >
+                    <Pin className="w-2.5 h-2.5 text-[#f5ebd4]" />
+                  </span>
+                </div>
+              );
+            })}
+
+            {/* Sanctuary Bell / Frère Ronan Pin at Mont Saint-Michel de Brasparts */}
+            {(() => {
+              const sealsCount = countFinistereSeals({
+                penHirCleared,
+                yeunElezCleared,
+                rochRuzCleared,
+              });
+              const bellReady = sealsCount >= 3 && !braspartsBellRung;
+              const showPin =
+                bellReady ||
+                braspartsBellRung ||
+                hermitMet ||
+                acceptedBounties.includes('quest_brasparts') ||
+                discoveredRegions.includes('brasparts');
+              if (!showPin) return null;
+              const [cx, cz] = worldToNorm(
+                WORLD_LANDMARKS.braspartsChapel.x,
+                WORLD_LANDMARKS.braspartsChapel.z
+              );
+              return (
+                <div
+                  className="absolute -translate-x-1/2 -translate-y-1/2 z-[15]"
+                  style={{
+                    left: `${cx * 100}%`,
+                    top: `${Math.max(4, cz * 100 - 3.2)}%`,
+                  }}
+                  title={
+                    braspartsBellRung
+                      ? 'Sanctuaire de Brasparts — Cloche sonnée'
+                      : bellReady
+                      ? 'Cloche de Brasparts — PRÊTE À SONNER (3/3 sceaux brisés)'
+                      : `Sanctuaire de Brasparts · Frère Ronan (${sealsCount}/3 sceaux)`
+                  }
+                >
+                  <span
+                    className={`w-[22px] h-[22px] rounded-full border-[1.5px] flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.9)] ${
+                      braspartsBellRung
+                        ? 'bg-[#0e2326]/95 border-[#5ccbc2] text-[#7de0d8]'
+                        : bellReady
+                        ? 'bg-[#33240d]/95 border-[#f2d68d] text-[#f5e1a4] ring-2 ring-[#e6c47c]/65 animate-pulse shadow-[0_0_16px_rgba(230,196,124,0.85)]'
+                        : 'bg-[#1f170e]/90 border-[#c89b4b] text-[#e6c47c]'
+                    }`}
+                  >
+                    <Bell className="w-3 h-3" />
+                  </span>
+                </div>
+              );
+            })()}
+
             {/* Interactive Fast-Travel Pins (All 10 FAST_TRAVEL_POINTS) */}
             {FAST_TRAVEL_POINTS.map((pt) => {
               const discovered = discoveredFastTravel.includes(pt.id);
@@ -763,6 +845,18 @@ export const WorldMapModal: React.FC = () => {
                 <Swords className="w-2 h-2 text-[#f0a3a3]" />
               </span>
               Épreuve
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded-full bg-[#7a2222] border border-[#f0e4c8]/85 flex items-center justify-center">
+                <Pin className="w-2 h-2 text-[#f5ebd4]" />
+              </span>
+              Avis accepté
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded-full bg-[#1f170e] border border-[#c89b4b] flex items-center justify-center">
+                <Bell className="w-2 h-2 text-[#e6c47c]" />
+              </span>
+              Sanctuaire de Brasparts
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-0 h-0 border-l-[4px] border-r-[4px] border-b-[8px] border-l-transparent border-r-transparent border-b-[#f3e8ce]" />

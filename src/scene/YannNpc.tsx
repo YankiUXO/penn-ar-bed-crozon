@@ -316,7 +316,7 @@ export const YannNpc: React.FC = () => {
     const t = clock.elapsedTime;
     const store = useGameStore.getState();
     const anyDialogue = store.mode === 'DIALOGUE';
-    const isYannDialogue = anyDialogue && store.activeNpc !== 'katell';
+    const isYannDialogue = anyDialogue && store.activeNpc === 'yann';
     const mood = store.yann.mood;
 
     // 1. Track player in exploration, or smoothly meet the cinematic RPG dialogue camera

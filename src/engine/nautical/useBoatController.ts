@@ -24,6 +24,7 @@ export function useBoatController(): void {
   const bailCooldownRef = useRef<number>(0);
   const gateToastCooldownRef = useRef<number>(0);
   const hudSyncAccumRef = useRef<number>(0);
+  const autoSaveAccumRef = useRef<number>(0);
   const wasBoatModeRef = useRef<boolean>(false);
   const victoryTriggeredRef = useRef<boolean>(false);
 
@@ -38,7 +39,9 @@ export function useBoatController(): void {
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
-      store.worldMapOpen
+      store.worldMapOpen ||
+      store.bountyBoardOpen ||
+      store.braspartsBellCutsceneActive
     ) {
       return;
     }
@@ -95,7 +98,9 @@ export function useBoatController(): void {
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
-      store.worldMapOpen
+      store.worldMapOpen ||
+      store.bountyBoardOpen ||
+      store.braspartsBellCutsceneActive
     ) {
       return;
     }
@@ -116,7 +121,9 @@ export function useBoatController(): void {
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
-      store.worldMapOpen
+      store.worldMapOpen ||
+      store.bountyBoardOpen ||
+      store.braspartsBellCutsceneActive
     ) {
       return;
     }
@@ -144,7 +151,9 @@ export function useBoatController(): void {
         store.mode !== 'BOAT' ||
         store.logbookOpen ||
         store.settingsOpen ||
-        store.worldMapOpen
+        store.worldMapOpen ||
+        store.bountyBoardOpen ||
+        store.braspartsBellCutsceneActive
       ) {
         return;
       }
@@ -172,7 +181,9 @@ export function useBoatController(): void {
         store.mode !== 'BOAT' ||
         store.logbookOpen ||
         store.settingsOpen ||
-        store.worldMapOpen
+        store.worldMapOpen ||
+        store.bountyBoardOpen ||
+        store.braspartsBellCutsceneActive
       ) {
         return;
       }
@@ -243,7 +254,7 @@ export function useBoatController(): void {
     boat.pitch += (targetPitch - boat.pitch) * buoyAlpha;
     boat.roll += (targetRoll - boat.roll) * buoyAlpha;
 
-    if (store.mode !== 'BOAT') {
+    if (store.mode !== 'BOAT' || store.braspartsBellCutsceneActive) {
       wasBoatModeRef.current = false;
       victoryTriggeredRef.current = false;
       // Gentle idle oar rest
@@ -261,7 +272,12 @@ export function useBoatController(): void {
 
     const cls = CHARACTER_CLASSES[store.classId];
     const keys = keysRef.current;
-    const controlsBlocked = store.logbookOpen || store.settingsOpen || store.worldMapOpen;
+    const controlsBlocked =
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.worldMapOpen ||
+      store.bountyBoardOpen ||
+      store.braspartsBellCutsceneActive;
 
     // Cooldowns & timers
     if (rowCooldownRef.current > 0) rowCooldownRef.current = Math.max(0, rowCooldownRef.current - dt);
@@ -496,6 +512,20 @@ export function useBoatController(): void {
         boatRowFeedback: boat.lastRowResult,
         boatSwellPhase: boat.swellPhase,
       });
+    }
+
+    // Throttled boat position auto-save every 8.0s when moved > 4.0m
+    if (!controlsBlocked) {
+      autoSaveAccumRef.current += dt;
+      if (autoSaveAccumRef.current >= 8.0) {
+        autoSaveAccumRef.current = 0;
+        const last = runtimeState.lastSavedPlayerPos;
+        if (Math.hypot(boat.x - last.x, boat.z - last.z) > 4.0) {
+          store.saveExpedition(false);
+          last.x = boat.x;
+          last.z = boat.z;
+        }
+      }
     }
   });
 }

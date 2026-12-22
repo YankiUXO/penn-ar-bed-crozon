@@ -1,17 +1,28 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Anchor,
+  Clock,
   Compass,
   Eye,
   Feather,
+  Gem,
+  Play,
   Shield,
   Sparkles,
   Sword,
   Wind,
 } from 'lucide-react';
 import { CHARACTER_CLASSES, CLASS_LIST, ClassId } from '../config/classes';
+import { getWorldRegion, WORLD_REGIONS } from '../config/crozonWorld';
+import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useGameStore } from '../state/gameStore';
+import {
+  formatSaveTimestamp,
+  getSaveSummary,
+  loadSavedExpedition,
+  SaveSummary,
+} from '../state/saveSystem';
 
 const CLASS_VISUAL_IDENTITY: Record<
   ClassId,
@@ -77,6 +88,44 @@ function StatBar({ label, value, max, colorClass }: StatBarProps) {
 export const ClassSelectScreen: React.FC = () => {
   const selectedId = useGameStore((s) => s.classId);
   const selectClass = useGameStore((s) => s.selectClass);
+  const resumeSavedExpedition = useGameStore((s) => s.resumeSavedExpedition);
+  const lastSavedAt = useGameStore((s) => s.lastSavedAt);
+
+  const [saveInfo, setSaveInfo] = useState<{
+    summary: SaveSummary;
+    regionTitle: string;
+  } | null>(() => {
+    const summary = getSaveSummary();
+    if (!summary) return null;
+    const data = loadSavedExpedition();
+    const pos = data
+      ? data.mode === 'BOAT'
+        ? data.boat
+        : data.player
+      : null;
+    const regionTitle = pos
+      ? WORLD_REGIONS[getWorldRegion(pos.x, pos.z)].title
+      : WORLD_REGIONS.hamlet.title;
+    return { summary, regionTitle };
+  });
+
+  useEffect(() => {
+    const summary = getSaveSummary();
+    if (!summary) {
+      setSaveInfo(null);
+      return;
+    }
+    const data = loadSavedExpedition();
+    const pos = data
+      ? data.mode === 'BOAT'
+        ? data.boat
+        : data.player
+      : null;
+    const regionTitle = pos
+      ? WORLD_REGIONS[getWorldRegion(pos.x, pos.z)].title
+      : WORLD_REGIONS.hamlet.title;
+    setSaveInfo({ summary, regionTitle });
+  }, [lastSavedAt]);
 
   const activeClass = CHARACTER_CLASSES[selectedId];
   const activeIdentity = CLASS_VISUAL_IDENTITY[selectedId];
@@ -93,6 +142,12 @@ export const ClassSelectScreen: React.FC = () => {
       stamina: cls.stats.maxStamina,
       maxStamina: cls.stats.maxStamina,
     });
+  };
+
+  const handleResume = () => {
+    soundEngine.init();
+    soundEngine.playUiClick();
+    resumeSavedExpedition();
   };
 
   const handleEmbark = () => {
@@ -113,24 +168,24 @@ export const ClassSelectScreen: React.FC = () => {
       />
 
       {/* LEFT SIDEBAR: Title + 4 Compact Dark-Iron Class Cards + Lore/Skills + Embark CTA */}
-      <aside className="pointer-events-auto w-full md:w-[465px] lg:w-[500px] h-full flex flex-col justify-between px-4 sm:px-5 py-3.5 overflow-y-auto gap-3">
+      <aside className="pointer-events-auto w-full md:w-[475px] lg:w-[515px] h-full flex flex-col justify-between px-3.5 sm:px-4 py-2.5 overflow-y-auto gap-2">
         {/* Title Header */}
-        <header className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-[#c89b4b]/45 bg-[#090c0e]/90 text-[10px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">
+        <header className="space-y-0.5">
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#c89b4b]/45 bg-[#090c0e]/90 text-[9.5px] font-sans uppercase tracking-[0.2em] text-[#c89b4b]">
             <Compass className="w-3 h-3" />
             <span>Finistère, XIVe siècle · Crique de Crozon</span>
           </div>
-          <h1 className="font-serif text-2xl sm:text-3xl font-extrabold tracking-[0.06em] text-[#e6dcc8] leading-tight drop-shadow-[0_3px_0_rgba(5,7,9,0.95)]">
+          <h1 className="font-serif text-xl sm:text-[23px] font-extrabold tracking-[0.05em] text-[#e6dcc8] leading-tight whitespace-nowrap drop-shadow-[0_3px_0_rgba(5,7,9,0.95)]">
             PENN-AR-BED :{' '}
             <span className="text-[#c89b4b]">LE VOILE D&apos;YS</span>
           </h1>
-          <p className="font-body italic text-xs sm:text-sm text-parchment/75 leading-snug">
+          <p className="font-body italic text-[11.5px] text-parchment/75 leading-tight">
             Choisissez votre lignée — votre héros se tient vivant sur la lande battue par la pluie.
           </p>
         </header>
 
         {/* 2x2 Compact Dark-Iron Class Selector Grid */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-1.5">
           {CLASS_LIST.map((cls) => {
             const isSelected = cls.id === selectedId;
             const identity = CLASS_VISUAL_IDENTITY[cls.id];
@@ -139,37 +194,37 @@ export const ClassSelectScreen: React.FC = () => {
                 key={cls.id}
                 type="button"
                 onClick={() => handlePreviewClass(cls.id)}
-                className={`group text-left p-2.5 border transition-all duration-150 ${
+                className={`group text-left px-2 py-1.5 border transition-all duration-150 ${
                   isSelected
-                    ? 'bg-[#12171b]/95 border-[#c89b4b] ring-1 ring-[#c89b4b]/70 shadow-[0_0_18px_rgba(200,155,75,0.22),3px_3px_10px_rgba(0,0,0,0.9)]'
+                    ? 'bg-[#12171b]/95 border-[#c89b4b] ring-1 ring-[#c89b4b]/70 shadow-[0_0_16px_rgba(200,155,75,0.22),2px_3px_8px_rgba(0,0,0,0.9)]'
                     : 'bg-[#0b0e10]/85 border-[#2d3539] hover:border-[#6a7377] hover:bg-[#101519]/90'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1.5 mb-1">
+                <div className="flex items-center justify-between gap-1 mb-0.5">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <div
-                      className="w-6 h-6 border border-[#4a5256] flex items-center justify-center shrink-0"
+                      className="w-5 h-5 border border-[#4a5256] flex items-center justify-center shrink-0"
                       style={{ backgroundColor: cls.colors.cloak }}
                     >
                       <ClassIcon id={cls.id} />
                     </div>
-                    <span className="text-[10px] font-sans uppercase tracking-wider text-parchment/70 truncate">
+                    <span className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/70 truncate">
                       {cls.subtitle}
                     </span>
                   </div>
                   {isSelected && (
-                    <span className="w-2 h-2 rotate-45 bg-[#c89b4b] shrink-0 shadow-[0_0_6px_#c89b4b]" />
+                    <span className="w-1.5 h-1.5 rotate-45 bg-[#c89b4b] shrink-0 shadow-[0_0_6px_#c89b4b]" />
                   )}
                 </div>
 
-                <div className="font-serif text-sm font-bold text-[#ebe2cf] leading-tight truncate">
+                <div className="font-serif text-[13px] font-bold text-[#ebe2cf] leading-tight truncate">
                   {cls.name}
                 </div>
-                <div className="text-[10.5px] italic text-[#c89b4b]/85 truncate mt-0.5">
+                <div className="text-[10px] italic text-[#c89b4b]/85 truncate">
                   {identity.badge}
                 </div>
-                <div className="mt-1.5 pt-1 border-t border-parchment/10 flex items-center gap-1 text-[10px] text-parchment/75 truncate">
-                  <Sword className="w-3 h-3 text-[#c89b4b] shrink-0" />
+                <div className="mt-1 pt-0.5 border-t border-parchment/10 flex items-center gap-1 text-[9.5px] text-parchment/75 truncate">
+                  <Sword className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
                   <span className="truncate">{cls.weaponLabel}</span>
                 </div>
               </button>
@@ -178,23 +233,23 @@ export const ClassSelectScreen: React.FC = () => {
         </div>
 
         {/* Active Class Details, 2 Signature Runic Skills & Compact Stats */}
-        <section className="bd-panel-parchment p-3 space-y-2.5">
+        <section className="bd-panel-parchment px-2.5 py-2 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-serif text-base font-bold text-[#c89b4b] leading-tight">
+            <h2 className="font-serif text-sm font-bold text-[#c89b4b] leading-tight">
               {activeClass.name}
             </h2>
-            <span className="text-[10px] font-sans uppercase tracking-wider px-2 py-0.5 bg-[#090c0e]/90 border border-[#5ccbc2]/35 text-[#5ccbc2]">
+            <span className="text-[9.5px] font-sans uppercase tracking-wider px-1.5 py-0.5 bg-[#090c0e]/90 border border-[#5ccbc2]/35 text-[#5ccbc2]">
               Sort [R] : {activeClass.magicName}
             </span>
           </div>
 
-          <p className="text-[11.5px] text-[#e2d9c6]/88 leading-snug flex items-start gap-1.5">
-            <Eye className="w-3.5 h-3.5 text-[#c89b4b] shrink-0 mt-0.5" />
+          <p className="text-[10.5px] text-[#e2d9c6]/90 leading-tight flex items-start gap-1.5">
+            <Eye className="w-3 h-3 text-[#c89b4b] shrink-0 mt-0.5" />
             <span>{activeIdentity.silhouette}</span>
           </p>
 
           {/* 2 Signature Battle Runic Skills */}
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {activeClass.battleSkills.map((skill) => {
               const targetTag =
                 skill.target === 'all'
@@ -205,23 +260,23 @@ export const ClassSelectScreen: React.FC = () => {
               return (
                 <div
                   key={skill.id}
-                  className="px-2.5 py-1.5 bg-[#0a0e11]/90 border border-[#3a4a4e]/75 space-y-0.5"
+                  className="px-2 py-1 bg-[#0a0e11]/90 border border-[#3a4a4e]/75 space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-serif text-xs font-bold text-[#e6dcc8] flex items-center gap-1.5 truncate">
-                      <Sparkles className="w-3 h-3 text-[#5ccbc2] shrink-0" />
+                    <span className="font-serif text-[11.5px] font-bold text-[#e6dcc8] flex items-center gap-1 truncate">
+                      <Sparkles className="w-2.5 h-2.5 text-[#5ccbc2] shrink-0" />
                       <span className="truncate">{skill.name}</span>
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
-                      <span className="px-1.5 py-[1px] bg-[#07090b] border border-parchment/15 text-[9px] font-sans uppercase text-parchment/70">
+                      <span className="px-1 py-[0.5px] bg-[#07090b] border border-parchment/15 text-[8.5px] font-sans uppercase text-parchment/70">
                         {targetTag}
                       </span>
-                      <span className="px-1.5 py-[1px] bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[9.5px]">
+                      <span className="px-1 py-[0.5px] bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[9px]">
                         {skill.apCost} Élan
                       </span>
                     </div>
                   </div>
-                  <p className="text-[11px] font-body text-parchment/75 leading-tight">
+                  <p className="text-[10px] font-body text-parchment/75 leading-tight">
                     {skill.description}
                   </p>
                 </div>
@@ -230,7 +285,7 @@ export const ClassSelectScreen: React.FC = () => {
           </div>
 
           {/* 2x2 Compact Stat Bars */}
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1 border-t border-parchment/10">
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-0.5 pt-1 border-t border-parchment/10">
             <StatBar
               label="Vitalité"
               value={activeClass.stats.maxHp}
@@ -257,8 +312,8 @@ export const ClassSelectScreen: React.FC = () => {
             />
           </div>
 
-          <p className="text-[11px] italic text-parchment/65 flex items-start gap-1.5 pt-0.5">
-            <Wind className="w-3.5 h-3.5 text-[#c89b4b] shrink-0 mt-0.5" />
+          <p className="text-[10px] italic text-parchment/65 flex items-start gap-1.5 leading-tight">
+            <Wind className="w-3 h-3 text-[#c89b4b] shrink-0 mt-0.5" />
             <span>
               <strong className="text-parchment/85 not-italic">Yann :</strong>{' '}
               {activeClass.yannClassBiasNote}
@@ -266,17 +321,53 @@ export const ClassSelectScreen: React.FC = () => {
           </p>
         </section>
 
-        {/* Primary Embark CTA + Compact Controls Footer */}
+        {/* Resume Saved Expedition CTA + Primary Fresh Start CTA + Controls Footer */}
         <div className="space-y-1.5">
+          {saveInfo && (
+            <button
+              type="button"
+              onClick={handleResume}
+              className="bd-button w-full px-3 py-1.5 bg-gradient-to-r from-[#112226]/95 via-[#181711]/95 to-[#21190c]/95 hover:from-[#162d32] hover:to-[#2d2210] border-[#5ccbc2]/70 ring-1 ring-[#c89b4b]/45 text-left flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[9.5px] font-sans font-bold uppercase tracking-[0.16em] text-[#7de0d8]">
+                  <span className="inline-flex items-center gap-1">
+                    <Play className="w-2.5 h-2.5 fill-[#7de0d8]" />
+                    Reprendre l&apos;expédition
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#5ccbc2]/90 font-normal normal-case tracking-normal tabular-nums">
+                    <Clock className="w-2.5 h-2.5" />
+                    {formatSaveTimestamp(saveInfo.summary.savedAt)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 text-[11.5px] leading-tight mt-0.5">
+                  <span className="font-serif font-bold text-[#ece3d0] truncate">
+                    {CHARACTER_CLASSES[saveInfo.summary.classId].name} ·{' '}
+                    <span className="text-[#e6c47c] font-normal italic">
+                      {saveInfo.regionTitle}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-sans text-parchment/75 tabular-nums shrink-0">
+                    <Gem className="w-2.5 h-2.5 text-[#c89b4b]" />
+                    {saveInfo.summary.relicsCount}/{RELIC_LIST.length}
+                  </span>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 bg-[#c89b4b]/20 border border-[#c89b4b]/60 text-[#f0dca8] text-[9.5px] font-sans font-bold uppercase tracking-wider shrink-0">
+                Continuer
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleEmbark}
-            className="bd-button w-full py-3 px-5 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-sm sm:text-base tracking-wider uppercase flex items-center justify-center gap-2"
+            className="bd-button w-full py-2 px-4 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-2"
           >
-            <Anchor className="w-5 h-5" />
-            <span>Embarquer vers Crozon</span>
+            <Anchor className="w-4 h-4" />
+            <span>{saveInfo ? 'Nouvelle expédition' : 'Embarquer vers Crozon'}</span>
           </button>
-          <div className="text-center text-[10px] font-sans text-parchment/50 tracking-wide">
+          <div className="text-center text-[9.5px] font-sans text-parchment/50 tracking-wide leading-tight">
             ZQSD Déplacement • Souris / Flèches Caméra • E Interagir • Combat : 1-4, Espace, E
           </div>
         </div>
@@ -284,7 +375,7 @@ export const ClassSelectScreen: React.FC = () => {
 
       {/* RIGHT-SIDE LIVE 3D SHOWCASE LABEL (unobstructed view of sculpted V5 hero on the stormy bluff) */}
       <div className="pointer-events-none hidden md:flex flex-col justify-end items-end flex-1 p-6">
-        <div className="bg-[#090c0e]/78 backdrop-blur-[2px] border-r-2 border-[#c89b4b] px-4 py-2 text-right shadow-[0_6px_20px_rgba(0,0,0,0.8)]">
+        <div className="bg-[#090c0e]/80 backdrop-blur-[2px] border-r-2 border-[#c89b4b] px-4 py-2 text-right shadow-[0_6px_20px_rgba(0,0,0,0.8)]">
           <div className="text-[10px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">
             Aperçu 3D en Direct · {activeClass.subtitle}
           </div>

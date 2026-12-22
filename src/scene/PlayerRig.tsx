@@ -7,6 +7,7 @@ import {
   LORE_STELES,
   WORLD_LANDMARKS,
 } from '../config/crozonWorld';
+import { BRASPARTS_HERMIT_WORLD } from '../config/worldColliders';
 import { eventBus } from '../state/eventBus';
 import { BattleHeroAnim, runtimeState, useGameStore } from '../state/gameStore';
 import {
@@ -781,7 +782,11 @@ export function PlayerRig() {
 
       if (isDialogue) {
         const npcTarget =
-          store.activeNpc === 'katell' ? WORLD_LANDMARKS.katellPos : WORLD_LANDMARKS.yannPos;
+          store.activeNpc === 'katell'
+            ? WORLD_LANDMARKS.katellPos
+            : store.activeNpc === 'ronan'
+              ? BRASPARTS_HERMIT_WORLD
+              : WORLD_LANDMARKS.yannPos;
         const dxN = npcTarget.x - rootX;
         const dzN = npcTarget.z - rootZ;
         rootYaw = Math.atan2(-dxN, -dzN);

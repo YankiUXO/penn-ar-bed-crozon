@@ -1,12 +1,15 @@
 import React, { useEffect } from 'react';
 import { musicEngine } from './engine/audio/musicEngine';
 import { soundEngine } from './engine/audio/soundEngine';
+import { preloadEnemyAndHermitModels } from './scene/characterLoader';
 import { GameCanvas } from './scene/GameCanvas';
 import { useGameStore } from './state/gameStore';
 import { BattleHud } from './ui/BattleHud';
+import { BountyBoardModal } from './ui/BountyBoardModal';
 import { ClassSelectScreen } from './ui/ClassSelectScreen';
 import { DialoguePanel } from './ui/DialoguePanel';
 import { DiegeticHud } from './ui/DiegeticHud';
+import { HermitDialogueModal } from './ui/HermitDialogueModal';
 import { LogbookDrawer } from './ui/LogbookDrawer';
 import { MenhirQteOverlay } from './ui/MenhirQteOverlay';
 import { SettingsModal } from './ui/SettingsModal';
@@ -26,13 +29,44 @@ function resolveMusicTheme(
 
 export const App: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
+  const activeNpc = useGameStore((s) => s.activeNpc);
   const bossPhase = useGameStore((s) => s.battle.bossPhase);
   const beaconCutsceneActive = useGameStore((s) => s.beaconCutsceneActive);
   const setBeaconCutsceneActive = useGameStore((s) => s.setBeaconCutsceneActive);
+  const braspartsBellCutsceneActive = useGameStore((s) => s.braspartsBellCutsceneActive);
+  const setBraspartsBellCutsceneActive = useGameStore((s) => s.setBraspartsBellCutsceneActive);
   const audioMuted = useGameStore((s) => s.audioMuted);
   const musicMuted = useGameStore((s) => s.musicMuted);
   const musicVolume = useGameStore((s) => s.musicVolume);
   const sfxVolume = useGameStore((s) => s.sfxVolume);
+
+  // Preload enemy & Frère Ronan Blender GLB models once on mount
+  useEffect(() => {
+    preloadEnemyAndHermitModels();
+  }, []);
+
+  // Auto-save expedition when leaving or backgrounding the page during exploration
+  useEffect(() => {
+    const saveIfExploring = () => {
+      const state = useGameStore.getState();
+      if (state.mode === 'FOOT' || state.mode === 'BOAT') {
+        state.saveExpedition(false);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        saveIfExploring();
+      }
+    };
+
+    window.addEventListener('pagehide', saveIfExploring);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', saveIfExploring);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   // Unlock both Web Audio engines on the first user gesture anywhere
   useEffect(() => {
@@ -73,7 +107,7 @@ export const App: React.FC = () => {
     musicEngine.setTheme(resolveMusicTheme(mode, bossPhase));
   }, [mode, bossPhase]);
 
-  // Global Tab (Logbook), M (World Map), Escape (Close drawers/modals/dialogue), and Space (skip Beacon Cutscene)
+  // Global Tab (Logbook), M (World Map), Escape (Close drawers/modals/dialogue), and Space (skip Cutscenes)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -85,6 +119,17 @@ export const App: React.FC = () => {
 
       const state = useGameStore.getState();
 
+      if (
+        state.braspartsBellCutsceneActive &&
+        !e.repeat &&
+        (e.code === 'Space' || e.code === 'Escape')
+      ) {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        state.setBraspartsBellCutsceneActive(false);
+        return;
+      }
+
       if (state.beaconCutsceneActive && !e.repeat && (e.code === 'Space' || e.code === 'Escape')) {
         e.preventDefault();
         soundEngine.playUiClick();
@@ -92,8 +137,13 @@ export const App: React.FC = () => {
         return;
       }
 
+      const overlayBlockingHotkeys =
+        state.beaconCutsceneActive ||
+        state.braspartsBellCutsceneActive ||
+        state.bountyBoardOpen;
+
       if (e.code === 'Tab' && !isTyping) {
-        if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !state.beaconCutsceneActive) {
+        if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !overlayBlockingHotkeys) {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleLogbook();
@@ -102,7 +152,7 @@ export const App: React.FC = () => {
       }
 
       if (e.code === 'KeyM' && !e.repeat && !isTyping) {
-        if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !state.beaconCutsceneActive) {
+        if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !overlayBlockingHotkeys) {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleWorldMap();
@@ -115,6 +165,10 @@ export const App: React.FC = () => {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleSettings(false);
+        } else if (state.bountyBoardOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleBountyBoard(false);
         } else if (state.worldMapOpen) {
           e.preventDefault();
           soundEngine.playUiClick();
@@ -135,6 +189,8 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const cutsceneActive = beaconCutsceneActive || braspartsBellCutsceneActive;
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-granite-950 text-parchment select-none">
       {/* Live 3D Breton Cove Scene */}
@@ -145,14 +201,50 @@ export const App: React.FC = () => {
 
       {/* Mode-Driven UI Overlays */}
       {mode === 'CLASS_SELECT' && <ClassSelectScreen />}
-      {(mode === 'FOOT' || mode === 'BOAT') && !beaconCutsceneActive && <DiegeticHud />}
+      {(mode === 'FOOT' || mode === 'BOAT') && !cutsceneActive && <DiegeticHud />}
       {mode === 'BATTLE' && <BattleHud />}
       {mode === 'RITUAL_QTE' && <MenhirQteOverlay />}
-      {mode === 'DIALOGUE' && !beaconCutsceneActive && <DialoguePanel />}
+      {mode === 'DIALOGUE' &&
+        !cutsceneActive &&
+        (activeNpc === 'ronan' ? <HermitDialogueModal /> : <DialoguePanel />)}
       {mode === 'VICTORY' && <VictoryOverlay />}
 
+      {/* Brasparts Sanctuary Bell Cutscene Letterbox Overlay */}
+      {braspartsBellCutsceneActive && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between">
+          <div className="h-11 md:h-14 w-full bg-[#040608] border-b border-[#5ccbc2]/50" />
+          <div className="flex flex-col items-center gap-3 pb-6 px-4">
+            <div className="px-10 py-3 bg-gradient-to-r from-transparent via-[#070b0d]/90 to-transparent text-center">
+              <div className="flex items-center justify-center gap-2 mb-1">
+                <div className="h-[1px] w-16 bg-gradient-to-r from-transparent to-[#5ccbc2]/85" />
+                <div className="w-2.5 h-2.5 rotate-45 bg-[#e6c47c] border border-black shadow-[0_0_10px_rgba(92,203,194,0.85)]" />
+                <div className="h-[1px] w-16 bg-gradient-to-l from-transparent to-[#5ccbc2]/85" />
+              </div>
+              <div className="font-serif text-base md:text-2xl font-extrabold uppercase tracking-[0.22em] text-[#f2d68d] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+                « LE GLAS DE BRASPARTS — LE VOILE D&apos;YS SE FEND »
+              </div>
+              <div className="mt-1 text-xs md:text-sm font-body italic text-[#9ce3dc]/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                Les trois sceaux du Finistère ont répondu à l&apos;airain de Saint-Michel.
+              </div>
+              <div className="mt-1.5 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/75 to-transparent" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setBraspartsBellCutsceneActive(false);
+              }}
+              className="pointer-events-auto bd-button px-3 py-1 bg-[#0b0e10]/90 hover:bg-[#171e22] text-[11px] font-sans uppercase tracking-wider text-[#d6ccb8]/85 border-[#485256]"
+            >
+              [Espace] Passer
+            </button>
+          </div>
+          <div className="h-11 md:h-14 w-full bg-[#040608] border-t border-[#5ccbc2]/50" />
+        </div>
+      )}
+
       {/* Open Sea Beacon Ignition Cinematic Overlay */}
-      {beaconCutsceneActive && (
+      {beaconCutsceneActive && !braspartsBellCutsceneActive && (
         <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between">
           <div className="h-11 md:h-14 w-full bg-[#040608] border-b border-[#c89b4b]/45" />
           <div className="flex flex-col items-center gap-3 pb-6 px-4">
@@ -162,7 +254,7 @@ export const App: React.FC = () => {
                 <div className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-black" />
                 <div className="h-[1px] w-16 bg-gradient-to-l from-transparent to-[#c89b4b]/85" />
               </div>
-              <div className="font-serif text-base md:text-2xl font-extrabold uppercase tracking-[0.22em] text-[#e6c47c] drop-shadow-[0_2px_8px_rgba(0,0,0,0.98)]">
+              <div className="font-serif text-base md:text-2xl font-extrabold uppercase tracking-[0.22em] text-[#e6c47c] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
                 « LA PASSE DU LARGE S&apos;OUVRE — LES FLÈCHES D&apos;YS »
               </div>
               <div className="mt-1 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/70 to-transparent" />
@@ -183,6 +275,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Persistent Drawers & Modals */}
+      <BountyBoardModal />
       <WorldMapModal />
       <LogbookDrawer />
       <SettingsModal />

@@ -6,6 +6,10 @@ import {
   getWalkableHeight,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
+import {
+  BRASPARTS_CHAPEL_FACING_YAW,
+  BRASPARTS_HERMIT_WORLD,
+} from '../../config/worldColliders';
 import { runtimeState, useGameStore } from '../../state/gameStore';
 import { battleController } from './battleController';
 
@@ -13,6 +17,9 @@ const DEFAULT_EXPLORATION_FOV = 56;
 const BATTLE_HALF_SPAN = 3.4;
 const BATTLE_ENEMY_LATERAL = 1.4;
 const BEACON_CUTSCENE_DURATION = 4.2;
+const BRASPARTS_BELL_CUTSCENE_DURATION = 4.8;
+const BRASPARTS_COS = Math.cos(BRASPARTS_CHAPEL_FACING_YAW);
+const BRASPARTS_SIN = Math.sin(BRASPARTS_CHAPEL_FACING_YAW);
 
 function isSelfOrbitalSkill(skillId: string): boolean {
   return skillId === 'egide-granit' || skillId === 'chant-apaisement';
@@ -41,8 +48,9 @@ function smoothstep(t: number): number {
  *  1) V5/V6 Expedition 33 & FF7 Battle Tick + Dynamic Battle Camera Director (`BATTLE`)
  *  2) Live 3D Class Showcase Camera (`CLASS_SELECT`)
  *  3) Menhir Palm-on-Stone Ritual Camera (`RITUAL_QTE`)
- *  4) Cinematic RPG Dialogue Camera framing Yann le Veilleur (`DIALOGUE`)
+ *  4) Cinematic RPG Dialogue Camera framing Yann le Veilleur, Katell, or Frère Ronan (`DIALOGUE`)
  *  5) 4.2s Sweeping Open-Sea Beacon & Drowned Spires of Ys Cutscene (`beaconCutsceneActive`)
+ *  6) 4.8s Sweeping Mont Saint-Michel de Brasparts Sanctuary Bell Cutscene (`braspartsBellCutsceneActive`)
  * Strictly zero allocations inside `useFrame`.
  */
 export function useBattleCamera(): void {
@@ -52,6 +60,8 @@ export function useBattleCamera(): void {
   const timeRef = useRef(0);
   const rollRef = useRef(0);
   const beaconElapsedRef = useRef(0);
+  const braspartsElapsedRef = useRef(0);
+  const lastStageRef = useRef({ x: 0, z: 0, valid: false });
 
   // Pre-allocated vectors for zero-GC 60fps camera damping
   const targetPosRef = useRef(new THREE.Vector3());
@@ -63,20 +73,24 @@ export function useBattleCamera(): void {
     const dt = Math.min(rawDelta, 0.05);
     timeRef.current += dt;
 
-    const directorMode = store.beaconCutsceneActive
-      ? 'BEACON_CUTSCENE'
-      : store.mode === 'BATTLE' ||
-          store.mode === 'CLASS_SELECT' ||
-          store.mode === 'RITUAL_QTE' ||
-          store.mode === 'DIALOGUE'
-        ? store.mode
-        : 'NONE';
+    const directorMode = store.braspartsBellCutsceneActive
+      ? 'BRASPARTS_BELL_CUTSCENE'
+      : store.beaconCutsceneActive
+        ? 'BEACON_CUTSCENE'
+        : store.mode === 'BATTLE' ||
+            store.mode === 'CLASS_SELECT' ||
+            store.mode === 'RITUAL_QTE' ||
+            store.mode === 'DIALOGUE'
+          ? store.mode
+          : 'NONE';
 
     if (directorMode === 'NONE') {
       if (activeDirectorModeRef.current !== 'NONE') {
         activeDirectorModeRef.current = 'NONE';
         rollRef.current = 0;
         beaconElapsedRef.current = 0;
+        braspartsElapsedRef.current = 0;
+        lastStageRef.current.valid = false;
         if (camera instanceof THREE.PerspectiveCamera) {
           if (Math.abs(camera.fov - DEFAULT_EXPLORATION_FOV) > 0.05) {
             camera.fov = DEFAULT_EXPLORATION_FOV;
@@ -92,6 +106,8 @@ export function useBattleCamera(): void {
       activeDirectorModeRef.current = directorMode;
       if (directorMode === 'BEACON_CUTSCENE') {
         beaconElapsedRef.current = 0;
+      } else if (directorMode === 'BRASPARTS_BELL_CUTSCENE') {
+        braspartsElapsedRef.current = 0;
       }
     }
 
@@ -104,9 +120,43 @@ export function useBattleCamera(): void {
     let clampToGround = true;
 
     // =========================================================================
+    // 0. 4.8s SWEEPING BRASPARTS SANCTUARY BELL CUTSCENE
+    // =========================================================================
+    if (directorMode === 'BRASPARTS_BELL_CUTSCENE') {
+      braspartsElapsedRef.current += dt;
+      const p = smoothstep(braspartsElapsedRef.current / BRASPARTS_BELL_CUTSCENE_DURATION);
+      const bc = WORLD_LANDMARKS.braspartsChapel;
+      const chapelY = getTerrainHeight(bc.x, bc.z);
+
+      // Arc in chapel-local coords from front SW terrace upward past swinging clocher-mur bell & Frère Ronan
+      const lx = -2.2 + (-6.8 - -2.2) * p - Math.sin(p * Math.PI) * 1.8;
+      const lz = 11.2 + (-2.5 - 11.2) * p;
+      const camX = bc.x + lx * BRASPARTS_COS + lz * BRASPARTS_SIN;
+      const camZ = bc.z - lx * BRASPARTS_SIN + lz * BRASPARTS_COS;
+      const camY = chapelY + 2.2 + p * 11.6 + Math.sin(p * Math.PI) * 1.6;
+      tp.set(camX, camY, camZ);
+
+      // Look from swinging bronze bell (-0.46, +7.3, +3.43) outward toward Yeun Elez & Monts d'Arrée
+      const bellWx = bc.x + -0.46 * BRASPARTS_COS + 3.43 * BRASPARTS_SIN;
+      const bellWz = bc.z - -0.46 * BRASPARTS_SIN + 3.43 * BRASPARTS_COS;
+      const bellWy = chapelY + 7.25;
+      const sweepT = smoothstep((p - 0.32) / 0.68);
+      const yeunX = WORLD_LANDMARKS.yeunEncounter.x * 0.68 + WORLD_LANDMARKS.rochRuzSummit.x * 0.32;
+      const yeunZ = WORLD_LANDMARKS.yeunEncounter.z * 0.68 + WORLD_LANDMARKS.rochRuzSummit.z * 0.32;
+      tl.set(
+        bellWx + (yeunX - bellWx) * sweepT,
+        bellWy + (48.0 - bellWy) * sweepT,
+        bellWz + (yeunZ - bellWz) * sweepT
+      );
+      targetFov = 52 - p * 8;
+      targetRoll = Math.sin(p * Math.PI) * -0.022;
+      lerpSpeed = 3.2;
+      clampToGround = false;
+    }
+    // =========================================================================
     // 1. 4.2s SWEEPING BEACON IGNITION & DROWNED SPIRES OF YS CUTSCENE
     // =========================================================================
-    if (directorMode === 'BEACON_CUTSCENE') {
+    else if (directorMode === 'BEACON_CUTSCENE') {
       beaconElapsedRef.current += dt;
       const p = smoothstep(beaconElapsedRef.current / BEACON_CUTSCENE_DURATION);
 
@@ -226,6 +276,28 @@ export function useBattleCamera(): void {
         targetFov = 39;
         targetRoll = -0.008;
         lerpSpeed = 6.5;
+      } else if (store.activeNpc === 'ronan') {
+        const ronanY = getWalkableHeight(BRASPARTS_HERMIT_WORLD.x, BRASPARTS_HERMIT_WORLD.z).height;
+        // Crisp 2.25m front-3/4 medium close-up along Brasparts porch vector framing Frère Ronan,
+        // his storm lantern, and the stone chapel clocher-mur cleanly in the upper 56%.
+        const camLx = 0.99;
+        const camLz = 6.4;
+        const lookLx = 1.55;
+        const lookLz = 4.15;
+        const bc = WORLD_LANDMARKS.braspartsChapel;
+        tp.set(
+          bc.x + camLx * BRASPARTS_COS + camLz * BRASPARTS_SIN + sway,
+          ronanY + 1.46 + vert,
+          bc.z - camLx * BRASPARTS_SIN + camLz * BRASPARTS_COS + sway * 0.35
+        );
+        tl.set(
+          bc.x + lookLx * BRASPARTS_COS + lookLz * BRASPARTS_SIN,
+          ronanY + 1.16,
+          bc.z - lookLx * BRASPARTS_SIN + lookLz * BRASPARTS_COS
+        );
+        targetFov = 41;
+        targetRoll = -0.008;
+        lerpSpeed = 5.8;
       } else {
         const yann = WORLD_LANDMARKS.yannPos;
         const yannY = getWalkableHeight(yann.x, yann.z).height;
@@ -644,12 +716,40 @@ export function useBattleCamera(): void {
       }
     }
 
-    if (modeJustSwitched && directorMode !== 'DIALOGUE' && directorMode !== 'BEACON_CUTSCENE') {
+    let battleSnapNeeded = false;
+    if (directorMode === 'BATTLE') {
+      const rb = runtimeState.battle;
+      const last = lastStageRef.current;
+      const stageChanged =
+        !last.valid ||
+        Math.abs(last.x - rb.stageCenterX) > 0.5 ||
+        Math.abs(last.z - rb.stageCenterZ) > 0.5;
+      if (stageChanged) {
+        last.x = rb.stageCenterX;
+        last.z = rb.stageCenterZ;
+        last.valid = true;
+      }
+      battleSnapNeeded = stageChanged || camera.position.distanceToSquared(tp) > 25 * 25;
+    } else {
+      lastStageRef.current.valid = false;
+    }
+
+    if (
+      battleSnapNeeded ||
+      (modeJustSwitched &&
+        directorMode !== 'DIALOGUE' &&
+        directorMode !== 'BEACON_CUTSCENE' &&
+        directorMode !== 'BRASPARTS_BELL_CUTSCENE')
+    ) {
       camera.position.copy(tp);
       currentLookRef.current.copy(tl);
       rollRef.current = targetRoll;
+      if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - targetFov) > 0.02) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+      }
     } else if (modeJustSwitched) {
-      // Smooth glide into Dialogue & Beacon Cutscene from current viewpoint
+      // Smooth glide into Dialogue & Cutscenes from current viewpoint
       currentLookRef.current.copy(tl);
     } else {
       const alpha = 1 - Math.exp(-lerpSpeed * dt);

@@ -12,8 +12,21 @@ import {
   WORLD_REGIONS,
   WorldRegionId,
 } from '../config/crozonWorld';
+import {
+  BOUNTIES_CATALOG,
+  BOUNTY_LIST,
+  BountyId,
+  countFinistereSeals,
+} from '../config/bounties';
 import { RELICS_CATALOG, RelicId } from '../config/relics';
 import { eventBus } from './eventBus';
+import {
+  clearSavedExpedition,
+  computeEffectiveMaxHp,
+  getSaveSummary,
+  loadSavedExpedition,
+  saveExpeditionToStorage,
+} from './saveSystem';
 
 export type GameMode =
   | 'CLASS_SELECT'
@@ -74,7 +87,7 @@ export type BattleHeroAnim =
   | 'counter'
   | 'hurt';
 
-export type BattleEnemyAnim = 'idle' | 'windup' | 'strike' | 'stagger' | 'dead';
+export type BattleEnemyAnim = 'idle' | 'windup' | 'strike' | 'hurt' | 'stagger' | 'roar' | 'dead';
 
 export interface BattleEnemyState {
   id: string;
@@ -263,7 +276,10 @@ export interface InteractPrompt {
     | 'tavern_hearth'
     | 'tavern_sea_chart'
     | 'tavern_sailor'
-    | 'tavern_keeper';
+    | 'tavern_keeper'
+    | 'tavern_bounty_board'
+    | 'hermit_ronan'
+    | 'brasparts_bell';
   label: string;
   sublabel?: string;
 }
@@ -393,6 +409,11 @@ export const runtimeState = {
     color: '#4cf2df',
   },
   menhirPulseTimer: 0,
+  braspartsBellPulseTimer: 0,
+  lastSavedPlayerPos: {
+    x: WORLD_LANDMARKS.playerSpawn.x as number,
+    z: WORLD_LANDMARKS.playerSpawn.z as number,
+  },
 };
 
 export interface GameStore {
@@ -447,10 +468,10 @@ export interface GameStore {
   // Expedition 33 reactive turn-based battle state
   battle: BattleState;
 
-  // LLM / Yann & Katell NPC state
+  // LLM / Yann, Katell & Ronan NPC state
   geminiApiKey: string;
   llmMode: 'hybrid' | 'local';
-  activeNpc: 'yann' | 'katell';
+  activeNpc: 'yann' | 'katell' | 'ronan';
   yann: YannState;
   dialogueHistory: DialogueMessage[];
   katellDialogueHistory: DialogueMessage[];
@@ -463,7 +484,7 @@ export interface GameStore {
     difficulty: number;
   } | null;
 
-  // V8 / V11 Finistère Region, Fast Travel & Encounter Progression
+  // V8 / V11 / V12 Finistère Region, Fast Travel, Bounties, Brasparts & Save Progression
   discoveredRegions: WorldRegionId[];
   discoveredFastTravel: FastTravelId[];
   activeRegionBanner: {
@@ -472,10 +493,19 @@ export interface GameStore {
     subtitle: string;
     seq: number;
   } | null;
+  breachCleared: boolean;
   barrowCleared: boolean;
   penHirCleared: boolean;
   yeunElezCleared: boolean;
   rochRuzCleared: boolean;
+  bountyBoardOpen: boolean;
+  bountyBoardRead: boolean;
+  acceptedBounties: BountyId[];
+  hermitMet: boolean;
+  braspartsBellRung: boolean;
+  braspartsBellCutsceneActive: boolean;
+  trueEndingArmed: boolean;
+  lastSavedAt: number | null;
 
   // Actions
   selectClass: (classId: ClassId) => void;
@@ -484,6 +514,9 @@ export interface GameStore {
   toggleLogbook: (open?: boolean) => void;
   toggleSettings: (open?: boolean) => void;
   toggleWorldMap: (open?: boolean) => void;
+  toggleBountyBoard: (open?: boolean) => void;
+  acceptBounty: (id: BountyId) => void;
+  acceptAllBounties: () => void;
   toggleAudioMuted: () => void;
   setMusicVolume: (volume: number) => void;
   setSfxVolume: (volume: number) => void;
@@ -491,6 +524,8 @@ export interface GameStore {
   setGraphicsQuality: (q: GraphicsQuality) => void;
   setStoryWeatherStage: (stage: StoryWeatherStage) => void;
   setBeaconCutsceneActive: (v: boolean) => void;
+  setBraspartsBellCutsceneActive: (v: boolean) => void;
+  ringBraspartsBell: () => void;
   grantRelic: (id: RelicId) => void;
   markSteleRead: (id: LoreSteleDef['id']) => void;
   discoverRegion: (id: WorldRegionId) => void;
@@ -532,9 +567,10 @@ export interface GameStore {
   pushToast: (text: string, tone?: ToastItem['tone']) => void;
   removeToast: (id: string) => void;
 
-  // Dialogue & NPC mutations (Yann & Katell)
+  // Dialogue & NPC mutations (Yann, Katell & Ronan)
   openDialogueWithYann: () => void;
   openDialogueWithKatell: () => void;
+  openDialogueWithHermit: () => void;
   closeDialogue: () => void;
   setDialogueBusy: (busy: boolean) => void;
   addDialogueMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
@@ -546,10 +582,16 @@ export interface GameStore {
   restAtTavernHearth: () => void;
   inspectTavernSeaChart: () => void;
   talkToTavernPatron: (patron: 'sailor' | 'keeper') => void;
+
+  // V12 Persistence actions
+  saveExpedition: (manual?: boolean) => void;
+  resumeSavedExpedition: () => boolean;
+  clearSaveAndReset: () => void;
   resetSlice: () => void;
 }
 
 let beaconCutsceneTimeoutId: number | null = null;
+let braspartsBellTimeoutId: number | null = null;
 let regionBannerSeq = 0;
 let regionBannerTimeoutId: number | null = null;
 let tavernChartLoreIdx = 0;
@@ -581,6 +623,8 @@ function nowTimeStr(): string {
 
 const STORED_API_KEY =
   typeof window !== 'undefined' ? window.localStorage.getItem('pab_gemini_key') || '' : '';
+
+const INITIAL_SAVED_AT = getSaveSummary()?.savedAt ?? null;
 
 export const useGameStore = create<GameStore>((set, get) => ({
   mode: 'CLASS_SELECT',
@@ -642,16 +686,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
   discoveredRegions: [],
   discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
   activeRegionBanner: null,
+  breachCleared: false,
   barrowCleared: false,
   penHirCleared: false,
   yeunElezCleared: false,
   rochRuzCleared: false,
+  bountyBoardOpen: false,
+  bountyBoardRead: false,
+  acceptedBounties: [],
+  hermitMet: false,
+  braspartsBellRung: false,
+  braspartsBellCutsceneActive: false,
+  trueEndingArmed: false,
+  lastSavedAt: INITIAL_SAVED_AT,
 
   selectClass: (classId) => {
     const cls = CHARACTER_CLASSES[classId];
     if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(beaconCutsceneTimeoutId);
       beaconCutsceneTimeoutId = null;
+    }
+    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(braspartsBellTimeoutId);
+      braspartsBellTimeoutId = null;
     }
     if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(regionBannerTimeoutId);
@@ -709,6 +766,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cinematic: createIdleBattleCinematic(),
     };
     runtimeState.menhirPulseTimer = 0;
+    runtimeState.braspartsBellPulseTimer = 0;
+    runtimeState.lastSavedPlayerPos = {
+      x: WORLD_LANDMARKS.playerSpawn.x,
+      z: WORLD_LANDMARKS.playerSpawn.z,
+    };
 
     set({
       classId,
@@ -744,11 +806,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
       discoveredRegions: [],
       discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
       activeRegionBanner: null,
+      breachCleared: false,
       barrowCleared: false,
       penHirCleared: false,
       yeunElezCleared: false,
       rochRuzCleared: false,
+      bountyBoardOpen: false,
+      bountyBoardRead: false,
+      acceptedBounties: [],
+      hermitMet: false,
+      braspartsBellRung: false,
+      braspartsBellCutsceneActive: false,
+      trueEndingArmed: false,
       worldMapOpen: false,
+      logbookOpen: false,
+      settingsOpen: false,
       logbook: [
         {
           id: 'arrival_crozon',
@@ -761,6 +833,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       ],
     });
     get().discoverRegion('hamlet');
+    get().saveExpedition(false);
     get().pushToast(
       `Voie choisie : ${cls.name} — Parlez à Katell près du feu ou suivez le sentier au Nord vers Crozon`,
       'amber'
@@ -776,9 +849,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     const weather = get().storyWeatherStage;
     if (mode === 'RITUAL_QTE' && weather === 'drizzle') {
-      set({ mode, storyWeatherStage: 'squall', worldMapOpen: false });
+      set({
+        mode,
+        storyWeatherStage: 'squall',
+        worldMapOpen: false,
+        bountyBoardOpen: false,
+      });
     } else if (leavingExploration) {
-      set({ mode, worldMapOpen: false });
+      set({ mode, worldMapOpen: false, bountyBoardOpen: false });
     } else {
       set({ mode });
     }
@@ -797,6 +875,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       logbookOpen: next,
       settingsOpen: next ? false : get().settingsOpen,
       worldMapOpen: next ? false : get().worldMapOpen,
+      bountyBoardOpen: next ? false : get().bountyBoardOpen,
     });
   },
 
@@ -809,6 +888,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       settingsOpen: next,
       logbookOpen: next ? false : get().logbookOpen,
       worldMapOpen: next ? false : get().worldMapOpen,
+      bountyBoardOpen: next ? false : get().bountyBoardOpen,
     });
   },
 
@@ -821,7 +901,92 @@ export const useGameStore = create<GameStore>((set, get) => ({
       worldMapOpen: next,
       logbookOpen: next ? false : get().logbookOpen,
       settingsOpen: next ? false : get().settingsOpen,
+      bountyBoardOpen: next ? false : get().bountyBoardOpen,
     });
+  },
+
+  toggleBountyBoard: (open) => {
+    const next = open ?? !get().bountyBoardOpen;
+    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({
+      bountyBoardOpen: next,
+      bountyBoardRead: next ? true : get().bountyBoardRead,
+      logbookOpen: next ? false : get().logbookOpen,
+      settingsOpen: next ? false : get().settingsOpen,
+      worldMapOpen: next ? false : get().worldMapOpen,
+    });
+  },
+
+  acceptBounty: (id) => {
+    const state = get();
+    const def = BOUNTIES_CATALOG[id];
+    if (!def) return;
+    if (state.acceptedBounties.includes(id)) return;
+
+    set((s) => ({
+      acceptedBounties: s.acceptedBounties.includes(id)
+        ? s.acceptedBounties
+        : [...s.acceptedBounties, id],
+      bountyBoardRead: true,
+    }));
+
+    const logId = `bounty_${id}`;
+    if (!get().logbook.some((e) => e.id === logId)) {
+      get().addLogbookEntry({
+        id: logId,
+        title: `Avis de quête : ${def.title}`,
+        summary: def.posterText,
+        category: def.isMainCall ? 'ritual' : 'exploration',
+        artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+      });
+    }
+
+    eventBus.emit('BOUNTY_ACCEPTED', { bountyId: id, title: def.title });
+    get().pushToast(`Avis accepté : ${def.title}`, def.isMainCall ? 'amber' : 'cyan');
+    get().saveExpedition(false);
+  },
+
+  acceptAllBounties: () => {
+    const state = get();
+    const isCompleted = (id: BountyId) => {
+      if (id === 'bounty_pen_hir') return state.penHirCleared;
+      if (id === 'bounty_yeun_elez') return state.yeunElezCleared;
+      if (id === 'bounty_roch_ruz') return state.rochRuzCleared;
+      return state.braspartsBellRung;
+    };
+    const toAccept = BOUNTY_LIST.filter(
+      (b) => !state.acceptedBounties.includes(b.id) && !isCompleted(b.id)
+    );
+    if (toAccept.length === 0) return;
+
+    set((s) => ({
+      acceptedBounties: Array.from(
+        new Set([...s.acceptedBounties, ...toAccept.map((b) => b.id)])
+      ),
+      bountyBoardRead: true,
+    }));
+
+    for (const def of toAccept) {
+      const logId = `bounty_${def.id}`;
+      if (!get().logbook.some((e) => e.id === logId)) {
+        get().addLogbookEntry({
+          id: logId,
+          title: `Avis de quête : ${def.title}`,
+          summary: def.posterText,
+          category: def.isMainCall ? 'ritual' : 'exploration',
+          artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+        });
+      }
+      eventBus.emit('BOUNTY_ACCEPTED', { bountyId: def.id, title: def.title });
+    }
+
+    get().pushToast(
+      `${toAccept.length} avis inscrit${toAccept.length > 1 ? 's' : ''} au carnet d'expédition.`,
+      'amber'
+    );
+    get().saveExpedition(false);
   },
 
   toggleAudioMuted: () => set((s) => ({ audioMuted: !s.audioMuted })),
@@ -846,14 +1011,98 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({ beaconCutsceneActive: v });
   },
 
+  setBraspartsBellCutsceneActive: (v) => {
+    if (!v && braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(braspartsBellTimeoutId);
+      braspartsBellTimeoutId = null;
+    }
+    set({ braspartsBellCutsceneActive: v });
+  },
+
+  ringBraspartsBell: () => {
+    const state = get();
+    const sealsCount = countFinistereSeals(state);
+
+    if (sealsCount < 3) {
+      const remaining = 3 - sealsCount;
+      import('../engine/audio/soundEngine')
+        .then((m) => m.soundEngine.playMutedBellCreak())
+        .catch(() => {});
+      get().pushToast(
+        `La cloche demeure muette : ${remaining} sceau${remaining > 1 ? 'x' : ''} du Finistère reste${remaining > 1 ? 'nt' : ''} à briser (${sealsCount}/3).`,
+        'amber'
+      );
+      return;
+    }
+
+    if (state.braspartsBellRung) {
+      runtimeState.braspartsBellPulseTimer = 3.5;
+      eventBus.emit('BRASPARTS_BELL_RUNG', undefined);
+      get().pushToast(
+        "La cloche de Saint-Michel résonne à nouveau sur les Monts d'Arrée — le Voile reste fendu.",
+        'amber'
+      );
+      return;
+    }
+
+    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(braspartsBellTimeoutId);
+      braspartsBellTimeoutId = null;
+    }
+
+    runtimeState.braspartsBellPulseTimer = 5.0;
+    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.72);
+
+    set({
+      braspartsBellRung: true,
+      trueEndingArmed: true,
+      braspartsBellCutsceneActive: true,
+      storyWeatherStage: 'storm_break',
+      interactPrompt: null,
+    });
+
+    get().grantRelic('echo_saint_michel');
+    get().addLogbookEntry({
+      id: 'brasparts_bell_climax',
+      title: 'Le Glas de Saint-Michel de Brasparts',
+      summary:
+        "Après avoir brisé les sceaux de Pen-Hir, du Youdig et de Roc'h Ruz, vous avez fait retentir la cloche d'airain du Mont Saint-Michel. Son souffle sacré fend la tempête jusqu'à Crozon et éveille l'Écho de Saint-Michel.",
+      category: 'ritual',
+      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+    });
+
+    eventBus.emit('BRASPARTS_BELL_RUNG', undefined);
+    get().pushToast(
+      "Le Glas de Saint-Michel fend le Voile d'Ys ! Écho de Saint-Michel éveillé (+15% PV max, +25% Compétences).",
+      'cyan'
+    );
+
+    if (typeof window !== 'undefined') {
+      braspartsBellTimeoutId = window.setTimeout(() => {
+        braspartsBellTimeoutId = null;
+        useGameStore.getState().setBraspartsBellCutsceneActive(false);
+      }, 4800);
+    }
+
+    get().saveExpedition(false);
+  },
+
   grantRelic: (id) => {
     const state = get();
     if (state.relics.includes(id)) return;
     const relic = RELICS_CATALOG[id];
     if (!relic) return;
 
+    const nextRelics = [...state.relics, id];
+    const isEcho = id === 'echo_saint_michel';
+    const nextMaxHp = isEcho
+      ? computeEffectiveMaxHp(state.classId, nextRelics)
+      : state.maxHp;
+
     set((s) => ({
-      relics: [...s.relics, id],
+      relics: s.relics.includes(id) ? s.relics : [...s.relics, id],
+      maxHp: nextMaxHp,
+      hp: isEcho ? nextMaxHp : s.hp,
       inventory: s.inventory.includes(relic.name)
         ? s.inventory
         : [...s.inventory, relic.name],
@@ -872,6 +1121,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       `Relique d'Ys obtenue : ${relic.name} — ${relic.shortEffect}`,
       'amber'
     );
+    get().saveExpedition(false);
   },
 
   markSteleRead: (id) => {
@@ -890,6 +1140,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
     eventBus.emit('LORE_STELE_READ', { steleId: stele.id, title: stele.title });
     get().pushToast(`Stèle déchiffrée : ${stele.title}`, 'cyan');
+    get().saveExpedition(false);
   },
 
   discoverRegion: (id) => {
@@ -930,6 +1181,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         }
       }, 3600);
     }
+
+    get().saveExpedition(false);
   },
 
   discoverFastTravel: (id) => {
@@ -958,6 +1211,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     } else {
       get().pushToast(`Repère découvert : ${pt.title}.`, 'cyan');
     }
+    get().saveExpedition(false);
   },
 
   fastTravelTo: (id) => {
@@ -994,10 +1248,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       worldMapOpen: false,
       logbookOpen: false,
       settingsOpen: false,
+      bountyBoardOpen: false,
       interactPrompt: null,
     });
     get().discoverRegion(pt.regionId);
     eventBus.emit('FAST_TRAVEL', { id: pt.id, title: pt.title });
+    get().saveExpedition(false);
     get().pushToast(
       pt.kind === 'pier'
         ? `Voyage rapide vers ${pt.title} — Votre barque vous attend à la cale.`
@@ -1021,11 +1277,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     set((s) => ({
       interactPrompt: null,
+      bountyBoardOpen: false,
       discoveredFastTravel: s.discoveredFastTravel.includes('cove_overlook')
         ? s.discoveredFastTravel
         : [...s.discoveredFastTravel, 'cove_overlook'],
     }));
     get().discoverRegion('cove');
+    get().saveExpedition(false);
     get().pushToast(
       "Vous gagnez le Belvédère de Crozon — la crique battue par le suroît s'ouvre en contrebas !",
       'cyan'
@@ -1268,7 +1526,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
               breakGauge: 0,
               maxBreak: 110,
               broken: false,
-              intentName: 'Griffe du Voile',
+              intentName: 'Lame de Saumure',
               intentBeats: 1,
               damagePerBeat: 19,
               markedByVeil: false,
@@ -1285,7 +1543,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
               breakGauge: 0,
               maxBreak: 95,
               broken: false,
-              intentName: "Faux d'Ys",
+              intentName: 'Embruns Tranchants',
               intentBeats: 2,
               damagePerBeat: 15,
               markedByVeil: false,
@@ -1305,7 +1563,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
                 breakGauge: 0,
                 maxBreak: 115,
                 broken: false,
-                intentName: "Souffle de l'Annwn",
+                intentName: 'Souffle du Youdig',
                 intentBeats: 2,
                 damagePerBeat: 16,
                 markedByVeil: false,
@@ -1322,7 +1580,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
                 breakGauge: 0,
                 maxBreak: 95,
                 broken: false,
-                intentName: "Faux d'Ys",
+                intentName: 'Feu-Follet Écarlate',
                 intentBeats: 2,
                 damagePerBeat: 15,
                 markedByVeil: false,
@@ -1342,7 +1600,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
                   breakGauge: 0,
                   maxBreak: 125,
                   broken: false,
-                  intentName: 'Griffe du Voile',
+                  intentName: 'Éclat de Quartz',
                   intentBeats: 1,
                   damagePerBeat: 21,
                   markedByVeil: false,
@@ -1359,7 +1617,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
                   breakGauge: 0,
                   maxBreak: 105,
                   broken: false,
-                  intentName: "Faux d'Ys",
+                  intentName: 'Givre de Quartzite',
                   intentBeats: 2,
                   damagePerBeat: 16,
                   markedByVeil: false,
@@ -1527,6 +1785,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       logbookOpen: false,
       settingsOpen: false,
       worldMapOpen: false,
+      bountyBoardOpen: false,
       wraithsSpawned: true,
       activeWraithCount: 2,
       storyWeatherStage: nextWeather,
@@ -1591,6 +1850,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         activeWraithCount: 0,
         banishedWraiths: isBoss ? true : state.banishedWraiths,
         bossDefeated: isBoss ? true : state.bossDefeated,
+        breachCleared: encounterKind === 'breach' ? true : state.breachCleared,
         barrowCleared: encounterKind === 'barrow' ? true : state.barrowCleared,
         penHirCleared: encounterKind === 'pen_hir' ? true : state.penHirCleared,
         yeunElezCleared: encounterKind === 'yeun_elez' ? true : state.yeunElezCleared,
@@ -1695,6 +1955,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     eventBus.emit('BATTLE_ENDED', { victory, isStoryEncounter: isStory });
+    get().saveExpedition(false);
   },
 
   setBattleState: (patch) => {
@@ -1862,6 +2123,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     eventBus.emit('BOAT_DOCKED', { pier });
+    get().saveExpedition(false);
   },
 
   addLogbookEntry: (entry) => {
@@ -1928,6 +2190,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         useGameStore.getState().setBeaconCutsceneActive(false);
       }, 4200);
     }
+
+    get().saveExpedition(false);
   },
 
   pushToast: (text, tone = 'info') => {
@@ -2064,8 +2328,49 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  openDialogueWithHermit: () => {
+    const state = get();
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+
+    const hadQuest = state.acceptedBounties.includes('quest_brasparts');
+    set((s) => ({
+      mode: 'DIALOGUE',
+      activeNpc: 'ronan',
+      interactPrompt: null,
+      bountyBoardOpen: false,
+      hermitMet: true,
+      acceptedBounties: s.acceptedBounties.includes('quest_brasparts')
+        ? s.acceptedBounties
+        : [...s.acceptedBounties, 'quest_brasparts'],
+    }));
+
+    if (!hadQuest) {
+      const questDef = BOUNTIES_CATALOG.quest_brasparts;
+      eventBus.emit('BOUNTY_ACCEPTED', {
+        bountyId: questDef.id,
+        title: questDef.title,
+      });
+    }
+
+    if (!get().logbook.some((e) => e.id === 'met_frere_ronan')) {
+      get().addLogbookEntry({
+        id: 'met_frere_ronan',
+        title: 'Frère Ronan du Mont Saint-Michel',
+        summary:
+          "Au sommet de Brasparts, l'ermite Frère Ronan veille sur la cloche d'airain qui répond au glas englouti d'Ys. Brisez les trois sceaux du Finistère — Pen-Hir, le Youdig et Roc'h Ruz — avant de la faire retentir.",
+        category: 'exploration',
+        artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+      });
+    }
+
+    get().saveExpedition(false);
+  },
+
   closeDialogue: () => {
     set({ mode: 'FOOT', pendingTensionChoice: null });
+    get().saveExpedition(false);
   },
 
   setDialogueBusy: (busy) => set({ dialogueBusy: busy }),
@@ -2098,6 +2403,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       "Katell vous tend une tisane brûlante de bruyère et d'armoise — vitalité entièrement restaurée !",
       'amber'
     );
+    get().saveExpedition(false);
   },
 
   setPendingTensionChoice: (choice) => set({ pendingTensionChoice: choice }),
@@ -2114,6 +2420,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       "L'âtre de L'Ancre d'Ys réchauffe vos membres — vitalité et endurance entièrement restaurées !",
       'amber'
     );
+    get().saveExpedition(false);
   },
 
   inspectTavernSeaChart: () => {
@@ -2158,10 +2465,200 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  saveExpedition: (manual = false) => {
+    const state = get();
+    if (state.mode === 'CLASS_SELECT') return;
+    const saved = saveExpeditionToStorage(state, runtimeState);
+    if (!saved) {
+      if (manual) {
+        get().pushToast(
+          "Impossible d'enregistrer l'expédition dans le navigateur.",
+          'danger'
+        );
+      }
+      return;
+    }
+    runtimeState.lastSavedPlayerPos = {
+      x: saved.player.x,
+      z: saved.player.z,
+    };
+    set({ lastSavedAt: saved.savedAt });
+    eventBus.emit('GAME_SAVED', { manual });
+    if (manual) {
+      get().pushToast('Expédition sauvegardée dans les chroniques.', 'amber');
+    }
+  },
+
+  resumeSavedExpedition: () => {
+    const save = loadSavedExpedition();
+    if (!save) return false;
+
+    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(beaconCutsceneTimeoutId);
+      beaconCutsceneTimeoutId = null;
+    }
+    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(braspartsBellTimeoutId);
+      braspartsBellTimeoutId = null;
+    }
+    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(regionBannerTimeoutId);
+      regionBannerTimeoutId = null;
+    }
+
+    const cls = CHARACTER_CLASSES[save.classId];
+    const maxHp = computeEffectiveMaxHp(save.classId, save.relics);
+    const maxStamina = cls.stats.maxStamina;
+    const playerY =
+      save.mode === 'FOOT'
+        ? getWalkableHeight(save.player.x, save.player.z).height
+        : save.player.y;
+
+    runtimeState.player = {
+      x: save.player.x,
+      y: playerY,
+      z: save.player.z,
+      vx: 0,
+      vz: 0,
+      yaw: save.player.yaw,
+      speed: 0,
+      action: 'idle',
+      actionTimer: 0,
+      guardStartTime: -10,
+      counterWindowTimer: 0,
+      spellCooldownTimer: 0,
+      invulnTimer: 0,
+      hitFlash: 0,
+      veilVisionTimer: 0,
+    };
+    runtimeState.camera = {
+      yaw: save.player.yaw,
+      pitch: 0.22,
+      pointerLocked: false,
+      shake: 0,
+    };
+    runtimeState.boat = {
+      x: save.boat.x,
+      y: 0,
+      z: save.boat.z,
+      yaw: save.boat.yaw,
+      vx: 0,
+      vz: 0,
+      angularVel: 0,
+      roll: 0,
+      pitch: 0,
+      oarPhase: 0,
+      oarStrokeBoost: 0,
+      waterLevel: save.boat.waterLevel,
+      swellPhase: 0,
+      lastRowResult: '',
+      lastRowTimer: 0,
+    };
+    runtimeState.wraiths = [];
+    runtimeState.battle = {
+      stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
+      stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
+      stageY: WORLD_LANDMARKS.spectralBreach.y,
+      stageYaw: 0.35,
+      heroAnim: 'idle',
+      heroAnimTimer: 0,
+      activeEnemyIndex: 0,
+      enemyAnims: [],
+      enemyAnimTimers: [],
+      slowMoFactor: 1,
+      cinematic: createIdleBattleCinematic(),
+    };
+    runtimeState.menhirPulseTimer = 0;
+    runtimeState.braspartsBellPulseTimer = 0;
+    runtimeState.lastSavedPlayerPos = {
+      x: save.player.x,
+      z: save.player.z,
+    };
+
+    const fastTravel = Array.from(
+      new Set<FastTravelId>([
+        'hamlet_signpost',
+        'pier_boarding',
+        ...save.discoveredFastTravel,
+      ])
+    );
+
+    set({
+      mode: save.mode,
+      classId: save.classId,
+      hp: Math.min(maxHp, Math.max(1, save.hp)),
+      maxHp,
+      stamina: Math.min(maxStamina, Math.max(0, save.stamina)),
+      maxStamina,
+      lanternOn: save.lanternOn,
+      spellReadyRatio: 1,
+      counterWindowActive: false,
+      veilVisionActive: false,
+      menhirActivated: save.menhirActivated,
+      wraithsSpawned: save.wraithsSpawned,
+      banishedWraiths: save.banishedWraiths,
+      bossDefeated: save.bossDefeated,
+      activeWraithCount: 0,
+      arrivedByBoat: save.arrivedByBoat,
+      waterloggedBoat: save.waterloggedBoat,
+      openSeaUnlocked: save.openSeaUnlocked,
+      breachCleared: save.breachCleared,
+      barrowCleared: save.barrowCleared,
+      penHirCleared: save.penHirCleared,
+      yeunElezCleared: save.yeunElezCleared,
+      rochRuzCleared: save.rochRuzCleared,
+      bountyBoardOpen: false,
+      bountyBoardRead: save.bountyBoardRead,
+      acceptedBounties: save.acceptedBounties,
+      hermitMet: save.hermitMet,
+      braspartsBellRung: save.braspartsBellRung,
+      braspartsBellCutsceneActive: false,
+      trueEndingArmed: save.trueEndingArmed,
+      storyWeatherStage: save.storyWeatherStage,
+      beaconCutsceneActive: false,
+      inventory: save.inventory,
+      relics: save.relics,
+      readSteles: save.readSteles,
+      discoveredRegions: save.discoveredRegions,
+      discoveredFastTravel: fastTravel,
+      activeRegionBanner: null,
+      logbook: save.logbook,
+      battle: createInitialBattleState(),
+      activeNpc: 'yann',
+      yann: save.yann,
+      dialogueHistory: save.dialogueHistory,
+      katellDialogueHistory: save.katellDialogueHistory,
+      katellMood: save.katellMood,
+      pendingTensionChoice: null,
+      interactPrompt: null,
+      logbookOpen: false,
+      settingsOpen: false,
+      worldMapOpen: false,
+      lastSavedAt: save.savedAt,
+    });
+
+    get().pushToast(
+      `Expédition reprise (${cls.name}) — Bon retour en Finistère.`,
+      'cyan'
+    );
+    return true;
+  },
+
+  clearSaveAndReset: () => {
+    clearSavedExpedition();
+    get().resetSlice();
+    set({ lastSavedAt: null });
+    get().pushToast('Sauvegarde effacée.', 'info');
+  },
+
   resetSlice: () => {
     if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(beaconCutsceneTimeoutId);
       beaconCutsceneTimeoutId = null;
+    }
+    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(braspartsBellTimeoutId);
+      braspartsBellTimeoutId = null;
     }
     if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(regionBannerTimeoutId);
@@ -2181,6 +2678,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cinematic: createIdleBattleCinematic(),
     };
     runtimeState.wraiths = [];
+    runtimeState.braspartsBellPulseTimer = 0;
     set({
       mode: 'CLASS_SELECT',
       battle: createInitialBattleState(),
@@ -2196,13 +2694,22 @@ export const useGameStore = create<GameStore>((set, get) => ({
       discoveredRegions: [],
       discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
       activeRegionBanner: null,
+      breachCleared: false,
       barrowCleared: false,
       penHirCleared: false,
       yeunElezCleared: false,
       rochRuzCleared: false,
+      bountyBoardOpen: false,
+      bountyBoardRead: false,
+      acceptedBounties: [],
+      hermitMet: false,
+      braspartsBellRung: false,
+      braspartsBellCutsceneActive: false,
+      trueEndingArmed: false,
       logbookOpen: false,
       settingsOpen: false,
       worldMapOpen: false,
+      lastSavedAt: getSaveSummary()?.savedAt ?? null,
     });
   },
 }));

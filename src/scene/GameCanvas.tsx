@@ -9,6 +9,7 @@ import { BattleVfxStage } from './BattleVfxStage';
 import { BoatEntity } from './BoatEntity';
 import { BretonWildlife } from './BretonWildlife';
 import { CrozonCove } from './CrozonCove';
+import { HermitNpc } from './HermitNpc';
 import { KatellNpc } from './KatellNpc';
 import { PlayerRig } from './PlayerRig';
 import { TavernPatrons } from './TavernPatrons';
@@ -43,6 +44,7 @@ export const GameCanvas: React.FC = () => {
           <BoatEntity />
           <YannNpc />
           <KatellNpc />
+          <HermitNpc />
           <TavernPatrons />
           <WraithEntities />
           <BattleVfxStage />

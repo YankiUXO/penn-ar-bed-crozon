@@ -334,6 +334,50 @@ function buildCrowOrbits(): BirdOrbit[] {
     });
   }
 
+  // 8 highland ravens wheeling over Mont Saint-Michel de Brasparts (235, 255)
+  const braspartsGround = getTerrainHeight(235.0, 255.0);
+  for (let i = 0; i < 8; i++) {
+    const altAboveGround = 16.0 + rand() * 12.0;
+    orbits.push({
+      cx: 235.0 + (rand() - 0.5) * 18.0,
+      cz: 255.0 + (rand() - 0.5) * 18.0,
+      rx: 20.0 + rand() * 20.0,
+      rz: 18.0 + rand() * 20.0,
+      baseY: braspartsGround + altAboveGround,
+      bobAmp: 0.9 + rand() * 1.4,
+      bobSpeed: 0.38 + rand() * 0.32,
+      speed: 0.19 + rand() * 0.12,
+      dir: i % 2 === 0 ? 1 : -1,
+      startTheta: (i / 8) * Math.PI * 2 + rand() * 0.5,
+      ellipseRot: (rand() - 0.5) * 1.6,
+      scale: 0.98 + rand() * 0.26,
+      phase: rand(),
+      flapRate: 5.8 + rand() * 1.7,
+    });
+  }
+
+  // 8 highland ravens wheeling over Roc'h Ruz & Trévézel (540, 490)
+  const rochRuzGround = getTerrainHeight(540.0, 490.0);
+  for (let i = 0; i < 8; i++) {
+    const altAboveGround = 16.0 + rand() * 14.0;
+    orbits.push({
+      cx: 540.0 + (rand() - 0.5) * 20.0,
+      cz: 490.0 + (rand() - 0.5) * 20.0,
+      rx: 22.0 + rand() * 22.0,
+      rz: 20.0 + rand() * 20.0,
+      baseY: rochRuzGround + altAboveGround,
+      bobAmp: 1.0 + rand() * 1.5,
+      bobSpeed: 0.36 + rand() * 0.3,
+      speed: 0.18 + rand() * 0.12,
+      dir: i % 2 === 0 ? -1 : 1,
+      startTheta: (i / 8) * Math.PI * 2 + rand() * 0.5,
+      ellipseRot: (rand() - 0.5) * 1.6,
+      scale: 1.0 + rand() * 0.28,
+      phase: rand(),
+      flapRate: 5.6 + rand() * 1.6,
+    });
+  }
+
   return orbits;
 }
 
@@ -381,13 +425,34 @@ function buildGullOrbits(): BirdOrbit[] {
     });
   }
 
+  // 10 coastal seagulls soaring over Pointe de Pen-Hir & Tas de Pois (-325, 25)
+  const penHirGround = getTerrainHeight(-325.0, 25.0);
+  for (let i = 0; i < 10; i++) {
+    orbits.push({
+      cx: -325.0 + (rand() - 0.5) * 26.0,
+      cz: 25.0 + (rand() - 0.5) * 24.0,
+      rx: 24.0 + rand() * 26.0,
+      rz: 22.0 + rand() * 24.0,
+      baseY: Math.max(WATER_LEVEL + 20.0, penHirGround + 14.0) + rand() * 14.0,
+      bobAmp: 1.0 + rand() * 1.4,
+      bobSpeed: 0.34 + rand() * 0.28,
+      speed: 0.18 + rand() * 0.12,
+      dir: i % 2 === 0 ? 1 : -1,
+      startTheta: (i / 10) * Math.PI * 2 + rand() * 0.5,
+      ellipseRot: (rand() - 0.5) * 1.5,
+      scale: 0.96 + rand() * 0.26,
+      phase: rand(),
+      flapRate: 4.6 + rand() * 1.4,
+    });
+  }
+
   return orbits;
 }
 
 /**
  * Lightweight GPU-flapped Breton sky wildlife (2 InstancedMesh draw calls total):
- * - 11 Breton Crows/Ravens wheeling over Tumulus des Landes & Hameau de Ker-Ys
- * - 9 Coastal Seagulls soaring over Crique de Crozon
+ * - 27 Breton Crows/Ravens wheeling over Tumulus des Landes, Hameau de Ker-Ys, Brasparts & Roc'h Ruz
+ * - 19 Coastal Seagulls soaring over Crique de Crozon & Pointe de Pen-Hir / Tas de Pois
  */
 export const BretonWildlife: React.FC = () => {
   const { scene } = useThree();

@@ -30,6 +30,9 @@ export type GameEventMap = {
   CALVAIRE_DISCOVERED: { id: string; title: string };
   FAST_TRAVEL: { id: string; title: string };
   KATELL_HEALED: undefined;
+  BRASPARTS_BELL_RUNG: undefined;
+  BOUNTY_ACCEPTED: { bountyId: string; title: string };
+  GAME_SAVED: { manual: boolean };
 };
 
 type Listener<T> = (payload: T) => void;

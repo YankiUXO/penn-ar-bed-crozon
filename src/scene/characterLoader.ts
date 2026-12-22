@@ -11,7 +11,11 @@ export type CharacterModelId =
   | 'npc_yann'
   | 'npc_katell'
   | 'npc_tavern_sailor'
-  | 'npc_tavern_keeper';
+  | 'npc_tavern_keeper'
+  | 'enemy_spectre_voile'
+  | 'enemy_ombre_ys'
+  | 'boss_sonneur_ys'
+  | 'npc_hermit_brasparts';
 
 export function classIdToModelId(classId: ClassId): CharacterModelId {
   switch (classId) {
@@ -32,6 +36,11 @@ export interface HitFlashMatRecord {
   baseEmissiveIntensity: number;
 }
 
+export interface BaseColorMatRecord {
+  material: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+}
+
 export interface LoadedCharacterInstance {
   modelId: CharacterModelId;
   root: THREE.Object3D;
@@ -47,6 +56,8 @@ export interface LoadedCharacterInstance {
   backWeaponMesh: THREE.Object3D | null;
   handWeaponObj: THREE.Object3D | null;
   hitFlashRecords: HitFlashMatRecord[];
+  p2EmissiveRecords: HitFlashMatRecord[];
+  baseColorRecords: BaseColorMatRecord[];
   dispose: () => void;
 }
 
@@ -239,6 +250,8 @@ export async function loadCharacterModel(
   const bones: Record<string, THREE.Object3D> = {};
   const clonedMaterials: THREE.Material[] = [];
   const hitFlashRecords: HitFlashMatRecord[] = [];
+  const p2EmissiveRecords: HitFlashMatRecord[] = [];
+  const baseColorRecords: BaseColorMatRecord[] = [];
   let backWeaponMesh: THREE.Object3D | null = null;
   let handWeaponObj: THREE.Object3D | null = null;
 
@@ -272,10 +285,19 @@ export async function loadCharacterModel(
         if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
           const std = cloned as THREE.MeshStandardMaterial;
           enhancePbrCharacterMaterial(std);
-          hitFlashRecords.push({
+          const rec: HitFlashMatRecord = {
             material: std,
             baseEmissiveHex: std.emissive.getHex(),
             baseEmissiveIntensity: std.emissiveIntensity,
+          };
+          hitFlashRecords.push(rec);
+          const matNameLower = (std.name || '').toLowerCase();
+          if (matNameLower.includes('p2emissive') || matNameLower.includes('emissive')) {
+            p2EmissiveRecords.push(rec);
+          }
+          baseColorRecords.push({
+            material: std,
+            baseColor: std.color.clone(),
           });
         }
         return cloned;
@@ -339,6 +361,8 @@ export async function loadCharacterModel(
     backWeaponMesh,
     handWeaponObj,
     hitFlashRecords,
+    p2EmissiveRecords,
+    baseColorRecords,
     dispose,
   };
 }
@@ -442,6 +466,23 @@ export function preloadAllCharacterModels(): void {
     'npc_katell',
     'npc_tavern_sailor',
     'npc_tavern_keeper',
+  ];
+  for (let i = 0; i < ids.length; i++) {
+    loadBaseGltf(getModelUrl(ids[i])).catch(() => {
+      // Silently ignore preload race; component mount will retry cleanly
+    });
+  }
+}
+
+/**
+ * Safely preloads the 4 V12 enemy, boss, and hermit GLBs in the background.
+ */
+export function preloadEnemyAndHermitModels(): void {
+  const ids: CharacterModelId[] = [
+    'enemy_spectre_voile',
+    'enemy_ombre_ys',
+    'boss_sonneur_ys',
+    'npc_hermit_brasparts',
   ];
   for (let i = 0; i < ids.length; i++) {
     loadBaseGltf(getModelUrl(ids[i])).catch(() => {

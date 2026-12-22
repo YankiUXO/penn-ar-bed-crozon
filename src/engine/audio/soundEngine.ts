@@ -94,6 +94,7 @@ class SoundEngine {
     eventBus.on('LORE_STELE_READ', () => this.playArcaneDiscovery(false));
     eventBus.on('REGION_DISCOVERED', () => this.playRegionDiscovered());
     eventBus.on('KATELL_HEALED', () => this.playKatellHeal());
+    eventBus.on('BRASPARTS_BELL_RUNG', () => this.playBraspartsSanctuaryBell());
   }
 
   private bindStoreAndGestures(): void {
@@ -2182,6 +2183,149 @@ class SoundEngine {
       fund.stop(t + decay + 0.05);
       harm.stop(t + decay + 0.05);
     });
+  }
+
+  /**
+   * Three solemn Breton cathedral bronze-bell tolls spaced 0.0s, 1.35s, 2.75s
+   * with a warm open-fifth choir harmonic blossoming into cliffside reverb.
+   */
+  public playBraspartsSanctuaryBell(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    const tollOffsets = [0.0, 1.35, 2.75];
+    const bellBase = 146.83; // D3 deep bronze sanctuary bell
+
+    tollOffsets.forEach((offset, tollIdx) => {
+      const t = now + offset;
+      const strength = tollIdx === 2 ? 1.12 : tollIdx === 1 ? 1.0 : 0.94;
+      const decayScale = tollIdx === 2 ? 1.32 : 1.0;
+
+      // Sub-harmonic air displacement under the bronze strike
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(73.42, t);
+      sub.frequency.exponentialRampToValueAtTime(64, t + 1.8 * decayScale);
+
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.0005, t);
+      subGain.gain.linearRampToValueAtTime(0.28 * strength, t + 0.025);
+      subGain.gain.exponentialRampToValueAtTime(0.0005, t + 2.2 * decayScale);
+
+      sub.connect(subGain);
+      subGain.connect(this.sfxGain!);
+      if (this.sfxReverbSend) subGain.connect(this.sfxReverbSend);
+      sub.start(t);
+      sub.stop(t + 2.3 * decayScale);
+
+      // Bronze cathedral partials
+      BRONZE_BELL_PARTIALS.forEach(([ratio, amp, decay]) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(bellBase * ratio, t);
+
+        const g = ctx.createGain();
+        const peak = amp * 0.44 * strength;
+        const partialDecay = decay * decayScale;
+        g.gain.setValueAtTime(0.0005, t);
+        g.gain.linearRampToValueAtTime(peak, t + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0005, t + partialDecay);
+
+        osc.connect(g);
+        g.connect(this.sfxGain!);
+        if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+        osc.start(t);
+        osc.stop(t + partialDecay + 0.08);
+      });
+    });
+
+    // Warm open-fifth sanctuary choir harmonic (D3, A3, D4, A4) sent into reverb
+    const choirFreqs = [146.83, 220.0, 293.66, 440.0];
+    const choirFilter = ctx.createBiquadFilter();
+    choirFilter.type = 'bandpass';
+    choirFilter.frequency.setValueAtTime(420, now + 0.25);
+    choirFilter.frequency.exponentialRampToValueAtTime(760, now + 3.2);
+    choirFilter.Q.value = 2.8;
+
+    const choirGain = ctx.createGain();
+    choirGain.gain.setValueAtTime(0.0005, now + 0.22);
+    choirGain.gain.linearRampToValueAtTime(0.22, now + 1.45);
+    choirGain.gain.exponentialRampToValueAtTime(0.08, now + 4.4);
+    choirGain.gain.exponentialRampToValueAtTime(0.0005, now + 6.4);
+
+    choirFilter.connect(choirGain);
+    choirGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) choirGain.connect(this.sfxReverbSend);
+
+    choirFreqs.forEach((freq, idx) => {
+      const t = now + 0.22 + idx * 0.08;
+      const osc = ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.detune.setValueAtTime((idx % 2 === 0 ? 1 : -1) * 4.2, t);
+
+      const g = ctx.createGain();
+      g.gain.value = idx === 0 ? 0.28 : 0.2;
+      osc.connect(g);
+      g.connect(choirFilter);
+      osc.start(t);
+      osc.stop(now + 6.5);
+    });
+  }
+
+  /**
+   * Muffled rope creak + dead bronze clunk when pulling the Brasparts bell before all 3 seals are broken.
+   */
+  public playMutedBellCreak(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Dry hemp-rope & iron-yoke creak
+    const creakOsc = ctx.createOscillator();
+    creakOsc.type = 'sawtooth';
+    creakOsc.frequency.setValueAtTime(280, now);
+    creakOsc.frequency.exponentialRampToValueAtTime(165, now + 0.28);
+
+    const creakBp = ctx.createBiquadFilter();
+    creakBp.type = 'bandpass';
+    creakBp.frequency.value = 510;
+    creakBp.Q.value = 5.5;
+
+    const creakGain = ctx.createGain();
+    creakGain.gain.setValueAtTime(0.0005, now);
+    creakGain.gain.linearRampToValueAtTime(0.09, now + 0.04);
+    creakGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.3);
+
+    creakOsc.connect(creakBp);
+    creakBp.connect(creakGain);
+    creakGain.connect(this.sfxGain);
+    creakOsc.start(now);
+    creakOsc.stop(now + 0.32);
+
+    // 2. Dull muted bronze thud (heavily lowpassed)
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(146.83, now + 0.14);
+    thud.frequency.exponentialRampToValueAtTime(118, now + 0.65);
+
+    const thudLp = ctx.createBiquadFilter();
+    thudLp.type = 'lowpass';
+    thudLp.frequency.value = 260;
+
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.0005, now + 0.14);
+    thudGain.gain.linearRampToValueAtTime(0.18, now + 0.165);
+    thudGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.72);
+
+    thud.connect(thudLp);
+    thudLp.connect(thudGain);
+    thudGain.connect(this.sfxGain);
+    if (this.sfxReverbSend) thudGain.connect(this.sfxReverbSend);
+    thud.start(now + 0.14);
+    thud.stop(now + 0.76);
   }
 }
 

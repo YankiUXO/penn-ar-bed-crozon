@@ -95,6 +95,7 @@ export const TAVERN_CHART_TABLE_LOCAL = { lx: -1.65, lz: 0.55 } as const;
 export const TAVERN_BAR_COUNTER_LOCAL = { lx: 2.15, lz: 1.35 } as const;
 export const TAVERN_PATRON_SAILOR_LOCAL = { lx: 1.05, lz: -2.15, localYaw: -2.42 } as const;
 export const TAVERN_PATRON_KEEPER_LOCAL = { lx: 1.55, lz: 0.55, localYaw: -Math.PI * 0.5 } as const;
+export const TAVERN_BOUNTY_BOARD_LOCAL = { lx: 2.62, lz: -0.78 } as const;
 
 const TAVERN_COS = Math.cos(COTTAGE_WEST.rotationY);
 const TAVERN_SIN = Math.sin(COTTAGE_WEST.rotationY);
@@ -161,6 +162,9 @@ export function isInsideBraspartsChapel(x: number, z: number): boolean {
   const lz = dx * BRASPARTS_CHAPEL_SIN + dz * BRASPARTS_CHAPEL_COS;
   return Math.abs(lx) < 2.55 && lz > -3.45 && lz < 3.55;
 }
+
+export const BRASPARTS_HERMIT_LOCAL = { lx: 1.65, lz: 4.25 } as const;
+export const BRASPARTS_BELL_PULL_LOCAL = { lx: -1.18, lz: 2.75 } as const;
 
 // Pointe de Pen-Hir memorial cross & coastal cliff parapet segments (leaves NW path to encounter clear)
 export const PEN_HIR_CROSS_POS = { x: -313.8, z: 34.2 } as const;
@@ -727,6 +731,33 @@ const [tKeeperX, tKeeperZ] = localToWorld(
 );
 export const TAVERN_PATRON_KEEPER_WORLD = { x: tKeeperX, z: tKeeperZ } as const;
 
+const [tBoardX, tBoardZ] = localToWorld(
+  COTTAGE_WEST.x,
+  COTTAGE_WEST.z,
+  COTTAGE_WEST.rotationY,
+  TAVERN_BOUNTY_BOARD_LOCAL.lx,
+  TAVERN_BOUNTY_BOARD_LOCAL.lz
+);
+export const TAVERN_BOUNTY_BOARD_WORLD = { x: tBoardX, z: tBoardZ } as const;
+
+const [bHermitX, bHermitZ] = localToWorld(
+  WORLD_LANDMARKS.braspartsChapel.x,
+  WORLD_LANDMARKS.braspartsChapel.z,
+  BRASPARTS_CHAPEL_FACING_YAW,
+  BRASPARTS_HERMIT_LOCAL.lx,
+  BRASPARTS_HERMIT_LOCAL.lz
+);
+export const BRASPARTS_HERMIT_WORLD = { x: bHermitX, z: bHermitZ } as const;
+
+const [bBellPullX, bBellPullZ] = localToWorld(
+  WORLD_LANDMARKS.braspartsChapel.x,
+  WORLD_LANDMARKS.braspartsChapel.z,
+  BRASPARTS_CHAPEL_FACING_YAW,
+  BRASPARTS_BELL_PULL_LOCAL.lx,
+  BRASPARTS_BELL_PULL_LOCAL.lz
+);
+export const BRASPARTS_BELL_PULL_WORLD = { x: bBellPullX, z: bBellPullZ } as const;
+
 function makeCircleCollider(
   category: ColliderCategory,
   label: string,
@@ -1029,6 +1060,7 @@ function buildStaticWorldColliders(): ColliderStats {
   }
   const [bAltarX, bAltarZ] = localToWorld(bc.x, bc.z, BRASPARTS_CHAPEL_FACING_YAW, 0, -2.15);
   addCircle('megalith', 'brasparts_altar', bAltarX, bAltarZ, 0.78, 1.2, false);
+  addCircle('prop', 'npc_hermit_ronan', BRASPARTS_HERMIT_WORLD.x, BRASPARTS_HERMIT_WORLD.z, 0.65, 1.8, false);
 
   // Pointe de Pen-Hir lookout memorial cross & cliff parapet segments
   addCircle('megalith', 'pen_hir_memorial_cross', PEN_HIR_CROSS_POS.x, PEN_HIR_CROSS_POS.z, 1.1, 5.5, true);
@@ -1083,6 +1115,18 @@ function buildStaticWorldColliders(): ColliderStats {
   addObb('prop', 'tavern_bar_counter', tbarx, tbarz, 0.55, 1.15, COTTAGE_WEST.rotationY, 1.2, false, 9.2 + 1.2);
   addCircle('prop', 'tavern_patron_sailor', TAVERN_PATRON_SAILOR_WORLD.x, TAVERN_PATRON_SAILOR_WORLD.z, 0.52, 1.4, false, 9.2 + 1.4);
   addCircle('prop', 'tavern_patron_keeper', TAVERN_PATRON_KEEPER_WORLD.x, TAVERN_PATRON_KEEPER_WORLD.z, 0.55, 1.8, false, 9.2 + 1.8);
+  addObb(
+    'prop',
+    'tavern_bounty_board',
+    TAVERN_BOUNTY_BOARD_WORLD.x,
+    TAVERN_BOUNTY_BOARD_WORLD.z,
+    0.14,
+    0.62,
+    COTTAGE_WEST.rotationY,
+    2.3,
+    false,
+    9.2 + 2.3
+  );
 
   addObb('prop', 'cottage_east', COTTAGE_EAST.x, COTTAGE_EAST.z, COTTAGE_EAST.width * 0.5, COTTAGE_EAST.depth * 0.5, COTTAGE_EAST.rotationY, 5.8, true);
   addObb('prop', 'barn_southwest', BARN_SOUTHWEST.x, BARN_SOUTHWEST.z, BARN_SOUTHWEST.width * 0.5, BARN_SOUTHWEST.depth * 0.5, BARN_SOUTHWEST.rotationY, 5.2, true);

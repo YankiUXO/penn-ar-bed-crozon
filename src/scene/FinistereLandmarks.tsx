@@ -13,6 +13,7 @@ import {
   type LoreSteleDef,
 } from '../config/crozonWorld';
 import {
+  BRASPARTS_BELL_PULL_LOCAL,
   BRASPARTS_CHAPEL_FACING_YAW,
   PEN_HIR_CROSS_POS,
   PEN_HIR_PARAPET_RUNS,
@@ -26,7 +27,7 @@ import {
   createMistShaderMaterial,
   createYeunBogWaterShaderMaterial,
 } from '../engine/shaders/bdMaterials';
-import { useGameStore } from '../state/gameStore';
+import { runtimeState, useGameStore } from '../state/gameStore';
 
 // ============================================================================
 // DETERMINISTIC PRNG, GEOMETRY MERGING & PROCEDURAL TEXTURES
@@ -1294,13 +1295,21 @@ const YeunElezLandmark: React.FC<{
 };
 
 const BraspartsChapelLandmark: React.FC<{
+  sealsReady: boolean;
+  bellRung: boolean;
   ironMat: THREE.MeshToonMaterial;
+  oakMat: THREE.MeshToonMaterial;
   outlineMat: THREE.MeshBasicMaterial;
   glowTex: THREE.Texture;
-}> = ({ ironMat, outlineMat, glowTex }) => {
+}> = ({ sealsReady, bellRung, ironMat, oakMat, outlineMat, glowTex }) => {
   const bellRef = useRef<THREE.Group | null>(null);
   const altarLightRef = useRef<THREE.PointLight | null>(null);
   const flameRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const pullAuraMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const pullRingMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const bellShockwaveRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const bellShockwaveMatsRef = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+  const bellSwAccumRef = useRef<number>(0);
 
   const {
     chapelY,
@@ -1309,9 +1318,12 @@ const BraspartsChapelLandmark: React.FC<{
     slateMat,
     timberMat,
     bellMat,
+    ropeMat,
     gableGeo,
     stepsGeo,
     enclosGeo,
+    ropeGeo,
+    shockwaveGeo,
   } = useMemo(() => {
     const bc = WORLD_LANDMARKS.braspartsChapel;
     const cy = getTerrainHeight(bc.x, bc.z);
@@ -1341,6 +1353,27 @@ const BraspartsChapelLandmark: React.FC<{
     });
     const tMat = createBdToonMaterial('#3d3228', { textureKind: 'wood', textureRepeat: 1.5 });
     const bMat = createBdToonMaterial('#393730', { rimColor: '#9c8f76', rimStrength: 0.24 });
+    const rMat = createBdToonMaterial('#9e875c', {
+      textureKind: 'hatch',
+      textureRepeat: [1, 4],
+      rimColor: '#cdb98c',
+      rimStrength: 0.14,
+    });
+
+    // Braided hemp Sanctuary Bell Pull Rope curving from handle up to the west clocher-mur arch
+    const pullX = BRASPARTS_BELL_PULL_LOCAL.lx;
+    const pullZ = BRASPARTS_BELL_PULL_LOCAL.lz;
+    const ropeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(pullX, 1.05, pullZ),
+      new THREE.Vector3(pullX, 2.32, pullZ + 0.04),
+      new THREE.Vector3(pullX + 0.18, 4.1, pullZ + 0.36),
+      new THREE.Vector3(-0.46, 7.55, 3.43),
+    ]);
+    const rGeo = new THREE.TubeGeometry(ropeCurve, 22, 0.032, 6, false);
+
+    // Reusable acoustic shockwave ring geometry (3 emitted rings, zero allocs in useFrame)
+    const swGeo = new THREE.TorusGeometry(1.0, 0.045, 8, 48);
+    swGeo.rotateX(Math.PI * 0.5);
 
     // Iconic Breton clocher-mur (bell-gable) silhouette rising to y=+10.4m above chapel floor
     const gParts: THREE.BufferGeometry[] = [];
@@ -1435,9 +1468,12 @@ const BraspartsChapelLandmark: React.FC<{
       slateMat: sMat,
       timberMat: tMat,
       bellMat: bMat,
+      ropeMat: rMat,
       gableGeo: gGeo,
       stepsGeo: stGeo,
       enclosGeo: eGeo,
+      ropeGeo: rGeo,
+      shockwaveGeo: swGeo,
     };
   }, []);
 
@@ -1449,17 +1485,65 @@ const BraspartsChapelLandmark: React.FC<{
       slateMat.dispose();
       timberMat.dispose();
       bellMat.dispose();
+      ropeMat.dispose();
       gableGeo.dispose();
       stepsGeo.dispose();
       enclosGeo.dispose();
+      ropeGeo.dispose();
+      shockwaveGeo.dispose();
     };
-  }, [masonryMat, darkStoneMat, slateMat, timberMat, bellMat, gableGeo, stepsGeo, enclosGeo]);
+  }, [masonryMat, darkStoneMat, slateMat, timberMat, bellMat, ropeMat, gableGeo, stepsGeo, enclosGeo, ropeGeo, shockwaveGeo]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
+    const pulseTimer = runtimeState.braspartsBellPulseTimer;
+
     if (bellRef.current) {
-      bellRef.current.rotation.z = Math.sin(t * 1.45) * 0.085;
+      if (pulseTimer > 0.01) {
+        const intensity = Math.min(1.0, pulseTimer / 1.4);
+        bellRef.current.rotation.z =
+          Math.sin(t * 4.4) * 0.68 * intensity + Math.sin(t * 1.45) * 0.085;
+      } else {
+        bellRef.current.rotation.z = Math.sin(t * 1.45) * 0.085;
+      }
     }
+
+    // Emit 3 expanding golden-cyan acoustic shockwave rings during bell toll
+    if (pulseTimer > 0.01) {
+      bellSwAccumRef.current = (bellSwAccumRef.current + dt * 0.72) % 1.0;
+    }
+    const swAlphaBase = Math.min(1.0, pulseTimer / 0.85);
+    for (let i = 0; i < 3; i++) {
+      const mesh = bellShockwaveRefs.current[i];
+      const mat = bellShockwaveMatsRef.current[i];
+      if (!mesh || !mat) continue;
+      if (pulseTimer > 0.02) {
+        const phase = (bellSwAccumRef.current + i / 3) % 1.0;
+        mesh.visible = true;
+        const sc = 0.8 + phase * 38.0;
+        mesh.scale.set(sc, 1.0 + phase * 1.4, sc);
+        mesh.position.y = 7.62 - phase * 1.25;
+        mat.opacity = Math.max(0, (1.0 - phase) * 0.72 * swAlphaBase);
+      } else {
+        mesh.visible = false;
+        mat.opacity = 0;
+      }
+    }
+
+    // Soft additive golden-cyan aura on bell pull when all 3 seals are broken
+    const auraPulse = 0.5 + 0.5 * Math.sin(t * 3.1);
+    if (pullAuraMatRef.current) {
+      pullAuraMatRef.current.opacity = sealsReady
+        ? (bellRung ? 0.16 : 0.34) + auraPulse * (bellRung ? 0.12 : 0.24)
+        : 0.0;
+    }
+    if (pullRingMatRef.current) {
+      pullRingMatRef.current.opacity = sealsReady
+        ? (bellRung ? 0.24 : 0.52) + auraPulse * 0.24
+        : 0.0;
+    }
+
     const flicker = 0.88 + Math.sin(t * 6.4) * 0.09 + Math.sin(t * 13.7) * 0.05;
     if (altarLightRef.current) {
       altarLightRef.current.intensity = 2.6 * flicker;
@@ -1562,6 +1646,71 @@ const BraspartsChapelLandmark: React.FC<{
           <cylinderGeometry args={[0.08, 0.16, 0.28, 10]} />
         </mesh>
       </group>
+
+      {/* Braided hemp Sanctuary Bell Pull Rope, wrought-iron guide ring & oak handle */}
+      <mesh geometry={ropeGeo} material={ropeMat} castShadow />
+      <group position={[BRASPARTS_BELL_PULL_LOCAL.lx, 0, BRASPARTS_BELL_PULL_LOCAL.lz]}>
+        <mesh position={[0, 2.32, 0.04]} rotation={[Math.PI * 0.5, 0, 0]} material={ironMat}>
+          <torusGeometry args={[0.085, 0.018, 6, 16]} />
+        </mesh>
+        <mesh position={[0, 0.94, 0]} material={oakMat} castShadow>
+          <cylinderGeometry args={[0.055, 0.045, 0.28, 8]} />
+        </mesh>
+        <mesh position={[0, 1.09, 0]} material={ironMat}>
+          <cylinderGeometry args={[0.048, 0.048, 0.04, 8]} />
+        </mesh>
+        {/* Soft additive golden-cyan glow ring & aura when all 3 seals are cleared */}
+        <mesh position={[0, 0.14, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
+          <ringGeometry args={[0.42, 0.56, 28]} />
+          <meshBasicMaterial
+            ref={pullRingMatRef}
+            color={bellRung ? '#7ee4d8' : '#e8c468'}
+            transparent
+            opacity={0}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+        <mesh position={[0, 1.08, 0]}>
+          <planeGeometry args={[1.35, 2.1]} />
+          <meshBasicMaterial
+            ref={pullAuraMatRef}
+            map={glowTex}
+            color={bellRung ? '#6ce8dc' : '#f0c66c'}
+            transparent
+            opacity={0}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+      </group>
+
+      {/* 3 Expanding golden-cyan acoustic shockwave rings from the clocher-mur bronze bell */}
+      {[0, 1, 2].map((idx) => (
+        <mesh
+          key={`bell_sw_${idx}`}
+          ref={(el) => {
+            bellShockwaveRefs.current[idx] = el;
+          }}
+          geometry={shockwaveGeo}
+          position={[-0.46, 7.62, 3.43]}
+          visible={false}
+          renderOrder={4}
+        >
+          <meshBasicMaterial
+            ref={(el) => {
+              bellShockwaveMatsRef.current[idx] = el;
+            }}
+            color={idx % 2 === 0 ? '#f0c86e' : '#6cf5e8'}
+            transparent
+            opacity={0}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+      ))}
 
       {/* Steep dark-slate pitched roof + ridge tiles + interior oak collar beams */}
       <mesh
@@ -2220,6 +2369,8 @@ export const FinistereLandmarks: React.FC = () => {
   const penHirCleared = useGameStore((s) => s.penHirCleared);
   const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
+  const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
+  const sealsReady = penHirCleared && yeunElezCleared && rochRuzCleared;
 
   const shared = useMemo(() => {
     const graniteMat = createBdToonMaterial('#c8ccc6', {
@@ -2284,7 +2435,10 @@ export const FinistereLandmarks: React.FC = () => {
         glowTex={shared.glowTex}
       />
       <BraspartsChapelLandmark
+        sealsReady={sealsReady}
+        bellRung={braspartsBellRung}
         ironMat={shared.ironMat}
+        oakMat={shared.oakMat}
         outlineMat={shared.outlineMat}
         glowTex={shared.glowTex}
       />

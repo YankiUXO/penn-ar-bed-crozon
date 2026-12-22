@@ -12,11 +12,15 @@ import {
 } from '../../config/crozonWorld';
 import {
   BARROW_PORTAL,
+  BRASPARTS_BELL_PULL_WORLD,
+  BRASPARTS_HERMIT_WORLD,
   COTTAGE_WEST,
+  TAVERN_BOUNTY_BOARD_WORLD,
   TAVERN_CHART_TABLE_WORLD,
   TAVERN_HEARTH_WORLD,
   TAVERN_PATRON_KEEPER_WORLD,
   TAVERN_PATRON_SAILOR_WORLD,
+  isInsideBraspartsChapel,
   isInsideChapel,
   isInsideTavern,
   resolveCameraSpringArm,
@@ -66,6 +70,8 @@ export function useTpsController(): void {
   const lastClassRef = useRef<string>(useGameStore.getState().classId);
   const hudSyncAccumRef = useRef<number>(0);
   const regionAmbienceAccumRef = useRef<number>(0);
+  const autoSaveAccumRef = useRef<number>(0);
+  const seenShrineToastsRef = useRef<Set<string>>(new Set());
   const dodgeDirRef = useRef({ x: 0, z: -1 });
 
   // Reusable vectors & solver scratch structs — zero allocations in useFrame
@@ -93,7 +99,9 @@ export function useTpsController(): void {
       store.logbookOpen ||
       store.settingsOpen ||
       store.worldMapOpen ||
-      store.beaconCutsceneActive
+      store.bountyBoardOpen ||
+      store.beaconCutsceneActive ||
+      store.braspartsBellCutsceneActive
     ) {
       return;
     }
@@ -146,7 +154,9 @@ export function useTpsController(): void {
       store.logbookOpen ||
       store.settingsOpen ||
       store.worldMapOpen ||
-      store.beaconCutsceneActive
+      store.bountyBoardOpen ||
+      store.beaconCutsceneActive ||
+      store.braspartsBellCutsceneActive
     ) {
       return;
     }
@@ -203,7 +213,9 @@ export function useTpsController(): void {
       store.logbookOpen ||
       store.settingsOpen ||
       store.worldMapOpen ||
-      store.beaconCutsceneActive
+      store.bountyBoardOpen ||
+      store.beaconCutsceneActive ||
+      store.braspartsBellCutsceneActive
     ) {
       return;
     }
@@ -214,6 +226,12 @@ export function useTpsController(): void {
     soundEngine.playUiClick();
     if (prompt.id === 'katell') {
       store.openDialogueWithKatell();
+    } else if (prompt.id === 'hermit_ronan') {
+      store.openDialogueWithHermit();
+    } else if (prompt.id === 'brasparts_bell') {
+      store.ringBraspartsBell();
+    } else if (prompt.id === 'tavern_bounty_board') {
+      store.toggleBountyBoard(true);
     } else if (prompt.id === 'tavern_hearth') {
       store.restAtTavernHearth();
       staminaRef.current = store.maxStamina;
@@ -276,7 +294,9 @@ export function useTpsController(): void {
         store.logbookOpen ||
         store.settingsOpen ||
         store.worldMapOpen ||
-        store.beaconCutsceneActive
+        store.bountyBoardOpen ||
+        store.beaconCutsceneActive ||
+        store.braspartsBellCutsceneActive
       ) {
         return;
       }
@@ -310,7 +330,9 @@ export function useTpsController(): void {
         store.logbookOpen ||
         store.settingsOpen ||
         store.worldMapOpen ||
-        store.beaconCutsceneActive
+        store.bountyBoardOpen ||
+        store.beaconCutsceneActive ||
+        store.braspartsBellCutsceneActive
       ) {
         return;
       }
@@ -376,7 +398,9 @@ export function useTpsController(): void {
             !store.logbookOpen &&
             !store.settingsOpen &&
             !store.worldMapOpen &&
+            !store.bountyBoardOpen &&
             !store.beaconCutsceneActive &&
+            !store.braspartsBellCutsceneActive &&
             (store.mode === 'FOOT' || store.mode === 'BOAT')
           ) {
             dom.requestPointerLock?.();
@@ -406,7 +430,9 @@ export function useTpsController(): void {
         store.logbookOpen ||
         store.settingsOpen ||
         store.worldMapOpen ||
-        store.beaconCutsceneActive
+        store.bountyBoardOpen ||
+        store.beaconCutsceneActive ||
+        store.braspartsBellCutsceneActive
       ) {
         return;
       }
@@ -494,6 +520,9 @@ export function useTpsController(): void {
     if (runtimeState.menhirPulseTimer > 0) {
       runtimeState.menhirPulseTimer = Math.max(0, runtimeState.menhirPulseTimer - dt);
     }
+    if (runtimeState.braspartsBellPulseTimer > 0) {
+      runtimeState.braspartsBellPulseTimer = Math.max(0, runtimeState.braspartsBellPulseTimer - dt);
+    }
 
     // Spatial biome soundscape + region discovery (~10 Hz) in FOOT/BOAT/CLASS_SELECT
     regionAmbienceAccumRef.current += dt;
@@ -536,8 +565,12 @@ export function useTpsController(): void {
       }
     }
 
-    // Pause TPS movement & camera cleanly during non-FOOT modes or Beacon Ignition Cutscene
-    if (store.mode !== 'FOOT' || store.beaconCutsceneActive) {
+    // Pause TPS movement & camera cleanly during non-FOOT modes or Cutscenes
+    if (
+      store.mode !== 'FOOT' ||
+      store.beaconCutsceneActive ||
+      store.braspartsBellCutsceneActive
+    ) {
       camInitRef.current = false;
       velRef.current.x = 0;
       velRef.current.z = 0;
@@ -547,7 +580,11 @@ export function useTpsController(): void {
     const cls = CHARACTER_CLASSES[store.classId];
     const p = runtimeState.player;
     const keys = keysRef.current;
-    const controlsBlocked = store.logbookOpen || store.settingsOpen || store.worldMapOpen;
+    const controlsBlocked =
+      store.logbookOpen ||
+      store.settingsOpen ||
+      store.worldMapOpen ||
+      store.bountyBoardOpen;
 
     // Timers decay
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
@@ -781,6 +818,33 @@ export function useTpsController(): void {
       p.z - WORLD_LANDMARKS.rochRuzEncounter.z
     );
     const distYann = Math.hypot(p.x - WORLD_LANDMARKS.yannPos.x, p.z - WORLD_LANDMARKS.yannPos.z);
+    const distHermit = Math.hypot(
+      p.x - BRASPARTS_HERMIT_WORLD.x,
+      p.z - BRASPARTS_HERMIT_WORLD.z
+    );
+    const distBraspartsBell = Math.hypot(
+      p.x - BRASPARTS_BELL_PULL_WORLD.x,
+      p.z - BRASPARTS_BELL_PULL_WORLD.z
+    );
+
+    // Atmospheric proximity challenge toasts (once per unpurified shrine per session, NO ambush)
+    const seenToasts = seenShrineToastsRef.current;
+    if (distBreach < 14.0 && !store.breachCleared && !store.relics.includes('goutte_annwn') && !seenToasts.has('breach')) {
+      seenToasts.add('breach');
+      store.pushToast('La Faille du Dolmen frémit — un Spectre du Voile monte la garde.', 'cyan');
+    } else if (distBarrowPortal < 14.0 && !store.barrowCleared && !seenToasts.has('barrow')) {
+      seenToasts.add('barrow');
+      store.pushToast("Un froid sépulcral s'exhale du Tumulus des Landes.", 'cyan');
+    } else if (distShrinePenHir < 14.0 && !store.penHirCleared && !seenToasts.has('pen_hir')) {
+      seenToasts.add('pen_hir');
+      store.pushToast('Les embruns de Pen-Hir hurlent — un Gardien de Saumure défend la pointe.', 'cyan');
+    } else if (distShrineYeun < 14.0 && !store.yeunElezCleared && !seenToasts.has('yeun_elez')) {
+      seenToasts.add('yeun_elez');
+      store.pushToast('Le gouffre du Youdig bouillonne — une Ombre de la Tourbe émerge.', 'cyan');
+    } else if (distShrineRochRuz < 14.0 && !store.rochRuzCleared && !seenToasts.has('roch_ruz')) {
+      seenToasts.add('roch_ruz');
+      store.pushToast("Le quartz de Roc'h Ruz vibre — la Sentinelle des Cimes vous observe.", 'amber');
+    }
 
     // Closest discoverable Calvaire within 4.0m (opens World Map & ensures unlocked)
     let nearCalvaire: (typeof DISCOVERABLE_CALVAIRES)[number] | null = null;
@@ -826,9 +890,19 @@ export function useTpsController(): void {
         p.x - TAVERN_PATRON_KEEPER_WORLD.x,
         p.z - TAVERN_PATRON_KEEPER_WORLD.z
       );
+      const distTavernBoard = Math.hypot(
+        p.x - TAVERN_BOUNTY_BOARD_WORLD.x,
+        p.z - TAVERN_BOUNTY_BOARD_WORLD.z
+      );
 
       let bestDist = 999;
-      let bestId: 'tavern_hearth' | 'tavern_sea_chart' | 'tavern_sailor' | 'tavern_keeper' | null = null;
+      let bestId:
+        | 'tavern_hearth'
+        | 'tavern_sea_chart'
+        | 'tavern_sailor'
+        | 'tavern_keeper'
+        | 'tavern_bounty_board'
+        | null = null;
       if (distTavernHearth < 2.5 && distTavernHearth < bestDist) {
         bestDist = distTavernHearth;
         bestId = 'tavern_hearth';
@@ -844,6 +918,10 @@ export function useTpsController(): void {
       if (distTavernKeeper < 2.3 && distTavernKeeper < bestDist) {
         bestDist = distTavernKeeper;
         bestId = 'tavern_keeper';
+      }
+      if (distTavernBoard < 2.4 && distTavernBoard < bestDist) {
+        bestDist = distTavernBoard;
+        bestId = 'tavern_bounty_board';
       }
 
       if (bestId === 'tavern_hearth') {
@@ -874,8 +952,17 @@ export function useTpsController(): void {
           label: "[E] Parler à l'aubergiste",
           sublabel: "L'Ancre d'Ys · Taverne de Ker-Ys",
         });
+      } else if (bestId === 'tavern_bounty_board') {
+        tavernPromptSelected = true;
+        store.setInteractPrompt({
+          id: 'tavern_bounty_board',
+          label: '[E] Consulter le Tableau des Avis',
+          sublabel: "L'Ancre d'Ys · Contrats du Finistère",
+        });
       }
     }
+
+    const sealsReady = store.penHirCleared && store.yeunElezCleared && store.rochRuzCleared;
 
     if (tavernPromptSelected) {
       // Tavern prompt already set above
@@ -884,6 +971,26 @@ export function useTpsController(): void {
         id: 'katell',
         label: '[E] Parler à Katell la Guérisseuse',
         sublabel: 'Hameau de Ker-Ys · Soin & Rumeurs',
+      });
+    } else if (distBraspartsBell < 3.0) {
+      store.setInteractPrompt({
+        id: 'brasparts_bell',
+        label: store.braspartsBellRung
+          ? '[E] Faire retentir le Glas de Brasparts'
+          : sealsReady
+            ? '[E] Sonner la Cloche du Sanctuaire de Brasparts'
+            : '[E] Examiner la Corde du Clocher',
+        sublabel: store.braspartsBellRung
+          ? 'Sanctuaire éveillé'
+          : sealsReady
+            ? 'Climax du Finistère · Relique : Écho de Saint-Michel'
+            : "Brisez les 3 sceaux (Pen-Hir, Youdig, Roc'h Ruz)",
+      });
+    } else if (distHermit < 4.2) {
+      store.setInteractPrompt({
+        id: 'hermit_ronan',
+        label: '[E] Parler à Frère Ronan',
+        sublabel: 'Mont Saint-Michel de Brasparts · Ermite des Cimes',
       });
     } else if (distSignpost < 3.6) {
       store.setInteractPrompt({
@@ -982,7 +1089,7 @@ export function useTpsController(): void {
     }
 
     // Over-the-shoulder TPS camera with spring-arm collision (zero allocations)
-    const insideChapel = isInsideChapel(p.x, p.z);
+    const insideChapel = isInsideChapel(p.x, p.z) || isInsideBraspartsChapel(p.x, p.z);
 
     const camYaw = runtimeState.camera.yaw;
     const camPitch = runtimeState.camera.pitch;
@@ -1095,6 +1202,20 @@ export function useTpsController(): void {
         counterWindowActive: false,
         veilVisionActive: p.veilVisionTimer > 0,
       });
+    }
+
+    // Throttled player position auto-save every 8.0s when moved > 3.5m in FOOT mode
+    if (!controlsBlocked) {
+      autoSaveAccumRef.current += dt;
+      if (autoSaveAccumRef.current >= 8.0) {
+        autoSaveAccumRef.current = 0;
+        const last = runtimeState.lastSavedPlayerPos;
+        if (Math.hypot(p.x - last.x, p.z - last.z) > 3.5) {
+          store.saveExpedition(false);
+          last.x = p.x;
+          last.z = p.z;
+        }
+      }
     }
   });
 }

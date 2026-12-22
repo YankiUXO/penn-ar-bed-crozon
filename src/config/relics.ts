@@ -6,7 +6,8 @@ export type RelicId =
   | 'torc_tumulus'
   | 'ecaille_pen_hir'
   | 'tourbe_yeun'
-  | 'quartz_roch_ruz';
+  | 'quartz_roch_ruz'
+  | 'echo_saint_michel';
 
 export interface RelicDef {
   id: RelicId;
@@ -76,6 +77,13 @@ export const RELICS_CATALOG: Record<RelicId, RelicDef> = {
     lore: "Cristal de quartzite pâle cueilli au sommet de Roc'h Ruz, point culminant des Monts d'Arrée. Il résonne d'une clarté incisive lorsque la frappe tombe à l'instant juste.",
     sourceHint: "Vaincre la vigie engloutie au sommet de Roc'h Ruz",
   },
+  echo_saint_michel: {
+    id: 'echo_saint_michel',
+    name: 'Écho de Saint-Michel',
+    shortEffect: '+15% PV max et +25% de dégâts aux Compétences runiques dans tous les combats.',
+    lore: "Résonance sacrée éveillée en sonnant la cloche du sanctuaire de Mont Saint-Michel de Brasparts après avoir brisé les trois sceaux du Finistère. Son souffle d'airain fend le Voile d'Ys.",
+    sourceHint: "Briser les 3 sceaux (Pen-Hir, Youdig, Roc'h Ruz) puis sonner la Cloche de Brasparts",
+  },
 };
 
 export const RELIC_LIST: RelicDef[] = [
@@ -87,4 +95,5 @@ export const RELIC_LIST: RelicDef[] = [
   RELICS_CATALOG.ecaille_pen_hir,
   RELICS_CATALOG.tourbe_yeun,
   RELICS_CATALOG.quartz_roch_ruz,
+  RELICS_CATALOG.echo_saint_michel,
 ];

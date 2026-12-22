@@ -647,7 +647,7 @@ function buildJaggedSpireGeometry(seed: number, height: number, baseR: number): 
   pos.needsUpdate = true;
 
   // Non-indexed for sharp Franco-Belgian faceted rock planes
-  const flatGeo = geo.toNonIndexed();
+  const flatGeo = geo.index ? geo.toNonIndexed() : geo.clone();
   geo.dispose();
   flatGeo.computeVertexNormals();
   return flatGeo;

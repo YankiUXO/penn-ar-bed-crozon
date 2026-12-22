@@ -4,6 +4,7 @@ import {
   BattleAttackKind,
   BattleCinematicKind,
   BattleCinematicSubPhase,
+  BattleEncounterKind,
   BattleEnemyState,
   BattleFloatingPopup,
   BattleState,
@@ -22,7 +23,7 @@ type ExtendedSoundEngine = typeof soundEngine & {
 
 const sfx = soundEngine as ExtendedSoundEngine;
 
-interface EnemyIntentDef {
+export interface EnemyIntentDef {
   name: string;
   beats: number;
   damage: number;
@@ -98,6 +99,120 @@ const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
   ],
 ];
 
+export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
+  [
+    { name: 'Lame de Saumure', beats: 1, damage: 19, beatKinds: ['parryable'] },
+    {
+      name: 'Assaut des Tas de Pois',
+      beats: 2,
+      damage: 16,
+      beatKinds: ['parryable', 'parryable'],
+    },
+    {
+      name: 'Bourrasque de Falaise',
+      beats: 2,
+      damage: 17,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+  ],
+  [
+    {
+      name: 'Embruns Tranchants',
+      beats: 2,
+      damage: 15,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+    { name: 'Griffe de Grès', beats: 1, damage: 18, beatKinds: ['parryable'] },
+    {
+      name: "Ressac d'Iroise",
+      beats: 2,
+      damage: 15,
+      beatKinds: ['crimson_unblockable', 'parryable'],
+    },
+  ],
+];
+
+export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
+  [
+    {
+      name: 'Souffle du Youdig',
+      beats: 2,
+      damage: 16,
+      beatKinds: ['parryable', 'parryable'],
+    },
+    { name: 'Vase Noyée', beats: 1, damage: 20, beatKinds: ['parryable'] },
+    {
+      name: 'Étreinte de Tourbe',
+      beats: 2,
+      damage: 17,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+  ],
+  [
+    {
+      name: 'Feu-Follet Écarlate',
+      beats: 2,
+      damage: 15,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+    { name: 'Ronce des Marais', beats: 1, damage: 19, beatKinds: ['parryable'] },
+    {
+      name: "Miasme de l'Annwn",
+      beats: 2,
+      damage: 16,
+      beatKinds: ['crimson_unblockable', 'parryable'],
+    },
+  ],
+];
+
+export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
+  [
+    { name: 'Éclat de Quartz', beats: 1, damage: 21, beatKinds: ['parryable'] },
+    {
+      name: "Rafale de l'Arrée",
+      beats: 2,
+      damage: 17,
+      beatKinds: ['parryable', 'parryable'],
+    },
+    {
+      name: 'Foudre des Cimes',
+      beats: 2,
+      damage: 19,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+  ],
+  [
+    {
+      name: 'Givre de Quartzite',
+      beats: 2,
+      damage: 16,
+      beatKinds: ['parryable', 'crimson_unblockable'],
+    },
+    { name: 'Lame du Cairn', beats: 1, damage: 20, beatKinds: ['parryable'] },
+    {
+      name: "Tempête de Roc'h Ruz",
+      beats: 2,
+      damage: 18,
+      beatKinds: ['crimson_unblockable', 'parryable'],
+    },
+  ],
+];
+
+function getEnemyIntentPool(
+  slotIndex: number,
+  encounterKind: BattleEncounterKind
+): EnemyIntentDef[] {
+  const source =
+    encounterKind === 'pen_hir'
+      ? PEN_HIR_INTENT_POOLS
+      : encounterKind === 'yeun_elez'
+        ? YEUN_ELEZ_INTENT_POOLS
+        : encounterKind === 'roch_ruz'
+          ? ROCH_RUZ_INTENT_POOLS
+          : ENEMY_INTENT_POOLS;
+  return source[slotIndex % source.length];
+}
+
 const INTRO_DURATION = 1.25;
 const QTE_BEAT_DURATION = 0.96;
 const QTE_RESOLVE_PAUSE = 0.16;
@@ -155,7 +270,8 @@ function enemyPopupTarget(index: number): 'enemy0' | 'enemy1' {
 function resolveEnemyIntentDef(
   enemy: BattleEnemyState,
   turnNumber: number,
-  bossPhase: 1 | 2
+  bossPhase: 1 | 2,
+  encounterKind: BattleEncounterKind
 ): EnemyIntentDef {
   if (enemy.isBoss) {
     const pool = bossPhase === 2 ? BOSS_PHASE2_INTENTS : BOSS_PHASE1_INTENTS;
@@ -163,7 +279,7 @@ function resolveEnemyIntentDef(
     if (byName) return byName;
     return pool[(Math.max(0, turnNumber - 1)) % pool.length];
   }
-  const pool = ENEMY_INTENT_POOLS[enemy.slotIndex % ENEMY_INTENT_POOLS.length];
+  const pool = getEnemyIntentPool(enemy.slotIndex, encounterKind);
   const byName = pool.find((p) => p.name === enemy.intentName);
   if (byName) return byName;
   return pool[(Math.max(0, turnNumber - 1) + enemy.slotIndex) % pool.length];
@@ -321,6 +437,9 @@ class BattleController {
     boss.intentName = p2Intent.name;
     boss.intentBeats = p2Intent.beats;
     boss.damagePerBeat = p2Intent.damage;
+
+    runtimeState.battle.enemyAnims[bossIdx] = 'roar';
+    runtimeState.battle.enemyAnimTimers[bossIdx] = 1.6;
 
     const wBoss = runtimeState.wraiths[bossIdx];
     runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.65);
@@ -942,9 +1061,12 @@ class BattleController {
           runtimeState.battle.enemyAnimTimers[idx] = 1.1;
           newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
         } else {
-          runtimeState.battle.enemyAnims[idx] = 'stagger';
-          runtimeState.battle.enemyAnimTimers[idx] = 0.65;
+          runtimeState.battle.enemyAnims[idx] = 'hurt';
+          runtimeState.battle.enemyAnimTimers[idx] = 0.55;
         }
+      } else if (!target.broken) {
+        runtimeState.battle.enemyAnims[idx] = 'hurt';
+        runtimeState.battle.enemyAnimTimers[idx] = 0.55;
       }
 
       return finalDmg;
@@ -979,10 +1101,12 @@ class BattleController {
         1 +
         (perfects / Math.max(1, totalBeats)) * 0.42 +
         ((hits - perfects) / Math.max(1, totalBeats)) * 0.15;
+      const echoBonus = store.relics.includes('echo_saint_michel') ? 1.25 : 1.0;
       const baseSkillPower =
         Math.max(cls.stats.spellDamage, cls.stats.heavyDamage) *
         skill.damageMultiplier *
-        qteMult;
+        qteMult *
+        echoBonus;
       const breakScale = 1 + (perfects / Math.max(1, totalBeats)) * 0.3;
 
       if (skill.effect === 'granite_shield') {
@@ -1346,7 +1470,7 @@ class BattleController {
             battle.bossPhase === 2 ? BOSS_PHASE2_INTENTS : BOSS_PHASE1_INTENTS;
           intent = pool[(nextTurn - 1) % pool.length];
         } else {
-          const pool = ENEMY_INTENT_POOLS[e.slotIndex % ENEMY_INTENT_POOLS.length];
+          const pool = getEnemyIntentPool(e.slotIndex, battle.encounterKind);
           intent = pool[(nextTurn - 1 + e.slotIndex) % pool.length];
         }
         return {
@@ -1412,7 +1536,12 @@ class BattleController {
       return;
     }
 
-    const intentDef = resolveEnemyIntentDef(enemy, battle.turnNumber, battle.bossPhase);
+    const intentDef = resolveEnemyIntentDef(
+      enemy,
+      battle.turnNumber,
+      battle.bossPhase,
+      battle.encounterKind
+    );
     this.currentEnemyParryableBeats = intentDef.beatKinds.filter(
       (k) => k === 'parryable'
     ).length;
@@ -1448,7 +1577,12 @@ class BattleController {
       return;
     }
 
-    const intentDef = resolveEnemyIntentDef(enemy, battle.turnNumber, battle.bossPhase);
+    const intentDef = resolveEnemyIntentDef(
+      enemy,
+      battle.turnNumber,
+      battle.bossPhase,
+      battle.encounterKind
+    );
     const attackKind: BattleAttackKind =
       intentDef.beatKinds[beatIndex] ?? 'parryable';
 
@@ -1601,9 +1735,12 @@ class BattleController {
         target.broken = true;
         brokeTarget = true;
         newPopups.push(this.createPopup('BRISURE !', 'break', pTarget));
+        runtimeState.battle.enemyAnims[idx] = 'stagger';
+        runtimeState.battle.enemyAnimTimers[idx] = 1.1;
+      } else {
+        runtimeState.battle.enemyAnims[idx] = 'hurt';
+        runtimeState.battle.enemyAnimTimers[idx] = 0.55;
       }
-      runtimeState.battle.enemyAnims[idx] = 'stagger';
-      runtimeState.battle.enemyAnimTimers[idx] = 1.1;
     }
 
     soundEngine.playSwing(true);

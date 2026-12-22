@@ -22,6 +22,7 @@ import {
   INLAND_TREE_SPECS,
   PEASANT_CART,
   TAVERN_BAR_COUNTER_LOCAL,
+  TAVERN_BOUNTY_BOARD_LOCAL,
   TAVERN_CHART_TABLE_LOCAL,
   VILLAGE_WELL,
   getInlandBoulderTransforms,
@@ -1003,6 +1004,116 @@ function createFishingNetTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function createTavernBountyBoardTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 512;
+  const h = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Weathered dark oak backing board with grain planks
+  ctx.fillStyle = '#332418';
+  ctx.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 64) {
+    ctx.fillStyle = y % 128 === 0 ? 'rgba(68, 48, 32, 0.45)' : 'rgba(22, 14, 9, 0.35)';
+    ctx.fillRect(0, y, w, 62);
+    ctx.strokeStyle = 'rgba(10, 7, 5, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, y + 63);
+    ctx.lineTo(w, y + 63);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 90; i++) {
+    const gy = (i * 17) % h;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(20, 13, 8, 0.25)' : 'rgba(110, 82, 54, 0.12)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(w, gy + ((i % 5) - 2) * 3);
+    ctx.stroke();
+  }
+
+  // Carved header band
+  ctx.fillStyle = '#1f150e';
+  ctx.fillRect(96, 12, 320, 38);
+  ctx.strokeStyle = '#9c7d42';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(98, 14, 316, 34);
+  ctx.fillStyle = '#e5cfa0';
+  ctx.font = 'bold 20px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('TABLEAU DES AVIS', w * 0.5, 38);
+
+  // 4 pinned aged-vellum bounty notices with wax seals
+  const notices = [
+    { x: 26, y: 68, pw: 214, ph: 138, rot: -0.035, seal: '#8e232a', title: 'PEN-HIR', sub: 'Tas de Pois' },
+    { x: 270, y: 70, pw: 214, ph: 138, rot: 0.03, seal: '#266858', title: 'YOUDIG', sub: 'Yeun Elez' },
+    { x: 30, y: 224, pw: 214, ph: 138, rot: 0.024, seal: '#9a732a', title: "ROC'H RUZ", sub: "Monts d'Arree" },
+    { x: 272, y: 222, pw: 214, ph: 138, rot: -0.028, seal: '#a82b34', title: 'BRASPARTS', sub: 'Le Sanctuaire' },
+  ];
+
+  for (const n of notices) {
+    ctx.save();
+    ctx.translate(n.x + n.pw * 0.5, n.y + n.ph * 0.5);
+    ctx.rotate(n.rot);
+    // Drop shadow
+    ctx.fillStyle = 'rgba(8, 5, 3, 0.55)';
+    ctx.fillRect(-n.pw * 0.5 + 5, -n.ph * 0.5 + 6, n.pw, n.ph);
+    // Aged vellum parchment
+    ctx.fillStyle = '#cbb78d';
+    ctx.fillRect(-n.pw * 0.5, -n.ph * 0.5, n.pw, n.ph);
+    ctx.strokeStyle = '#5c4629';
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(-n.pw * 0.5 + 2, -n.ph * 0.5 + 2, n.pw - 4, n.ph - 4);
+    // Parchment grime tint corners
+    ctx.fillStyle = 'rgba(92, 68, 40, 0.22)';
+    ctx.fillRect(-n.pw * 0.5, n.ph * 0.5 - 24, n.pw, 24);
+    // Iron pin nail at top
+    ctx.fillStyle = '#1b1d20';
+    ctx.beginPath();
+    ctx.arc(0, -n.ph * 0.5 + 11, 5, 0, Math.PI * 2);
+    ctx.fill();
+    // Title & inked text lines
+    ctx.fillStyle = '#241910';
+    ctx.font = 'bold 18px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(n.title, 0, -28);
+    ctx.font = 'italic 13px Georgia, serif';
+    ctx.fillStyle = '#473423';
+    ctx.fillText(n.sub, 0, -10);
+    ctx.strokeStyle = 'rgba(38, 26, 16, 0.55)';
+    ctx.lineWidth = 1.6;
+    for (let li = 0; li < 4; li++) {
+      const ly = 8 + li * 11;
+      ctx.beginPath();
+      ctx.moveTo(-n.pw * 0.36, ly);
+      ctx.lineTo(n.pw * (li === 3 ? 0.14 : 0.36), ly);
+      ctx.stroke();
+    }
+    // Crimson/gold wax seal at bottom-right
+    ctx.fillStyle = n.seal;
+    ctx.beginPath();
+    ctx.arc(n.pw * 0.31, n.ph * 0.32, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d8b468';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(n.pw * 0.31, n.ph * 0.32, 8.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 interface BretonTavernProps {
   smokePhase: number;
   mats: BretonCottageProps['mats'];
@@ -1027,6 +1138,7 @@ const BretonTavern: React.FC<BretonTavernProps> = ({ smokePhase, mats }) => {
     doorSpillTex,
     warmWinTex,
     stormWinTex,
+    bountyBoardTex,
     localMats,
   } = useMemo(() => {
     const hw = COTTAGE_WEST.width * 0.5; // 3.2
@@ -1075,6 +1187,7 @@ const BretonTavern: React.FC<BretonTavernProps> = ({ smokePhase, mats }) => {
     const spTex = createDoorSpillTexture();
     const wWinTex = createLeadedWindowTexture(true);
     const stWinTex = createLeadedWindowTexture(false);
+    const bbTex = createTavernBountyBoardTexture();
     const grad = createToonGradientTexture();
 
     return {
@@ -1089,6 +1202,7 @@ const BretonTavern: React.FC<BretonTavernProps> = ({ smokePhase, mats }) => {
       doorSpillTex: spTex,
       warmWinTex: wWinTex,
       stormWinTex: stWinTex,
+      bountyBoardTex: bbTex,
       localMats: {
         detailStone: createBdToonMaterial('#737a78', {
           textureKind: 'granite',
@@ -1165,6 +1279,12 @@ const BretonTavern: React.FC<BretonTavernProps> = ({ smokePhase, mats }) => {
           gradientMap: grad,
           side: THREE.DoubleSide,
         }),
+        bountyBoardMat: new THREE.MeshToonMaterial({
+          color: '#efe4cd',
+          map: bbTex ?? undefined,
+          gradientMap: grad,
+          fog: true,
+        }),
         netMat: new THREE.MeshBasicMaterial({
           map: nTex ?? undefined,
           color: '#8f7b5d',
@@ -1199,9 +1319,10 @@ const BretonTavern: React.FC<BretonTavernProps> = ({ smokePhase, mats }) => {
       doorSpillTex?.dispose();
       warmWinTex?.dispose();
       stormWinTex?.dispose();
+      bountyBoardTex?.dispose();
       Object.values(localMats).forEach((m) => m.dispose());
     };
-  }, [gableGeom, roofMossGeom, barrelGeom, jugGeom, signTex, floorTex, chartTex, netTex, doorSpillTex, warmWinTex, stormWinTex, localMats]);
+  }, [gableGeom, roofMossGeom, barrelGeom, jugGeom, signTex, floorTex, chartTex, netTex, doorSpillTex, warmWinTex, stormWinTex, bountyBoardTex, localMats]);
 
   const width = COTTAGE_WEST.width; // 6.4
   const depth = COTTAGE_WEST.depth; // 8.2
@@ -1828,6 +1949,61 @@ const BretonTavern: React.FC<BretonTavernProps> = ({ smokePhase, mats }) => {
             material={si % 2 === 0 ? localMats.bottle : localMats.clay}
           />
         ))}
+      </group>
+
+      {/* INTERIOR 4: TABLEAU DES AVIS (Weathered Oak Bounty Board facing -X into tavern) */}
+      <group
+        position={[TAVERN_BOUNTY_BOARD_LOCAL.lx, 0, TAVERN_BOUNTY_BOARD_LOCAL.lz]}
+        rotation={[0, -Math.PI * 0.5, 0]}
+      >
+        {/* Solid oak backing panel & carved frame */}
+        <mesh position={[0, 1.68, 0]} material={mats.darkTimber} castShadow receiveShadow>
+          <boxGeometry args={[1.24, 0.96, 0.08]} />
+        </mesh>
+        <mesh position={[0, 1.68, 0.044]} material={localMats.bountyBoardMat}>
+          <planeGeometry args={[1.1, 0.82]} />
+        </mesh>
+        {/* Carved frame rails */}
+        <mesh position={[0, 2.16, 0.035]} material={localMats.warmOak} castShadow>
+          <boxGeometry args={[1.32, 0.08, 0.11]} />
+        </mesh>
+        <mesh position={[0, 1.2, 0.035]} material={localMats.warmOak} castShadow>
+          <boxGeometry args={[1.32, 0.08, 0.11]} />
+        </mesh>
+        <mesh position={[-0.62, 1.68, 0.035]} material={localMats.warmOak} castShadow>
+          <boxGeometry args={[0.08, 0.96, 0.11]} />
+        </mesh>
+        <mesh position={[0.62, 1.68, 0.035]} material={localMats.warmOak} castShadow>
+          <boxGeometry args={[0.08, 0.96, 0.11]} />
+        </mesh>
+        {/* Forged iron corner straps */}
+        {[
+          [-0.58, 2.12],
+          [0.58, 2.12],
+          [-0.58, 1.24],
+          [0.58, 1.24],
+        ].map(([cx, cy], ci) => (
+          <mesh key={ci} position={[cx, cy, 0.085]} material={mats.iron}>
+            <boxGeometry args={[0.14, 0.06, 0.025]} />
+          </mesh>
+        ))}
+        {/* Small oak candle ledge with stub candle & flame */}
+        <mesh position={[0, 1.12, 0.1]} material={localMats.warmOak} castShadow>
+          <boxGeometry args={[0.92, 0.05, 0.16]} />
+        </mesh>
+        <mesh position={[-0.28, 1.2, 0.11]} material={localMats.candleWax}>
+          <cylinderGeometry args={[0.024, 0.028, 0.12, 7]} />
+        </mesh>
+        <mesh position={[-0.28, 1.28, 0.11]} material={localMats.fireFlame}>
+          <coneGeometry args={[0.018, 0.055, 5]} />
+        </mesh>
+        {/* Twin floor support posts anchoring board down to oak floor */}
+        <mesh position={[-0.52, 0.6, -0.02]} material={mats.darkTimber} castShadow>
+          <boxGeometry args={[0.08, 1.18, 0.08]} />
+        </mesh>
+        <mesh position={[0.52, 0.6, -0.02]} material={mats.darkTimber} castShadow>
+          <boxGeometry args={[0.08, 1.18, 0.08]} />
+        </mesh>
       </group>
 
       {/* Corner Iron-Hooped Oak Cider Barrels */}

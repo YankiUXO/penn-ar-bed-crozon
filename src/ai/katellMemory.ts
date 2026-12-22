@@ -1,4 +1,5 @@
 import { CharacterClassConfig, ClassId } from '../config/classes';
+import { WorldRegionId } from '../config/crozonWorld';
 
 export const KATELL_PERSONA = {
   name: 'Katell la Guérisseuse',
@@ -51,6 +52,13 @@ export const KATELL_RUMORS_CATALOG = {
       'Katell murmure que la cloche immergée d’Ys tinte sous les récifs avant chaque grain noir. Les assauts écarlates du Voile brisent toute garde : seule une esquive vive permet d’y échapper.',
     artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
   },
+  brasparts: {
+    id: 'katell_brasparts_rumor',
+    title: 'Récit de Katell : Les Trois Sceaux & Brasparts',
+    summary:
+      "Katell rappelle qu'au-delà de Crozon s'étendent Pen-Hir, le Gouffre du Youdig et Roc'h Ruz. Lorsque ces trois sceaux seront purifiés, la cloche de Frère Ronan au Mont Saint-Michel de Brasparts pourra répondre au glas d'Ys.",
+    artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+  },
 } as const satisfies Record<string, KatellRumorEntry>;
 
 export interface KatellPromptParams {
@@ -60,17 +68,42 @@ export interface KatellPromptParams {
   menhirActivated: boolean;
   bossDefeated: boolean;
   openSeaUnlocked: boolean;
+  penHirCleared: boolean;
+  yeunElezCleared: boolean;
+  rochRuzCleared: boolean;
+  hermitMet: boolean;
+  braspartsBellRung: boolean;
+  discoveredRegions: WorldRegionId[];
 }
 
 export function buildKatellSystemPrompt(params: KatellPromptParams): string {
-  const { classConfig, mood, barrowCleared, menhirActivated, bossDefeated, openSeaUnlocked } =
-    params;
+  const {
+    classConfig,
+    mood,
+    barrowCleared,
+    menhirActivated,
+    bossDefeated,
+    openSeaUnlocked,
+    penHirCleared,
+    yeunElezCleared,
+    rochRuzCleared,
+    hermitMet,
+    braspartsBellRung,
+    discoveredRegions,
+  } = params;
+
+  const sealsCount =
+    (penHirCleared ? 1 : 0) + (yeunElezCleared ? 1 : 0) + (rochRuzCleared ? 1 : 0);
 
   const worldSummary = [
     `Tumulus des Landes purifié : ${barrowCleared ? 'OUI' : 'NON (des ombres rôdent près du cercle de pierres)'}`,
     `Menhir de Crozon éveillé : ${menhirActivated ? 'OUI' : 'NON'}`,
     `Sonneur Englouti d’Ys vaincu : ${bossDefeated ? 'OUI' : 'NON'}`,
     `Passe du Large ouverte par Yann : ${openSeaUnlocked ? 'OUI' : 'NON'}`,
+    `Sceaux du Finistère rompus (${sealsCount}/3) : Pen-Hir=${penHirCleared ? 'OUI' : 'NON'}, Youdig=${yeunElezCleared ? 'OUI' : 'NON'}, Roc'h Ruz=${rochRuzCleared ? 'OUI' : 'NON'}`,
+    `Frère Ronan (Mont Saint-Michel de Brasparts) rencontré : ${hermitMet ? 'OUI' : 'NON'}`,
+    `Cloche de Brasparts sonnée : ${braspartsBellRung ? 'OUI (le son d’airain a retenti jusque sur les chaumières)' : 'NON'}`,
+    `Régions explorées : ${discoveredRegions.join(', ') || 'hamlet'}`,
   ].join('\n');
 
   return `Tu incarnes ${KATELL_PERSONA.name}, ${KATELL_PERSONA.role}.
