@@ -13,6 +13,17 @@ import {
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
 import {
+  FORAGE_MATERIALS,
+  FORAGE_NODES,
+} from '../../config/foraging';
+import {
+  WORLD_SECRETS,
+  getWorldSecretById,
+  type FracturedCairnSecretDef,
+  type SpectralCacheSecretDef,
+  type StandingStonesSecretDef,
+} from '../../config/worldSecrets';
+import {
   BARROW_PORTAL,
   BRASPARTS_BELL_PULL_WORLD,
   BRASPARTS_HERMIT_WORLD,
@@ -29,7 +40,6 @@ import {
   resolvePlayerMovement,
   type MoveResult,
 } from '../../config/worldColliders';
-import { eventBus } from '../../state/eventBus';
 import { runtimeState, useGameStore } from '../../state/gameStore';
 import { musicEngine, type MusicContextId } from '../audio/musicEngine';
 import { soundEngine } from '../audio/soundEngine';
@@ -124,6 +134,7 @@ export function useTpsController(): void {
       store.settingsOpen ||
       store.worldMapOpen ||
       store.bountyBoardOpen ||
+      store.sanctuaryCraftOpen ||
       store.beaconCutsceneActive ||
       store.braspartsBellCutsceneActive
     ) {
@@ -184,6 +195,7 @@ export function useTpsController(): void {
       store.settingsOpen ||
       store.worldMapOpen ||
       store.bountyBoardOpen ||
+      store.sanctuaryCraftOpen ||
       store.beaconCutsceneActive ||
       store.braspartsBellCutsceneActive
     ) {
@@ -193,45 +205,37 @@ export function useTpsController(): void {
     const p = runtimeState.player;
     if (p.spellCooldownTimer > 0) return;
 
-    const cls = CHARACTER_CLASSES[store.classId];
-    p.action = 'spell';
-    p.actionTimer = 0.52;
-    p.spellCooldownTimer = cls.stats.spellCooldown;
+    const result = store.triggerOverworldSpell();
+    if (!result.triggered) return;
+
+    p.spellCooldownTimer = Math.max(0.5, store.overworldSpellCooldown);
     p.yaw = runtimeState.camera.yaw;
 
-    runtimeState.spellVfx.active = true;
-    runtimeState.spellVfx.timer = 1.05;
-    runtimeState.spellVfx.x = p.x;
-    runtimeState.spellVfx.y = p.y + 0.9;
-    runtimeState.spellVfx.z = p.z;
-    runtimeState.spellVfx.color = cls.colors.magic;
-    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.32);
-
-    eventBus.emit('SPELL_CAST', {
-      classId: store.classId,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-    });
+    if (result.shatteredSecretIds.length > 0) {
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.45);
+      soundEngine.playHitStopPunch(true);
+      soundEngine.playArcaneDiscovery(true);
+    } else if (result.revealedSecretIds.length > 0) {
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.3);
+      soundEngine.playArcaneDiscovery(false);
+    } else {
+      runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.24);
+    }
 
     if (store.classId === 'garde-menhir') {
-      p.invulnTimer = Math.max(p.invulnTimer, 1.5);
-      store.pushToast('Onde de Granit — La pierre de Crozon résonne sous vos pas.', 'cyan');
+      p.invulnTimer = Math.max(p.invulnTimer, 1.4);
     } else if (store.classId === 'ombrier-yeun') {
       p.veilVisionTimer = 8.0;
-      store.pushToast('Voile des Ronces — Vision spectrale éveillée !', 'cyan');
     } else if (store.classId === 'barde-tisseur') {
-      store.healPlayer(14);
-      store.pushToast('Accord de Dissonance — Le chant ranime votre souffle.', 'cyan');
+      store.healPlayer(10);
     } else if (store.classId === 'passeur-ecume') {
       const fwdX = -Math.sin(p.yaw);
       const fwdZ = -Math.cos(p.yaw);
       const pMut = p as { x: number; y: number; z: number };
-      const out = resolvePlayerMovement(pMut.x, pMut.z, fwdX * 3.2, fwdZ * 3.2, moveOutRef.current);
+      const out = resolvePlayerMovement(pMut.x, pMut.z, fwdX * 2.4, fwdZ * 2.4, moveOutRef.current);
       pMut.x = out.x;
       pMut.z = out.z;
       pMut.y = out.y;
-      store.pushToast('Ruée de Brume !', 'cyan');
     }
   };
 
@@ -245,6 +249,7 @@ export function useTpsController(): void {
       store.settingsOpen ||
       store.worldMapOpen ||
       store.bountyBoardOpen ||
+      store.sanctuaryCraftOpen ||
       store.beaconCutsceneActive ||
       store.braspartsBellCutsceneActive
     ) {
@@ -264,8 +269,8 @@ export function useTpsController(): void {
       store.ringBraspartsBell();
     } else if (prompt.id === 'tavern_bounty_board') {
       store.toggleBountyBoard(true);
-    } else if (prompt.id === 'tavern_hearth') {
-      store.restAtTavernHearth();
+    } else if (prompt.id === 'sanctuary_craft_tavern' || prompt.id === 'tavern_hearth') {
+      store.openSanctuaryCraft('tavern');
       staminaRef.current = store.maxStamina;
     } else if (prompt.id === 'tavern_sea_chart') {
       store.inspectTavernSeaChart();
@@ -307,6 +312,35 @@ export function useTpsController(): void {
       store.boardBoat();
     } else if (prompt.id === 'yann') {
       store.openDialogueWithYann();
+    } else if (prompt.id.startsWith('forage:')) {
+      const nodeId = prompt.id.slice('forage:'.length);
+      if (store.harvestForageNode(nodeId)) {
+        soundEngine.playArcaneDiscovery(false);
+      }
+    } else if (prompt.id.startsWith('secret:')) {
+      const secretId = prompt.id.slice('secret:'.length);
+      const sec = getWorldSecretById(secretId);
+      if (sec?.kind === 'fractured_cairn') {
+        soundEngine.playMutedBellCreak();
+        store.pushToast(sec.activationHint, 'cyan');
+      } else if (sec && store.unlockWorldSecret(secretId)) {
+        soundEngine.playArcaneDiscovery(true);
+      }
+    } else if (prompt.id.startsWith('stone:')) {
+      const parts = prompt.id.split(':');
+      const secretId = parts[1];
+      const stoneIdx = Number(parts[2]) as 0 | 1 | 2;
+      if (secretId && (stoneIdx === 0 || stoneIdx === 1 || stoneIdx === 2)) {
+        const outcome = store.attuneStandingStone(secretId, stoneIdx);
+        if (outcome === 'completed') {
+          soundEngine.playWaysidePurified();
+        } else if (outcome === 'progress') {
+          const step = (useGameStore.getState().standingStoneProgress[secretId]?.length ?? 1) - 1;
+          soundEngine.playRuneChime(step, true);
+        } else if (outcome === 'reset') {
+          soundEngine.playMutedBellCreak();
+        }
+      }
     }
   };
 
@@ -331,6 +365,7 @@ export function useTpsController(): void {
         store.settingsOpen ||
         store.worldMapOpen ||
         store.bountyBoardOpen ||
+        store.sanctuaryCraftOpen ||
         store.beaconCutsceneActive ||
         store.braspartsBellCutsceneActive
       ) {
@@ -369,6 +404,7 @@ export function useTpsController(): void {
         store.settingsOpen ||
         store.worldMapOpen ||
         store.bountyBoardOpen ||
+        store.sanctuaryCraftOpen ||
         store.beaconCutsceneActive ||
         store.braspartsBellCutsceneActive
       ) {
@@ -439,6 +475,7 @@ export function useTpsController(): void {
             !store.settingsOpen &&
             !store.worldMapOpen &&
             !store.bountyBoardOpen &&
+            !store.sanctuaryCraftOpen &&
             !store.beaconCutsceneActive &&
             !store.braspartsBellCutsceneActive &&
             (store.mode === 'FOOT' || store.mode === 'BOAT')
@@ -476,6 +513,7 @@ export function useTpsController(): void {
         store.settingsOpen ||
         store.worldMapOpen ||
         store.bountyBoardOpen ||
+        store.sanctuaryCraftOpen ||
         store.beaconCutsceneActive ||
         store.braspartsBellCutsceneActive
       ) {
@@ -580,7 +618,7 @@ export function useTpsController(): void {
       runtimeState.braspartsBellPulseTimer = Math.max(0, runtimeState.braspartsBellPulseTimer - dt);
     }
 
-    // Spatial biome soundscape + region discovery + regional dynamic music (~10 Hz)
+    // Spatial biome soundscape + region discovery + regional dynamic music + belt lantern reveal (~10 Hz)
     regionAmbienceAccumRef.current += dt;
     if (regionAmbienceAccumRef.current >= 0.1) {
       regionAmbienceAccumRef.current = 0;
@@ -627,6 +665,32 @@ export function useTpsController(): void {
         ) {
           store.discoverFastTravel('pier_anse_est');
         }
+
+        // V15 Belt Lantern proximity reveal for spectral caches (~9m)
+        if (store.lanternOn) {
+          for (let i = 0; i < WORLD_SECRETS.length; i++) {
+            const sec = WORLD_SECRETS[i];
+            if (sec.kind !== 'spectral_cache') continue;
+            if (
+              store.unlockedSecretIds.includes(sec.id) ||
+              store.revealedSecretIds.includes(sec.id)
+            ) {
+              continue;
+            }
+            if (Math.hypot(sx - sec.x, sz - sec.z) <= sec.lanternRevealRadius) {
+              useGameStore.setState((s) =>
+                s.revealedSecretIds.includes(sec.id) || s.unlockedSecretIds.includes(sec.id)
+                  ? s
+                  : { revealedSecretIds: [...s.revealedSecretIds, sec.id] }
+              );
+              soundEngine.playArcaneDiscovery(false);
+              store.pushToast(
+                `Votre lanterne révèle une piste spectrale : ${sec.title} — approchez et fouillez [E] !`,
+                'cyan'
+              );
+            }
+          }
+        }
       }
     }
 
@@ -653,7 +717,8 @@ export function useTpsController(): void {
       store.logbookOpen ||
       store.settingsOpen ||
       store.worldMapOpen ||
-      store.bountyBoardOpen;
+      store.bountyBoardOpen ||
+      store.sanctuaryCraftOpen;
 
     // Timers decay
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
@@ -1050,15 +1115,15 @@ export function useTpsController(): void {
 
       let bestDist = 999;
       let bestId:
-        | 'tavern_hearth'
+        | 'sanctuary_craft_tavern'
         | 'tavern_sea_chart'
         | 'tavern_sailor'
         | 'tavern_keeper'
         | 'tavern_bounty_board'
         | null = null;
-      if (distTavernHearth < 2.5 && distTavernHearth < bestDist) {
+      if (distTavernHearth < 2.8 && distTavernHearth < bestDist) {
         bestDist = distTavernHearth;
-        bestId = 'tavern_hearth';
+        bestId = 'sanctuary_craft_tavern';
       }
       if (distTavernChart < 2.2 && distTavernChart < bestDist) {
         bestDist = distTavernChart;
@@ -1077,12 +1142,12 @@ export function useTpsController(): void {
         bestId = 'tavern_bounty_board';
       }
 
-      if (bestId === 'tavern_hearth') {
+      if (bestId === 'sanctuary_craft_tavern') {
         tavernPromptSelected = true;
         store.setInteractPrompt({
-          id: 'tavern_hearth',
-          label: "[E] Se réchauffer à l'âtre",
-          sublabel: "L'Ancre d'Ys · Vitalité & provisions",
+          id: 'sanctuary_craft_tavern',
+          label: '[E] Âtre de la Taverne (Repos & Atelier)',
+          sublabel: "L'Ancre d'Ys · Repos, Brassage & Forge Runique",
         });
       } else if (bestId === 'tavern_sea_chart') {
         tavernPromptSelected = true;
@@ -1112,6 +1177,61 @@ export function useTpsController(): void {
           label: '[E] Consulter le Tableau des Avis',
           sublabel: "L'Ancre d'Ys · Contrats du Finistère",
         });
+      }
+    }
+
+    // V15 Overworld proximity scans (zero allocations):
+    // 1. Closest unharvested forage node (~2.8m)
+    let nearForage: (typeof FORAGE_NODES)[number] | null = null;
+    let bestForageDist = 2.8;
+    for (let i = 0; i < FORAGE_NODES.length; i++) {
+      const node = FORAGE_NODES[i];
+      if (store.harvestedForageIds.includes(node.id)) continue;
+      const d = Math.hypot(p.x - node.x, p.z - node.z);
+      const limit = Math.max(2.8, node.interactRadius);
+      if (d <= limit && d < bestForageDist) {
+        bestForageDist = d;
+        nearForage = node;
+      }
+    }
+
+    // 2. Closest interactive world secret (revealed spectral_cache, intact fractured_cairn, or standing_stones stone)
+    let nearRevealedCache: SpectralCacheSecretDef | null = null;
+    let bestCacheDist = 3.0;
+    let nearFracturedCairn: FracturedCairnSecretDef | null = null;
+    let bestCairnDist = 4.2;
+    let nearStoneSecret: StandingStonesSecretDef | null = null;
+    let nearStoneIdx: 0 | 1 | 2 = 0;
+    let bestStoneDist = 2.6;
+
+    for (let i = 0; i < WORLD_SECRETS.length; i++) {
+      const sec = WORLD_SECRETS[i];
+      if (store.unlockedSecretIds.includes(sec.id)) continue;
+
+      if (sec.kind === 'spectral_cache') {
+        if (!store.revealedSecretIds.includes(sec.id)) continue;
+        const d = Math.hypot(p.x - sec.x, p.z - sec.z);
+        const limit = Math.max(3.0, sec.interactRadius);
+        if (d <= limit && d < bestCacheDist) {
+          bestCacheDist = d;
+          nearRevealedCache = sec;
+        }
+      } else if (sec.kind === 'fractured_cairn') {
+        const d = Math.hypot(p.x - sec.x, p.z - sec.z);
+        if (d <= 4.2 && d < bestCairnDist) {
+          bestCairnDist = d;
+          nearFracturedCairn = sec;
+        }
+      } else if (sec.kind === 'standing_stones') {
+        for (let sIdx = 0; sIdx < sec.stones.length; sIdx++) {
+          const st = sec.stones[sIdx];
+          const d = Math.hypot(p.x - (sec.x + st.dx), p.z - (sec.z + st.dz));
+          if (d <= 2.6 && d < bestStoneDist) {
+            bestStoneDist = d;
+            nearStoneSecret = sec;
+            nearStoneIdx = st.index;
+          }
+        }
       }
     }
 
@@ -1249,6 +1369,33 @@ export function useTpsController(): void {
         label: '[E] Parler à Yann le Veilleur',
         sublabel: 'Chapelle de Crozon',
       });
+    } else if (nearStoneSecret) {
+      const stone = nearStoneSecret.stones[nearStoneIdx];
+      const progLen = (store.standingStoneProgress[nearStoneSecret.id] ?? []).length;
+      store.setInteractPrompt({
+        id: `stone:${nearStoneSecret.id}:${nearStoneIdx}`,
+        label: `[E] Accorder : ${stone.glyphName} (${stone.glyphSymbol})`,
+        sublabel: `${nearStoneSecret.title} · ${progLen}/3 · ${nearStoneSecret.riddleHint}`,
+      });
+    } else if (nearRevealedCache) {
+      store.setInteractPrompt({
+        id: `secret:${nearRevealedCache.id}`,
+        label: `[E] Fouiller : ${nearRevealedCache.title}`,
+        sublabel: "Cache spectrale révélée · Essence d'Ys & provisions",
+      });
+    } else if (nearForage) {
+      const matDef = FORAGE_MATERIALS[nearForage.materialId];
+      store.setInteractPrompt({
+        id: `forage:${nearForage.id}`,
+        label: `[E] Récolter : ${nearForage.label}`,
+        sublabel: `${matDef.name} (+${nearForage.yieldQty})`,
+      });
+    } else if (nearFracturedCairn) {
+      store.setInteractPrompt({
+        id: `secret:${nearFracturedCairn.id}`,
+        label: `[R] Onde de Granit — Briser : ${nearFracturedCairn.title}`,
+        sublabel: 'Cairn fissuré · Lancez votre sort [R] pour fracasser la roche',
+      });
     } else {
       store.setInteractPrompt(null);
     }
@@ -1365,11 +1512,8 @@ export function useTpsController(): void {
     hudSyncAccumRef.current += dt;
     if (hudSyncAccumRef.current >= 0.066) {
       hudSyncAccumRef.current = 0;
-      const spellReadyRatio = clamp(
-        1 - p.spellCooldownTimer / cls.stats.spellCooldown,
-        0,
-        1
-      );
+      const spellCooldownSec = Math.max(0.5, store.overworldSpellCooldown);
+      const spellReadyRatio = clamp(1 - p.spellCooldownTimer / spellCooldownSec, 0, 1);
       store.syncHudVitals({
         stamina: Math.round(staminaRef.current),
         spellReadyRatio,

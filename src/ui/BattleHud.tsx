@@ -30,6 +30,7 @@ import {
   LANTERN_HEAL_MAX_CHARGES,
 } from '../config/consumables';
 import { getDifficultyConfig } from '../config/difficulty';
+import { getClassWeaponTitle, getWeaponUpgradeStats } from '../config/forging';
 import { CLASS_MASTERIES, getRankProgress } from '../config/progression';
 import {
   AFFLICTIONS_CATALOG,
@@ -79,6 +80,7 @@ export const BattleHud: React.FC = () => {
   const maxHp = useGameStore((s) => s.maxHp);
   const xp = useGameStore((s) => s.xp);
   const rank = useGameStore((s) => s.rank);
+  const weaponUpgradeTier = useGameStore((s) => s.weaponUpgradeTier);
   const consumables = useGameStore((s) => s.consumables);
   const activeRankUpBanner = useGameStore((s) => s.activeRankUpBanner);
   const battle = useGameStore((s) => s.battle);
@@ -664,10 +666,16 @@ export const BattleHud: React.FC = () => {
     tele.progress >= tele.dodgeWindowStart &&
     tele.progress <= tele.dodgeWindowEnd;
 
-  const targetPopupCounters: Record<'hero' | 'enemy0' | 'enemy1', number> = {
+  const enemyCount = battle.enemies.length;
+  const isTriadHud = enemyCount >= 3;
+  const weaponStats = getWeaponUpgradeStats(weaponUpgradeTier);
+  const weaponTitle = getClassWeaponTitle(classId, weaponUpgradeTier);
+
+  const targetPopupCounters: Record<'hero' | 'enemy0' | 'enemy1' | 'enemy2', number> = {
     hero: 0,
     enemy0: 0,
     enemy1: 0,
+    enemy2: 0,
   };
 
   return (
@@ -736,9 +744,17 @@ export const BattleHud: React.FC = () => {
 
             const anchorStyle: React.CSSProperties =
               popup.target === 'enemy0'
-                ? { left: '35%', top: `calc(40% - ${yOffsetPx}px)` }
+                ? {
+                    left: enemyCount <= 1 ? '50%' : enemyCount >= 3 ? '25%' : '35%',
+                    top: `calc(40% - ${yOffsetPx}px)`,
+                  }
                 : popup.target === 'enemy1'
-                ? { left: '65%', top: `calc(40% - ${yOffsetPx}px)` }
+                ? {
+                    left: enemyCount >= 3 ? '50%' : '65%',
+                    top: `calc(40% - ${yOffsetPx}px)`,
+                  }
+                : popup.target === 'enemy2'
+                ? { left: '75%', top: `calc(40% - ${yOffsetPx}px)` }
                 : { left: '24%', bottom: `calc(24% + ${yOffsetPx}px)` };
 
             const toneClass =
@@ -909,6 +925,17 @@ export const BattleHud: React.FC = () => {
             </div>
           )}
 
+          {/* Active Player Marked by Voile Pill (Lame-Brume synergy) */}
+          {(battle.playerMarkedTurns ?? 0) > 0 && (
+            <div
+              title="Marqué par le Voile : Lame-Brume enchaîne une feinte supplémentaire · Purgé par Baume de Tourbe ou Vague d'Iroise."
+              className="px-2 py-0.5 bg-[#260e1f]/95 border border-[#c084fc]/75 text-[9.5px] font-sans font-bold text-[#e9d5ff] flex items-center gap-1 w-fit shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
+            >
+              <Crosshair className="w-3 h-3 text-[#d8b4fe] shrink-0" />
+              <span>Marqué · {battle.playerMarkedTurns}t</span>
+            </div>
+          )}
+
           {/* Active Lantern Oil Boost Pill */}
           {(battle.lanternOilBoostTurns ?? 0) > 0 && (
             <div
@@ -921,9 +948,17 @@ export const BattleHud: React.FC = () => {
           )}
         </div>
 
-        {/* Enemy & Boss Status Cards */}
-        <div className="pointer-events-auto flex flex-col items-center gap-1.5 flex-1 max-w-3xl">
-          <div className="flex flex-wrap items-stretch justify-center gap-2.5 w-full">
+        {/* Enemy & Boss Status Cards (responsive 1, 2, or 3 slots without 1280x720 overflow) */}
+        <div
+          className={`pointer-events-auto flex flex-col items-center gap-1.5 flex-1 ${
+            isTriadHud ? 'max-w-4xl' : 'max-w-3xl'
+          }`}
+        >
+          <div
+            className={`flex flex-wrap items-stretch justify-center ${
+              isTriadHud ? 'gap-2' : 'gap-2.5'
+            } w-full`}
+          >
             {battle.enemies.map((enemy, idx) => {
               const isSelected =
                 idx === battle.selectedTargetIndex && enemy.alive;
@@ -948,6 +983,27 @@ export const BattleHud: React.FC = () => {
                 enemy.alive && enemy.armorActive && enemy.armorKind
                   ? getAfflictionCounterStatus(enemy.armorKind, relics)
                   : null;
+              const guardProtector =
+                enemy.alive && enemy.guardedById
+                  ? battle.enemies.find((e) => e.id === enemy.guardedById && e.alive) ?? null
+                  : null;
+              const guardedAlly =
+                enemy.alive && enemy.guardingAllyId && !enemy.broken
+                  ? battle.enemies.find((e) => e.id === enemy.guardingAllyId && e.alive) ?? null
+                  : null;
+              const lameChainReady =
+                enemy.alive &&
+                !enemy.broken &&
+                enemy.archetypeId === 'lame_brume' &&
+                enemy.intentKind !== 'chant_bolster' &&
+                enemy.intentKind !== 'guard_stance' &&
+                ((battle.playerMarkedTurns ?? 0) > 0 || playerAfflictions.length > 0);
+              const hasSynergyBadges =
+                enemy.alive &&
+                (enemy.shieldHp > 0 ||
+                  enemy.bolsteredTurns > 0 ||
+                  Boolean(guardProtector) ||
+                  Boolean(guardedAlly));
 
               return (
                 <button
@@ -961,9 +1017,13 @@ export const BattleHud: React.FC = () => {
                   }}
                   className={`relative text-left ${
                     isBossCard
-                      ? 'min-w-[270px] max-w-[355px] flex-[1.45]'
-                      : 'min-w-[205px] max-w-[260px] flex-1'
-                  } px-3 py-1.5 border transition-all duration-150 ${
+                      ? isTriadHud
+                        ? 'min-w-[215px] max-w-[280px] flex-[1.25] px-2.5 py-1.5'
+                        : 'min-w-[270px] max-w-[355px] flex-[1.45] px-3 py-1.5'
+                      : isTriadHud
+                      ? 'min-w-[175px] max-w-[235px] flex-1 px-2.5 py-1.5'
+                      : 'min-w-[205px] max-w-[260px] flex-1 px-3 py-1.5'
+                  } border transition-all duration-150 ${
                     !enemy.alive
                       ? 'bg-[#090c0e]/65 border-[#1e2326] opacity-35 grayscale cursor-default'
                       : isBossP2
@@ -992,8 +1052,8 @@ export const BattleHud: React.FC = () => {
                   )}
 
                   {/* Header row */}
-                  <div className="flex items-center justify-between gap-2 mb-0.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-1.5 mb-0.5">
+                    <div className="flex items-center gap-1 min-w-0">
                       {isSelected && (
                         <Crosshair
                           className={`w-3.5 h-3.5 shrink-0 animate-pulse ${
@@ -1003,7 +1063,13 @@ export const BattleHud: React.FC = () => {
                       )}
                       <span
                         className={`font-serif font-bold truncate ${
-                          isBossCard ? 'text-[14.5px] text-[#f0e5d0]' : 'text-sm text-[#e2d9c6]'
+                          isBossCard
+                            ? isTriadHud
+                              ? 'text-[13px] text-[#f0e5d0]'
+                              : 'text-[14.5px] text-[#f0e5d0]'
+                            : isTriadHud
+                            ? 'text-[12.5px] text-[#e2d9c6]'
+                            : 'text-sm text-[#e2d9c6]'
                         }`}
                       >
                         {enemy.name}
@@ -1029,29 +1095,67 @@ export const BattleHud: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Enemy Regional Armor / Trait Badge */}
-                  {armorDef && armorCounter && (
-                    <div className="mb-1">
-                      <span
-                        title={armorCounter.tooltip}
-                        className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9px] font-sans font-bold ${
-                          armorCounter.active
-                            ? 'bg-[#0e2224]/95 border-[#5ccbc2]/70 text-[#86ded6]'
-                            : 'bg-[#1c1310]/95 border-[#c89b4b]/60 text-[#f0d388]'
-                        }`}
-                      >
-                        {armorCounter.active ? (
-                          <ShieldCheck className="w-2.5 h-2.5 text-[#5ccbc2] shrink-0" />
-                        ) : (
-                          <Shield className="w-2.5 h-2.5 shrink-0" style={{ color: armorDef.accentColor }} />
-                        )}
-                        <span className="whitespace-nowrap">{armorDef.name}</span>
-                        {armorCounter.active && (
-                          <span className="text-[8px] uppercase text-[#5ccbc2]">
-                            · {armorCounter.label}
-                          </span>
-                        )}
-                      </span>
+                  {/* Enemy Armor & V15 Synergy Status Strip */}
+                  {(armorDef || hasSynergyBadges) && (
+                    <div className="flex flex-wrap items-center gap-1 mb-1">
+                      {armorDef && armorCounter && (
+                        <span
+                          title={armorCounter.tooltip}
+                          className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[8.5px] font-sans font-bold ${
+                            armorCounter.active
+                              ? 'bg-[#0e2224]/95 border-[#5ccbc2]/70 text-[#86ded6]'
+                              : 'bg-[#1c1310]/95 border-[#c89b4b]/60 text-[#f0d388]'
+                          }`}
+                        >
+                          {armorCounter.active ? (
+                            <ShieldCheck className="w-2.5 h-2.5 text-[#5ccbc2] shrink-0" />
+                          ) : (
+                            <Shield className="w-2.5 h-2.5 shrink-0" style={{ color: armorDef.accentColor }} />
+                          )}
+                          <span className="whitespace-nowrap">{armorDef.name}</span>
+                          {armorCounter.active && (
+                            <span className="text-[8px] uppercase text-[#5ccbc2]">
+                              · {armorCounter.label}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {enemy.alive && enemy.shieldHp > 0 && (
+                        <span
+                          title="Égide Spectrale : absorbe les dégâts PV (brisée par Posture ou Sel d'Iroise)."
+                          className="inline-flex items-center gap-0.5 px-1.5 py-[1px] bg-[#1c1328]/95 border border-[#b48cff]/70 text-[8.5px] font-sans font-bold text-[#d8c4ff] whitespace-nowrap"
+                        >
+                          <Shield className="w-2.5 h-2.5 text-[#c084fc] shrink-0" />
+                          Bouclier +{Math.round(enemy.shieldHp)}
+                        </span>
+                      )}
+                      {enemy.alive && enemy.bolsteredTurns > 0 && (
+                        <span
+                          title="Exalté par le Hurleur du Voile : +20% dégâts d'attaque."
+                          className="inline-flex items-center gap-0.5 px-1.5 py-[1px] bg-[#2a1228]/95 border border-[#d988ff]/75 text-[8.5px] font-sans font-bold text-[#f0c4ff] whitespace-nowrap"
+                        >
+                          <Sparkles className="w-2.5 h-2.5 text-[#e879f9] shrink-0" />
+                          Exalté {enemy.bolsteredTurns}t
+                        </span>
+                      )}
+                      {guardProtector && (
+                        <span
+                          title={`Protégé par ${guardProtector.name} : les frappes ciblées sont interceptées jusqu'à brisure ou défaite du Garde-Cairn.`}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-[1px] bg-[#261b0b]/95 border border-[#e8aa46]/80 text-[8.5px] font-sans font-bold text-[#f5d088] whitespace-nowrap"
+                        >
+                          <ShieldCheck className="w-2.5 h-2.5 text-[#e8aa46] shrink-0" />
+                          Protégé
+                        </span>
+                      )}
+                      {guardedAlly && (
+                        <span
+                          title={`Garde-Cairn actif : intercepte les frappes ciblées destinées à ${guardedAlly.name}.`}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-[1px] bg-[#24190a]/95 border border-[#c89b4b]/80 text-[8.5px] font-sans font-bold text-[#e6c47c] whitespace-nowrap"
+                        >
+                          <Shield className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
+                          Garde-Cairn
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -1108,9 +1212,24 @@ export const BattleHud: React.FC = () => {
                           : enemy.intentName}
                       </span>
                       {!enemy.broken && (
-                        <span className="text-[#c89b4b]/90 font-semibold shrink-0 ml-1">
-                          {enemy.intentBeats}{' '}
-                          {enemy.intentBeats > 1 ? 'coups' : 'coup'}
+                        <span
+                          className={`font-semibold shrink-0 ml-1 ${
+                            enemy.intentKind === 'chant_bolster'
+                              ? 'text-[#d8b4fe]'
+                              : enemy.intentKind === 'guard_stance'
+                              ? 'text-[#f0c870]'
+                              : lameChainReady
+                              ? 'text-[#7df7ff]'
+                              : 'text-[#c89b4b]/90'
+                          }`}
+                        >
+                          {enemy.intentKind === 'chant_bolster'
+                            ? 'Soutien'
+                            : enemy.intentKind === 'guard_stance'
+                            ? 'Garde'
+                            : lameChainReady
+                            ? `${enemy.intentBeats + 1} coups · Feinte`
+                            : `${enemy.intentBeats} ${enemy.intentBeats > 1 ? 'coups' : 'coup'}`}
                         </span>
                       )}
                     </div>
@@ -1569,6 +1688,8 @@ export const BattleHud: React.FC = () => {
               {battle.phase === 'VICTORY'
                 ? battle.isBossEncounter
                   ? "Le Glas d'Ys s'apaise"
+                  : battle.encounterKind === 'sea_guardian'
+                  ? "Les Abysses d'Iroise reculent"
                   : 'Le Voile Recule'
                 : 'Rappel de la Lanterne'}
             </div>
@@ -1582,6 +1703,8 @@ export const BattleHud: React.FC = () => {
               {battle.phase === 'VICTORY'
                 ? battle.isBossEncounter
                   ? 'Sonneur Englouti Vaincu'
+                  : battle.encounterKind === 'sea_guardian'
+                  ? 'Vigie des Abysses Apaisée'
                   : 'Victoire sur le Voile'
                 : 'Souffle Rompu'}
             </h2>
@@ -1589,6 +1712,8 @@ export const BattleHud: React.FC = () => {
               {battle.phase === 'VICTORY'
                 ? battle.isBossEncounter
                   ? "La cloche d'airain s'effondre dans la brume de Crozon. L'Éclat du Menhir pulse désormais dans votre besace."
+                  : battle.encounterKind === 'sea_guardian'
+                  ? "La bouée-cloche engloutie se tait dans le ressac. L'Essence d'Ys arrachée aux récifs rejoint votre besace avant le retour en barque."
                   : "Les Spectres de l'Annwn se dissolvent dans la bruine de Crozon. Votre maîtrise du rythme runique a brisé l'emprise d'Ys."
                 : "La lueur de votre lanterne vous ramène au sanctuaire le plus proche (Katell, Taverne ou Frère Ronan)."}
             </p>
@@ -1600,13 +1725,20 @@ export const BattleHud: React.FC = () => {
                   <span className="uppercase tracking-wider text-parchment/70 font-semibold">
                     {rewards.firstClear ? 'Première purification' : 'Épreuve rejouée'}
                   </span>
-                  <span
-                    className={`font-extrabold tabular-nums ${
-                      rewards.xpGained > 0 ? 'text-[#5ccbc2]' : 'text-parchment/55'
-                    }`}
-                  >
-                    {rewards.xpGained > 0 ? `+${rewards.xpGained} XP` : '0 XP (déjà purifié)'}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(rewards.essenceYsGained ?? 0) > 0 && (
+                      <span className="px-1.5 py-0.5 bg-[#1b1428] border border-[#b48cff]/65 text-[10.5px] font-extrabold text-[#d8c4ff] tabular-nums">
+                        +{rewards.essenceYsGained} Essence d&apos;Ys
+                      </span>
+                    )}
+                    <span
+                      className={`font-extrabold tabular-nums ${
+                        rewards.xpGained > 0 ? 'text-[#5ccbc2]' : 'text-parchment/55'
+                      }`}
+                    >
+                      {rewards.xpGained > 0 ? `+${rewards.xpGained} XP` : '0 XP (déjà purifié)'}
+                    </span>
+                  </div>
                 </div>
 
                 {rewards.rankedUpFrom !== null &&
@@ -1739,6 +1871,14 @@ export const BattleHud: React.FC = () => {
                       <span className="px-1 py-[0.5px] bg-[#21190c] border border-[#c89b4b]/60 text-[8.5px] font-bold text-[#f0d388] tabular-nums shrink-0">
                         Rang {rank}
                       </span>
+                      {weaponUpgradeTier > 0 && (
+                        <span
+                          title={`${weaponTitle} (+${weaponStats.atkBonus} ATQ · +${weaponStats.breakBonus} Brisure)`}
+                          className="px-1 py-[0.5px] bg-[#102226] border border-[#5ccbc2]/70 text-[8.5px] font-extrabold text-[#7de0d8] tabular-nums shrink-0"
+                        >
+                          +{weaponUpgradeTier}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

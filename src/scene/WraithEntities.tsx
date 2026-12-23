@@ -11,6 +11,7 @@ import { BARROW_PORTAL } from '../config/worldColliders';
 import {
   type BattleEncounterKind,
   type BattleEnemyAnim,
+  getBattleEnemySlotOffset,
   runtimeState,
   useGameStore,
 } from '../state/gameStore';
@@ -22,7 +23,6 @@ import {
 } from './characterLoader';
 
 const BATTLE_HALF_SPAN = 3.4;
-const BATTLE_ENEMY_LATERAL = 1.4;
 const GUARDIAN_CULL_DIST_SQ = 95.0 * 95.0;
 
 const BREAK_SPARK_ANGLES = [0, 1.047, 2.094, 3.142, 4.189, 5.236] as const;
@@ -53,8 +53,8 @@ interface RegionalStyle {
 
 interface ArchetypeVisualSpec {
   modelId: CharacterModelId;
-  colorTintHex: string;
-  emissiveTintHex: string;
+  colorTintHex: string | null;
+  emissiveTintHex: string | null;
   mistOuterHex: string;
   mistInnerHex: string;
   scale: number;
@@ -62,28 +62,28 @@ interface ArchetypeVisualSpec {
 
 const ARCHETYPE_VISUALS: Partial<Record<EnemyArchetypeId, ArchetypeVisualSpec>> = {
   hurleur_voile: {
-    modelId: 'enemy_spectre_voile',
-    colorTintHex: '#b492e2',
+    modelId: 'enemy_hurleur_voile',
+    colorTintHex: null,
     emissiveTintHex: '#c474ff',
     mistOuterHex: '#5a3a82',
     mistInnerHex: '#b474ff',
-    scale: 0.98,
+    scale: 1.0,
   },
   garde_cairn: {
-    modelId: 'enemy_spectre_voile',
-    colorTintHex: '#d8c59a',
+    modelId: 'enemy_garde_cairn',
+    colorTintHex: null,
     emissiveTintHex: '#e8aa46',
     mistOuterHex: '#7a5f32',
     mistInnerHex: '#e8aa46',
-    scale: 1.18,
+    scale: 1.06,
   },
   lame_brume: {
-    modelId: 'enemy_ombre_ys',
-    colorTintHex: '#b4e0ea',
+    modelId: 'enemy_lame_brume',
+    colorTintHex: null,
     emissiveTintHex: '#7df7ff',
     mistOuterHex: '#2f6f7a',
     mistInnerHex: '#7df7ff',
-    scale: 0.94,
+    scale: 0.98,
   },
 };
 
@@ -576,6 +576,10 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
   const breakSparkRefs = useRef<(THREE.Mesh | null)[]>([]);
 
   const veilMarkRef = useRef<THREE.Group>(null);
+  const synergyShieldRef = useRef<THREE.Group>(null);
+  const synergyGuardSigilRef = useRef<THREE.Group>(null);
+  const synergyCairnRingRef = useRef<THREE.Mesh>(null);
+  const synergyBolsterRef = useRef<THREE.Mesh>(null);
   const dissolveGroupRef = useRef<THREE.Group>(null);
   const dissolveShardRefs = useRef<(THREE.Mesh | null)[]>([]);
 
@@ -686,6 +690,28 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    const synergyWardMat = new THREE.MeshBasicMaterial({
+      color: '#b48cff',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const synergyGuardMat = new THREE.MeshBasicMaterial({
+      color: '#e8aa46',
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const synergyBolsterMat = new THREE.MeshBasicMaterial({
+      color: '#d988ff',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     const boneShardMat = new THREE.MeshBasicMaterial({
       color: '#c8ddd8',
       transparent: true,
@@ -720,6 +746,9 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
       slashMat,
       breakMat,
       veilMarkMat,
+      synergyWardMat,
+      synergyGuardMat,
+      synergyBolsterMat,
       boneShardMat,
       emberMat,
       bossShockwaveMat,
@@ -876,13 +905,12 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
     const heroZ = rb.stageCenterZ - fwdZ * BATTLE_HALF_SPAN;
 
     const totalEnemies = Math.max(1, battle.enemies.length);
-    const slotOffset =
-      totalEnemies === 2
-        ? (enemy.slotIndex === 0 ? -1 : 1) * BATTLE_ENEMY_LATERAL
-        : (enemy.slotIndex - (totalEnemies - 1) * 0.5) * 2.8;
+    const slotOff = getBattleEnemySlotOffset(enemy.slotIndex, totalEnemies);
 
-    const baseX = rb.stageCenterX + fwdX * BATTLE_HALF_SPAN + rightX * slotOffset;
-    const baseZ = rb.stageCenterZ + fwdZ * BATTLE_HALF_SPAN + rightZ * slotOffset;
+    const baseX =
+      rb.stageCenterX + fwdX * (BATTLE_HALF_SPAN + slotOff.depth) + rightX * slotOff.lateral;
+    const baseZ =
+      rb.stageCenterZ + fwdZ * (BATTLE_HALF_SPAN + slotOff.depth) + rightZ * slotOff.lateral;
     const baseY = getWalkableHeight(baseX, baseZ).height;
     const faceHeroYaw = Math.atan2(heroX - baseX, heroZ - baseZ);
 
@@ -947,6 +975,10 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
       if (slashGroupRef.current) slashGroupRef.current.visible = false;
       if (breakGroupRef.current) breakGroupRef.current.visible = false;
       if (veilMarkRef.current) veilMarkRef.current.visible = false;
+      if (synergyShieldRef.current) synergyShieldRef.current.visible = false;
+      if (synergyGuardSigilRef.current) synergyGuardSigilRef.current.visible = false;
+      if (synergyCairnRingRef.current) synergyCairnRingRef.current.visible = false;
+      if (synergyBolsterRef.current) synergyBolsterRef.current.visible = false;
 
       if (dissolveGroupRef.current) {
         dissolveGroupRef.current.visible = true;
@@ -1344,6 +1376,45 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
           (isBoss ? 3.55 : isRevenant ? 2.68 : 2.74) * baseScale + Math.sin(st * 4.0) * 0.06;
       }
     }
+
+    // V15 Diegetic BD Synergy Visual Cues (zero spheres, zero allocations)
+    if (synergyShieldRef.current) {
+      const hasWard = enemy.shieldHp > 0;
+      synergyShieldRef.current.visible = hasWard;
+      if (hasWard) {
+        synergyShieldRef.current.rotation.y = st * 1.45;
+        synergyShieldRef.current.position.y = (isBoss ? 1.55 : 1.18) * baseScale + Math.sin(st * 2.8) * 0.04;
+        mats.synergyWardMat.opacity = 0.52 + Math.sin(t * 4.2 + battleIndex) * 0.16;
+      }
+    }
+    if (synergyGuardSigilRef.current) {
+      const isGuarded = Boolean(enemy.guardedById);
+      synergyGuardSigilRef.current.visible = isGuarded;
+      if (isGuarded) {
+        const pulse = 1.0 + Math.sin(t * 4.6) * 0.06;
+        synergyGuardSigilRef.current.scale.setScalar(pulse);
+        synergyGuardSigilRef.current.rotation.z = Math.sin(st * 1.8) * 0.12;
+        mats.synergyGuardMat.opacity = 0.68 + Math.sin(t * 5.2) * 0.14;
+      }
+    }
+    if (synergyCairnRingRef.current) {
+      const isGuarding = Boolean(enemy.guardingAllyId) && !isBrokenOrStagger;
+      synergyCairnRingRef.current.visible = isGuarding;
+      if (isGuarding) {
+        synergyCairnRingRef.current.rotation.z = -st * 0.9;
+        const pulse = 1.0 + Math.sin(t * 3.8) * 0.04;
+        synergyCairnRingRef.current.scale.setScalar(pulse);
+      }
+    }
+    if (synergyBolsterRef.current) {
+      const isBolstered = enemy.bolsteredTurns > 0;
+      synergyBolsterRef.current.visible = isBolstered;
+      if (isBolstered) {
+        synergyBolsterRef.current.rotation.z = st * 2.1;
+        synergyBolsterRef.current.position.y = (isBoss ? 2.55 : 1.92) * baseScale + Math.sin(st * 3.6) * 0.05;
+        mats.synergyBolsterMat.opacity = 0.56 + Math.sin(t * 6.0 + battleIndex) * 0.2;
+      }
+    }
   });
 
   const topY = (isBoss ? 3.38 : isRevenant ? 2.48 : 2.58) * baseScale;
@@ -1359,6 +1430,18 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
           <ringGeometry args={[0.62, 0.7, 6]} />
         </mesh>
       </group>
+
+      {/* V15 Garde-Cairn Grounded Amber Stance Ring (active interception) */}
+      <mesh
+        ref={synergyCairnRingRef}
+        position={[0, 0.08, 0]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        material={mats.synergyGuardMat}
+        visible={false}
+        renderOrder={2}
+      >
+        <ringGeometry args={[1.04, 1.18, 6]} />
+      </mesh>
 
       {/* Swirling grave-mist base vortex (no tiny floating spheres) */}
       <mesh
@@ -1488,6 +1571,42 @@ const BattleWraithRig: React.FC<BattleWraithRigProps> = ({
           <ringGeometry args={[0.19, 0.25, 12]} />
         </mesh>
       </group>
+
+      {/* V15 Hurleur Spectral Ward Hex Ring (enemy.shieldHp > 0) */}
+      <group ref={synergyShieldRef} position={[0, 1.18 * baseScale, 0]} visible={false}>
+        <mesh rotation={[Math.PI * 0.5, 0, 0]} material={mats.synergyWardMat} renderOrder={3}>
+          <ringGeometry args={isBoss ? [0.95, 1.08, 6] : [0.72, 0.82, 6]} />
+        </mesh>
+        <mesh rotation={[Math.PI * 0.5, 0.24, Math.PI / 6]} material={mats.synergyWardMat} renderOrder={3}>
+          <ringGeometry args={isBoss ? [0.82, 0.9, 6] : [0.58, 0.65, 6]} />
+        </mesh>
+      </group>
+
+      {/* V15 Garde-Cairn Interception Rune Shield (enemy.guardedById !== null) */}
+      <group
+        ref={synergyGuardSigilRef}
+        position={[0, 1.28 * baseScale, 0.68]}
+        visible={false}
+      >
+        <mesh material={mats.synergyGuardMat} renderOrder={4}>
+          <ringGeometry args={[0.38, 0.46, 4]} />
+        </mesh>
+        <mesh rotation={[0, 0, Math.PI * 0.25]} material={mats.synergyGuardMat} renderOrder={4}>
+          <ringGeometry args={[0.22, 0.28, 4]} />
+        </mesh>
+      </group>
+
+      {/* V15 Hurleur Bolstered Aura Hex Crest (enemy.bolsteredTurns > 0) */}
+      <mesh
+        ref={synergyBolsterRef}
+        position={[0, 1.92 * baseScale, 0]}
+        rotation={[Math.PI * 0.5, 0, 0]}
+        material={mats.synergyBolsterMat}
+        visible={false}
+        renderOrder={3}
+      >
+        <ringGeometry args={isBoss ? [0.68, 0.78, 6] : [0.46, 0.54, 6]} />
+      </mesh>
 
       {/* Upward Spiral Bone-and-Ember Dissolve Shards on Death */}
       <group ref={dissolveGroupRef} visible={false}>
@@ -1764,8 +1883,8 @@ export function WraithEntities() {
             x={site.x + Math.cos(site.stageYaw) * 1.9}
             z={site.z - Math.sin(site.stageYaw) * 1.9}
             scale={archSpec ? archSpec.scale * 0.92 : 0.94}
-            colorTintHex={archSpec?.colorTintHex}
-            emissiveTintHex={archSpec?.emissiveTintHex}
+            colorTintHex={archSpec?.colorTintHex ?? undefined}
+            emissiveTintHex={archSpec?.emissiveTintHex ?? undefined}
             mistOuterHex={archSpec?.mistOuterHex ?? '#5a3a82'}
             mistInnerHex={archSpec?.mistInnerHex ?? '#b474ff'}
             purified={purifiedWaysides.includes(site.id)}
@@ -1773,14 +1892,20 @@ export function WraithEntities() {
         );
       })}
 
-      {/* Active Rigged Battle Enemies / Boss */}
+      {/* Active Rigged Battle Enemies / Boss (1, 2, or 3 slots) */}
       {mode === 'BATTLE' &&
         battleEnemies.map((enemy, idx) => (
           <BattleWraithRig
-            key={`${enemy.id}-${enemy.archetypeId ?? (enemy.isBoss ? 'boss' : enemy.slotIndex % 2)}`}
+            key={`${enemy.id}-${enemy.archetypeId ?? (enemy.isBoss ? 'boss' : enemy.slotIndex)}`}
             battleIndex={idx}
             slotIndex={enemy.slotIndex}
-            variant={enemy.isBoss ? 'boss' : enemy.slotIndex % 2 === 1 ? 'revenant' : 'barrow'}
+            variant={
+              enemy.isBoss
+                ? 'boss'
+                : enemy.archetypeId === 'standard_ombre' || enemy.archetypeId === 'lame_brume'
+                  ? 'revenant'
+                  : 'barrow'
+            }
             encounterKind={encounterKind}
             archetypeId={enemy.archetypeId}
           />

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
+  Hammer,
   Heart,
   LogOut,
   Sparkles,
@@ -29,6 +30,7 @@ export const HermitDialogueModal: React.FC = () => {
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
   const closeDialogue = useGameStore((s) => s.closeDialogue);
+  const openSanctuaryCraft = useGameStore((s) => s.openSanctuaryCraft);
 
   const [currentNodeId, setCurrentNodeId] = useState<HermitNodeId>('root');
   const [healedThisVisit, setHealedThisVisit] = useState(false);
@@ -77,7 +79,7 @@ export const HermitDialogueModal: React.FC = () => {
     if (healedThisVisit) return;
     const store = useGameStore.getState();
     soundEngine.playUiClick();
-    store.blessFromHermitRonan();
+    store.restAtSanctuary('ronan');
     setHealedThisVisit(true);
   };
 
@@ -133,7 +135,7 @@ export const HermitDialogueModal: React.FC = () => {
 
       {/* TOP BAR: Compact Dark-Iron Badge (Left) + Leave Action (Right) */}
       <div className="flex items-start justify-between gap-3">
-        <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[380px] space-y-2">
+        <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[395px] space-y-2">
           <div className="flex items-start justify-between gap-2.5">
             <div>
               <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
@@ -157,30 +159,45 @@ export const HermitDialogueModal: React.FC = () => {
             </span>
           </div>
 
-          <button
-            type="button"
-            disabled={healedThisVisit}
-            onClick={grantSanctuaryBlessing}
-            className={`bd-button w-full px-3 py-1.5 text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5 ${
-              healedThisVisit
-                ? 'bg-[#121618]/80 border-[#384044] text-parchment/55 cursor-default'
-                : 'bg-[#1b150c]/90 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c]'
-            }`}
-          >
-            {healedThisVisit ? (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#5ccbc2]" />
-                <span>Bénédiction reçue ({Math.round(hp)}/{maxHp} PV)</span>
-              </>
-            ) : (
-              <>
-                <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
-                <span>
-                  Bénédiction du Sanctuaire (Soin complet &amp; Provisions · {Math.round(hp)}/{maxHp} PV)
-                </span>
-              </>
-            )}
-          </button>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled={healedThisVisit}
+              onClick={grantSanctuaryBlessing}
+              className={`bd-button w-full px-3 py-1.5 text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5 ${
+                healedThisVisit
+                  ? 'bg-[#121618]/80 border-[#384044] text-parchment/55 cursor-default'
+                  : 'bg-[#1b150c]/90 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c]'
+              }`}
+            >
+              {healedThisVisit ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                  <span>Bénédiction reçue ({Math.round(hp)}/{maxHp} PV)</span>
+                </>
+              ) : (
+                <>
+                  <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
+                  <span>
+                    Bénédiction du Sanctuaire (100% PV &amp; ≥1 Cidre · {Math.round(hp)}/{maxHp} PV)
+                  </span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                closeDialogue();
+                openSanctuaryCraft('ronan');
+              }}
+              className="bd-button w-full px-3 py-1.5 bg-[#0e2226]/90 hover:bg-[#143036] border-[#5ccbc2]/60 text-[#9cf2ea] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Hammer className="w-3.5 h-3.5 text-[#5ccbc2]" />
+              <span>Atelier &amp; Brassage (Forge Runique &amp; Élixirs)</span>
+            </button>
+          </div>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1.5">

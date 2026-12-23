@@ -7,6 +7,7 @@ import {
   Compass,
   Cpu,
   Flame,
+  Hammer,
   Heart,
   History,
   Lock,
@@ -98,7 +99,8 @@ export const DialoguePanel: React.FC = () => {
   const dialogueHistory = useGameStore((s) => s.dialogueHistory);
   const katellDialogueHistory = useGameStore((s) => s.katellDialogueHistory);
   const katellMood = useGameStore((s) => s.katellMood);
-  const healFromKatell = useGameStore((s) => s.healFromKatell);
+  const restAtSanctuary = useGameStore((s) => s.restAtSanctuary);
+  const openSanctuaryCraft = useGameStore((s) => s.openSanctuaryCraft);
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
   const dialogueBusy = useGameStore((s) => s.dialogueBusy);
@@ -337,7 +339,7 @@ export const DialoguePanel: React.FC = () => {
       {/* TOP BAR: Compact Dark-Iron NPC Status Strip (Left) + Mode Tabs & Leave Action (Right) */}
       <div className="flex items-start justify-between gap-3">
         {isKatell ? (
-          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[385px] space-y-2">
+          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[395px] space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
@@ -354,19 +356,35 @@ export const DialoguePanel: React.FC = () => {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiClick();
-                healFromKatell();
-              }}
-              className="bd-button w-full px-3 py-1.5 bg-[#1b150c]/90 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5"
-            >
-              <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
-              <span>
-                Boire la tisane (100% PV &amp; Provisions · {Math.round(hp)}/{maxHp} PV)
-              </span>
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  restAtSanctuary('katell');
+                }}
+                className="bd-button w-full px-3 py-1.5 bg-[#1b150c]/90 hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#e6c47c] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Heart className="w-3.5 h-3.5 text-[#c89b4b]" />
+                <span>
+                  Boire la tisane (100% PV &amp; ≥1 Cidre · {Math.round(hp)}/{maxHp} PV)
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(activeTreeQte)}
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeDialogue();
+                  openSanctuaryCraft('katell');
+                }}
+                className="bd-button w-full px-3 py-1.5 bg-[#0e2226]/90 hover:bg-[#143036] border-[#5ccbc2]/60 text-[#9cf2ea] text-[11px] font-sans font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45"
+              >
+                <Hammer className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                <span>Atelier &amp; Brassage (Forge Runique &amp; Élixirs)</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[360px] space-y-2">

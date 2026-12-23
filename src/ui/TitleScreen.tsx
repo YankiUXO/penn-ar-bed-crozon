@@ -200,11 +200,11 @@ export const TitleScreen: React.FC = () => {
       <div className="flex items-center justify-between gap-4">
         <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#080b0d]/90 border border-[#c89b4b]/50 text-[10px] font-sans uppercase tracking-[0.22em] text-[#e6c47c] shadow-[0_4px_14px_rgba(0,0,0,0.8)]">
           <Compass className="w-3.5 h-3.5 text-[#c89b4b]" />
-          <span>Finistère, XIVe siècle · L&apos;Éveil du Veilleur</span>
+          <span>Finistère, XIVe siècle · Le Finistère Vivant</span>
         </div>
 
         <div className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 bg-[#080b0d]/80 border border-[#3a4246]/80 text-[10px] font-sans uppercase tracking-[0.18em] text-[#d6ccb8]/70">
-          <span>Édition V14</span>
+          <span>Édition V15</span>
           <span className="text-[#c89b4b]">·</span>
           <span>100% Hors-Ligne</span>
         </div>

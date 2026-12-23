@@ -3,7 +3,7 @@
  * PENN-AR-BED : LE VOILE D'YS — itch.io HTML5 Packaging Script
  *
  * Packages `dist/` with `index.html` at the archive root into:
- *   /tmp/penn-ar-bed-crozon-v14-itch.zip
+ *   /tmp/penn-ar-bed-crozon-v15-itch.zip
  *
  * Zero external npm dependencies (uses `zip` CLI with Python `zipfile` fallback).
  * Never writes zip archives inside the git repository.
@@ -17,7 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
-const OUTPUT_ZIP = '/tmp/penn-ar-bed-crozon-v14-itch.zip';
+const OUTPUT_ZIP = '/tmp/penn-ar-bed-crozon-v15-itch.zip';
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;

@@ -19,6 +19,7 @@ import { HermitDialogueModal } from './ui/HermitDialogueModal';
 import { LoadingScreen } from './ui/LoadingScreen';
 import { LogbookDrawer } from './ui/LogbookDrawer';
 import { MenhirQteOverlay } from './ui/MenhirQteOverlay';
+import { SanctuaryCraftModal } from './ui/SanctuaryCraftModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { TitleScreen } from './ui/TitleScreen';
 import { VictoryOverlay } from './ui/VictoryOverlay';
@@ -259,7 +260,8 @@ export const App: React.FC = () => {
         state.endingClimaxActive ||
         state.beaconCutsceneActive ||
         state.braspartsBellCutsceneActive ||
-        state.bountyBoardOpen;
+        state.bountyBoardOpen ||
+        state.sanctuaryCraftOpen;
 
       if (e.code === 'Tab' && !isTyping) {
         if ((state.mode === 'FOOT' || state.mode === 'BOAT') && !overlayBlockingHotkeys) {
@@ -298,6 +300,10 @@ export const App: React.FC = () => {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleSettings(false);
+        } else if (state.sanctuaryCraftOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.closeSanctuaryCraft();
         } else if (state.bountyBoardOpen) {
           e.preventDefault();
           soundEngine.playUiClick();
@@ -381,6 +387,11 @@ export const App: React.FC = () => {
           state.toggleSettings(false);
           return;
         }
+        if (state.sanctuaryCraftOpen) {
+          soundEngine.playUiClick();
+          state.closeSanctuaryCraft();
+          return;
+        }
         if (state.bountyBoardOpen) {
           soundEngine.playUiClick();
           state.toggleBountyBoard(false);
@@ -413,6 +424,7 @@ export const App: React.FC = () => {
         state.beaconCutsceneActive ||
         state.braspartsBellCutsceneActive ||
         state.bountyBoardOpen ||
+        state.sanctuaryCraftOpen ||
         state.settingsOpen;
 
       if (
@@ -540,6 +552,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Persistent Drawers & Modals */}
+      <SanctuaryCraftModal />
       <BountyBoardModal />
       <WorldMapModal />
       <LogbookDrawer />

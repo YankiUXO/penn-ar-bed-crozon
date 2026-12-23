@@ -24,8 +24,26 @@ import {
   isDifficultyId,
   pickLowerDifficulty,
 } from '../config/difficulty';
+import {
+  ESSENCE_YS_MAX,
+  FORAGE_NODES,
+  MaterialInventory,
+  createEmptyMaterialInventory,
+  sanitizeMaterialInventory,
+} from '../config/foraging';
+import {
+  WeaponUpgradeTier,
+  sanitizeWeaponUpgradeTier,
+} from '../config/forging';
 import { computeRankFromXp, getRankHpMultiplier } from '../config/progression';
 import { RELICS_CATALOG, RelicId } from '../config/relics';
+import {
+  HIDDEN_COVES,
+  HiddenCoveId,
+  SEA_SALVAGE_NODES,
+  SeaSalvageId,
+} from '../config/seaEvents';
+import { WORLD_SECRETS } from '../config/worldSecrets';
 import type { KeyboardLayout } from '../engine/input/inputManager';
 import type {
   DialogueMessage,
@@ -39,13 +57,14 @@ import type {
   runtimeState,
 } from './gameStore';
 
-export const SAVE_KEY = 'pab_v14_save';
+export const SAVE_KEY = 'pab_v15_save';
+export const LEGACY_V14_SAVE_KEY = 'pab_v14_save';
 export const LEGACY_V13_SAVE_KEY = 'pab_v13_save';
 export const LEGACY_V12_SAVE_KEY = 'pab_v12_save';
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 
-export interface SaveDataV14 {
-  version: 14;
+export interface SaveDataV15 {
+  version: 15;
   savedAt: number;
   classId: ClassId;
   difficulty: DifficultyId;
@@ -73,6 +92,15 @@ export interface SaveDataV14 {
   consumables: ConsumableInventory;
   purifiedWaysides: WaysideSiteId[];
   xpClaimedBounties: BountyId[];
+  // V15 Foraging, Brewing, Forging, Sea Events & World Secrets
+  forageMaterials: MaterialInventory;
+  essenceYs: number;
+  harvestedForageIds: string[];
+  weaponUpgradeTier: WeaponUpgradeTier;
+  claimedSeaSalvageIds: SeaSalvageId[];
+  discoveredCoveIds: HiddenCoveId[];
+  seaGuardianCleared: boolean;
+  unlockedSecretIds: string[];
   lanternOn: boolean;
   menhirActivated: boolean;
   wraithsSpawned: boolean;
@@ -104,7 +132,8 @@ export interface SaveDataV14 {
   katellMood: 'warm' | 'ominous';
 }
 
-export type SaveDataV13 = SaveDataV14;
+export type SaveDataV14 = SaveDataV15;
+export type SaveDataV13 = SaveDataV15;
 
 export interface SaveSummary {
   savedAt: number;
@@ -119,6 +148,11 @@ export interface SaveSummary {
   rank: number;
   xp: number;
   purifiedWaysidesCount: number;
+  weaponUpgradeTier: WeaponUpgradeTier;
+  essenceYs: number;
+  unlockedSecretsCount: number;
+  discoveredCovesCount: number;
+  seaGuardianCleared: boolean;
 }
 
 const VALID_CLASS_IDS = new Set<string>(Object.keys(CHARACTER_CLASSES));
@@ -128,6 +162,10 @@ const VALID_REGION_IDS = new Set<string>(Object.keys(WORLD_REGIONS));
 const VALID_FAST_TRAVEL_IDS = new Set<string>(FAST_TRAVEL_POINTS.map((p) => p.id));
 const VALID_BOUNTY_IDS = new Set<string>(BOUNTY_LIST.map((b) => b.id));
 const VALID_WAYSIDE_IDS = new Set<string>(WAYSIDE_SITES.map((w) => w.id));
+const VALID_FORAGE_NODE_IDS = new Set<string>(FORAGE_NODES.map((n) => n.id));
+const VALID_SEA_SALVAGE_IDS = new Set<string>(SEA_SALVAGE_NODES.map((n) => n.id));
+const VALID_HIDDEN_COVE_IDS = new Set<string>(HIDDEN_COVES.map((c) => c.id));
+const VALID_WORLD_SECRET_IDS = new Set<string>(WORLD_SECRETS.map((s) => s.id));
 const VALID_TUTORIAL_IDS = new Set<string>([
   'movement',
   'interact',
@@ -331,7 +369,7 @@ export function computeEffectiveMaxHp(
 export function saveExpeditionToStorage(
   store: GameStore,
   runtime: typeof runtimeState
-): SaveDataV14 | null {
+): SaveDataV15 | null {
   if (typeof window === 'undefined') return null;
 
   const savedAt = Date.now();
@@ -369,6 +407,29 @@ export function saveExpeditionToStorage(
     store.xpClaimedBounties,
     VALID_BOUNTY_IDS
   );
+  const forageMaterials = sanitizeMaterialInventory(store.forageMaterials);
+  const essenceYs = isFiniteNumber(store.essenceYs)
+    ? Math.floor(clamp(store.essenceYs, 0, ESSENCE_YS_MAX))
+    : 0;
+  const harvestedForageIds = filterUniqueEnum<string>(
+    store.harvestedForageIds,
+    VALID_FORAGE_NODE_IDS
+  );
+  const weaponUpgradeTier = sanitizeWeaponUpgradeTier(store.weaponUpgradeTier);
+  const claimedSeaSalvageIds = filterUniqueEnum<SeaSalvageId>(
+    store.claimedSeaSalvageIds,
+    VALID_SEA_SALVAGE_IDS
+  );
+  const discoveredCoveIds = filterUniqueEnum<HiddenCoveId>(
+    store.discoveredCoveIds,
+    VALID_HIDDEN_COVE_IDS
+  );
+  const seaGuardianCleared = Boolean(store.seaGuardianCleared);
+  const unlockedSecretIds = filterUniqueEnum<string>(
+    store.unlockedSecretIds,
+    VALID_WORLD_SECRET_IDS
+  );
+
   const difficulty: DifficultyId = isDifficultyId(store.difficulty)
     ? store.difficulty
     : 'veilleur';
@@ -389,7 +450,7 @@ export function saveExpeditionToStorage(
     clamp(isFiniteNumber(store.stamina) ? store.stamina : maxStamina, 0, maxStamina)
   );
 
-  const payload: SaveDataV14 = {
+  const payload: SaveDataV15 = {
     version: SAVE_VERSION,
     savedAt,
     classId: store.classId,
@@ -408,6 +469,14 @@ export function saveExpeditionToStorage(
     consumables,
     purifiedWaysides,
     xpClaimedBounties,
+    forageMaterials,
+    essenceYs,
+    harvestedForageIds,
+    weaponUpgradeTier,
+    claimedSeaSalvageIds,
+    discoveredCoveIds,
+    seaGuardianCleared,
+    unlockedSecretIds,
     lanternOn: Boolean(store.lanternOn),
     menhirActivated: Boolean(store.menhirActivated),
     wraithsSpawned: Boolean(store.wraithsSpawned),
@@ -453,8 +522,8 @@ export function saveExpeditionToStorage(
 
 function parseRawSave(
   rawStr: string,
-  expectedVersion: 12 | 13 | 14
-): SaveDataV14 | null {
+  expectedVersion: 12 | 13 | 14 | 15
+): SaveDataV15 | null {
   const raw = JSON.parse(rawStr) as Record<string, unknown> | null;
   if (!raw || typeof raw !== 'object') return null;
   if (raw.version !== expectedVersion) return null;
@@ -481,6 +550,7 @@ function parseRawSave(
   const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
   const hasV13Fields = expectedVersion >= 13;
   const hasV14Fields = expectedVersion >= 14;
+  const hasV15Fields = expectedVersion >= 15;
 
   const xp =
     hasV13Fields && isFiniteNumber(raw.xp) && raw.xp > 0 ? Math.floor(raw.xp) : 0;
@@ -505,6 +575,30 @@ function parseRawSave(
     hasV14Fields && raw.keyboardLayout === 'qwerty' ? 'qwerty' : 'azerty';
   const seenTutorials = hasV14Fields
     ? filterUniqueEnum<TutorialId>(raw.seenTutorials, VALID_TUTORIAL_IDS)
+    : [];
+
+  const forageMaterials = hasV15Fields
+    ? sanitizeMaterialInventory(raw.forageMaterials)
+    : createEmptyMaterialInventory();
+  const essenceYs =
+    hasV15Fields && isFiniteNumber(raw.essenceYs)
+      ? Math.floor(clamp(raw.essenceYs, 0, ESSENCE_YS_MAX))
+      : 0;
+  const harvestedForageIds = hasV15Fields
+    ? filterUniqueEnum<string>(raw.harvestedForageIds, VALID_FORAGE_NODE_IDS)
+    : [];
+  const weaponUpgradeTier = hasV15Fields
+    ? sanitizeWeaponUpgradeTier(raw.weaponUpgradeTier)
+    : 0;
+  const claimedSeaSalvageIds = hasV15Fields
+    ? filterUniqueEnum<SeaSalvageId>(raw.claimedSeaSalvageIds, VALID_SEA_SALVAGE_IDS)
+    : [];
+  const discoveredCoveIds = hasV15Fields
+    ? filterUniqueEnum<HiddenCoveId>(raw.discoveredCoveIds, VALID_HIDDEN_COVE_IDS)
+    : [];
+  const seaGuardianCleared = hasV15Fields ? Boolean(raw.seaGuardianCleared) : false;
+  const unlockedSecretIds = hasV15Fields
+    ? filterUniqueEnum<string>(raw.unlockedSecretIds, VALID_WORLD_SECRET_IDS)
     : [];
 
   const maxHp = computeEffectiveMaxHp(classId, relics, rank);
@@ -567,6 +661,14 @@ function parseRawSave(
     consumables,
     purifiedWaysides,
     xpClaimedBounties,
+    forageMaterials,
+    essenceYs,
+    harvestedForageIds,
+    weaponUpgradeTier,
+    claimedSeaSalvageIds,
+    discoveredCoveIds,
+    seaGuardianCleared,
+    unlockedSecretIds,
     lanternOn: raw.lanternOn !== false,
     menhirActivated: Boolean(raw.menhirActivated),
     wraithsSpawned: Boolean(raw.wraithsSpawned),
@@ -605,21 +707,39 @@ function parseRawSave(
   };
 }
 
-export function loadSavedExpedition(): SaveDataV14 | null {
+export function loadSavedExpedition(): SaveDataV15 | null {
   if (typeof window === 'undefined') return null;
 
-  // 1. Primary V14 save
+  // 1. Primary V15 save
   try {
-    const rawV14 = window.localStorage.getItem(SAVE_KEY);
-    if (rawV14) {
-      const parsed = parseRawSave(rawV14, 14);
+    const rawV15 = window.localStorage.getItem(SAVE_KEY);
+    if (rawV15) {
+      const parsed = parseRawSave(rawV15, 15);
       if (parsed) return parsed;
     }
   } catch {
     // Fall through to legacy migration checks
   }
 
-  // 2. Seamless auto-migration from V13 save -> V14 save
+  // 2. Seamless auto-migration from V14 save -> V15 save
+  try {
+    const rawV14 = window.localStorage.getItem(LEGACY_V14_SAVE_KEY);
+    if (rawV14) {
+      const migrated = parseRawSave(rawV14, 14);
+      if (migrated) {
+        try {
+          window.localStorage.setItem(SAVE_KEY, JSON.stringify(migrated));
+        } catch {
+          // Ignore storage quota/privacy failures during migration persist
+        }
+        return migrated;
+      }
+    }
+  } catch {
+    // Fall through to V13 migration check
+  }
+
+  // 3. Seamless auto-migration from V13 save -> V15 save
   try {
     const rawV13 = window.localStorage.getItem(LEGACY_V13_SAVE_KEY);
     if (rawV13) {
@@ -637,7 +757,7 @@ export function loadSavedExpedition(): SaveDataV14 | null {
     // Fall through to V12 migration check
   }
 
-  // 3. Seamless auto-migration from V12 save -> V14 save
+  // 4. Seamless auto-migration from V12 save -> V15 save
   try {
     const rawV12 = window.localStorage.getItem(LEGACY_V12_SAVE_KEY);
     if (!rawV12) return null;
@@ -670,6 +790,11 @@ export function getSaveSummary(): SaveSummary | null {
     rank: data.rank,
     xp: data.xp,
     purifiedWaysidesCount: data.purifiedWaysides.length,
+    weaponUpgradeTier: data.weaponUpgradeTier,
+    essenceYs: data.essenceYs,
+    unlockedSecretsCount: data.unlockedSecretIds.length,
+    discoveredCovesCount: data.discoveredCoveIds.length,
+    seaGuardianCleared: data.seaGuardianCleared,
   };
 }
 
@@ -677,6 +802,7 @@ export function clearSavedExpedition(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(SAVE_KEY);
+    window.localStorage.removeItem(LEGACY_V14_SAVE_KEY);
     window.localStorage.removeItem(LEGACY_V13_SAVE_KEY);
     window.localStorage.removeItem(LEGACY_V12_SAVE_KEY);
   } catch {
