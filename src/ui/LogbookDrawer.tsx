@@ -26,8 +26,15 @@ import {
   CONSUMABLE_MAX_CARRY,
 } from '../config/consumables';
 import { LORE_STELES, WAYSIDE_SITES, WORLD_REGIONS } from '../config/crozonWorld';
+import { ESSENCE_YS_META, FORAGE_MATERIAL_LIST } from '../config/foraging';
+import {
+  getClassWeaponTitle,
+  getWeaponUpgradeStats,
+} from '../config/forging';
 import { CLASS_MASTERIES, getRankProgress, MAX_RANK } from '../config/progression';
 import { RELIC_LIST, RELICS_CATALOG } from '../config/relics';
+import { HIDDEN_COVES } from '../config/seaEvents';
+import { WORLD_SECRETS } from '../config/worldSecrets';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useInputPrompts } from '../engine/input/inputManager';
 import { LogbookEntry, useGameStore } from '../state/gameStore';
@@ -79,6 +86,11 @@ export const LogbookDrawer: React.FC = () => {
   const rank = useGameStore((s) => s.rank);
   const consumables = useGameStore((s) => s.consumables);
   const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
+  const forageMaterials = useGameStore((s) => s.forageMaterials);
+  const essenceYs = useGameStore((s) => s.essenceYs);
+  const weaponUpgradeTier = useGameStore((s) => s.weaponUpgradeTier);
+  const unlockedSecretIds = useGameStore((s) => s.unlockedSecretIds);
+  const discoveredCoveIds = useGameStore((s) => s.discoveredCoveIds);
   const useExplorationCidre = useGameStore((s) => s.useExplorationCidre);
   const logbook = useGameStore((s) => s.logbook);
   const inventory = useGameStore((s) => s.inventory);
@@ -110,6 +122,8 @@ export const LogbookDrawer: React.FC = () => {
   const bellReady = sealsCount >= 3 && !braspartsBellRung;
   const rankInfo = getRankProgress(xp);
   const cls = CHARACTER_CLASSES[classId];
+  const weaponTitle = getClassWeaponTitle(classId, weaponUpgradeTier);
+  const weaponStats = getWeaponUpgradeStats(weaponUpgradeTier);
   const rank3Skill = cls.battleSkills[2];
   const mastery = CLASS_MASTERIES[classId];
   const canDrinkCidre =
@@ -273,6 +287,92 @@ export const LogbookDrawer: React.FC = () => {
                       {mastery.description}
                     </div>
                   </div>
+                </div>
+              </section>
+
+              {/* V15 Besace & Forge Strip */}
+              <section className="p-3 border border-[#5ccbc2]/45 bg-[#0b1215]/90 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-[0.16em] text-[#e6c47c] font-semibold min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-[#5ccbc2] shrink-0" />
+                    <span className="truncate">Besace &amp; Forge</span>
+                  </div>
+                  <span
+                    title={ESSENCE_YS_META.sourceHint}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#0e2326]/90 border border-[#5ccbc2]/60 text-[10px] font-sans font-bold text-[#8cf3ea] tabular-nums shrink-0"
+                  >
+                    <span
+                      className="w-2 h-2 rotate-45 border border-black shrink-0"
+                      style={{ backgroundColor: ESSENCE_YS_META.accentColor }}
+                    />
+                    {essenceYs} Essence d&apos;Ys
+                  </span>
+                </div>
+
+                {/* Current Weapon & Upgrade Tier (+0..+3) */}
+                <div className="px-2.5 py-1.5 bg-[#12100b]/90 border border-[#c89b4b]/45 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-serif text-xs font-bold text-[#ece3d0] truncate">
+                      {weaponTitle}
+                    </div>
+                    <div className="text-[10px] font-sans text-parchment/65">
+                      {weaponUpgradeTier > 0
+                        ? `${weaponStats.title} · +${weaponStats.atkBonus} ATQ / +${weaponStats.breakBonus} Brisure`
+                        : "Trempez votre arme auprès d'un sanctuaire (Katell, Taverne, Ronan)"}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-sans font-extrabold uppercase border shrink-0 tabular-nums ${
+                      weaponUpgradeTier > 0
+                        ? 'bg-[#231b0d] border-[#c89b4b]/70 text-[#f2d68d]'
+                        : 'bg-[#0c1013] border-[#343c40] text-parchment/60'
+                    }`}
+                  >
+                    {weaponUpgradeTier > 0 ? `+${weaponUpgradeTier}` : '+0'}
+                  </span>
+                </div>
+
+                {/* 4 Regional Forage Materials */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {FORAGE_MATERIAL_LIST.map((mat) => {
+                    const qty = forageMaterials[mat.id] ?? 0;
+                    return (
+                      <div
+                        key={mat.id}
+                        title={`${mat.name} — ${mat.regionHint}`}
+                        className="px-1.5 py-1 bg-[#090c0e]/90 border border-[#2c3539] text-center"
+                      >
+                        <div className="flex items-center justify-center gap-1">
+                          <span
+                            className="w-2 h-2 rounded-full border border-black shrink-0"
+                            style={{ backgroundColor: mat.accentColor }}
+                          />
+                          <span className="text-[11px] font-sans font-bold text-[#e6dcc8] tabular-nums">
+                            {qty}
+                          </span>
+                        </div>
+                        <div className="text-[9px] font-sans text-parchment/65 truncate mt-0.5">
+                          {mat.shortLabel}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* V15 Overworld Exploration Counters: Secrets & Hidden Coves */}
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-parchment/10 text-[10px] font-sans tabular-nums">
+                  <span className="text-[#9ce3dc]">
+                    Secrets du Finistère :{' '}
+                    <strong className="text-[#e6dcc8]">
+                      {unlockedSecretIds.length}/{WORLD_SECRETS.length}
+                    </strong>
+                  </span>
+                  <span className="text-[#dfc083]">
+                    Criques cachées :{' '}
+                    <strong className="text-[#e6dcc8]">
+                      {discoveredCoveIds.length}/{HIDDEN_COVES.length}
+                    </strong>
+                  </span>
                 </div>
               </section>
 

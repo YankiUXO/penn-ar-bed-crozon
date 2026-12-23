@@ -10,12 +10,11 @@ import {
   BRASPARTS_CHAPEL_FACING_YAW,
   BRASPARTS_HERMIT_WORLD,
 } from '../../config/worldColliders';
-import { runtimeState, useGameStore } from '../../state/gameStore';
+import { getBattleEnemySlotOffset, runtimeState, useGameStore } from '../../state/gameStore';
 import { battleController } from './battleController';
 
 const DEFAULT_EXPLORATION_FOV = 56;
 const BATTLE_HALF_SPAN = 3.4;
-const BATTLE_ENEMY_LATERAL = 1.4;
 const BEACON_CUTSCENE_DURATION = 4.2;
 const BRASPARTS_BELL_CUTSCENE_DURATION = 4.8;
 const OPENING_PAN_DURATION = 5.5;
@@ -503,12 +502,19 @@ export function useBattleCamera(): void {
             ? cin.targetIndex
             : battle.selectedTargetIndex;
 
-      const clampedIdx = Math.max(0, Math.min(1, focusIdx));
-      const latSign = clampedIdx === 0 ? -1 : 1;
+      const enemyCount = Math.max(1, battle.enemies.length);
+      const isSolo = enemyCount === 1;
+      const isTriad = enemyCount >= 3;
+      const clampedIdx = Math.max(0, Math.min(enemyCount - 1, focusIdx));
+      const slotOff = getBattleEnemySlotOffset(clampedIdx, enemyCount);
       const enemyHomeX =
-        rb.stageCenterX + fwdX * BATTLE_HALF_SPAN + rightX * (latSign * BATTLE_ENEMY_LATERAL);
+        rb.stageCenterX +
+        fwdX * (BATTLE_HALF_SPAN + slotOff.depth) +
+        rightX * slotOff.lateral;
       const enemyHomeZ =
-        rb.stageCenterZ + fwdZ * BATTLE_HALF_SPAN + rightZ * (latSign * BATTLE_ENEMY_LATERAL);
+        rb.stageCenterZ +
+        fwdZ * (BATTLE_HALF_SPAN + slotOff.depth) +
+        rightZ * slotOff.lateral;
       const enemyHomeY = getWalkableHeight(enemyHomeX, enemyHomeZ).height;
 
       const lungeFwd =
@@ -774,30 +780,35 @@ export function useBattleCamera(): void {
         }
       } else if (cin.kind === 'enemy_lunge' && battle.phase === 'ENEMY_TELEGRAPH') {
         const telProg = battle.enemyTelegraph?.progress ?? 0;
+        const lungeBack = isTriad ? 2.55 : 2.25;
         tp.set(
-          heroHomeX - fwdX * 2.25 - rightX * (1.68 - sway * 0.25),
-          heroHomeY + 1.52 + vertSway * 0.4,
-          heroHomeZ - fwdZ * 2.25 - rightZ * (1.68 - sway * 0.25)
+          heroHomeX - fwdX * lungeBack - rightX * (1.72 - sway * 0.25),
+          heroHomeY + (isTriad ? 1.62 : 1.52) + vertSway * 0.4,
+          heroHomeZ - fwdZ * lungeBack - rightZ * (1.72 - sway * 0.25)
         );
         tl.set(enemyLiveX, enemyLiveY + enemyFocusHeight, enemyLiveZ);
-        targetFov = 46 - telProg * 4.5;
+        targetFov = (isTriad ? 49 : 46) - telProg * 4.5;
         targetRoll = 0.026;
         lerpSpeed = 7.4;
       } else {
         switch (battle.cameraCue) {
           case 'hero_shoulder': {
             const isBoss = battle.isBossEncounter;
+            const backDist = isBoss ? 3.25 : isTriad ? 3.55 : isSolo ? 2.65 : 2.85;
+            const sideDist = isBoss ? 1.88 : isTriad ? 1.98 : isSolo ? 1.52 : 1.72;
+            const camH = isBoss ? 1.88 : isTriad ? 1.82 : 1.62;
+            const lookBias = slotOff.lateral * 0.16;
             tp.set(
-              heroHomeX - fwdX * (isBoss ? 3.05 : 2.85) + rightX * ((isBoss ? 1.85 : 1.72) + sway * 0.42),
-              heroHomeY + (isBoss ? 1.84 : 1.62) + vertSway,
-              heroHomeZ - fwdZ * (isBoss ? 3.05 : 2.85) + rightZ * ((isBoss ? 1.85 : 1.72) + sway * 0.42)
+              heroHomeX - fwdX * backDist + rightX * (sideDist + sway * 0.42),
+              heroHomeY + camH + vertSway,
+              heroHomeZ - fwdZ * backDist + rightZ * (sideDist + sway * 0.42)
             );
             tl.set(
-              rb.stageCenterX + fwdX * 2.65 + rightX * (latSign * 0.22),
-              rb.stageY + (isBoss ? 1.68 : 1.46),
-              rb.stageCenterZ + fwdZ * 2.65 + rightZ * (latSign * 0.22)
+              rb.stageCenterX + fwdX * (isTriad ? 2.85 : 2.65) + rightX * lookBias,
+              rb.stageY + (isBoss ? 1.68 : isTriad ? 1.52 : 1.46),
+              rb.stageCenterZ + fwdZ * (isTriad ? 2.85 : 2.65) + rightZ * lookBias
             );
-            targetFov = isBoss ? 50 : 47;
+            targetFov = isBoss ? 52 : isTriad ? 54 : isSolo ? 45 : 47;
             targetRoll = -0.024;
             lerpSpeed = 4.8;
             break;
@@ -823,13 +834,15 @@ export function useBattleCamera(): void {
           }
 
           case 'enemy_focus': {
+            const focusBack = isTriad ? 2.45 : 2.05;
+            const focusSide = isTriad ? 2.15 : 1.95;
             tp.set(
-              heroHomeX - fwdX * 2.05 - rightX * (1.95 - sway * 0.3),
-              heroHomeY + 1.52 + vertSway * 0.4,
-              heroHomeZ - fwdZ * 2.05 - rightZ * (1.95 - sway * 0.3)
+              heroHomeX - fwdX * focusBack - rightX * (focusSide - sway * 0.3),
+              heroHomeY + (isTriad ? 1.62 : 1.52) + vertSway * 0.4,
+              heroHomeZ - fwdZ * focusBack - rightZ * (focusSide - sway * 0.3)
             );
             tl.set(enemyLiveX, enemyLiveY + enemyFocusHeight, enemyLiveZ);
-            targetFov = battle.isBossEncounter ? 47 : 45;
+            targetFov = battle.isBossEncounter || isTriad ? 48 : 45;
             targetRoll = 0.024;
             lerpSpeed = 6.4;
             break;
@@ -855,18 +868,24 @@ export function useBattleCamera(): void {
           case 'wide_dramatic':
           default: {
             const orbitAng = yaw + 0.52 + Math.sin(t * 0.32) * 0.28;
-            const dist = battle.isBossEncounter ? 9.0 : 8.4;
+            const dist = battle.isBossEncounter
+              ? 9.5
+              : isTriad
+                ? 9.7
+                : isSolo
+                  ? 7.6
+                  : 8.4;
             tp.set(
               rb.stageCenterX + Math.sin(orbitAng) * dist,
-              rb.stageY + 3.25 + vertSway,
+              rb.stageY + (isTriad ? 3.55 : 3.25) + vertSway,
               rb.stageCenterZ + Math.cos(orbitAng) * dist
             );
             tl.set(
               rb.stageCenterX,
-              rb.stageY + (battle.isBossEncounter ? 1.65 : 1.35),
+              rb.stageY + (battle.isBossEncounter ? 1.65 : 1.38),
               rb.stageCenterZ
             );
-            targetFov = 50;
+            targetFov = isTriad ? 53 : 50;
             targetRoll = -0.015;
             lerpSpeed = 3.8;
             break;

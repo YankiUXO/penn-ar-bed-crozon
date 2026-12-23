@@ -11,10 +11,13 @@ import { BattleVfxStage } from './BattleVfxStage';
 import { BoatEntity } from './BoatEntity';
 import { BretonWildlife } from './BretonWildlife';
 import { CrozonCove } from './CrozonCove';
+import { FinistereForageables } from './FinistereForageables';
 import { HermitNpc } from './HermitNpc';
 import { KatellNpc } from './KatellNpc';
 import { PlayerRig } from './PlayerRig';
+import { SeaEvents } from './SeaEvents';
 import { TavernPatrons } from './TavernPatrons';
+import { WorldSecrets } from './WorldSecrets';
 import { WraithEntities } from './WraithEntities';
 import { YannNpc } from './YannNpc';
 
@@ -32,6 +35,30 @@ function Controllers() {
 
     const dt = Math.min(rawDelta, 0.05);
     const store = useGameStore.getState();
+
+    // V15 Zero-GC decay for [R] overworld exploration spell pulse ring
+    if (runtimeState.overworldSpellPulseTimer > 0) {
+      runtimeState.overworldSpellPulseTimer = Math.max(
+        0,
+        runtimeState.overworldSpellPulseTimer - dt
+      );
+      if (runtimeState.overworldSpellPulseTimer === 0) {
+        runtimeState.overworldSpellKind = null;
+      }
+    }
+
+    // Safeguard: decay sea hazard intensities cleanly when not sailing
+    if (store.mode !== 'BOAT') {
+      if (runtimeState.seaFogDensity > 0) {
+        runtimeState.seaFogDensity = Math.max(0, runtimeState.seaFogDensity - dt * 2.5);
+      }
+      if (runtimeState.seaWhirlpoolStrength > 0) {
+        runtimeState.seaWhirlpoolStrength = Math.max(
+          0,
+          runtimeState.seaWhirlpoolStrength - dt * 2.5
+        );
+      }
+    }
 
     // Safeguard: guarantee V14 hit-stop, camera punch, and parry flash timers never linger outside BATTLE
     if (store.mode !== 'BATTLE' || !store.battle.active) {
@@ -122,6 +149,9 @@ export const GameCanvas: React.FC = () => {
         <Suspense fallback={null}>
           <CrozonCove />
           <BretonWildlife />
+          <FinistereForageables />
+          <SeaEvents />
+          <WorldSecrets />
           <PlayerRig />
           <BoatEntity />
           <YannNpc />

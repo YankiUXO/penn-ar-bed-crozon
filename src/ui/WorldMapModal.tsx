@@ -3,6 +3,7 @@ import {
   Anchor,
   Award,
   Bell,
+  Check,
   Compass,
   Gem,
   Lock,
@@ -13,6 +14,7 @@ import {
   Signpost,
   Sparkles,
   Swords,
+  Waves,
   X,
 } from 'lucide-react';
 import { BOUNTY_LIST, countFinistereSeals } from '../config/bounties';
@@ -33,6 +35,14 @@ import {
   WorldRegionId,
 } from '../config/crozonWorld';
 import { RELIC_LIST } from '../config/relics';
+import {
+  HIDDEN_COVES,
+  SEA_GUARDIAN_BUOY,
+  SEA_SALVAGE_NODES,
+  type HiddenCoveDef,
+  type SeaSalvageNodeDef,
+} from '../config/seaEvents';
+import { WORLD_SECRETS } from '../config/worldSecrets';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useInputPrompts } from '../engine/input/inputManager';
 import { runtimeState, useGameStore } from '../state/gameStore';
@@ -54,7 +64,7 @@ const REGION_CHART_META: Record<WorldRegionId, RegionChartMeta> = {
     anchorX: WORLD_LANDMARKS.openSeaGate.x,
     anchorZ: -58,
     labelX: -12,
-    labelZ: -158,
+    labelZ: -218,
     fogRadius: 195,
     shortLabel: 'Passe du Large',
     showLeader: true,
@@ -234,12 +244,19 @@ export const WorldMapModal: React.FC = () => {
   const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
   const rank = useGameStore((s) => s.rank);
   const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
+  const claimedSeaSalvageIds = useGameStore((s) => s.claimedSeaSalvageIds);
+  const discoveredCoveIds = useGameStore((s) => s.discoveredCoveIds);
+  const seaGuardianCleared = useGameStore((s) => s.seaGuardianCleared);
+  const unlockedSecretIds = useGameStore((s) => s.unlockedSecretIds);
 
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerMarkerRef = useRef<HTMLDivElement | null>(null);
   const boatMarkerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredPoint, setHoveredPoint] = useState<FastTravelPoint | null>(null);
   const [hoveredWayside, setHoveredWayside] = useState<WaysideSiteDef | null>(null);
+  const [hoveredSalvage, setHoveredSalvage] = useState<SeaSalvageNodeDef | null>(null);
+  const [hoveredCove, setHoveredCove] = useState<HiddenCoveDef | null>(null);
+  const [hoveredGuardian, setHoveredGuardian] = useState(false);
   const [mapLoadError, setMapLoadError] = useState(false);
   const { glyph } = useInputPrompts();
 
@@ -248,6 +265,9 @@ export const WorldMapModal: React.FC = () => {
     if (!worldMapOpen) {
       setHoveredPoint(null);
       setHoveredWayside(null);
+      setHoveredSalvage(null);
+      setHoveredCove(null);
+      setHoveredGuardian(false);
     }
   }, [worldMapOpen]);
 
@@ -312,7 +332,7 @@ export const WorldMapModal: React.FC = () => {
       ctx.fillStyle = mistGrad;
       ctx.fillRect(0, 0, FOG_CANVAS_SIZE, FOG_CANVAS_SIZE);
 
-      // Punch soft radial holes for discovered regions, fast-travel points, player, and boat
+      // Punch soft radial holes for discovered regions, fast-travel points, coves, player, and boat
       ctx.globalCompositeOperation = 'destination-out';
 
       for (let i = 0; i < state.discoveredRegions.length; i++) {
@@ -325,6 +345,22 @@ export const WorldMapModal: React.FC = () => {
         const pt = FAST_TRAVEL_POINTS[i];
         if (!state.discoveredFastTravel.includes(pt.id)) continue;
         punchFogHole(ctx, pt.x, pt.z, 118);
+      }
+
+      for (let i = 0; i < HIDDEN_COVES.length; i++) {
+        const cove = HIDDEN_COVES[i];
+        if (!state.discoveredCoveIds.includes(cove.id)) continue;
+        punchFogHole(ctx, cove.x, cove.z, 96);
+      }
+
+      for (let i = 0; i < SEA_SALVAGE_NODES.length; i++) {
+        const node = SEA_SALVAGE_NODES[i];
+        if (!state.claimedSeaSalvageIds.includes(node.id)) continue;
+        punchFogHole(ctx, node.x, node.z, 68);
+      }
+
+      if (state.seaGuardianCleared) {
+        punchFogHole(ctx, SEA_GUARDIAN_BUOY.x, SEA_GUARDIAN_BUOY.z, 115);
       }
 
       punchFogHole(ctx, actorX, actorZ, 138);
@@ -492,8 +528,8 @@ export const WorldMapModal: React.FC = () => {
         </header>
 
         {/* Centered 1:1 Aspect Square Map Viewport */}
-        <div className="flex-1 min-h-0 flex items-center justify-center p-2.5 sm:p-4 bg-[#080a0c]/85 overflow-hidden">
-          <div className="relative aspect-square w-full max-w-[min(calc(96vh-148px),660px)] border-2 border-[#3f4648] ring-2 ring-[#050607] shadow-[0_12px_36px_rgba(0,0,0,0.92),inset_0_0_24px_rgba(0,0,0,0.5)] bg-[#141c1f] overflow-hidden select-none">
+        <div className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 bg-[#080a0c]/85 overflow-hidden">
+          <div className="relative aspect-square w-full max-w-[min(calc(96vh-168px),640px)] border-2 border-[#3f4648] ring-2 ring-[#050607] shadow-[0_12px_36px_rgba(0,0,0,0.92),inset_0_0_24px_rgba(0,0,0,0.5)] bg-[#141c1f] overflow-hidden select-none">
             {/* Base Baked Breton Parchment Topographic Chart */}
             {!mapLoadError ? (
               <img
@@ -861,6 +897,203 @@ export const WorldMapModal: React.FC = () => {
               );
             })}
 
+            {/* V15 Unclaimed Sea Salvage Nodes (subtle teal anchor/salvage glyph) */}
+            {SEA_SALVAGE_NODES.map((node) => {
+              if (claimedSeaSalvageIds.includes(node.id)) return null;
+              const isHovered = hoveredSalvage?.id === node.id;
+              const [sx, sz] = worldToNorm(node.x, node.z);
+              const xPct = sx * 100;
+              const yPct = sz * 100;
+              const alignClass =
+                xPct > 64 ? 'right-0' : xPct < 36 ? 'left-0' : 'left-1/2 -translate-x-1/2';
+              const vertClass = yPct < 34 ? 'top-full mt-2' : 'bottom-full mb-2';
+              const distM = Math.round(Math.hypot(node.x - actorX, node.z - actorZ));
+
+              return (
+                <div
+                  key={node.id}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                    isHovered ? 'z-30' : 'z-[12]'
+                  }`}
+                  style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                >
+                  <button
+                    type="button"
+                    onMouseEnter={() => setHoveredSalvage(node)}
+                    onMouseLeave={() =>
+                      setHoveredSalvage((prev) => (prev?.id === node.id ? null : prev))
+                    }
+                    onFocus={() => setHoveredSalvage(node)}
+                    onBlur={() =>
+                      setHoveredSalvage((prev) => (prev?.id === node.id ? null : prev))
+                    }
+                    aria-label={`Épave en mer : ${node.title}`}
+                    className="w-[15px] h-[15px] rotate-45 bg-[#0c2126]/90 border border-[#56e8dc]/80 text-[#72f0e4] flex items-center justify-center shadow-[0_0_8px_rgba(86,232,220,0.45)] transition-transform hover:scale-125 focus:scale-125 focus:outline-none"
+                  >
+                    <Anchor className="w-2.5 h-2.5 -rotate-45" />
+                  </button>
+                  {isHovered && (
+                    <div
+                      className={`pointer-events-none absolute ${alignClass} ${vertClass} w-[200px] p-2 bg-[#0a0d0f]/95 border border-[#56e8dc]/70 shadow-[0_8px_22px_rgba(0,0,0,0.92)] text-left z-40`}
+                    >
+                      <div className="font-serif text-[12px] font-bold text-[#efe5d0] leading-tight">
+                        {node.title}
+                      </div>
+                      <div className="text-[10px] font-body italic text-[#cfc6b4]/75 mt-0.5">
+                        {node.subtitle}
+                      </div>
+                      <div className="mt-1.5 pt-1 border-t border-parchment/15 flex items-center justify-between text-[9.5px] font-sans">
+                        <span className="uppercase font-bold text-[#56e8dc]">
+                          Épave dérivante
+                        </span>
+                        <span className="text-[#e6c47c] font-semibold tabular-nums">
+                          +{node.essenceYs} Essence · {distM} m
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* V15 Hidden Coves (revealed once discovered; faint '?' coastal rumor hint before discovery) */}
+            {HIDDEN_COVES.map((cove) => {
+              const discovered = discoveredCoveIds.includes(cove.id);
+              const isHovered = hoveredCove?.id === cove.id;
+              const [cx, cz] = worldToNorm(cove.x, cove.z);
+              const xPct = cx * 100;
+              const yPct = cz * 100;
+              const alignClass =
+                xPct > 64 ? 'right-0' : xPct < 36 ? 'left-0' : 'left-1/2 -translate-x-1/2';
+              const vertClass = yPct < 34 ? 'top-full mt-2' : 'bottom-full mb-2';
+              const distM = Math.round(Math.hypot(cove.x - actorX, cove.z - actorZ));
+
+              return (
+                <div
+                  key={cove.id}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                    isHovered ? 'z-30' : 'z-[13]'
+                  }`}
+                  style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                >
+                  <button
+                    type="button"
+                    onMouseEnter={() => setHoveredCove(cove)}
+                    onMouseLeave={() =>
+                      setHoveredCove((prev) => (prev?.id === cove.id ? null : prev))
+                    }
+                    onFocus={() => setHoveredCove(cove)}
+                    onBlur={() =>
+                      setHoveredCove((prev) => (prev?.id === cove.id ? null : prev))
+                    }
+                    aria-label={
+                      discovered
+                        ? `Crique secrète découverte : ${cove.title}`
+                        : 'Rumeur côtière : crique secrète inexplorée'
+                    }
+                    className={
+                      discovered
+                        ? 'w-[18px] h-[18px] rounded-[2px] bg-[#142224]/95 border-[1.5px] border-[#e6c47c] text-[#f0d8a0] flex items-center justify-center shadow-[0_0_10px_rgba(230,196,124,0.55)] transition-transform hover:scale-125 focus:scale-125 focus:outline-none'
+                        : 'w-[16px] h-[16px] rounded-full bg-[#0c1417]/70 border border-[#5ccbc2]/45 text-[#7de0d8]/80 font-serif text-[10px] font-bold flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.75)] transition-transform hover:scale-125 focus:scale-125 focus:outline-none'
+                    }
+                  >
+                    {discovered ? <Waves className="w-2.5 h-2.5" /> : '?'}
+                  </button>
+                  {isHovered && (
+                    <div
+                      className={`pointer-events-none absolute ${alignClass} ${vertClass} w-[204px] p-2 bg-[#0a0d0f]/95 border ${
+                        discovered ? 'border-[#e6c47c]/75' : 'border-[#5ccbc2]/50'
+                      } shadow-[0_8px_22px_rgba(0,0,0,0.92)] text-left z-40`}
+                    >
+                      <div className="font-serif text-[12px] font-bold text-[#efe5d0] leading-tight">
+                        {discovered ? cove.title : 'Rumeur côtière'}
+                      </div>
+                      <div className="text-[10px] font-body italic text-[#cfc6b4]/75 mt-0.5">
+                        {discovered
+                          ? cove.subtitle
+                          : 'Crique secrète dissimulée le long des falaises'}
+                      </div>
+                      <div className="mt-1.5 pt-1 border-t border-parchment/15 flex items-center justify-between text-[9.5px] font-sans">
+                        <span
+                          className={`uppercase font-bold ${
+                            discovered ? 'text-[#e6c47c]' : 'text-[#7de0d8]'
+                          }`}
+                        >
+                          {discovered ? 'Crique découverte' : 'Explorer en barque'}
+                        </span>
+                        <span className="text-[#cfc6b4]/80 tabular-nums">{distM} m</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* V15 Outer-Bay Sea-Guardian Bell-Buoy Sigil */}
+            {(() => {
+              const [gx, gz] = worldToNorm(SEA_GUARDIAN_BUOY.x, SEA_GUARDIAN_BUOY.z);
+              const xPct = gx * 100;
+              const yPct = gz * 100;
+              const distM = Math.round(
+                Math.hypot(SEA_GUARDIAN_BUOY.x - actorX, SEA_GUARDIAN_BUOY.z - actorZ)
+              );
+
+              return (
+                <div
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                    hoveredGuardian ? 'z-30' : 'z-[15]'
+                  }`}
+                  style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                >
+                  <button
+                    type="button"
+                    onMouseEnter={() => setHoveredGuardian(true)}
+                    onMouseLeave={() => setHoveredGuardian(false)}
+                    onFocus={() => setHoveredGuardian(true)}
+                    onBlur={() => setHoveredGuardian(false)}
+                    aria-label={`${SEA_GUARDIAN_BUOY.title} (${
+                      seaGuardianCleared ? 'Purifiée' : 'Défi maritime actif'
+                    })`}
+                    className={`rounded-full border-[1.5px] flex items-center justify-center transition-transform hover:scale-125 focus:scale-125 focus:outline-none ${
+                      seaGuardianCleared
+                        ? 'w-[20px] h-[20px] bg-[#141c1a]/90 border-[#5ccbc2]/65 text-[#7de0d8] shadow-[0_2px_8px_rgba(0,0,0,0.85)]'
+                        : 'w-[22px] h-[22px] bg-[#10262b]/95 border-[#e5b84b] text-[#56e8dc] ring-2 ring-[#56e8dc]/40 animate-pulse shadow-[0_0_14px_rgba(86,232,220,0.65)]'
+                    }`}
+                  >
+                    {seaGuardianCleared ? (
+                      <Check className="w-3 h-3" />
+                    ) : (
+                      <Bell className="w-3 h-3" />
+                    )}
+                  </button>
+                  {hoveredGuardian && (
+                    <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 w-[216px] p-2 bg-[#0a0d0f]/95 border border-[#e5b84b]/75 shadow-[0_8px_22px_rgba(0,0,0,0.92)] text-left z-40">
+                      <div className="font-serif text-[12px] font-bold text-[#efe5d0] leading-tight">
+                        {SEA_GUARDIAN_BUOY.title}
+                      </div>
+                      <div className="text-[10px] font-body italic text-[#cfc6b4]/75 mt-0.5">
+                        {SEA_GUARDIAN_BUOY.encounterTitle}
+                      </div>
+                      <div className="mt-1.5 pt-1 border-t border-parchment/15 flex items-center justify-between text-[9.5px] font-sans">
+                        <span
+                          className={`uppercase font-bold ${
+                            seaGuardianCleared ? 'text-[#7de0d8]' : 'text-[#e5b84b]'
+                          }`}
+                        >
+                          {seaGuardianCleared ? 'Vigie apaisée' : 'Défi maritime'}
+                        </span>
+                        <span className="text-[#cfc6b4]/80 tabular-nums">
+                          {seaGuardianCleared
+                            ? `${distM} m`
+                            : `+${SEA_GUARDIAN_BUOY.essenceYs} Essences · ${distM} m`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Live Moored Boat Marker (shown when player is on foot) */}
             <div
               ref={boatMarkerRef}
@@ -906,68 +1139,78 @@ export const WorldMapModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Bottom Legend & Hint Bar */}
-        <footer className="px-4 py-2.5 border-t border-[#343b3e] bg-[#090c0e]/90 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[10.5px] font-sans text-[#d5ccb8]/80 shrink-0">
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-            <span className="flex items-center gap-1.5">
+        {/* Bottom Legend, V15 Summary Pills & Hint Bar */}
+        <footer className="px-3.5 py-2 border-t border-[#343b3e] bg-[#090c0e]/90 flex flex-col gap-1.5 text-[10px] font-sans text-[#d5ccb8]/80 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rotate-45 bg-[#c89b4b] border border-[#f0d8a0]" />
               Calvaire
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-3.5 h-3.5 rounded-full bg-[#17140f] border border-[#c89b4b] flex items-center justify-center">
                 <Anchor className="w-2 h-2 text-[#e6c47c]" />
               </span>
               Ponton
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-3.5 h-3.5 rounded-[2px] bg-[#1f1710] border border-[#b88642] flex items-center justify-center">
                 <Signpost className="w-2 h-2 text-[#e0b876]" />
               </span>
-              Hameau / Belvédère
+              Repère
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-[#5ccbc2] border border-black" />
-              Stèle non lue
+              Stèle
             </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#b8924f]/80 border border-black" />
-              Stèle lue
-            </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-3 h-3 rounded-full bg-[#291012] border border-[#d95b5b] flex items-center justify-center">
                 <Swords className="w-2 h-2 text-[#f0a3a3]" />
               </span>
               Épreuve
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-full bg-[#9c6ae8] border border-[#64e6de]" />
               Pierre maudite
             </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#9b9652] border border-[#e6d8a2]" />
-              Purifiée
+            <span className="flex items-center gap-1">
+              <span className="w-3 h-3 rotate-45 bg-[#0c2126] border border-[#56e8dc]/80 flex items-center justify-center">
+                <Anchor className="w-2 h-2 -rotate-45 text-[#72f0e4]" />
+              </span>
+              Épave
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
+              <span className="w-3.5 h-3.5 rounded-full bg-[#10262b] border border-[#e5b84b] flex items-center justify-center">
+                <Bell className="w-2 h-2 text-[#56e8dc]" />
+              </span>
+              Bouée-Cloche
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-3.5 h-3.5 rounded-[2px] bg-[#142224] border border-[#e6c47c] flex items-center justify-center">
+                <Waves className="w-2 h-2 text-[#f0d8a0]" />
+              </span>
+              Crique
+            </span>
+            <span className="flex items-center gap-1">
               <span className="w-3.5 h-3.5 rounded-full bg-[#7a2222] border border-[#f0e4c8]/85 flex items-center justify-center">
                 <Pin className="w-2 h-2 text-[#f5ebd4]" />
               </span>
-              Avis accepté
+              Avis
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-3.5 h-3.5 rounded-full bg-[#1f170e] border border-[#c89b4b] flex items-center justify-center">
                 <Bell className="w-2 h-2 text-[#e6c47c]" />
               </span>
-              Sanctuaire de Brasparts
+              Brasparts
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-0 h-0 border-l-[4px] border-r-[4px] border-b-[8px] border-l-transparent border-r-transparent border-b-[#f3e8ce]" />
               Vous
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-2.5 h-3 bg-[#b58d50] border border-black rounded-[1px]" />
               Barque
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <span className="w-3.5 h-3.5 rounded-full bg-[#0d1012] border border-[#a89c84]/40 flex items-center justify-center font-serif text-[9px] text-[#c7bba3]/75">
                 ?
               </span>
@@ -975,9 +1218,38 @@ export const WorldMapModal: React.FC = () => {
             </span>
           </div>
 
-          <span className="text-[10px] italic font-body text-[#c89b4b]/85">
-            Cliquez sur un amer découvert pour voyager
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#262d30]">
+            {/* Compact V15 Exploration Summary Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="px-2 py-0.5 bg-[#0c1d21] border border-[#56e8dc]/45 text-[10px] font-sans flex items-center gap-1.5 text-[#d7ebe9]">
+                <Anchor className="w-2.5 h-2.5 text-[#56e8dc]" />
+                <span className="uppercase tracking-wider text-[#b7d6d4]/80">Épaves</span>
+                <strong className="tabular-nums text-[#72f0e4]">
+                  {claimedSeaSalvageIds.length}/{SEA_SALVAGE_NODES.length}
+                </strong>
+              </span>
+
+              <span className="px-2 py-0.5 bg-[#111c1f] border border-[#e6c47c]/45 text-[10px] font-sans flex items-center gap-1.5 text-[#e6dcc8]">
+                <Waves className="w-2.5 h-2.5 text-[#e6c47c]" />
+                <span className="uppercase tracking-wider text-[#cfc6b4]/80">Criques</span>
+                <strong className="tabular-nums text-[#f0d8a0]">
+                  {discoveredCoveIds.length}/{HIDDEN_COVES.length}
+                </strong>
+              </span>
+
+              <span className="px-2 py-0.5 bg-[#15121d] border border-[#a78bfa]/45 text-[10px] font-sans flex items-center gap-1.5 text-[#dfd6c3]">
+                <Sparkles className="w-2.5 h-2.5 text-[#a78bfa]" />
+                <span className="uppercase tracking-wider text-[#cfc6b4]/80">Secrets</span>
+                <strong className="tabular-nums text-[#c4b5fd]">
+                  {unlockedSecretIds.length}/{WORLD_SECRETS.length}
+                </strong>
+              </span>
+            </div>
+
+            <span className="text-[10px] italic font-body text-[#c89b4b]/85">
+              Cliquez sur un amer découvert pour voyager
+            </span>
+          </div>
         </footer>
       </div>
     </div>

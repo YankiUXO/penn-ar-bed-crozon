@@ -26,6 +26,8 @@ import {
   getDifficultyConfig,
 } from '../config/difficulty';
 import { RELIC_LIST } from '../config/relics';
+import { HIDDEN_COVES } from '../config/seaEvents';
+import { WORLD_SECRETS } from '../config/worldSecrets';
 import { soundEngine } from '../engine/audio/soundEngine';
 import {
   KeyboardLayout,
@@ -152,8 +154,8 @@ export const SettingsModal: React.FC = () => {
         ['Shift gauche', 'Sprint sur la lande'],
         ['Flèches / Souris', 'Caméra libre (clic) ou orbite douce (Clic D)'],
         ['Espace (Explo)', 'Esquive / Ramer en rythme / QTE'],
-        ['E (Explo)', 'Interagir (Menhir, Autel, Stèles, PNJ)'],
-        ['F / R / C', 'Lanterne / Sort runique / Cidre de Ker-Ys'],
+        ['E (Explo)', 'Interagir (PNJ, Récolte, Secrets, Âtre)'],
+        ['F / R / C', 'Lanterne / Sort [R] (Secrets) / Cidre de Ker-Ys'],
         ['1–5 (Combat)', 'Attaque, Compétences, Garde, Lanterne, Provisions'],
         ['Espace (Combat)', 'QTE Critique · Esquive (Or & Écarlate)'],
         ['E / Clic D (Combat)', 'Parade Parfaite (Attaques Or uniquement)'],
@@ -497,13 +499,16 @@ export const SettingsModal: React.FC = () => {
             <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3.5 space-y-3">
               {saveSummary ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-serif font-bold text-[#e6dcc8]">
                         {CHARACTER_CLASSES[saveSummary.classId].name}
                       </span>
                       <span className="px-1.5 py-0.5 bg-[#1b150c] border border-[#c89b4b]/55 text-[9.5px] font-sans font-bold uppercase text-[#f0d388]">
                         {getDifficultyConfig(saveSummary.difficulty).label}
+                      </span>
+                      <span className="px-1.5 py-0.5 bg-[#0e2326]/90 border border-[#5ccbc2]/55 text-[9.5px] font-sans font-bold uppercase text-[#8cf3ea] tabular-nums">
+                        Arme +{saveSummary.weaponUpgradeTier}
                       </span>
                     </div>
                     <div className="text-[11px] text-parchment/65 tabular-nums">
@@ -512,6 +517,12 @@ export const SettingsModal: React.FC = () => {
                       {RELIC_LIST.length} · Sceaux {saveSummary.sealsCount}/3 · Régions{' '}
                       {saveSummary.regionsCount}/{Object.keys(WORLD_REGIONS).length}
                       {saveSummary.braspartsBellRung ? ' · Cloche sonnée' : ''}
+                    </div>
+                    <div className="text-[11px] text-[#9ce3dc]/85 tabular-nums">
+                      Essence d&apos;Ys : {saveSummary.essenceYs} · Secrets{' '}
+                      {saveSummary.unlockedSecretsCount}/{WORLD_SECRETS.length} · Criques{' '}
+                      {saveSummary.discoveredCovesCount}/{HIDDEN_COVES.length}
+                      {saveSummary.seaGuardianCleared ? " · Vigie d'Ys vaincue" : ''}
                     </div>
                   </div>
                 </div>
@@ -572,6 +583,7 @@ export const SettingsModal: React.FC = () => {
                       soundEngine.playUiClick();
                       setConfirmReset(true);
                     }}
+                    title="Efface les sauvegardes locales v15 / v14 / v13 / v12"
                     className="bd-button px-3.5 py-2 bg-[#171d20] hover:bg-[#4f1414]/80 border-[#5b3030] text-parchment/85 font-sans text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-40"
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-[#cf6969]" />
@@ -579,6 +591,12 @@ export const SettingsModal: React.FC = () => {
                   </button>
                 )}
               </div>
+
+              <p className="text-[10.5px] font-sans text-parchment/55 leading-snug">
+                {confirmReset
+                  ? 'Attention : la suppression effacera définitivement toutes les sauvegardes locales (v15, v14, v13 et v12).'
+                  : 'Sauvegarde automatique en cours d’expédition (migration auto v12–v14 → v15 ; réinitialisation efface v15/v14/v13/v12).'}
+              </p>
             </div>
           </section>
 

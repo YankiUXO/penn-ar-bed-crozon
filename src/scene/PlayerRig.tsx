@@ -7,6 +7,10 @@ import {
   LORE_STELES,
   WORLD_LANDMARKS,
 } from '../config/crozonWorld';
+import {
+  CLASS_WEAPON_FORGE_CONFIG,
+  getWeaponUpgradeStats,
+} from '../config/forging';
 import { BRASPARTS_HERMIT_WORLD } from '../config/worldColliders';
 import { eventBus } from '../state/eventBus';
 import { BattleHeroAnim, runtimeState, useGameStore } from '../state/gameStore';
@@ -40,10 +44,15 @@ const SHARD_ANGLES = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
 const SPARK_ANGLES = [0, 1.047, 2.094, 3.142, 4.189, 5.236];
 const MUD_SPLASH_POOL_SIZE = 10;
 
-// Module-level pre-allocated scratch vectors for zero-GC WeaponSocket world tracking
+// Module-level pre-allocated scratch vectors for zero-GC WeaponSocket world tracking & runic glow
 const _weaponBaseWorldScratch = new THREE.Vector3();
 const _weaponTipWorldScratch = new THREE.Vector3();
 const _weaponVertScratch = new THREE.Vector3();
+const _runeBaseLocalScratch = new THREE.Vector3();
+const _runeTipLocalScratch = new THREE.Vector3();
+const _runeMidLocalScratch = new THREE.Vector3();
+const _runeDirLocalScratch = new THREE.Vector3();
+const _runeUpAxis = new THREE.Vector3(0, 1, 0);
 
 interface MudDroplet {
   x: number;
@@ -87,6 +96,7 @@ export function PlayerRig() {
   const mode = useGameStore((s) => s.mode);
   const classId = useGameStore((s) => s.classId);
   const lanternOn = useGameStore((s) => s.lanternOn);
+  const weaponUpgradeTier = useGameStore((s) => s.weaponUpgradeTier);
 
   const cls = CHARACTER_CLASSES[classId];
   const visible = mode !== 'BOAT';
@@ -99,6 +109,14 @@ export function PlayerRig() {
   const wrapperRef = useRef<THREE.Group>(null);
   const lanternPivotRef = useRef<THREE.Group>(null);
   const lanternLightRef = useRef<THREE.PointLight>(null);
+
+  // V15 WeaponSocket-anchored evolving runic glow refs (strictly read-only socket sync)
+  const weaponRuneGroupRef = useRef<THREE.Group>(null);
+  const weaponRuneSheathRef = useRef<THREE.Mesh>(null);
+  const weaponRuneBand1Ref = useRef<THREE.Mesh>(null);
+  const weaponRuneBand2Ref = useRef<THREE.Mesh>(null);
+  const weaponRuneBand3Ref = useRef<THREE.Mesh>(null);
+  const weaponRuneTipRef = useRef<THREE.Mesh>(null);
 
   const bonesRef = useRef<CachedHeroBones>({
     hips: null,
@@ -489,6 +507,101 @@ export function PlayerRig() {
       vfxMats.mudMat.dispose();
     };
   }, [vfxMats]);
+
+  // V15 Evolving Runic Weapon Glow assets (anchored read-only to WeaponSocket, zero spheres, full disposal)
+  const weaponRuneAssets = useMemo(() => {
+    const forgeCfg = CLASS_WEAPON_FORGE_CONFIG[classId];
+    const primaryCol = new THREE.Color(forgeCfg.runicGlowColor);
+    const secondaryCol = new THREE.Color(forgeCfg.runicSecondaryColor);
+
+    // 4-sided tapered open diamond blade energy sheath aligned along +Y
+    const sheathGeo = new THREE.CylinderGeometry(0.022, 0.062, 1.0, 4, 1, true);
+    // Sharp hexagonal runic band collar (NO spheres)
+    const bandGeo = new THREE.TorusGeometry(0.072, 0.011, 4, 6);
+    bandGeo.rotateX(Math.PI * 0.5);
+    // Faceted elongated diamond tip sigil for Tier 3 Forge d'Ys mastery
+    const tipGeo = new THREE.OctahedronGeometry(0.052, 0);
+    tipGeo.scale(0.68, 1.9, 0.68);
+
+    const sheathMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uPrimaryColor: { value: primaryCol },
+        uSecondaryColor: { value: secondaryCol },
+        uIntensity: { value: 0 },
+        uPulseSpeed: { value: 1.4 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vViewRim;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vec3 vNorm = normalize(normalMatrix * normal);
+          vec3 vDir = normalize(-mvPos.xyz);
+          vViewRim = 1.0 - abs(dot(vNorm, vDir));
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uPrimaryColor;
+        uniform vec3 uSecondaryColor;
+        uniform float uIntensity;
+        uniform float uPulseSpeed;
+        varying vec2 vUv;
+        varying float vViewRim;
+        void main() {
+          // Strictly ascending smoothstep edges everywhere
+          float lenFade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+          float flow = sin(vUv.y * 22.0 - uTime * uPulseSpeed * 3.2) * 0.5 + 0.5;
+          float ogham = abs(fract(vUv.x * 4.0 + vUv.y * 1.5) - 0.5) * 2.0;
+          float veinMask = smoothstep(0.42, 0.88, flow * (0.62 + 0.38 * ogham));
+          float rimMask = smoothstep(0.12, 0.72, vViewRim);
+          float pulse = 0.82 + 0.18 * sin(uTime * uPulseSpeed * 2.1);
+          float energy = (rimMask * 0.48 + veinMask * 0.78) * lenFade * pulse;
+          vec3 col = mix(uPrimaryColor, uSecondaryColor, smoothstep(0.35, 0.92, veinMask));
+          float alpha = clamp(energy * uIntensity * 0.56, 0.0, 0.92);
+          if (alpha < 0.015) discard;
+          gl_FragColor = vec4(col * (1.0 + uIntensity * 0.35), alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: true,
+    });
+
+    const bandMat = new THREE.MeshBasicMaterial({
+      color: forgeCfg.runicGlowColor,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const tipMat = new THREE.MeshBasicMaterial({
+      color: forgeCfg.runicSecondaryColor,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    return { sheathGeo, bandGeo, tipGeo, sheathMat, bandMat, tipMat };
+  }, [classId]);
+
+  useEffect(() => {
+    return () => {
+      weaponRuneAssets.sheathGeo.dispose();
+      weaponRuneAssets.bandGeo.dispose();
+      weaponRuneAssets.tipGeo.dispose();
+      weaponRuneAssets.sheathMat.dispose();
+      weaponRuneAssets.bandMat.dispose();
+      weaponRuneAssets.tipMat.dispose();
+    };
+  }, [weaponRuneAssets]);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -1313,6 +1426,7 @@ export function PlayerRig() {
       if (wSock && heroModel && wrapperRef.current) {
         if (!matrixWorldUpdated) {
           wrapperRef.current.updateMatrixWorld(true);
+          matrixWorldUpdated = true;
         }
         _weaponBaseWorldScratch
           .copy(bonesRef.current.weaponBaseLocal)
@@ -1339,6 +1453,91 @@ export function PlayerRig() {
         runtimeState.weaponSocketTipPos[0] = rootX + rx * 0.45 + fx * 1.18;
         runtimeState.weaponSocketTipPos[1] = rootY + 1.42;
         runtimeState.weaponSocketTipPos[2] = rootZ + rz * 0.45 + fz * 1.18;
+      }
+    }
+
+    // V15 Read-only WeaponSocket evolving runic glow sync (+1 subtle / +2 medium / +3 Forge d'Ys vivid)
+    if (weaponRuneGroupRef.current) {
+      const tier = store.weaponUpgradeTier;
+      const handVisible = !heroModel?.handWeaponObj || heroModel.handWeaponObj.visible;
+      const showRunes = tier > 0 && visible && handVisible && Boolean(wSock && heroModel && wrapperRef.current);
+      if (showRunes && wSock && wrapperRef.current) {
+        if (!matrixWorldUpdated) {
+          wrapperRef.current.updateMatrixWorld(true);
+          matrixWorldUpdated = true;
+        }
+        _runeBaseLocalScratch
+          .copy(bonesRef.current.weaponBaseLocal)
+          .applyMatrix4(wSock.matrixWorld);
+        wrapperRef.current.worldToLocal(_runeBaseLocalScratch);
+        _runeTipLocalScratch
+          .copy(bonesRef.current.weaponTipLocal)
+          .applyMatrix4(wSock.matrixWorld);
+        wrapperRef.current.worldToLocal(_runeTipLocalScratch);
+
+        _runeDirLocalScratch.subVectors(_runeTipLocalScratch, _runeBaseLocalScratch);
+        const wLen = _runeDirLocalScratch.length();
+
+        if (wLen > 0.08) {
+          weaponRuneGroupRef.current.visible = true;
+          _runeMidLocalScratch
+            .addVectors(_runeBaseLocalScratch, _runeTipLocalScratch)
+            .multiplyScalar(0.5);
+          _runeDirLocalScratch.multiplyScalar(1 / wLen);
+
+          weaponRuneGroupRef.current.position.copy(_runeMidLocalScratch);
+          weaponRuneGroupRef.current.quaternion.setFromUnitVectors(
+            _runeUpAxis,
+            _runeDirLocalScratch
+          );
+
+          const tierStats = getWeaponUpgradeStats(tier);
+          const intensity = tierStats.runicGlowIntensity;
+          const pulseSpeed = Math.max(0.8, tierStats.runicPulseSpeed);
+          const pulse = 0.8 + 0.2 * Math.sin(st * pulseSpeed * 2.2);
+
+          weaponRuneAssets.sheathMat.uniforms.uTime.value = st;
+          weaponRuneAssets.sheathMat.uniforms.uIntensity.value = intensity;
+          weaponRuneAssets.sheathMat.uniforms.uPulseSpeed.value = pulseSpeed;
+          weaponRuneAssets.bandMat.opacity = clamp01((0.28 + tier * 0.2) * pulse);
+          weaponRuneAssets.tipMat.opacity = clamp01(0.74 * pulse);
+
+          const widthScale = tier === 1 ? 0.86 : tier === 2 ? 1.04 : 1.24;
+          if (weaponRuneSheathRef.current) {
+            weaponRuneSheathRef.current.scale.set(widthScale, wLen * 0.96, widthScale);
+          }
+          if (weaponRuneBand1Ref.current) {
+            weaponRuneBand1Ref.current.visible = tier >= 1;
+            weaponRuneBand1Ref.current.position.set(0, -wLen * 0.28, 0);
+            weaponRuneBand1Ref.current.rotation.y = st * (1.2 + tier * 0.35);
+            const b1s = 0.88 + tier * 0.08;
+            weaponRuneBand1Ref.current.scale.set(b1s, b1s, b1s);
+          }
+          if (weaponRuneBand2Ref.current) {
+            weaponRuneBand2Ref.current.visible = tier >= 2;
+            weaponRuneBand2Ref.current.position.set(0, wLen * 0.06, 0);
+            weaponRuneBand2Ref.current.rotation.y = -st * (1.6 + tier * 0.4);
+            const b2s = 0.82 + tier * 0.09;
+            weaponRuneBand2Ref.current.scale.set(b2s, b2s, b2s);
+          }
+          if (weaponRuneBand3Ref.current) {
+            weaponRuneBand3Ref.current.visible = tier >= 3;
+            weaponRuneBand3Ref.current.position.set(0, wLen * 0.34, 0);
+            weaponRuneBand3Ref.current.rotation.y = st * 2.8;
+            weaponRuneBand3Ref.current.scale.set(0.92, 0.92, 0.92);
+          }
+          if (weaponRuneTipRef.current) {
+            weaponRuneTipRef.current.visible = tier >= 3;
+            weaponRuneTipRef.current.position.set(0, wLen * 0.48, 0);
+            weaponRuneTipRef.current.rotation.y = -st * 3.1;
+            const tipS = 0.85 + 0.18 * pulse;
+            weaponRuneTipRef.current.scale.set(tipS, tipS, tipS);
+          }
+        } else {
+          weaponRuneGroupRef.current.visible = false;
+        }
+      } else {
+        weaponRuneGroupRef.current.visible = false;
       }
     }
 
@@ -1435,6 +1634,43 @@ export function PlayerRig() {
       <group ref={wrapperRef} visible={visible}>
         {/* V7 Blender 4.0 SubSurf SkinnedMesh Hero */}
         {heroModel && <primitive object={heroModel.root} />}
+
+        {/* V15 Evolving Runic Weapon Glow (anchored read-only to WeaponSocket, Tier +1..+3) */}
+        <group
+          ref={weaponRuneGroupRef}
+          visible={weaponUpgradeTier > 0}
+          name="WeaponRunicGlow"
+        >
+          <mesh
+            ref={weaponRuneSheathRef}
+            geometry={weaponRuneAssets.sheathGeo}
+            material={weaponRuneAssets.sheathMat}
+          />
+          <mesh
+            ref={weaponRuneBand1Ref}
+            geometry={weaponRuneAssets.bandGeo}
+            material={weaponRuneAssets.bandMat}
+            visible={weaponUpgradeTier >= 1}
+          />
+          <mesh
+            ref={weaponRuneBand2Ref}
+            geometry={weaponRuneAssets.bandGeo}
+            material={weaponRuneAssets.bandMat}
+            visible={weaponUpgradeTier >= 2}
+          />
+          <mesh
+            ref={weaponRuneBand3Ref}
+            geometry={weaponRuneAssets.bandGeo}
+            material={weaponRuneAssets.bandMat}
+            visible={weaponUpgradeTier >= 3}
+          />
+          <mesh
+            ref={weaponRuneTipRef}
+            geometry={weaponRuneAssets.tipGeo}
+            material={weaponRuneAssets.tipMat}
+            visible={weaponUpgradeTier >= 3}
+          />
+        </group>
 
         {/* Swinging Wrought-Iron & Brass Belt Lantern Cage (rendered when LanternSocket has no embedded cage) */}
         <group ref={lanternPivotRef} position={[0.22, 0.94, 0.05]} visible={showFallbackLanternCage}>

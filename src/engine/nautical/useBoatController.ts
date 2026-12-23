@@ -8,6 +8,15 @@ import {
   getWaveHeight,
   WORLD_LANDMARKS,
 } from '../../config/crozonWorld';
+import {
+  HIDDEN_COVES,
+  SEA_GUARDIAN_BUOY,
+  SEA_SALVAGE_NODES,
+  evaluateSeaHazardsAt,
+  getSeaSalvageById,
+  type SeaHazardSample,
+  type SeaSalvageId,
+} from '../../config/seaEvents';
 import { eventBus } from '../../state/eventBus';
 import { runtimeState, useGameStore } from '../../state/gameStore';
 import { soundEngine } from '../audio/soundEngine';
@@ -39,6 +48,10 @@ export function useBoatController(): void {
   const rowCooldownRef = useRef<number>(0);
   const bailCooldownRef = useRef<number>(0);
   const gateToastCooldownRef = useRef<number>(0);
+  const hazardToastCooldownRef = useRef<number>(0);
+  const lastHazardIdRef = useRef<string | null>(null);
+  const hazardRowingPenaltyRef = useRef<number>(0);
+  const pendingStaminaDrainRef = useRef<number>(0);
   const hudSyncAccumRef = useRef<number>(0);
   const autoSaveAccumRef = useRef<number>(0);
   const paddleTutAccumRef = useRef<number>(0);
@@ -46,17 +59,28 @@ export function useBoatController(): void {
   const wasBoatModeRef = useRef<boolean>(false);
   const climaxStartedRef = useRef<boolean>(false);
 
-  // Reusable vectors — zero allocations in useFrame
+  // Reusable vectors & scratch buffers — zero allocations in useFrame
   const camTargetPosRef = useRef(new THREE.Vector3());
   const camLookAtRef = useRef(new THREE.Vector3());
   const camCurrentLookRef = useRef(new THREE.Vector3());
   const moveInputScratchRef = useRef<MovementVectorOut>({ x: 0, z: 0 });
+  const hazardSampleScratchRef = useRef<SeaHazardSample>({
+    forceX: 0,
+    forceZ: 0,
+    fogDensity: 0,
+    rowingPenalty: 0,
+    staminaDrainPerSec: 0,
+    activeHazardId: null,
+    activeHazardTitle: null,
+    activeHazardKind: null,
+  });
 
   const triggerRowStroke = () => {
     const store = useGameStore.getState();
     if (
       store.screenPhase !== 'playing' ||
       store.endingClimaxActive ||
+      store.battle.active ||
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -73,11 +97,13 @@ export function useBoatController(): void {
     const cls = CHARACTER_CLASSES[store.classId];
     const boat = runtimeState.boat;
 
-    // Sweet spot centered at 0.5 on swellPhase (0..1) — widened +25% by Compas des Amers relic
+    // Sweet spot centered at 0.5 on swellPhase (0..1) — widened +25% by Compas des Amers relic,
+    // slightly tightened when sailing through shifting sea-fog banks
     const compasBonus = store.relics.includes('compas_amers') ? 1.25 : 1.0;
+    const fogPenaltyScale = clamp(1 - hazardRowingPenaltyRef.current, 0.72, 1.0);
     const dist = Math.abs(boat.swellPhase - 0.5);
-    const perfectHalf = 0.085 * cls.stats.rowingTolerance * compasBonus;
-    const goodHalf = 0.185 * cls.stats.rowingTolerance * compasBonus;
+    const perfectHalf = 0.085 * cls.stats.rowingTolerance * compasBonus * fogPenaltyScale;
+    const goodHalf = 0.185 * cls.stats.rowingTolerance * compasBonus * fogPenaltyScale;
 
     const fwdX = Math.sin(boat.yaw);
     const fwdZ = Math.cos(boat.yaw);
@@ -119,6 +145,7 @@ export function useBoatController(): void {
     if (
       store.screenPhase !== 'playing' ||
       store.endingClimaxActive ||
+      store.battle.active ||
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -144,6 +171,7 @@ export function useBoatController(): void {
     if (
       store.screenPhase !== 'playing' ||
       store.endingClimaxActive ||
+      store.battle.active ||
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -156,15 +184,28 @@ export function useBoatController(): void {
     const prompt = store.interactPrompt;
     if (!prompt) return;
 
-    soundEngine.playUiClick();
     if (prompt.id === 'dock_chapel') {
+      soundEngine.playUiClick();
       store.dockBoat('chapel');
     } else if (prompt.id === 'dock_beach') {
+      soundEngine.playUiClick();
       store.dockBoat('boarding');
     } else if (prompt.id === 'dock_penhir') {
+      soundEngine.playUiClick();
       store.dockBoat('penhir');
     } else if (prompt.id === 'dock_anse_est') {
+      soundEngine.playUiClick();
       store.dockBoat('anse_est');
+    } else if (prompt.id === 'sea_guardian_bell_buoy') {
+      soundEngine.playBraspartsSanctuaryBell();
+      store.setInteractPrompt(null);
+      store.triggerSeaGuardianBattle();
+    } else {
+      const salvage = getSeaSalvageById(prompt.id as SeaSalvageId);
+      if (salvage && store.claimSeaSalvage(salvage.id)) {
+        soundEngine.playArcaneDiscovery(true);
+        store.setInteractPrompt(null);
+      }
     }
   };
 
@@ -176,6 +217,7 @@ export function useBoatController(): void {
       if (
         store.screenPhase !== 'playing' ||
         store.endingClimaxActive ||
+        store.battle.active ||
         store.mode !== 'BOAT' ||
         store.logbookOpen ||
         store.settingsOpen ||
@@ -211,6 +253,7 @@ export function useBoatController(): void {
       if (
         store.screenPhase !== 'playing' ||
         store.endingClimaxActive ||
+        store.battle.active ||
         store.mode !== 'BOAT' ||
         store.logbookOpen ||
         store.settingsOpen ||
@@ -294,6 +337,10 @@ export function useBoatController(): void {
 
     // V14 In-Engine Passe du Large Ending Climax (5.5s smooth nautical glide toward Drowned Spires of Ys)
     if (store.endingClimaxActive) {
+      runtimeState.seaFogDensity = 0;
+      runtimeState.seaWhirlpoolStrength = 0;
+      hazardRowingPenaltyRef.current = 0;
+
       if (endingClimaxElapsedRef.current === 0) {
         // Ensure boat sits cleanly near the open sea gate channel if climax was triggered
         if (boat.z > -32.0) {
@@ -335,10 +382,16 @@ export function useBoatController(): void {
     if (
       store.screenPhase !== 'playing' ||
       store.mode !== 'BOAT' ||
+      store.battle.active ||
       store.braspartsBellCutsceneActive
     ) {
       wasBoatModeRef.current = false;
       climaxStartedRef.current = false;
+      runtimeState.seaFogDensity = 0;
+      runtimeState.seaWhirlpoolStrength = 0;
+      hazardRowingPenaltyRef.current = 0;
+      pendingStaminaDrainRef.current = 0;
+      lastHazardIdRef.current = null;
       // Gentle idle oar rest
       boat.oarStrokeBoost = Math.max(0, boat.oarStrokeBoost - dt * 1.5);
       return;
@@ -370,9 +423,44 @@ export function useBoatController(): void {
     if (gateToastCooldownRef.current > 0) {
       gateToastCooldownRef.current = Math.max(0, gateToastCooldownRef.current - dt);
     }
+    if (hazardToastCooldownRef.current > 0) {
+      hazardToastCooldownRef.current = Math.max(0, hazardToastCooldownRef.current - dt);
+    }
     if (boat.lastRowTimer > 0) {
       boat.lastRowTimer = Math.max(0, boat.lastRowTimer - dt);
       if (boat.lastRowTimer <= 0) boat.lastRowResult = '';
+    }
+
+    // V15 Zero-GC sea hazard evaluation (spectral whirlpools & shifting sea-fog banks)
+    const hazard = evaluateSeaHazardsAt(
+      boat.x,
+      boat.z,
+      t,
+      hazardSampleScratchRef.current
+    );
+    const whirlpoolStrength = clamp(hazard.staminaDrainPerSec / 6.5, 0, 1);
+    runtimeState.seaFogDensity = hazard.fogDensity;
+    runtimeState.seaWhirlpoolStrength = whirlpoolStrength;
+    hazardRowingPenaltyRef.current = hazard.rowingPenalty;
+
+    if (hazard.activeHazardId && hazard.activeHazardId !== lastHazardIdRef.current) {
+      lastHazardIdRef.current = hazard.activeHazardId;
+      if (hazardToastCooldownRef.current <= 0 && hazard.activeHazardTitle) {
+        hazardToastCooldownRef.current = 6.5;
+        if (hazard.activeHazardKind === 'whirlpool') {
+          store.pushToast(
+            `${hazard.activeHazardTitle} — ramez en cadence pour vous arracher au remous !`,
+            'cyan'
+          );
+        } else {
+          store.pushToast(
+            `${hazard.activeHazardTitle} — la brume alourdit la barre et voile la passe.`,
+            'info'
+          );
+        }
+      }
+    } else if (!hazard.activeHazardId) {
+      lastHazardIdRef.current = null;
     }
 
     // Gamepad discrete boat actions + right-stick camera orbit
@@ -440,6 +528,23 @@ export function useBoatController(): void {
 
     const turnAccel = 2.45;
     boat.angularVel += steerInput * turnAccel * dt;
+
+    // Subtle steering disturbance from whirlpool swirl and dense sea-fog cross-swell
+    if (whirlpoolStrength > 0.02) {
+      boat.angularVel +=
+        Math.sin(t * 2.1 + boat.x * 0.05) * whirlpoolStrength * 0.65 * dt;
+      boat.waterLevel = Math.min(100, boat.waterLevel + whirlpoolStrength * 2.2 * dt);
+      runtimeState.camera.shake = Math.max(
+        runtimeState.camera.shake,
+        whirlpoolStrength * 0.14
+      );
+      pendingStaminaDrainRef.current += hazard.staminaDrainPerSec * dt;
+    }
+    if (hazard.fogDensity > 0.02) {
+      boat.angularVel +=
+        Math.sin(t * 1.3 + boat.z * 0.04) * hazard.fogDensity * 0.42 * dt;
+    }
+
     boat.angularVel *= Math.exp(-dt * 3.1);
     boat.angularVel = clamp(boat.angularVel, -1.65, 1.65);
 
@@ -467,13 +572,25 @@ export function useBoatController(): void {
     boat.vx += current.vx * driftScale * dt;
     boat.vz += current.vz * driftScale * dt;
 
-    // Water drag (stronger laterally for realistic keel tracking)
+    // V15 Whirlpool pull/swirl & shifting sea-fog lateral drift (tangible yet escapable by rhythmic rowing)
+    if (hazard.forceX !== 0 || hazard.forceZ !== 0) {
+      const hazardForceScale = 0.62 * (0.7 + 0.3 * cls.stats.seaDriftFactor);
+      boat.vx += hazard.forceX * hazardForceScale * dt;
+      boat.vz += hazard.forceZ * hazardForceScale * dt;
+    }
+
+    // Water drag (stronger laterally for realistic keel tracking, slightly heavier in sea fog)
     const forwardSpeed = boat.vx * fwdX + boat.vz * fwdZ;
     const rightX = Math.cos(boat.yaw);
     const rightZ = -Math.sin(boat.yaw);
     const lateralSpeed = boat.vx * rightX + boat.vz * rightZ;
 
-    const dampedFwd = clamp(forwardSpeed * Math.exp(-dt * 1.15), -3.2, 10.5);
+    const fogDragMultiplier = 1 + hazard.fogDensity * 0.45;
+    const dampedFwd = clamp(
+      forwardSpeed * Math.exp(-dt * 1.15 * fogDragMultiplier),
+      -3.2,
+      10.5
+    );
     const dampedLat = lateralSpeed * Math.exp(-dt * 3.2);
     boat.vx = fwdX * dampedFwd + rightX * dampedLat;
     boat.vz = fwdZ * dampedFwd + rightZ * dampedLat;
@@ -540,6 +657,19 @@ export function useBoatController(): void {
       return;
     }
 
+    // V15 Hidden Coves auto-discovery when sailing within discoveryRadius
+    for (let i = 0; i < HIDDEN_COVES.length; i++) {
+      const cove = HIDDEN_COVES[i];
+      if (
+        !store.discoveredCoveIds.includes(cove.id) &&
+        Math.hypot(boat.x - cove.x, boat.z - cove.z) <= cove.discoveryRadius
+      ) {
+        if (store.discoverHiddenCove(cove.id)) {
+          soundEngine.playRegionDiscovered();
+        }
+      }
+    }
+
     // Docking proximity checks across all 4 Finistère piers (9.0m radius)
     const distChapel = Math.hypot(
       boat.x - WORLD_LANDMARKS.chapelPierTip.x,
@@ -572,6 +702,24 @@ export function useBoatController(): void {
       store.discoverFastTravel('pier_anse_est');
     }
 
+    // Proximity prompts: 4 piers -> Sea-Guardian Bell-Buoy -> unclaimed Sea Salvage nodes
+    const distGuardianBuoy = Math.hypot(
+      boat.x - SEA_GUARDIAN_BUOY.x,
+      boat.z - SEA_GUARDIAN_BUOY.z
+    );
+
+    let closestSalvageIndex = -1;
+    let closestSalvageDist = Infinity;
+    for (let i = 0; i < SEA_SALVAGE_NODES.length; i++) {
+      const node = SEA_SALVAGE_NODES[i];
+      if (store.claimedSeaSalvageIds.includes(node.id)) continue;
+      const d = Math.hypot(boat.x - node.x, boat.z - node.z);
+      if (d <= node.interactRadius && d < closestSalvageDist) {
+        closestSalvageDist = d;
+        closestSalvageIndex = i;
+      }
+    }
+
     if (distChapel < 9.0) {
       store.setInteractPrompt({
         id: 'dock_chapel',
@@ -595,6 +743,19 @@ export function useBoatController(): void {
         id: 'dock_anse_est',
         label: "[E] Accoster à l'Anse Est",
         sublabel: 'Vers Mont Saint-Michel de Brasparts',
+      });
+    } else if (!store.seaGuardianCleared && distGuardianBuoy <= SEA_GUARDIAN_BUOY.interactRadius) {
+      store.setInteractPrompt({
+        id: 'sea_guardian_bell_buoy',
+        label: `[E] Faire tinter : ${SEA_GUARDIAN_BUOY.title}`,
+        sublabel: `${SEA_GUARDIAN_BUOY.encounterTitle} · +${SEA_GUARDIAN_BUOY.essenceYs} Essences d'Ys`,
+      });
+    } else if (closestSalvageIndex >= 0) {
+      const node = SEA_SALVAGE_NODES[closestSalvageIndex];
+      store.setInteractPrompt({
+        id: node.id,
+        label: `[E] Repêcher : ${node.title}`,
+        sublabel: node.subtitle,
       });
     } else {
       store.setInteractPrompt(null);
@@ -639,11 +800,18 @@ export function useBoatController(): void {
     if (hudSyncAccumRef.current >= 0.066) {
       hudSyncAccumRef.current = 0;
       const speedMeters = Math.hypot(boat.vx, boat.vz);
+      const drain = pendingStaminaDrainRef.current;
+      pendingStaminaDrainRef.current = 0;
+      const nextStamina =
+        drain > 0
+          ? clamp(store.stamina - drain, 0, store.maxStamina)
+          : undefined;
       store.syncHudVitals({
         boatSpeedKnots: Number((speedMeters * 1.94384).toFixed(1)),
         boatWaterPct: Math.round(boat.waterLevel),
         boatRowFeedback: boat.lastRowResult,
         boatSwellPhase: boat.swellPhase,
+        ...(nextStamina !== undefined ? { stamina: nextStamina } : {}),
       });
     }
 

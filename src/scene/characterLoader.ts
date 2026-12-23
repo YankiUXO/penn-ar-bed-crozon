@@ -15,8 +15,35 @@ export type CharacterModelId =
   | 'npc_tavern_keeper'
   | 'enemy_spectre_voile'
   | 'enemy_ombre_ys'
+  | 'enemy_hurleur_voile'
+  | 'enemy_garde_cairn'
+  | 'enemy_lame_brume'
   | 'boss_sonneur_ys'
   | 'npc_hermit_brasparts';
+
+export const CHARACTER_MODEL_FILES: Readonly<Record<CharacterModelId, string>> = {
+  hero_garde_menhir: 'hero_garde_menhir.glb',
+  hero_passeur_ecume: 'hero_passeur_ecume.glb',
+  hero_barde_tisseur: 'hero_barde_tisseur.glb',
+  hero_ombrier_yeun: 'hero_ombrier_yeun.glb',
+  npc_yann: 'npc_yann.glb',
+  npc_katell: 'npc_katell.glb',
+  npc_tavern_sailor: 'npc_tavern_sailor.glb',
+  npc_tavern_keeper: 'npc_tavern_keeper.glb',
+  enemy_spectre_voile: 'enemy_spectre_voile.glb',
+  enemy_ombre_ys: 'enemy_ombre_ys.glb',
+  enemy_hurleur_voile: 'enemy_hurleur_voile.glb',
+  enemy_garde_cairn: 'enemy_garde_cairn.glb',
+  enemy_lame_brume: 'enemy_lame_brume.glb',
+  boss_sonneur_ys: 'boss_sonneur_ys.glb',
+  npc_hermit_brasparts: 'npc_hermit_brasparts.glb',
+};
+
+const ENEMY_MODEL_FALLBACK: Readonly<Partial<Record<CharacterModelId, CharacterModelId>>> = {
+  enemy_hurleur_voile: 'enemy_spectre_voile',
+  enemy_garde_cairn: 'enemy_spectre_voile',
+  enemy_lame_brume: 'enemy_ombre_ys',
+};
 
 export function classIdToModelId(classId: ClassId): CharacterModelId {
   switch (classId) {
@@ -86,7 +113,11 @@ export function getModelUrl(id: CharacterModelId): string {
   if (override) return override;
   const base = import.meta.env.BASE_URL || '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  return `${normalizedBase}models/${id}.glb`;
+  return `${normalizedBase}models/${CHARACTER_MODEL_FILES[id]}`;
+}
+
+export function getEnemyFallbackModelId(id: CharacterModelId): CharacterModelId | null {
+  return ENEMY_MODEL_FALLBACK[id] ?? null;
 }
 
 export function getPropModelUrl(modelFile: string): string {
@@ -262,7 +293,16 @@ export async function loadCharacterModel(
   modelId: CharacterModelId
 ): Promise<LoadedCharacterInstance> {
   const url = getModelUrl(modelId);
-  const gltf = await loadBaseGltf(url);
+  let gltf: GLTF;
+  try {
+    gltf = await loadBaseGltf(url);
+  } catch (err) {
+    const fallbackId = ENEMY_MODEL_FALLBACK[modelId];
+    if (!fallbackId) {
+      throw err;
+    }
+    gltf = await loadBaseGltf(getModelUrl(fallbackId));
+  }
 
   // SkeletonUtils.clone preserves SkinnedMesh skeleton bindings safely for multiple instances
   const root = SkeletonUtils.clone(gltf.scene);
@@ -529,12 +569,16 @@ export function preloadAllCharacterModels(classId: ClassId = 'garde-menhir'): vo
 }
 
 /**
- * Safely preloads the 4 enemy, boss, and hermit GLBs ONLY when explicitly requested on demand.
+ * Safely preloads the enemy, boss, and hermit GLBs ONLY when explicitly requested on demand.
+ * Never called during boot so initial payload stays strictly under 10 MB.
  */
 export function preloadEnemyAndHermitModels(): void {
   const ids: CharacterModelId[] = [
     'enemy_spectre_voile',
     'enemy_ombre_ys',
+    'enemy_hurleur_voile',
+    'enemy_garde_cairn',
+    'enemy_lame_brume',
     'boss_sonneur_ys',
     'npc_hermit_brasparts',
   ];
