@@ -3,8 +3,7 @@ import {
   Anchor,
   Award,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
+  Compass,
   Droplets,
   Eye,
   Feather,
@@ -13,15 +12,14 @@ import {
   Gem,
   Map,
   Music,
-  RefreshCw,
   Settings,
   Shield,
-  Skull,
   Sparkles,
   Swords,
   Volume2,
   VolumeX,
   Waves,
+  X,
 } from 'lucide-react';
 import { CHARACTER_CLASSES, ClassId } from '../config/classes';
 import { CONSUMABLES_CATALOG } from '../config/consumables';
@@ -44,7 +42,8 @@ import { getRankProgress, MAX_RANK } from '../config/progression';
 import { RELIC_LIST } from '../config/relics';
 import { COTTAGE_WEST } from '../config/worldColliders';
 import { soundEngine } from '../engine/audio/soundEngine';
-import { runtimeState, useGameStore } from '../state/gameStore';
+import { InputAction, useInputPrompts } from '../engine/input/inputManager';
+import { runtimeState, TutorialId, useGameStore } from '../state/gameStore';
 
 // Full-world scrolling parchment minimap parameters (1,280 x 1,280m baked chart)
 const MINIMAP_SIZE = 108;
@@ -658,6 +657,8 @@ const CoastalMinimap: React.FC = () => {
     };
   }, []);
 
+  const { glyph } = useInputPrompts();
+
   return (
     <button
       type="button"
@@ -666,7 +667,7 @@ const CoastalMinimap: React.FC = () => {
         toggleWorldMap();
       }}
       className="relative w-[108px] h-[108px] shrink-0 rounded-full border-[3px] border-[#3d4447] hover:border-[#c89b4b]/80 ring-2 ring-[#07090b] shadow-[0_6px_18px_rgba(0,0,0,0.85),inset_0_0_12px_rgba(0,0,0,0.75)] bg-[#141c1f] transition-colors cursor-pointer focus:outline-none focus:ring-[#c89b4b]/60"
-      title="Ouvrir la Carte du Finistère [M] (Nord en haut)"
+      title={`Ouvrir la Carte du Finistère [${glyph('map')}] (Nord en haut)`}
       aria-label="Ouvrir la Carte du Finistère"
     >
       <canvas
@@ -679,12 +680,71 @@ const CoastalMinimap: React.FC = () => {
         N
       </div>
       <div className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 px-1.5 py-[0.5px] bg-[#14181b] border border-[#525a5d]/90 text-[7.5px] font-sans font-semibold tracking-wider text-[#dfd6c3]/85 shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-        [M]
+        [{glyph('map')}]
       </div>
       <div className="pointer-events-none absolute inset-[3px] rounded-full border border-[#d6ccb4]/15" />
     </button>
   );
 };
+
+function getTutorialCard(
+  id: TutorialId,
+  glyph: (action: InputAction) => string,
+  isGamepad: boolean
+): { title: string; body: string; keys: Array<{ key: string; label: string }> } {
+  switch (id) {
+    case 'movement':
+      return {
+        title: 'Premiers pas sur la lande',
+        body: isGamepad
+          ? 'Déplacez-vous dans Ker-Ys et orientez la caméra vers le chemin du Nord.'
+          : 'Marchez vers le Nord ou cliquez la scène pour orienter la caméra libre.',
+        keys: [
+          { key: glyph('move'), label: 'Marcher' },
+          { key: glyph('sprint'), label: 'Courir' },
+          { key: glyph('camera'), label: 'Caméra' },
+        ],
+      };
+    case 'interact':
+      return {
+        title: 'Rencontres & Stèles',
+        body: 'Approchez les villageois, les stèles anciennes, les autels ou le tableau d’avis.',
+        keys: [
+          { key: glyph('interact'), label: 'Interagir' },
+          { key: glyph('lantern'), label: 'Lanterne' },
+          { key: glyph('map'), label: 'Carte' },
+        ],
+      };
+    case 'cidre':
+      return {
+        title: 'Provisions de route',
+        body: 'Votre vitalité persiste hors combat. Buvez un Cidre de Ker-Ys ou reposez-vous près d’un foyer.',
+        keys: [
+          { key: glyph('cidre'), label: 'Boire un Cidre' },
+          { key: glyph('logbook'), label: 'Carnet' },
+        ],
+      };
+    case 'boat':
+      return {
+        title: 'Navigation dans la houle',
+        body: 'Souquez lorsque l’aiguille traverse la zone dorée et écopez si la cale se remplit.',
+        keys: [
+          { key: glyph('row'), label: 'Souquer' },
+          { key: glyph('bail'), label: 'Écoper' },
+          { key: glyph('interact'), label: 'Accoster' },
+        ],
+      };
+    case 'combat_defense':
+      return {
+        title: 'Défense & Parade Runique',
+        body: 'Esquivez toute attaque dans la zone cyan ; parez les attaques dorées pour contre-attaquer.',
+        keys: [
+          { key: glyph('dodge'), label: 'Esquive' },
+          { key: glyph('parry'), label: 'Parade' },
+        ],
+      };
+  }
+}
 
 function ClassCrestIcon({ id }: { id: ClassId }) {
   switch (id) {
@@ -701,6 +761,14 @@ function ClassCrestIcon({ id }: { id: ClassId }) {
 
 export const DiegeticHud: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
+  const screenPhase = useGameStore((s) => s.screenPhase);
+  const endingClimaxActive = useGameStore((s) => s.endingClimaxActive);
+  const trueEndingArmed = useGameStore((s) => s.trueEndingArmed);
+  const activeTutorialId = useGameStore((s) => s.activeTutorialId);
+  const dismissActiveTutorial = useGameStore((s) => s.dismissActiveTutorial);
+  const skipOpeningPan = useGameStore((s) => s.skipOpeningPan);
+  const skipEndingClimax = useGameStore((s) => s.skipEndingClimax);
+
   const classId = useGameStore((s) => s.classId);
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
@@ -747,10 +815,9 @@ export const DiegeticHud: React.FC = () => {
   const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
   const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const toggleLantern = useGameStore((s) => s.toggleLantern);
-  const startBattle = useGameStore((s) => s.startBattle);
-  const resetSlice = useGameStore((s) => s.resetSlice);
 
-  const [controlsCollapsed, setControlsCollapsed] = useState(false);
+  const { glyph, isGamepad } = useInputPrompts();
+
   const [regionBannerVisible, setRegionBannerVisible] = useState(false);
   const [rankUpVisible, setRankUpVisible] = useState(false);
   const [isInland, setIsInland] = useState(() => runtimeState.player.z > 42);
@@ -826,13 +893,13 @@ export const DiegeticHud: React.FC = () => {
     objectiveSub = 'Longez la falaise face aux Tas de Pois ou rejoignez la cale en barque';
   } else if (currentRegion === 'pen_hir') {
     currentObjective = 'Pointe de Pen-Hir pacifiée — Explorer le Finistère';
-    objectiveSub = 'Utilisez la Carte [M] pour voyager ou longez la côte vers Crozon';
+    objectiveSub = `Utilisez la Carte [${glyph('map')}] pour voyager ou longez la côte vers Crozon`;
   } else if (currentRegion === 'yeun_elez' && !yeunElezCleared) {
     currentObjective = 'Purifier le Gouffre du Youdig au cœur du Yeun Elez';
     objectiveSub = 'Suivez les passerelles de chêne vers l’îlot central de la tourbière';
   } else if (currentRegion === 'yeun_elez') {
     currentObjective = 'Marais du Yeun Elez apaisé — Cap vers les crêtes';
-    objectiveSub = 'La passerelle est mène vers Roc’h Ruz ; Carte [M] pour le voyage rapide';
+    objectiveSub = `La passerelle est mène vers Roc’h Ruz ; Carte [${glyph('map')}] pour le voyage rapide`;
   } else if (currentRegion === 'brasparts') {
     currentObjective = 'Veiller sur le Mont Saint-Michel de Brasparts';
     objectiveSub = braspartsBellRung
@@ -843,7 +910,7 @@ export const DiegeticHud: React.FC = () => {
     objectiveSub = 'Grimpez les crêtes de quartzite des Monts d’Arrée';
   } else if (currentRegion === 'roch_ruz') {
     currentObjective = 'Crêtes de Roc’h Ruz conquises — Tout le Finistère veille';
-    objectiveSub = 'Ouvrez la Carte [M] pour regagner la Crique de Crozon ou vos amers';
+    objectiveSub = `Ouvrez la Carte [${glyph('map')}] pour regagner la Crique de Crozon ou vos amers`;
   } else if (!menhirActivated && isInland) {
     currentObjective = 'Gagner la Crique de Crozon au Nord (ou parler à Katell)';
     objectiveSub = 'Suivez le chemin de terre par le Pont du Ruisseau et le Tumulus des Landes';
@@ -852,7 +919,7 @@ export const DiegeticHud: React.FC = () => {
     objectiveSub = 'Suivez le sentier ouest jusqu’au promontoire de granit';
   } else if (wraithsSpawned && !banishedWraiths && activeWraithCount > 0) {
     currentObjective = 'Vaincre le Sonneur Englouti & les Spectres';
-    objectiveSub = 'Retournez au Menhir [E] ou cliquez « Boss » / « Défier le Voile »';
+    objectiveSub = `Retournez au Menhir [${glyph('interact')}] sur le promontoire pour affronter le Sonneur`;
   } else if (!arrivedByBoat) {
     currentObjective = 'Traverser la crique en barque jusqu’à la Chapelle';
     objectiveSub = 'Embarquez au ponton sud et ramez au rythme de la houle vers le nord-est';
@@ -872,6 +939,118 @@ export const DiegeticHud: React.FC = () => {
   const swellPosPct = ((boatSwellPhase % 1) + 1) % 1;
   const distFromCenter = Math.abs(swellPosPct - 0.5) * 100;
   const inSweetSpot = distFromCenter <= targetHalfWidthPct;
+
+  // Cinematic narrative letterbox during Opening Camera Pan (Hameau de Ker-Ys)
+  if (screenPhase === 'opening_pan') {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between select-none">
+        <div className="h-10 md:h-12 w-full bg-[#040608] border-b border-[#c89b4b]/40" />
+        <div className="flex flex-col items-center gap-3 pb-6 px-4">
+          <div className="px-8 md:px-12 py-3 bg-gradient-to-r from-transparent via-[#070a0c]/90 to-transparent text-center max-w-2xl">
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <div className="h-[1px] w-14 bg-gradient-to-r from-transparent to-[#c89b4b]/80" />
+              <Compass className="w-3.5 h-3.5 text-[#c89b4b]" />
+              <div className="h-[1px] w-14 bg-gradient-to-l from-transparent to-[#c89b4b]/80" />
+            </div>
+            <div className="font-serif text-base md:text-2xl font-extrabold uppercase tracking-[0.2em] text-[#f0e4c8] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+              Hameau de Ker-Ys · Crique de Crozon
+            </div>
+            <p className="mt-1 font-body italic text-xs md:text-sm text-[#d8cfbe]/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              La pluie d&apos;équinoxe couvre les landes du Finistère. Au nord du ruisseau, le
+              menhir de la crique vibre au rythme du glas englouti d&apos;Ys…
+            </p>
+            <div className="mt-1.5 h-[1px] w-full bg-gradient-to-r from-transparent via-[#c89b4b]/65 to-transparent" />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              skipOpeningPan();
+            }}
+            className="pointer-events-auto bd-button px-3.5 py-1 bg-[#0b0e10]/90 hover:bg-[#171e22] text-[11px] font-sans uppercase tracking-wider text-[#e6dcc8]/90 border-[#485256]"
+          >
+            [{glyph('skip')}] Passer
+          </button>
+        </div>
+        <div className="h-10 md:h-12 w-full bg-[#040608] border-t border-[#c89b4b]/40" />
+      </div>
+    );
+  }
+
+  // Cinematic narrative letterbox during Passe du Large Ending Climax
+  if (endingClimaxActive) {
+    const isGoldenTrueEnding = trueEndingArmed || braspartsBellRung;
+    return (
+      <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between select-none">
+        <div
+          className={`h-11 md:h-14 w-full bg-[#040608] border-b ${
+            isGoldenTrueEnding ? 'border-[#e6c47c]/75' : 'border-[#5ccbc2]/50'
+          }`}
+        />
+        <div className="flex flex-col items-center gap-3 pb-6 px-4">
+          <div className="px-8 md:px-12 py-3 bg-gradient-to-r from-transparent via-[#070a0d]/90 to-transparent text-center max-w-4xl">
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <div
+                className={`h-[1px] w-16 bg-gradient-to-r from-transparent ${
+                  isGoldenTrueEnding ? 'to-[#e6c47c]/90' : 'to-[#5ccbc2]/85'
+                }`}
+              />
+              <div
+                className={`w-2.5 h-2.5 rotate-45 border border-black ${
+                  isGoldenTrueEnding
+                    ? 'bg-[#f2d68d] shadow-[0_0_12px_rgba(242,214,141,0.9)]'
+                    : 'bg-[#5ccbc2] shadow-[0_0_10px_rgba(92,203,194,0.85)]'
+                }`}
+              />
+              <div
+                className={`h-[1px] w-16 bg-gradient-to-l from-transparent ${
+                  isGoldenTrueEnding ? 'to-[#e6c47c]/90' : 'to-[#5ccbc2]/85'
+                }`}
+              />
+            </div>
+            <div
+              className={`font-serif text-base md:text-xl font-extrabold uppercase tracking-[0.16em] drop-shadow-[0_2px_10px_rgba(0,0,0,0.98)] ${
+                isGoldenTrueEnding ? 'text-[#f5dda0]' : 'text-[#e6dcc8]'
+              }`}
+            >
+              {isGoldenTrueEnding
+                ? '«\u00a0PASSE DU LARGE — FIN VÉRITABLE\u00a0: LE VOILE DÉCHIRÉ\u00a0»'
+                : "«\u00a0LA PASSE DU LARGE — CAP SUR LES FLÈCHES D'YS\u00a0»"}
+            </div>
+            <p
+              className={`mt-1 font-body italic text-xs md:text-sm drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)] ${
+                isGoldenTrueEnding ? 'text-[#f2d68d]/95' : 'text-[#9ce3dc]/90'
+              }`}
+            >
+              {isGoldenTrueEnding
+                ? "Les nuées s'ouvrent dans un rayon d'or sur l'Iroise ; l'airain de Brasparts guide votre étrave au-delà du Voile."
+                : "Votre barque franchit les balises embrasées de Crozon tandis que les flèches englouties d'Ys s'éveillent à l'horizon."}
+            </p>
+            <div
+              className={`mt-1.5 h-[1px] w-full bg-gradient-to-r from-transparent ${
+                isGoldenTrueEnding ? 'via-[#e6c47c]/80' : 'via-[#5ccbc2]/70'
+              } to-transparent`}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              skipEndingClimax();
+            }}
+            className="pointer-events-auto bd-button px-3.5 py-1 bg-[#0b0e10]/90 hover:bg-[#171e22] text-[11px] font-sans uppercase tracking-wider text-[#e6dcc8]/90 border-[#485256]"
+          >
+            [{glyph('skip')}] Passer
+          </button>
+        </div>
+        <div
+          className={`h-11 md:h-14 w-full bg-[#040608] border-t ${
+            isGoldenTrueEnding ? 'border-[#e6c47c]/75' : 'border-[#5ccbc2]/50'
+          }`}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 md:p-4">
@@ -1015,7 +1194,7 @@ export const DiegeticHud: React.FC = () => {
                 </span>
 
                 <div
-                  title={`[R] ${cls.magicName}`}
+                  title={`[${glyph('spell')}] ${cls.magicName}`}
                   className={`flex items-center gap-1 px-1.5 py-[2px] border text-[10px] font-sans transition-colors ${
                     spellReady
                       ? 'bg-[#0c1618]/85 border-[#5ccbc2]/50 text-[#5ccbc2]'
@@ -1023,7 +1202,7 @@ export const DiegeticHud: React.FC = () => {
                   }`}
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
-                  <span className="font-semibold">[R]</span>
+                  <span className="font-semibold">[{glyph('spell')}]</span>
                   {!spellReady && (
                     <span className="text-[9px] tabular-nums">
                       {Math.round(spellReadyRatio * 100)}%
@@ -1037,7 +1216,7 @@ export const DiegeticHud: React.FC = () => {
                     soundEngine.playUiClick();
                     toggleLantern();
                   }}
-                  title="Allumer / éteindre la lanterne [F]"
+                  title={`Allumer / éteindre la lanterne [${glyph('lantern')}]`}
                   className={`px-1.5 py-[2px] border text-[10px] font-sans flex items-center gap-1 transition-colors ${
                     lanternOn
                       ? 'bg-[#1a150e]/90 border-[#c89b4b]/60 text-[#c89b4b]'
@@ -1045,7 +1224,7 @@ export const DiegeticHud: React.FC = () => {
                   }`}
                 >
                   <Flame className="w-3 h-3" />
-                  <span>[F]</span>
+                  <span>[{glyph('lantern')}]</span>
                 </button>
 
                 <button
@@ -1055,7 +1234,7 @@ export const DiegeticHud: React.FC = () => {
                     if (!canUseCidre) return;
                     useExplorationCidre();
                   }}
-                  title={`${CONSUMABLES_CATALOG.cidre_ker_ys.name} [C] — ${CONSUMABLES_CATALOG.cidre_ker_ys.description}`}
+                  title={`${CONSUMABLES_CATALOG.cidre_ker_ys.name} [${glyph('cidre')}] — ${CONSUMABLES_CATALOG.cidre_ker_ys.description}`}
                   className={`px-1.5 py-[2px] border text-[10px] font-sans flex items-center gap-1 transition-colors ${
                     canUseCidre
                       ? 'bg-[#22190c]/95 hover:bg-[#312310] border-[#c89b4b]/75 text-[#f0d388]'
@@ -1063,7 +1242,9 @@ export const DiegeticHud: React.FC = () => {
                   }`}
                 >
                   <FlaskConical className="w-3 h-3 shrink-0" />
-                  <span className="tabular-nums">[C] Cidre ({cidreCount})</span>
+                  <span className="tabular-nums">
+                    [{glyph('cidre')}] Cidre ({cidreCount})
+                  </span>
                 </button>
 
                 <button
@@ -1115,53 +1296,23 @@ export const DiegeticHud: React.FC = () => {
           </div>
         </div>
 
-        {/* TOP-RIGHT: Understated Dark-Iron Buttons + Scrolling Circular Minimap */}
+        {/* TOP-RIGHT: Clean Diegetic Action Bar (Carte, Carnet, Options) + Scrolling Circular Minimap */}
         <div className="pointer-events-auto flex items-start gap-2.5">
           <div className="flex flex-col items-end gap-1.5 pt-0.5">
             <div className="flex items-center flex-nowrap gap-1 shrink-0">
-              {mode === 'FOOT' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      startBattle('boss');
-                    }}
-                    className="bd-button px-2 py-1.5 bg-[#1c0e10]/90 hover:bg-[#2d1316] text-[#e6c47c] border-[#8c2d2d] text-[11px] font-sans font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
-                    title="Affronter le Boss en 2 Phases : Le Sonneur Englouti d'Ys"
-                  >
-                    <Skull className="w-3.5 h-3.5 text-[#d95b5b] shrink-0" />
-                    <span className="hidden md:inline">Boss</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      startBattle('breach');
-                    }}
-                    className="bd-button px-2.5 py-1.5 bg-[#0e1417]/90 hover:bg-[#172226] text-[#5ccbc2] border-[#3d4d50] text-[11px] font-sans font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    title="Lancer un combat tactique contre les Spectres du Voile"
-                  >
-                    <Swords className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
-                    <span className="hidden lg:inline">Défier le Voile</span>
-                  </button>
-                </>
-              )}
-
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playUiClick();
                   toggleWorldMap();
                 }}
-                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                title="Carte du Finistère & Voyage rapide [M]"
+                className="bd-button px-2.5 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title={`Carte du Finistère & Voyage rapide [${glyph('map')}]`}
               >
                 <Map className="w-3.5 h-3.5 text-[#5ccbc2] shrink-0" />
                 <span className="hidden sm:inline">Carte</span>
                 <span className="px-1 bg-[#1e2629] border border-[#4a5458] text-[#e6c47c] font-bold text-[9px] leading-tight">
-                  M
+                  {glyph('map')}
                 </span>
               </button>
 
@@ -1171,8 +1322,8 @@ export const DiegeticHud: React.FC = () => {
                   soundEngine.playUiClick();
                   toggleLogbook();
                 }}
-                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                title="Carnet de bord & Reliques [Tab]"
+                className="bd-button px-2.5 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title={`Carnet de bord & Reliques [${glyph('logbook')}]`}
               >
                 <BookOpen className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
                 <span className="hidden sm:inline">Carnet</span>
@@ -1182,14 +1333,14 @@ export const DiegeticHud: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center flex-nowrap gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playUiClick();
                   toggleMusicMuted();
                 }}
-                className="bd-button p-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf]"
+                className="bd-button p-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] shrink-0"
                 title={
                   musicMuted
                     ? 'Réactiver la bande-son orchestrale'
@@ -1209,7 +1360,7 @@ export const DiegeticHud: React.FC = () => {
                   soundEngine.playUiClick();
                   toggleAudioMuted();
                 }}
-                className="bd-button p-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf]"
+                className="bd-button p-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] shrink-0"
                 title={
                   audioMuted
                     ? 'Réactiver les effets & tempête'
@@ -1229,22 +1380,11 @@ export const DiegeticHud: React.FC = () => {
                   soundEngine.playUiClick();
                   toggleSettings();
                 }}
-                className="bd-button p-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf]"
-                title="Audio, Graphismes, IA Gemini & Réglages"
+                className="bd-button px-2 py-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#dad1bf] text-[11px] font-sans flex items-center gap-1 whitespace-nowrap shrink-0"
+                title={`Options, Difficulté, Clavier & Sauvegarde [${glyph('settings')}]`}
               >
-                <Settings className="w-3.5 h-3.5 text-[#5ccbc2]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  resetSlice();
-                }}
-                className="bd-button p-1.5 bg-[#0f1316]/90 hover:bg-[#1a2024] text-[#b9b09e] hover:text-[#c89b4b]"
-                title="Changer de classe"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <Settings className="w-3.5 h-3.5 text-[#5ccbc2] shrink-0" />
+                <span className="hidden sm:inline">Options</span>
               </button>
             </div>
           </div>
@@ -1279,70 +1419,56 @@ export const DiegeticHud: React.FC = () => {
 
       {/* BOTTOM AREA */}
       <div className="flex items-end justify-between gap-4">
-        <div className="pointer-events-auto hidden sm:flex flex-col gap-1 max-w-[258px]">
-          <div className="bg-[#0b0e10]/80 backdrop-blur-[2px] border border-[#384043]/80 px-2.5 py-1.5 text-[11px] font-sans text-[#d5ccb8]/80 shadow-[0_4px_12px_rgba(0,0,0,0.75)]">
-            <button
-              type="button"
-              onClick={() => setControlsCollapsed((v) => !v)}
-              className="w-full flex items-center justify-between text-[#c89b4b] font-semibold uppercase tracking-wider text-[10px]"
-            >
-              <span>Commandes ({mode === 'BOAT' ? 'Barque' : 'AZERTY'})</span>
-              {controlsCollapsed ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-            {!controlsCollapsed && (
-              <div className="mt-1 space-y-0.5 text-[10.5px] leading-tight text-[#cfc7b6]/75">
-                {mode === 'BOAT' ? (
-                  <>
-                    <div>
-                      <strong className="text-[#ebe2cf]">Q / D</strong> : Barrer •{' '}
-                      <strong className="text-[#ebe2cf]">Z / S</strong> : Poussée
-                    </div>
-                    <div>
-                      <strong className="text-[#c89b4b]">ESPACE</strong> : Ramer en rythme
-                    </div>
-                    <div>
-                      <strong className="text-[#5ccbc2]">B</strong> : Écoper la cale •{' '}
-                      <strong className="text-[#ebe2cf]">E</strong> : Accoster
-                    </div>
-                    <div>
-                      <strong className="text-[#c89b4b]">M</strong> : Carte •{' '}
-                      <strong className="text-[#ebe2cf]">Tab</strong> : Carnet
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div>
-                      <strong className="text-[#ebe2cf]">Z Q S D</strong> : Marcher •{' '}
-                      <strong className="text-[#ebe2cf]">Shift</strong> : Courir
-                    </div>
-                    <div>
-                      <strong className="text-[#ebe2cf]">Flèches / Souris</strong> : Caméra •{' '}
-                      <strong className="text-[#ebe2cf]">Espace</strong> : Esquive
-                    </div>
-                    <div>
-                      <strong className="text-[#c89b4b]">E</strong> : Interagir •{' '}
-                      <strong className="text-[#ebe2cf]">F</strong> : Lanterne •{' '}
-                      <strong className="text-[#5ccbc2]">R</strong> : Sort
-                    </div>
-                    <div>
-                      <strong className="text-[#e6c47c]">C</strong> : Cidre de Ker-Ys •{' '}
-                      <strong className="text-[#c89b4b]">M</strong> : Carte •{' '}
-                      <strong className="text-[#ebe2cf]">Tab</strong> : Carnet
-                    </div>
-                  </>
-                )}
+        {/* BOTTOM-LEFT: Contextual First-Time Diegetic Tutorial Prompt (dismissible) */}
+        <div className="pointer-events-auto hidden sm:flex flex-col gap-1.5 w-[264px]">
+          {activeTutorialId ? (
+            (() => {
+              const card = getTutorialCard(activeTutorialId, glyph, isGamepad);
+              return (
+                <div className="bd-panel-parchment px-3 py-2.5 border-[#c89b4b]/65 shadow-[0_6px_18px_rgba(0,0,0,0.85)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-serif text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#e6c47c]">
+                      {card.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        dismissActiveTutorial();
+                      }}
+                      className="p-0.5 text-parchment/60 hover:text-[#e6c47c] transition-colors"
+                      aria-label="Fermer l'indication"
+                      title="Fermer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="font-body text-[11.5px] leading-snug text-[#dfd6c3]/85">
+                    {card.body}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-parchment/15">
+                    {card.keys.map((k) => (
+                      <span
+                        key={k.label}
+                        className="inline-flex items-center gap-1 text-[10px] font-sans text-[#d6ccb8]/85"
+                      >
+                        <kbd className="px-1.5 py-[1px] bg-[#0a0d0f] border border-[#c89b4b]/55 text-[#f0d388] font-bold">
+                          {k.key}
+                        </kbd>
+                        <span>{k.label}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            !pointerLocked &&
+            !isGamepad && (
+              <div className="px-2 py-0.5 bg-[#090c0e]/70 border border-parchment/10 text-[9.5px] font-sans text-parchment/50 w-fit">
+                Clic scène : caméra libre • Clic D / Flèches : orbite
               </div>
-            )}
-          </div>
-
-          {!pointerLocked && (
-            <div className="px-2 py-0.5 bg-[#090c0e]/75 border border-parchment/10 text-[9.5px] font-sans text-parchment/55">
-              Clic scène : caméra libre • Clic droit ou Flèches : orbite douce
-            </div>
+            )
           )}
         </div>
 
@@ -1351,7 +1477,7 @@ export const DiegeticHud: React.FC = () => {
           {interactPrompt && (
             <div className="bd-panel-parchment px-4 py-2 flex items-center gap-2.5 border-[#c89b4b]/70 shadow-[0_0_18px_rgba(200,155,75,0.18)]">
               <span className="px-2 py-0.5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-xs border border-black">
-                E
+                {glyph('interact')}
               </span>
               <div>
                 <div className="font-serif text-sm font-bold text-[#eae1ce] leading-tight">
@@ -1417,7 +1543,7 @@ export const DiegeticHud: React.FC = () => {
               <div className="flex items-center justify-between text-[11px] font-sans">
                 <span className="text-parchment/75">
                   <kbd className="px-1.5 py-0.5 bg-[#090c0e] border border-parchment/25 text-[#c89b4b] font-bold">
-                    ESPACE
+                    {glyph('row')}
                   </kbd>{' '}
                   dans la zone dorée pour souquer
                 </span>
@@ -1441,7 +1567,7 @@ export const DiegeticHud: React.FC = () => {
                   )}
                   {boatWaterPct > 20 && (
                     <span className="px-1.5 py-0.5 bg-[#122229] border border-[#5ccbc2]/50 text-[#9bd4d8] font-semibold">
-                      [B] Écoper
+                      [{glyph('bail')}] Écoper
                     </span>
                   )}
                 </div>
@@ -1450,7 +1576,7 @@ export const DiegeticHud: React.FC = () => {
           )}
         </div>
 
-        <div className="hidden sm:block w-[220px]" />
+        <div className="hidden sm:block w-[264px]" />
       </div>
     </div>
   );

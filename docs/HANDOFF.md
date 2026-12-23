@@ -1,6 +1,6 @@
-# PENN-AR-BED : LE VOILE D'YS — V14 Developer Handoff Guide
+# PENN-AR-BED : LE VOILE D'YS — V15 Developer Handoff Guide
 
-This document gives a fresh conversation or contributor everything needed to start **V14** with zero lost context.
+This document gives a fresh conversation or contributor everything needed to start **V15** with zero lost context.
 
 ---
 
@@ -11,20 +11,22 @@ This document gives a fresh conversation or contributor everything needed to sta
 - **Active Repository:** `https://github.com/YankiUXO/penn-ar-bed-crozon` (`main` branch, auto-deployed to GitHub Pages via `.github/workflows/deploy-pages.yml`).
 - **Live GitHub Pages URL:** `https://yankiuxo.github.io/penn-ar-bed-crozon/`
 - **CRITICAL SCOPE BOUNDARY:** Do **NOT** touch the older, separate repository `YankiUXO/penn-ar-bed`.
-- **Current Deployed State:** **V13 ("Épreuves du Voile & Pierres Maudites")** deployed on `main`, succeeding V12, V11 (`4f87ab4`), V10 (`ae8b7e3`), and V9 (`2e5844b`).
+- **Current Release State:** **V14 ("L'Éveil du Veilleur")** on branch `v14-eveil-du-veilleur` (PR to `main` at `88639f2`), succeeding V13 (`88639f2`), V12, V11 (`4f87ab4`), V10 (`ae8b7e3`), and V9 (`2e5844b`).
 
 ---
 
-## 2. Tech Stack, Commands & Optional Fresh-VM Tooling
+## 2. Tech Stack, Commands & External Asset Specs
 
-- **Stack:** Vite 6 + React 18 + TypeScript 5.7 + Three.js 0.170 / React Three Fiber 8 (`@react-three/drei`) + Zustand 5 + Tailwind CSS 3.4 + self-hosted `@fontsource/{cinzel,crimson-pro,inter}`.
+- **Stack:** Vite 6 + React 18 + TypeScript 5.7 + Three.js 0.170 (`MeshoptDecoder` bundled offline) / React Three Fiber 8 (`@react-three/drei`) + Zustand 5 + Tailwind CSS 3.4 + self-hosted `@fontsource/{cinzel,crimson-pro,inter}`.
 - **Standard commands** (run in the repo root):
   ```bash
   npm install
   npm run dev                 # serves http://localhost:5173
   npx tsc --noEmit && npm run build
   npm run preview             # serves http://localhost:4173
+  npm run build:itch          # builds dist/ and packs /tmp/penn-ar-bed-crozon-v14-itch.zip
   ```
+- **External Assets & Playtest Guide:** See [`docs/EXTERNAL_ASSETS_SPEC.md`](./EXTERNAL_ASSETS_SPEC.md) for the complete drop-in specification for external DAW regional music (`public/audio/tracks.json`, `-14 LUFS`, 44.1/48 kHz, 128–160 kbps MP3), Blender/Mixamo 24-deform-bone + 3-socket rig & animation contract, `registerCustomModelUrl` hot-testing, and the V14 Human Playtest Checklist.
 - **Reproducible Real-DEM Baker (build-time only — zero runtime network calls!):**
   ```bash
   sudo apt-get install -y python3-numpy python3-pil
@@ -42,112 +44,106 @@ This document gives a fresh conversation or contributor everything needed to sta
     | `finistere_masks.png` | `168,854` B | `512×512` RGBA (`R`: biome scalar `0` coastal / `128` landes / `255` pale-quartzite tors; `G`: beaten trail mask; `B`: Yeun Elez bog mask `>= 180` submerged, `64..180` wet margins; `A`: `128 + round(cliffWeight * 127)`, **always `>= 128`**) |
     | `finistere_parchment_map.png` | `714,696` B | `1024×1024` zero-text Franco-Belgian BD parchment chart (shared by minimap & `[M]` World Map) |
     | `finistere_meta.json` | `15,302` B | Schema `11.0` world contract, encoding spec, tile provenance & compression note |
-- **Optional Blender 4.0 / Audio VM tooling** (only needed when rebuilding `.glb` models or FluidSynth `.mp3` tracks — prebuilt assets are already committed in `public/`):
+- **Optional Blender 4.0 / Audio / glTF-Transform VM Tooling** (only needed when rebuilding `.glb` models or FluidSynth `.mp3` tracks — prebuilt WebP/meshopt assets are already committed in `public/`):
   ```bash
   sudo apt-get update && sudo apt-get install -y blender python3-numpy python3-pil fluidsynth fluid-soundfont-gm ffmpeg
   python3 scripts/generate_char_textures.py   # 74 1024px PBR PNGs into /tmp/pab_char_pbr_textures/
-  # V10 heroes, NPCs & boat:
   blender -b --python scripts/blender_build_characters.py -- --render-preview
   blender -b --python scripts/blender_build_katell.py -- --render-preview
   blender -b --python scripts/blender_build_boat.py -- --render-preview
   blender -b --python scripts/blender_build_villagers.py -- --render-preview
-  # V12 enemies, boss & Frère Ronan (isolated caches, never commit /tmp/*):
   blender -b --python scripts/blender_build_enemies.py -- --render-preview
   blender -b --python scripts/blender_build_hermit.py -- --render-preview
+  # Re-compress GLBs with EXT_meshopt_compression + WebP (via /tmp install of @gltf-transform/cli, never in package.json)
   ```
   - Reference VM versions: Blender `4.0.2`, Node `22.23.5`, npm `12.2.2`, FluidSynth `2.3.4`, FFmpeg `6.1.1`, SoundFont `/usr/share/sounds/sf2/FluidR3_GM.sf2`.
-  - Isolated `/tmp/` caches:
-    - Shared PBR stems: `/tmp/pab_char_pbr_textures/` (`74` `1024×1024` PNGs across `22` stems via `scripts/generate_char_textures.py`).
-    - V10 builders: `/tmp/pab_char_pbr_opt_heroes`, `/tmp/pab_char_pbr_opt_katell`, `/tmp/pab_boat_pbr_opt`, `/tmp/pab_villagers_pbr_opt`.
-    - V12 `blender_build_enemies.py`: `/tmp/pab_enemies_pbr_tex/`, `/tmp/pab_enemies_previews/`, `/tmp/pab_enemies_preview.png` (`WEBP_QUALITY=80`, 1024px albedo/normal & 512px ORM/emissive).
-    - V12 `blender_build_hermit.py`: `/tmp/pab_hermit_pbr_opt/`, `/tmp/pab_hermit_previews/`, `/tmp/pab_hermit_preview.png` (reuses 7 shared stems + newly generated `face_ronan`, `face_ronan_roughness >= 188`).
   - Headless browser QA: Python Playwright + Chromium (`/opt/pyenv/shims/python3` with `playwright`). Do **not** install Node Playwright into `package.json`.
 
 ---
 
 ## 3. Architecture & File Map
 
-### Bootstrap, Fonts & Root
-- `index.html` *(V12)* — Removed all 3 external Google Fonts `<link>` tags; **`0` external network requests** at runtime.
-- `src/index.css` *(V12)* — Self-hosted `@fontsource` `latin-*.css` imports before `@tailwind base;`: **Cinzel** (`500`, `600`, `700`, `800`), **Crimson Pro** (`400`, `600`, `400-italic`), **Inter** (`400`, `500`, `600`). Covers `U+0000-00FF` (French accents & guillemets), `U+0152-0153` (`Œ`/`œ`, verified in `CHŒUR`), and `U+2000-206F` (`’`, `—`, `–`, `…`). Relative `url(./*.woff2)` paths bundle cleanly under `base: './'`.
-- `src/main.tsx` — **Async bootstrap** *(unchanged from V11)*: awaits `loadFinistereWorldData()` before dynamic `import('./App')` so `worldColliders.ts` and all static scene placements always sample real baked DEM heights on first import (falls back cleanly to V10 core if fetch fails).
-- `src/App.tsx` *(V13)* — Global `Tab` (Logbook), `M` (`KeyM`, World Map), `Escape` (Settings → BountyBoard → WorldMap → Logbook → Dialogue), `Space` (skip Beacon Cutscene), and **`C` (`KeyC`, FOOT mode `useExplorationCidre()`)** bindings; mounts `<WorldMapModal />`, `<BountyBoardModal />`, and routes `activeNpc === 'ronan'` to `<HermitDialogueModal />` (otherwise `<DialoguePanel />`).
+### Bootstrap, Bundling, Fonts & Root
+- `index.html` *(V12)* — Zero external font/CDN `<link>` tags; **`0` external network requests** at runtime.
+- `vite.config.ts` *(V14)* — `base: './'` plus deterministic `manualChunks` splitting:
+  - **`boot`** (`8.47 kB` / `3.84 kB` gz): isolates Vite `preload-helper`, `src/config/finistereDem.ts`, and `src/ui/LoadingScreen.tsx` so `index-*.js` (`1.95 kB`) **never** statically imports `game-core`, `game-ui`, `worldColliders.ts`, or `App.tsx` before `await loadFinistereWorldData()` finishes!
+  - **`App`** (`85.93 kB`), **`game-core`** (`294.28 kB`), **`game-world`** (`269.86 kB`), **`game-battle`** (`245.52 kB`), **`game-ui`** (`233.61 kB`), **`game-characters`** (`30.01 kB`), **`vendor-r3f`** (`130.92 kB`), **`vendor-react`** (`171.20 kB`), **`vendor-three`** (`756.37 kB`).
+- `src/index.css` *(V12)* — Self-hosted `@fontsource` `latin-*.css` imports before `@tailwind base;`: **Cinzel** (`500`, `600`, `700`, `800`), **Crimson Pro** (`400`, `600`, `400-italic`), **Inter** (`400`, `500`, `600`). Covers `U+0000-00FF`, `U+0152-0153` (`Œ`/`œ`), and `U+2000-206F`.
+- `src/main.tsx` *(V14)* — Mounts `<LoadingScreen />` immediately during V11 async DEM bootstrap (`await loadFinistereWorldData()` strictly before dynamic `import('./App')`).
+- `src/App.tsx` *(V14)* — Orchestrates the complete indie RPG lifecycle: `LoadingScreen` boot handoff (`preloadBootAssets`) → `TitleScreen` → `ClassSelectScreen` → `opening_pan` → `playing` → `ending_climax` → `VictoryOverlay`. Wires global Keyboard (`Tab`, `M`, `C`, `Escape`, `Space` skip) + Gamepad (`A` skip, `Start` options, `Select` map, `DPAD_UP` logbook, `B` back) bindings, explicit `activeNpc` (`'yann' | 'katell' | 'ronan'`) modal routing, and dynamic `musicEngine.setMusicContext(...)` transitions.
+- `scripts/pack_itch.mjs` *(NEW, V14)* — Pure-Node (zero extra deps) itch.io archive packager invoked by `npm run build:itch`, writing `/tmp/penn-ar-bed-crozon-v14-itch.zip` with exact size breakdown.
 
 ### Config (`src/config/`)
-- `src/config/finistereDem.ts` — Pure loader/sampler for `public/world/finistere_dem.bin` & `finistere_masks.png` via `${BASE_URL}world/...` (`flipY = false`, `NoColorSpace`). Duplicated bounds constants avoid circular deps with `crozonWorld.ts` *(unchanged from V11)*.
-- `src/config/crozonWorld.ts` *(V13)* — `1,280 × 1,280m` Finistère contract (`x ∈ [-560, 720]`, `z ∈ [-320, 960]`, `16×16` chunks × `80m`), water tables (`WATER_LEVEL = 0.0`, `CREEK_WATER_LEVEL = 6.75`, `YEUN_WATER_LEVEL = 22.0`), V10 inner core preservation box (`z <= 24.0` bit-for-bit intact), `WORLD_REGIONS` (**9**), `LORE_STELES` (**10**), `PIERS` (**4**), `BRIDGES` (`creek_bridge`), `CAUSEWAYS` (**3**), `DISCOVERABLE_CALVAIRES` (**4**), `FAST_TRAVEL_POINTS` (**10**), `TRAIL_POLYLINES` (**8** synced to DEM), `SEA_STACKS` (**10**). V13 appends **`WAYSIDE_SITES` (8 sites: 4 `pierre_maudite` + 4 `petit_dolmen`, `ringRadius: 5.0`, `xpReward`, `enemies`, `dropConsumables`, `afflictionId`)**, `WaysideSiteId`, `WaysideSiteKind`, `EnemyArchetypeId` (`+= 'hurleur_voile' | 'garde_cairn' | 'lame_brume'`), and `getWaysideSiteById`.
-- `src/config/chunkScatter.ts` *(V13)* — Deterministic per-chunk (`80×80m`) pure-TS scatter generator (zero Three.js runtime deps, LRU cache `64` entries) outputting props + **1:1 `DynamicColliderSpec[]`**. Appends `[ws.x, ws.z, 8.5]` exclusions for all 8 `WAYSIDE_SITES`.
-- `src/config/worldColliders.ts` *(V13)* — Single-source-of-truth pure module shared by rendering & physics:
-  - **`COLLIDER_STATS`: `320` static colliders** (V12's `312` + `8` new V13 megalith circle colliders `wayside_${site.id}`, `r = 1.45m` for `petit_dolmen` / `0.95m` for `pierre_maudite`, `blocksCamera: true`, plus `6.5m` random boulder clearing around wayside sites/`ws_crozon_moor`).
-  - Exports `TAVERN_BOUNTY_BOARD_LOCAL` / `_WORLD`, `BRASPARTS_HERMIT_LOCAL` / `_WORLD`, and `BRASPARTS_BELL_PULL_LOCAL` / `_WORLD`.
-  - Dynamic chunk collider pool (`registerChunkColliders` / `unregisterChunkColliders`), static `4m` spatial hash grid, zero-alloc `resolvePlayerMovement` (`PLAYER_RADIUS = 0.42m`), `resolveCameraSpringArm`, `isInsideTavern`, `isInsideChapel`, `isInsideBraspartsChapel`, `isInsideV10Core`.
-- `src/config/consumables.ts` *(NEW, V13)* — Exports `ConsumableId` (`'cidre_ker_ys' | 'baume_tourbe' | 'huile_lanterne' | 'sel_iroise'`), `ConsumableInventory`, `CONSUMABLE_MAX_CARRY = 3`, `LANTERN_HEAL_MAX_CHARGES = 2`, `BASE_CONSUMABLE_STOCK = { cidre_ker_ys: 2, baume_tourbe: 1, huile_lanterne: 1, sel_iroise: 1 }`, `CONSUMABLES_CATALOG`, `CONSUMABLE_LIST`, `createBaseConsumables`, `restockConsumablesToBase`, `addConsumable`, `sanitizeConsumables`.
-- `src/config/progression.ts` *(NEW, V13)* — Exports `MAX_RANK = 6`, `RANK_XP_THRESHOLDS = [0, 90, 210, 360, 540, 750]`, `XP_REWARDS`, `RankProgressInfo`, `computeRankFromXp`, `getRankHpMultiplier` (`+8%/rank`), `getRankAtkMultiplier` (`+6%/rank`), `getRankProgress`, `ClassMasteryDef`, and **`CLASS_MASTERIES`** (4 Rank-5 class masteries: *Cœur de Menhir*, *Souffle du Suroît*, *Cantique du Sanctuaire*, *Faucheur de l'Annwn*).
-- `src/config/relics.ts` *(V13)* — **9 *Relics d'Ys*** (`RELIC_LIST`, length `9`, including `echo_saint_michel` `+15%` max HP / `+25%` skill damage) plus **`AfflictionId`, `AfflictionDef`, `AFFLICTIONS_CATALOG`** (`brulure_sel`, `froid_marais`, `carapace_quartz`, `voile_airain`) with relic & consumable counter synergies (`compas_amers` `+18%` battle QTE widening, `echo_saint_michel` Boss P2 *Voile d'Airain* shatter).
-- `src/config/bounties.ts` *(V12)* — `BountyId`, `BountyStatus`, `BOUNTIES_CATALOG`, `BOUNTY_LIST`, `countFinistereSeals`, `getBountyStatus`.
+- `src/config/finistereDem.ts` — Pure loader/sampler for `public/world/finistere_dem.bin` & `finistere_masks.png` via `${BASE_URL}world/...` (`flipY = false`, `NoColorSpace`). Isolated in `boot` chunk.
+- `src/config/crozonWorld.ts` *(V13)* — `1,280 × 1,280m` Finistère contract (`x ∈ [-560, 720]`, `z ∈ [-320, 960]`, `16×16` chunks × `80m`), water tables (`WATER_LEVEL = 0.0`, `CREEK_WATER_LEVEL = 6.75`, `YEUN_WATER_LEVEL = 22.0`), V10 inner core preservation (`if (z <= 24.0) return hCoast;`), `WORLD_REGIONS` (**9**), `LORE_STELES` (**10**), `PIERS` (**4**), `BRIDGES` (`creek_bridge`), `CAUSEWAYS` (**3**), `DISCOVERABLE_CALVAIRES` (**4**), `FAST_TRAVEL_POINTS` (**10**), `TRAIL_POLYLINES` (**8**), `SEA_STACKS` (**10**), and `WAYSIDE_SITES` (**8**: 4 `pierre_maudite` + 4 `petit_dolmen`).
+- `src/config/chunkScatter.ts` *(V13)* — Deterministic per-chunk (`80×80m`) pure-TS scatter generator (LRU cache `64`) with 1:1 `DynamicColliderSpec[]` and wayside exclusions.
+- `src/config/worldColliders.ts` *(V13)* — Single-source-of-truth pure module: **`COLLIDER_STATS.total === 320`** static colliders, dynamic chunk collider pool, `4m` spatial hash grid, zero-alloc `resolvePlayerMovement` & `resolveCameraSpringArm`.
+- `src/config/difficulty.ts` *(NEW, V14)* — 3 difficulty modes:
+  - **`recit`** (*Récit*): `timingMultiplier: 1.4` (`+40%`), `enemyDamageMultiplier: 0.75` (`-25%`), `enemyHpMultiplier: 1.0`, `bossSlowMoScale: 1.0`.
+  - **`veilleur`** (*Veilleur*, default V13 balance): `1.0 / 1.0 / 1.0 / 1.0`.
+  - **`annwn`** (*Annwn*): `timingMultiplier: 0.85` (`-15%`), `enemyDamageMultiplier: 1.25` (`+25%`), `enemyHpMultiplier: 1.25` (`+25%`), `bossSlowMoScale: 0.35`.
+  - Exports `DIFFICULTIES`, `DIFFICULTY_LIST`, `isDifficultyId`, `getDifficultyConfig`, `pickLowerDifficulty`.
+- `src/config/yannDialogue.ts` *(NEW, V14)* — Crafted offline branching RPG dialogue tree for Yann le Veilleur (class-specific openings & bond branches, trust/mood/suspicion/secret progression, integrated Sang-Froid QTE nodes, Finistère seal & wayside awareness, `.webp` logbook art refs).
+- `src/config/katellDialogue.ts` *(NEW, V14)* — Crafted offline branching RPG dialogue tree for Katell la Guérisseuse (class-specific greetings & ash readings, sanctuary restock branch, mood transitions, Sang-Froid verse QTE, provisions lore, `.webp` logbook art refs).
 - `src/config/hermitDialogue.ts` *(V12)* — Zero-LLM branching dialogue tree for Frère Ronan.
-- `src/config/classes.ts` *(V13)* — 4 playable Breton classes (*Garde-Menhir*, *Passeur d'Écume*, *Barde-Tisseur*, *Ombrier du Yeun*). Extends `battleSkills` to 3-tuple with `unlockRank?: number` and 4 Rank-3 skills: `seisme-alignements`, `vague-iroise`, `requiem-ys`, `moisson-seuil`.
+- `src/config/consumables.ts`, `src/config/progression.ts`, `src/config/relics.ts` (`9` relics + `4` afflictions), `src/config/bounties.ts`, `src/config/classes.ts` *(V14: `.webp` art refs; 4 playable Breton classes w/ Rank-3 skills & Rank-5 masteries)*.
 
 ### State, Persistence & Local AI (`src/state/`, `src/ai/`)
-- `src/state/saveSystem.ts` *(V13)* — `localStorage` persistence under **`SAVE_KEY = 'pab_v13_save'`** (`SAVE_VERSION = 13`) with seamless auto-migration from **`LEGACY_V12_SAVE_KEY = 'pab_v12_save'`**. Exports `SaveDataV13`, `SaveSummary` (with `rank`, `xp`, `purifiedWaysidesCount`), `computeEffectiveMaxHp(classId, relics, rank = 1)`, `saveExpeditionToStorage`, `loadSavedExpedition`, `getSaveSummary`, `clearSavedExpedition` (clears both keys), `formatSaveTimestamp`.
-- `src/state/gameStore.ts` *(V13)* — Adds `wayside` encounter & staging (`site.x + cos*5.2`, `site.z - sin*5.2`), `'consumable'` cinematic kind, `WaysideSiteId` prompts, enemy `archetypeId`/`armorKind`/`armorActive`, `BattleState` V13 fields (`waysideSiteId`, `encounterTier`, `lanternHealChargesLeft`, `playerAfflictions`, `lanternOilBoostTurns`, `lastVictoryRewards`), telegraph V13 fields (`feintBeat`, `feintStutterActive`, `strikeFlashActive`, `tierLabel`), `runtimeState.waysideAmbushGraceTimer` (`3.0s`), `xp`, `rank`, `consumables`, `purifiedWaysides`, `xpClaimedBounties`, `activeRankUpBanner`. Persistent HP carry-through (no auto-full-heal on combat entry/victory), sharp tier scaling, first-clear XP/drops/bounties (`+20 XP` steles/Brasparts/bounties), nearest-sanctuary defeat respawn (`75% PV`, full stamina, base restock, zero XP/relic loss), `startWaysideBattle`, `grantXp`, `useExplorationCidre`, `consumeBattleItem`, `restAtSanctuary` (delegated by Katell/Tavern/Frère Ronan; `fastTravelTo` stays non-healing/non-restocking).
-- `src/state/eventBus.ts` *(V13)* — Adds `'RANK_UP'`, `'CONSUMABLE_USED'`, and `'WAYSIDE_PURIFIED'` alongside V12/V10 events.
-- `src/ai/yannMemory.ts`, `src/ai/katellMemory.ts`, `src/ai/llmBridge.ts` *(unchanged from V12)*.
+- `src/state/saveSystem.ts` *(V14)* — `localStorage` persistence under **`SAVE_KEY = 'pab_v14_save'`** (`SAVE_VERSION = 14`) with seamless auto-migration from both **`LEGACY_V13_SAVE_KEY = 'pab_v13_save'`** and **`LEGACY_V12_SAVE_KEY = 'pab_v12_save'`** (also normalizing legacy `art/*.jpeg` logbook paths to `.webp`). `clearSavedExpedition()` removes all 3 keys (`pab_v14_save`, `pab_v13_save`, `pab_v12_save`).
+- `src/state/gameStore.ts` *(V14)* — Adds `screenPhase` (`'title' | 'class_select' | 'opening_pan' | 'playing'`), `difficulty` & `lowestDifficultyUsed` (tracks lowest difficulty used during run for Victory crest), `keyboardLayout` (`'azerty' | 'qwerty'`), `seenTutorials` & `activeTutorialId` (`'movement' | 'interact' | 'cidre' | 'boat' | 'combat_defense'`), `endingClimaxActive`, `skipOpeningPan` / `finishOpeningPan` / `startEndingClimax` / `skipEndingClimax` / `finishEndingClimax`, Yann & Katell tree node states + `selectYannChoice` / `selectKatellChoice` / `completeDialogueQte`, and zero-GC `runtimeState` fields (`weaponTrailActive`, `weaponTrailColor`, `weaponTrailIntensity`, `weaponSocketBasePos`, `weaponSocketTipPos`, `hitStopTimer`, `cameraPunchIntensity/DirX/DirZ`, `parryFlashTimer`).
+- `src/state/eventBus.ts`, `src/ai/yannMemory.ts`, `src/ai/katellMemory.ts`, `src/ai/llmBridge.ts` *(V14: `.webp` art refs; powers the secondary `Parole libre` tab)*.
 
 ### Engines (`src/engine/`)
-- `src/engine/tps/useTpsController.ts` *(V13)* — Decays `waysideAmbushGraceTimer`, triggers `< 5.0m` ambush on unpurified `WAYSIDE_SITES` (skirting outside `5.0m` shows opt-in `[E]` prompt without ambush; purified sites allow opt-in replay without XP), updates Tavern Hearth & Katell prompt sublabels (`Vitalité & provisions`).
-- `src/engine/nautical/useBoatController.ts` *(unchanged from V12)*.
-- `src/engine/battle/battleController.ts` *(V13)* — Adds `HURLEUR_INTENTS`, `GARDE_CAIRN_INTENTS`, `LAME_BRUME_INTENTS` + `beatTempos` feint stutter (`progress = 0.45`, `0.34s` pause, `1.22×` snap + `playFeintStutterCue` / `strikeFlashActive` / `playStrikeImpactCue`). Per-tier defense timing & micro-slowmo (`wayside` ~200ms parry / ~360ms dodge, `shrine` ~145ms / ~260ms, `boss` P1/P2 ~120ms / ~215ms) + tightened Attack QTE (`0.115` / `0.095` / `0.092` tolerance, `compas_amers` `+18%`, `huile_lanterne` `+22%`, `froid_marais` `-10%`). Enforces Rank ATK/Break scaling, Rank-3 gating & all 4 Rank-3 skills, all 4 Rank-5 masteries, regional afflictions (`brulure_sel` DoT/weakened guard, `froid_marais` `-1` Élan regen, `carapace_quartz` `-45%` DR), Boss P2 `voile_airain` (`-40%` DR, halved with 4+ relics, shattered +`65` Break with `echo_saint_michel`), Lanterne d'Ys `2`-charge cap, `chooseConsumable(id)` (`1.15s` cinematic), and non-mutating `lastVictoryRewards` preview in `enterVictory()`.
-- `src/engine/battle/useBattleCamera.ts` *(V13)* — Adds `'seisme-alignements'`, `'vague-iroise'`, `'requiem-ys'` to `isRangedOrAoeSkill`, frames `'consumable'` (`sel_iroise` targets enemy).
-- `src/engine/audio/soundEngine.ts` *(V13)* — Adds `playFeintStutterCue()`, `playStrikeImpactCue(isCrimson)`, `playConsumableUse(id)`, `playRankUpFanfare()`, `playWaysidePurified()` and binds `RANK_UP`, `CONSUMABLE_USED`, `WAYSIDE_PURIFIED`.
-- `src/engine/shaders/bdMaterials.ts`, `src/engine/shaders/BdPostProcess.tsx`, `src/engine/audio/musicEngine.ts`.
+- `src/engine/input/inputManager.ts` *(NEW, V14)* — Standard W3C Gamepad API (`navigator.getGamepads()`, `0.18` radial deadzone, zero-GC `pollGamepadFrame()` w/ same-frame guard, rising-edge `subscribeGamepadButtons`), AZERTY/QWERTY keyboard layout (`pab_v14_keyboard_layout`, default `'azerty'`), and live auto-switching glyphs via `useInputPrompts()` (`useSyncExternalStore`) + `getActionGlyph`.
+- `src/engine/tps/useTpsController.ts` *(V14)* — Full AZERTY/QWERTY + Gamepad exploration controls, gated by `screenPhase === 'playing'` & `!endingClimaxActive`, triggers first-time tutorials (`movement`, `interact`, `cidre`), and drives regional `musicEngine.setMusicContext(...)` across all Finistère biomes.
+- `src/engine/nautical/useBoatController.ts` *(V14)* — AZERTY/QWERTY + Gamepad sailing controls, `'boat'` tutorial trigger, and 5.5s in-engine **Passe du Large Ending Climax** boat glide (`startEndingClimax()` → glide past beacons toward Drowned Spires of Ys → `finishEndingClimax()`).
+- `src/engine/battle/battleController.ts` *(V14)* — Applies difficulty `timingMultiplier`, `enemyDamageMultiplier`, `enemyHpMultiplier`, and `bossSlowMoScale`; drives `WeaponSocket` trail activation, hit-stop (`hitStopTimer`), directional camera punch, parry flash burst (`parryFlashTimer`), and `'combat_defense'` tutorial trigger alongside all V13 feints/afflictions/consumables/ranks.
+- `src/engine/battle/useBattleCamera.ts` *(V14)* — Adds `TITLE_ORBIT` stormy Crozon Cove orbit, skippable 5.5s `OPENING_PAN` Bezier sweep into Hameau de Ker-Ys, 5.5s `ENDING_CLIMAX` nautical sweep (enhanced framing for `trueEndingArmed`), and zero-GC hit-stop camera punch + parry snap.
+- `src/engine/audio/musicEngine.ts` *(V14)* — Reads `public/audio/tracks.json` manifest once on audio unlock (`installed: false` entries fall back cleanly to `theme_exploration.mp3` with **0 404s**) and runs a dual-deck equal-power crossfader (`setMusicContext`) across `menu`, `hamlet_tavern`, `cove`, `pen_hir`, `yeun_elez`, `brasparts`, `roch_ruz`, `battle`, and `boss_phase2`.
+- `src/engine/audio/soundEngine.ts` *(V14)* — Adds stylized procedural Breton character motifs (`playCharacterMotif` for Yann, Katell, Frère Ronan), `playVoiceClip` hook, `playParryFlashAccent`, and `playHitStopPunch`.
+- `src/engine/shaders/bdMaterials.ts`, `src/engine/shaders/BdPostProcess.tsx`.
 
 ### 3D Scene (`src/scene/`)
-- `src/scene/characterLoader.ts` *(unchanged from V12)*.
-- `src/scene/WraithEntities.tsx` *(V13)* — Adds 8 distance-culled (`> 95m`, `FOOT`-only) unpurified wayside `OverworldGuardians`, `BattleWraithRig` archetype visuals (`hurleur_voile`, `garde_cairn`, `lame_brume` reusing existing GLBs with distinct tints/emissives/scales), and amber `0xf59e0b` pulsing telegraph halo/lightning during `feintStutterActive`.
-- `src/scene/HermitNpc.tsx`, `src/scene/GameCanvas.tsx`, `src/scene/PlayerRig.tsx`, `src/scene/YannNpc.tsx` *(unchanged from V12)*.
-- `src/scene/CrozonCountryside.tsx` *(V13)* — Adds `ws_crozon_moor` flora exclusion and `<WaysideCursedSites>` rendering 4 tapered `pierre_maudite` runestones + 4 mossy trilithon `petit_dolmen` monuments with inked outlines, terrain-hugging `5m` cursed violet-cyan GLSL rings (switching to calm moss-gold base glow when purified), `> 110m` culling, guarded `.toNonIndexed()`, and full disposal.
-- `src/scene/FinistereLandmarks.tsx`, `src/scene/BretonWildlife.tsx` *(unchanged from V12)*.
-- `src/scene/BattleVfxStage.tsx` *(V13)* — **Fixed all 6 pre-existing inverted GLSL `smoothstep(hi, lo, x)` calls** (old L870/L877/L924/L967/L969/L1010 → strictly ascending `1.0 - smoothstep(lo, hi, x)`). Added `consumable` aura burst (`sel_iroise` target sparks) and pre-allocated zero-GC full-disposal bespoke VFX for all 4 Rank-3 skills (`seisme-alignements`, `vague-iroise`, `requiem-ys`, `moisson-seuil`), fixing 4 `yaw` → `stageYaw` references during QA.
-- `src/scene/FinistereTerrain.tsx`, `src/scene/FinistereScatter.tsx`, `src/scene/CrozonCove.tsx` *(unchanged from V11)*.
-- `src/scene/CrozonFloraAndRocks.tsx`, `src/scene/TavernPatrons.tsx`, `src/scene/BoatEntity.tsx`, `src/scene/KatellNpc.tsx`, `src/scene/characterMeshes.ts`, `src/scene/characterTextures.ts`.
+- `src/scene/characterLoader.ts` *(V14)* — Self-hosted `MeshoptDecoder` (`three/examples/jsm/libs/meshopt_decoder.module.js`, zero external fetches); exports `preloadBootAssets(classId, onProgress)` (preloading only selected hero + `npc_katell`, `npc_yann`, `prop_breton_boat`), `preloadModelOnDemand`, `isModelLoaded`, `registerCustomModelUrl`, and `BoneOverlaySlot` helpers.
+- `src/scene/PlayerRig.tsx` *(V14)* — Read-only `WeaponSocket` binding (preserving `BoneOverlaySlot`, zero bone `.rotation` mutation after `mixer.update`), per-class blade base/tip calibration, zero-GC per-frame export into `runtimeState.weaponSocketBasePos`/`weaponSocketTipPos`, and `hitStopTimer` timeScale freeze.
+- `src/scene/BattleVfxStage.tsx` *(V14)* — Pre-allocated zero-GC 20-slot `WeaponSocket`-anchored weapon trail ribbon (`DynamicDrawUsage` quad ring buffer + strictly-ascending-`smoothstep` BD ink-energy shader) and crisp `parryFlashTimer`-driven parry flash impact burst (billboard starburst + angular hex shock ring, zero spheres, full disposal).
+- `src/scene/GameCanvas.tsx` *(V14)* — Single per-frame `pollGamepadFrame()`, safe non-battle VFX timer decay, and Ending Climax golden storm-break resonance lighting & exposure lift for `trueEndingArmed`.
+- `src/scene/HermitNpc.tsx`, `src/scene/WraithEntities.tsx`, `src/scene/TavernPatrons.tsx` *(V14)* — Lazy proximity/state-gated GLB loading (`HermitNpc` ≤ 135m or Ronan dialogue/bell; `OverworldGuardian` active `FOOT`/`playing` + ≤ 95m; `TavernPatrons` `screenPhase === 'playing'` + ≤ 45m from Tavern) keeping fresh boot strictly `< 10 MB`.
+- `src/scene/CrozonCountryside.tsx`, `src/scene/FinistereLandmarks.tsx`, `src/scene/BretonWildlife.tsx`, `src/scene/FinistereTerrain.tsx`, `src/scene/FinistereScatter.tsx`, `src/scene/CrozonCove.tsx`, `src/scene/CrozonFloraAndRocks.tsx`, `src/scene/BoatEntity.tsx`, `src/scene/KatellNpc.tsx`, `src/scene/YannNpc.tsx`, `src/scene/characterMeshes.ts`, `src/scene/characterTextures.ts`.
 
 ### UI (`src/ui/`)
-- `src/ui/BattleHud.tsx` *(V13)* — Regional affliction/armor badges w/ relic counter highlights (`voile_airain` 4+ relic attenuation), `Huile de Lanterne` boost pill, telegraph `tierLabel` + amber `FEINTE · RETARD` badge/45% tick + `strikeFlashActive` border flash, compact 5-command menu (`1–5`) w/ Lanterne `2/2` charges, 3-skill submenu (Rank-3 lock / `3/Z` hotkey + Rank-5 mastery badge), Provisions submenu (`1–4`, `x/3`), Victory rewards & Defeat respawn banners, Rank-Up toast (`top-[228px]` w/ non-redundant eyebrow), untruncated relic chips (`whitespace-nowrap`).
-- `src/ui/DiegeticHud.tsx` *(V13)* — `Rang X` badge + XP bar, `[C] Cidre` quick-use button, Rank-Up banner, 8 `WAYSIDE_SITES` minimap markers, `C` controls hint, and single-line `flex-nowrap` / `whitespace-nowrap` top-right action bar (`31px` height across `Boss`, `Défier le Voile`, `Carte`, `Carnet`).
-- `src/ui/LogbookDrawer.tsx` *(V13)* — Adds `Rang, XP & Maîtrise` card (`Rang X / 6`, XP bar, `Pierres & Dolmens: X/8`, Rank-3/Rank-5 unlock status) and `Besace de Provisions` card (`x/3`, `Boire` button on `cidre_ker_ys`).
-- `src/ui/WorldMapModal.tsx` *(V13)* — Plots all 8 `WAYSIDE_SITES` markers (violet-cyan cursed / moss-gold purified + hover tooltips + legend) and adds `Rang X` / `Pierres X/8` header pills.
-- `src/ui/ClassSelectScreen.tsx` *(V13)* — Compact R3/R5 strip in class card and saved `Rang X` / `Pierres X/8` badges inside Resume card (exact `720px` fit, zero overflow at `1280×720`).
-- `src/ui/SettingsModal.tsx` *(V13)* — Displays `Rang X` & `Pierres X/8` in Save summary + `C` / `1–5` controls reference; keeps manual `Sauvegarder` and two-click `Réinitialiser` → `Confirmer la suppression`.
-- `src/ui/HermitDialogueModal.tsx` & `src/ui/DialoguePanel.tsx` *(V13)* — Frère Ronan wired to `blessFromHermitRonan()` (`Soin complet & Provisions`); Katell heal label updated (`100% PV & Provisions`).
-- `src/ui/BountyBoardModal.tsx`, `src/ui/VictoryOverlay.tsx`, `src/ui/SangFroidQte.tsx`, `src/ui/MenhirQteOverlay.tsx` *(unchanged from V12)*.
+- `src/ui/LoadingScreen.tsx` *(NEW, V14)* — Illustrated BD loading frame (`cliff-menhir.webp`), Breton flavor lines, live progress bar & phase label (isolated in `boot` chunk).
+- `src/ui/TitleScreen.tsx` *(NEW, V14)* — Atmospheric Title Screen over live stormy 3D Finistère (`cove-boat.webp` crest), `Continuer` card (class, region, `Rang X`, `Pierres X/8`, Difficulty badge, timestamp), `Nouvelle Expédition`, `Options`, full Keyboard + Gamepad nav.
+- `src/ui/ClassSelectScreen.tsx` *(V14)* — Step 2 flow (`Retour au titre`, 3-mode Difficulty selector, live 3D lazy hero preview, Gamepad support, exact `720px` zero-overflow fit).
+- `src/ui/DiegeticHud.tsx` *(V14)* — Clean HUD with **zero debug buttons** (`Boss`, `Défier le Voile`, `Changer de classe` removed); single-line top-right action bar (`Carte`, `Carnet`, audio toggles, `Options`); dismissible contextual first-time diegetic tutorial cards with live glyphs; skippable narrative letterbox captions for `opening_pan` and `ending_climax` (with non-breaking guillemets and golden *Fin Véritable* variant).
+- `src/ui/BattleHud.tsx` *(V14)* — Live AZERTY/QWERTY + Gamepad glyphs & full Gamepad controls, active Difficulty badge (`Récit`/`Veilleur`/`Annwn`), `combat_defense` tutorial trigger, and parry-flash border feedback.
+- `src/ui/DialoguePanel.tsx` & `src/ui/HermitDialogueModal.tsx` *(V14)* — Primary crafted branching RPG trees (`Entretien` tab w/ class tags, mood/trust/secrets, Sang-Froid QTEs, explicit `activeNpc` branching) + secondary `Parole libre` tab; Breton character audio motifs on Yann, Katell & Ronan line changes; `.webp` art refs.
+- `src/ui/SettingsModal.tsx` *(V14)* — 3 Difficulty Modes, live AZERTY ↔ QWERTY toggle, `Retour au titre` & `Changer de classe` expedition actions, Difficulty in Save summary, dynamic Keyboard/Gamepad legend, and two-click Reset clearing all 3 save keys.
+- `src/ui/VictoryOverlay.tsx`, `src/ui/LogbookDrawer.tsx`, `src/ui/WorldMapModal.tsx`, `src/ui/BountyBoardModal.tsx`, `src/ui/SangFroidQte.tsx`, `src/ui/MenhirQteOverlay.tsx` *(V14: `.webp` art refs, live glyphs, earned `lowestDifficultyUsed` crest + `Rang X` + `Pierres X/8` in VictoryOverlay)*.
 
-### Packaged Public Assets (`public/`)
-- `public/world/` (`1.42 MB` / `1,423,140` B): `finistere_dem.bin`, `finistere_masks.png`, `finistere_parchment_map.png`, `finistere_meta.json`.
-- `public/models/` (**`38.24 MB` / `38,244,104` B across `13` `EXT_texture_webp` GLBs**):
-  - **V10 (9 GLBs, `31,923,044` B / `30.44 MiB`):** `hero_garde_menhir.glb` (`5.78M`), `hero_passeur_ecume.glb` (`4.57M`), `hero_barde_tisseur.glb` (`4.29M`), `hero_ombrier_yeun.glb` (`3.42M`), `npc_katell.glb` (`4.39M`), `npc_yann.glb` (`3.48M`), `npc_tavern_keeper.glb` (`2.17M`), `npc_tavern_sailor.glb` (`1.98M`), `prop_breton_boat.glb` (`1.85M`).
-  - **V12 (4 new GLBs, `6,321,060` B / `6.03 MiB`, all `image/webp` only + `COLOR_0: true` + `+Z` glTF facing):**
-    | File | Size | Tris | Bones | Clips | Notes / Materials |
-    | --- | --- | --- | --- | --- | --- |
-    | `enemy_spectre_voile.glb` | `1,071,584` B (`1.02 MiB`) | `17,690` | `24` | `6` (`Idle`, `Windup`, `Strike`, `Hurt`, `Stagger`, `Death`) | `13` WebP images; `pose_y_range [0.112, 2.454]m`; `Spectre_{Bone,Eyes_Emissive,Lining,RustIron,Shroud}` |
-    | `enemy_ombre_ys.glb` | `1,143,772` B (`1.09 MiB`) | `16,940` | `25` | `6` (`Idle`, `Windup`, `Strike`, `Hurt`, `Stagger`, `Death`) | `17` WebP images; `pose_y_range [0.150, 2.574]m`; `Ombre_{AnchorIron,Bone,Eyes_Emissive,Kelp,ScytheBlade,ScytheRunes_Emissive,Shroud}` |
-    | `boss_sonneur_ys.glb` | `1,878,576` B (`1.79 MiB`) | `28,094` | `29` | `7` (`Idle`, `Windup`, `Strike`, `Hurt`, `Stagger`, `Death`, `Phase2Roar`) | `22` WebP images; `pose_y_range [0.110, 3.435]m`; `7` opaque mats + **`4` separate `P2Emissive` mats** (`Boss_BellCage_P2Emissive`, `Boss_BellCracks_P2Emissive`, `Boss_Eyes_P2Emissive`, `Boss_FurnaceCore_P2Emissive`, cyan `#4cf2df` → molten crimson `#ff2a38`) |
-    | `npc_hermit_brasparts.glb` | `2,227,128` B (`2.12 MiB`) | `23,052` | `27` (`24` deform + `3` sockets) | `3` (`Idle`, `Talk`, `BellPrayer`) | `17` WebP images; `pose_y_range [-0.001, 1.945]m`; `LanternSocket` pendulum sway, `Mat_RonanAmberGlass` (`#f5bc62`, `emissive_strength=3.8`), `Mat_RonanBrass`, `Mat_RonanMedallion` |
-- **Bundled Self-Hosted Fonts (`dist/assets/`, V12):** `10` `.woff2` (`189,292` B / `184.9 KiB`: Cinzel `60.7 KB`, Crimson Pro `56.2 KB`, Inter `72.4 KB`) + `10` `.woff` fallbacks emitted by Vite (`233,548` B / `228.1 KiB`) = `422,840` B (`412.9 KiB`). **Combined V12 added asset payload (4 GLBs + fonts): `6,743,900` B (`6.43 MiB` / `6.74 MB`).**
-- `public/audio/` (`3.67 MB` / `3,666,497` B): 6 FluidSynth MP3 tracks/stingers.
-- `public/art/` (`15.88 MB` / `15,880,799` B): 5 BD concept/loading JPEGs.
+### Packaged Public Assets & V14 Asset Diet (`public/` & `dist/`)
+- **Total `dist/` size:** **`~62 MB` (V13) → `22,527,207` B (`22.53 MB` / `21.48 MiB`)** (-63.7%!).
+- **itch.io zip archive (`/tmp/penn-ar-bed-crozon-v14-itch.zip`):** **`16.42 MB` (`15.66 MiB`)**, `63` files.
+- **Fresh initial boot payload (`vite preview`):** **`8,580,048` B (`8.58 MB` / `8.18 MiB`)** uncompressed (`< 10 MB` budget!) — only `4` core GLBs (`hero_garde_menhir.glb`, `npc_katell.glb`, `npc_yann.glb`, `prop_breton_boat.glb`), DEM/masks, boot WebPs, self-hosted fonts, and JS/CSS bundles.
+- **`public/art/` (`1,073,454` B / `1.07 MB`, down `-93.3%` from `15.88 MB`):** 5 sharp-YUV `1600×900` WebPs (`cliff-menhir.webp` 210 KB, `cove-boat.webp` 211 KB, `dolmen-combat.webp` 241 KB, `ritual-menhir.webp` 172 KB, `yann-tavern.webp` 240 KB; `0` `.jpeg` files left).
+- **`public/models/` (`13,583,172` B / `13.58 MB`, down `-64.5%` from `38.24 MB`):** All 13 GLBs WebP-repacked + `EXT_meshopt_compression` (100% 24 deform bones + 3 sockets, 100% `COLOR_0`, 100% animation clips, 100% material names incl. all 4 Boss `P2Emissive` mats):
+  - Heroes: `hero_garde_menhir.glb` (1.99 MB), `hero_passeur_ecume.glb` (1.53 MB), `hero_barde_tisseur.glb` (1.42 MB), `hero_ombrier_yeun.glb` (1.20 MB).
+  - NPCs & Boat: `npc_katell.glb` (1.36 MB), `npc_yann.glb` (1.14 MB), `npc_hermit_brasparts.glb` (0.91 MB), `npc_tavern_keeper.glb` (0.78 MB), `npc_tavern_sailor.glb` (0.73 MB), `prop_breton_boat.glb` (0.70 MB).
+  - Enemies & Boss: `boss_sonneur_ys.glb` (0.81 MB), `enemy_ombre_ys.glb` (0.53 MB), `enemy_spectre_voile.glb` (0.49 MB).
+- **`public/audio/` (`3,668,997` B / `3.67 MB`):** 6 FluidSynth MP3 tracks/stingers + `tracks.json` manifest (zero-404 regional drop-in spec).
+- **`public/world/` (`1,423,140` B / `1.42 MB`):** `finistere_dem.bin`, `finistere_masks.png`, `finistere_parchment_map.png`, `finistere_meta.json`.
+- **Self-hosted Fonts (`dist/assets/`):** `10` `.woff2` + `10` `.woff` (`422,840` B / `412.9 KiB`).
 
 ---
 
-## 4. `pab_v13_save` Persistence Schema (`SAVE_VERSION = 13`)
+## 4. `pab_v14_save` Persistence Schema (`SAVE_VERSION = 14`)
 
-Stored in `window.localStorage['pab_v13_save']` via `src/state/saveSystem.ts` (strictly validated on load; invalid payloads return `null`). If `pab_v13_save` is absent, **`loadSavedExpedition()` automatically migrates `pab_v12_save` → `pab_v13_save`** (`rank: 1`, `xp: 0`, `hp` clamped to `[1, maxHp]`, `createBaseConsumables()`, `purifiedWaysides: []`, `xpClaimedBounties: []`) and persists the migrated payload immediately.
+Stored in `window.localStorage['pab_v14_save']` via `src/state/saveSystem.ts` (strictly validated on load; invalid payloads return `null`). If `pab_v14_save` is absent, **`loadSavedExpedition()` automatically migrates `pab_v13_save` → `pab_v14_save` OR `pab_v12_save` → `pab_v14_save`** (defaulting `difficulty: 'veilleur'`, `lowestDifficultyUsed: 'veilleur'`, `keyboardLayout: 'azerty'`, `seenTutorials: []`, clamping `hp` to `[1, maxHp]`, and normalizing legacy `art/*.jpeg` logbook entries to `.webp`) and persists immediately.
 
-- **Metadata & player:** `version: 13`, `savedAt: number` (epoch ms), `classId: ClassId`, `mode: 'FOOT' | 'BOAT'`, `player: { x, y, z, yaw }`, `boat: { x, z, yaw, waterLevel }`, `hp`, `maxHp` (`computeEffectiveMaxHp(classId, relics, rank)`), `stamina`, `lanternOn`.
-- **V13 progression & waysides:** `xp: number`, `rank: number` (`1..6`), `consumables: ConsumableInventory` (`0..3` per item), `purifiedWaysides: WaysideSiteId[]` (`0..8`), `xpClaimedBounties: BountyId[]`.
-- **Story & seals:** `menhirActivated`, `wraithsSpawned`, `banishedWraiths`, `bossDefeated`, `arrivedByBoat`, `waterloggedBoat`, `openSeaUnlocked`, `breachCleared`, `barrowCleared`, `penHirCleared`, `yeunElezCleared`, `rochRuzCleared`, `storyWeatherStage`, `bountyBoardRead`, `acceptedBounties`, `hermitMet`, `braspartsBellRung`, `trueEndingArmed`.
-- **Collections & NPC memory:** `inventory: string[]`, `relics: RelicId[]`, `readSteles: LoreSteleId[]`, `discoveredRegions: WorldRegionId[]`, `discoveredFastTravel: FastTravelId[]`, `logbook: LogbookEntry[]`, `yann: YannState`, `dialogueHistory: DialogueMessage[]`, `katellDialogueHistory: DialogueMessage[]`, `katellMood: 'warm' | 'ominous'`.
-- **Save triggers:** Automatic on story/progression milestones, wayside purification, defeat respawn, sanctuary restock, `openDialogueWithHermit`, throttled movement saves (`8.0s`), plus manual `Sauvegarder` in Settings. `resetSlice()` preserves saved storage; only two-click `Réinitialiser` → `Confirmer la suppression` removes **both** `pab_v13_save` and `pab_v12_save` via `clearSaveAndReset()`.
+- **Metadata, difficulty & input:** `version: 14`, `savedAt: number`, `classId: ClassId`, `difficulty: DifficultyId`, `lowestDifficultyUsed: DifficultyId`, `keyboardLayout: KeyboardLayout`, `seenTutorials: TutorialId[]`, `mode: 'FOOT' | 'BOAT'`, `player: { x, y, z, yaw }`, `boat: { x, z, yaw, waterLevel }`, `hp`, `maxHp`, `stamina`, `lanternOn`.
+- **Progression & waysides:** `xp`, `rank` (`1..6`), `consumables` (`0..3` per item), `purifiedWaysides: WaysideSiteId[]` (`0..8`), `xpClaimedBounties: BountyId[]`.
+- **Story, seals & collections:** `menhirActivated`, `wraithsSpawned`, `banishedWraiths`, `bossDefeated`, `arrivedByBoat`, `waterloggedBoat`, `openSeaUnlocked`, `breachCleared`, `barrowCleared`, `penHirCleared`, `yeunElezCleared`, `rochRuzCleared`, `storyWeatherStage`, `bountyBoardRead`, `acceptedBounties`, `hermitMet`, `braspartsBellRung`, `trueEndingArmed`, `inventory`, `relics`, `readSteles`, `discoveredRegions`, `discoveredFastTravel`, `logbook`, `yann`, `dialogueHistory`, `katellDialogueHistory`, `katellMood`.
+- **Reset:** Two-click `Réinitialiser` → `Confirmer la suppression` in `SettingsModal` clears **all three** keys (`pab_v14_save`, `pab_v13_save`, `pab_v12_save`) via `clearSaveAndReset()`.
 
 ---
 
@@ -156,70 +152,54 @@ Stored in `window.localStorage['pab_v13_save']` via `src/state/saveSystem.ts` (s
 - **Bounds:** `x ∈ [-560, 720]`, `z ∈ [-320, 960]` (`16×16` chunks × `80m`).
 - **Water Tables:** `WATER_LEVEL = 0.0` (Atlantic Ocean), `CREEK_WATER_LEVEL = 6.75` (*Ruisseau de Ker-Ys*), `YEUN_WATER_LEVEL = 22.0` (*Yeun Elez* peat basin).
 - **V10 Core Preservation Box:** `x ∈ [-46, 42]`, `z ∈ [-36, 112]` (`CORE_FEATHER = 24m` ring). All points `z <= 24.0` inside the core remain bit-for-bit identical.
-
-### 9 Discoverable Regions (`WORLD_REGIONS`)
-| `WorldRegionId` | Title | Location / Notes |
-| --- | --- | --- |
-| `hamlet` | Hameau de Ker-Ys | Start spawn `(-2.0, 9.2, 100.5)`, Katell, Tavern *L'Ancre d'Ys* `(-13.2, 9.2, 97.5)` + *Tableau des Avis* |
-| `creek` | Pont du Ruisseau de Ker-Ys | Stone arch bridge `(-4.0, 8.2..8.48, 73.2)`, `getCreekCenterZ(x) = 73.2 + sin((x + 4.0) * 0.085) * 3.2` |
-| `barrow` | Tumulus des Landes | Standing stone cromlech `(-16.5, 8.1, 54.5)`, clearing `(-8.0, 56.5)`, overworld shrine guardian |
-| `cove` | Crique de Crozon | Overlook `(-10, 4.8, 34.5)`, Menhir `(-24, 4.9, 6.5)`, Dolmen `(-15.5, 2.25, 14.2)` (guardian `0.8×`), boarding pier `(1.2, 0.85, 16.5)`, chapel pier `(13.8, 0.85, -13.2)`, Chapel `(24.5, 4.6, -21.5)`, Yann `(20.6, 4.55, -17.6)` |
-| `open_sea` | Passe du Large | Localized `openSeaGate` `(-2.0, 0.0, -42.0)` triggers Victory (dual-tier) when `openSeaUnlocked` |
-| `pen_hir` | Pointe de Pen-Hir | Overlook `(-310, 38.0, 35)`, encounter/guardian `(-325, 37.0, 22)`, `penhir` pier `(-240, 0.85, -18)`, **4 Tas de Pois** stacks (`SEA_STACKS[6..9]`) |
-| `yeun_elez` | Marais du Yeun Elez | Peat basin `x ∈ [115, 445], z ∈ [375, 705]`, `22.0m` bog water, **3 oak causeways** (`22.55m`), Youdig islet `(265, 23.2, 520)` + guardian |
-| `brasparts` | Mont Saint-Michel de Brasparts | Summit chapel `(235, 74.0, 255)`, **Frère Ronan** (`BRASPARTS_HERMIT_WORLD`), **Sanctuary Bell Pull** (`BRASPARTS_BELL_PULL_WORLD`), east pier `anse_est` `(192, 0.85, -24)` |
-| `roch_ruz` | Roc'h Ruz & Trévézel | Pale-quartzite tors: Roc'h Trévézel `(510, 82.0, 330)`, Roc'h Ruz `(545, 92.0, 495)`, encounter/guardian `(538, 89.5, 488)` |
-
-### Key Open-World Collections
-- **10 `LORE_STELES`:** 5 V10 + 5 V11 (`stele_pen_hir`, `stele_yeun_entry`, `stele_youdig`, `stele_brasparts`, `stele_roch_ruz`).
-- **10 `FAST_TRAVEL_POINTS`:** `hamlet_signpost`, `cove_overlook`, 4 piers, 4 discoverable Calvaires.
-- **8 synced `TRAIL_POLYLINES`** + **10 `SEA_STACKS`** (`uSeaStacks[10]`).
+- **9 `WORLD_REGIONS`:** `hamlet` (Hameau de Ker-Ys), `creek` (Pont du Ruisseau), `barrow` (Tumulus des Landes), `cove` (Crique de Crozon), `open_sea` (Passe du Large), `pen_hir` (Pointe de Pen-Hir), `yeun_elez` (Marais du Yeun Elez), `brasparts` (Mont Saint-Michel de Brasparts), `roch_ruz` (Roc'h Ruz & Trévézel).
+- **Collections:** `10` `LORE_STELES`, `10` `FAST_TRAVEL_POINTS`, `8` `WAYSIDE_SITES`, `8` synced `TRAIL_POLYLINES`, `10` `SEA_STACKS`, `9` `RELIC_LIST`, `320` static colliders (`COLLIDER_STATS.total === 320`).
 
 ---
 
 ## 6. Critical Engineering Invariants & Pitfalls (Do Not Regress!)
 
 1. **Tailwind v3 Opacity Steps Only:** Use only valid 5%-step suffixes (`/65`, `/70`, `/75`, `/80`, `/85`, `/90`, `/95`) or bracket syntax (`/[0.82]`).
-2. **Self-Hosted Fonts Only:** Never re-introduce external Google Fonts `<link>` tags; keep `@fontsource` `latin-*.css` imports so French accents & `Œ`/`œ` stay bundled offline with `0` external requests.
+2. **Self-Hosted Fonts & Decoders Only:** Never add external CDN `<link>` tags or remote WASM/decoder URLs; keep `@fontsource` imports and Three.js bundled `MeshoptDecoder` so runtime makes `0` external requests.
 3. **`finistere_masks.png` Alpha Encoding & `flipY`:** Keep mask alpha strictly `>= 128` (`128 + round(cliffWeight * 127)`), `flipY = false`, and `NoColorSpace` on the `DataTexture`.
-4. **Async DEM Bootstrap:** Always await `loadFinistereWorldData()` in `src/main.tsx` before dynamic `import('./App')`.
+4. **Async DEM Bootstrap & `boot` Chunk Isolation:** Always await `loadFinistereWorldData()` in `src/main.tsx` before dynamic `import('./App')`, AND keep `finistereDem.ts` + `LoadingScreen.tsx` isolated in the `boot` chunk in `vite.config.ts` so `index-*.js` never statically evaluates `worldColliders.ts` before DEM loads.
 5. **Coastal Cove & Creek Preservation:** Keep `if (z <= 24.0) return hCoast;` inside `getV10CoreTerrainHeight` and `creekZ = 73.2 + sin((x + 4.0) * 0.085) * 3.2` synced between `crozonWorld.ts` and `bdMaterials.ts`.
 6. **No Head-Spin Bug (`BoneOverlaySlot`):** Never mutate `.rotation.[xyz] +=` on animated `SkinnedMesh` bones after `mixer.update(dt)`. Always use `BoneOverlaySlot` helpers in `src/scene/characterLoader.ts`.
 7. **Explicit `activeNpc` Branching:** Never assume `activeNpc !== 'katell'` means `'yann'`; always branch explicitly for `'yann'`, `'katell'`, and `'ronan'`.
 8. **GitHub Pages `BASE_URL`:** `vite.config.ts` sets `base: './'`. Always load `public/` assets via `${import.meta.env.BASE_URL}...`.
-9. **GLSL ES `smoothstep`:** Never write `smoothstep(hi, lo, x)` in new/edited shaders. Use strictly ascending edges `(1.0 - smoothstep(lo, hi, x))`.
+9. **GLSL ES `smoothstep`:** Never write `smoothstep(hi, lo, x)` in shaders. Use strictly ascending edges `(1.0 - smoothstep(lo, hi, x))`.
 10. **Single-Source-of-Truth Collision & Geometry:** Static specs in `src/config/worldColliders.ts`, dynamic chunk specs in `src/config/chunkScatter.ts`, zero allocations in `useFrame` & query hot paths, guarded `geo.index ? geo.toNonIndexed() : geo.clone()`, `NoColorSpace` on linear PBR maps, `SRGBColorSpace` on `map`/`emissiveMap`, full disposal on unmount.
 11. **Blender 4.0 & FluidSynth Contracts:** Heroes/Yann/Katell/Ronan keep exact 24 deform bones + 3 sockets (`LanternSocket`, `WeaponSocket`, `BackWeaponSocket`); heroes face `-Z`, NPCs/enemies/boss face `+Z` (Yann eyepatch `-X`), `face_*_roughness >= 188`, cavity AO in `COLOR_0`, `image/webp` only. FluidSynth: keep `synth.reverb.width = 0.90`.
-12. **Repo Hygiene & QA:** Run `npx tsc --noEmit && npm run build` and restore `tsconfig.tsbuildinfo` if modified. Never commit `scripts/__pycache__/`, `/tmp/*`, `.env`, or Node Playwright deps. Verify via Python Playwright (`swiftshader`) with `0` console errors/warnings, `0` pageerrors, `0` failed requests, `0` external requests on both `vite preview` and `vite dev`.
+12. **Repo Hygiene & QA:** Run `npx tsc --noEmit && npm run build && npm run build:itch` and restore `tsconfig.tsbuildinfo` if modified. Never commit `scripts/__pycache__/`, `/tmp/*`, `.env`, or Node Playwright deps. Verify via Python Playwright (`swiftshader`) with `0` console errors/warnings, `0` pageerrors, `0` failed requests, `0` external requests on both `vite preview` and `vite dev`.
 
 ---
 
-## 7. V13 QA Verification Snapshot
+## 7. V14 QA Verification Snapshot
 
-- **`npx tsc --noEmit && npm run build`:** exit `0` (`12.82s`, `1658` modules transformed; `dist/` rebuilt cleanly; `tsconfig.tsbuildinfo` restored).
-- **Asset Budget (`~0 B` added binary assets):** Zero changes to `public/world/*` (`1,423,140` B), `public/models/*` (`38,244,104` B), `public/audio/*` (`3,666,497` B), `public/art/*` (`15,880,799` B). Bundled fonts unchanged (`10` `.woff2` + `10` `.woff` = `422,840` B).
-- **Static Hygiene & Invariants:** Zero changes to `public/*`, `src/config/finistereDem.ts`, `src/scene/FinistereTerrain.tsx`, `src/main.tsx`, `package.json`, `package-lock.json`. `if (z <= 24.0) return hCoast;` intact in `src/config/crozonWorld.ts`; **`COLLIDER_STATS.total === 320`**, `WAYSIDE_SITES.length === 8`. Zero `scripts/__pycache__/`, `0` inverted GLSL `smoothstep` calls across `BattleVfxStage.tsx`/`CrozonCountryside.tsx`/`WraithEntities.tsx` (all 6 pre-existing calls fixed), `0` non-5%-step Tailwind opacity modifiers (incl. bracket syntax), `0` unguarded `.toNonIndexed()`, `0` external font/asset URLs.
-- **`vite preview` (`:4173`) Runtime:** Clean zero-reload pass (`290` reqs) — **`errors=0`, `warnings=0`, `pageerrors=0`, `failed=0`, `external=0`**. Fonts `['Cinzel', 'Crimson Pro', 'Inter']` loaded (`Œ` verified in `CHŒUR`). `pab_v12_save` → `pab_v13_save` auto-migration (`version: 13`, `rank: 1`, `xp: 0`, `hp` clamped `999 → 140`, base consumables, empty `purifiedWaysides`/`xpClaimedBounties`), `ClassSelectScreen` Resume card (`scrollHeight: 720 / clientHeight: 720`, zero overflow), topbar single-line heights (`31px` all 4 buttons), manual `Sauvegarder`, and two-click `Réinitialiser` → `Confirmer la suppression` (clears both keys) all PASS.
-- **`vite dev` (`:5173`) Runtime:** Combat Part 2 (`361` reqs) & final VFX/UI pass (`361` reqs) — **`errors=0`, `warnings=0`, `pageerrors=0`, `failed=0`, `external=0`**. (Early reload-induced `net::ERR_ABORTED` on aborted Vite dev requests eliminated by removing unnecessary reloads.)
-- **Gameplay & Visual Audit (24/24 screenshots inspected in `/tmp/pab_v13_qa_shots/`):**
-  - *Wayside sites:* `ws_crozon_moor` skirting at `6.0m` shows `[E]` prompt with NO ambush; `3.5m` triggers rune-ring ambush (`lame_brume`, `hurleur_voile`). Purified `ws_penhir_west_road` shows calm moss-gold base ring, no guardian, no ambush at `4.0m`, opt-in `[E]` replay prompt.
-  - *Timing, feints & archetypes:* `garde_cairn` (`carapace_quartz` active) feint stutter freezes cleanly at `progress: 0.45` with amber 3D telegraph halo/lightning AND HUD `FEINTE · RETARD` badge (`ÉPREUVE · CAIRN`, `parrySpan: 0.1838`, `dodgeSpan: 0.263`).
-  - *Regional afflictions & Boss P2:* `pen_hir` (`brulure_sel` mitigated by `tourbe_yeun`), `yeun_elez` (`froid_marais` mitigated by `torc_tumulus`, QTE `tol: 0.095`), `roch_ruz` (both `carapace_quartz` mitigated by `ecaille_pen_hir`), Boss P2 `voile_airain` attenuated w/ 4 relics (`118/340` HP) and shattered (`armorActive: false`, `breakGauge: 80`) w/ `echo_saint_michel`.
-  - *Consumables, progression & sanctuaries:* Lanterne d'Ys charge cap `2 → 1 → 0`; persistent HP (`62/140` after victory, no auto-heal); `[5]` Provisions submenu & battle Cidre (`2 → 1`); exploration `[C]` Cidre (`62 → 125` HP); Logbook `Rang, XP & Maîtrise` (`Rang 5/6`, `600/750 XP`, `Cœur de Menhir`) & `Besace de Provisions` (`Boire` button); `grantXp` Rank 1→2 (`maxHp 140 → 151`, banner); Victory rewards banner (`+45 XP`, `Rang 1 → Rang 2`, drops, `151/151` conserved); Calvaire Fast Travel non-healing/non-restocking (`50 HP`, `0` cidre); Katell/Tavern/Frère Ronan sanctuary restock (`140/140`, base `{2,1,1,1}`); Defeat respawn (`75%` = `105/140`, base `{2,1,1,1}`, zero XP/relic loss).
-  - *Bespoke Rank-3 VFX:* All 4 (`seisme-alignements`, `vague-iroise`, `requiem-ys`, `moisson-seuil`) inspected at `PLAYER_ANIM` peak with crisp WebGL rendering and zero errors.
-  - *World Map:* `8/8` purple wayside dots verified by pixel clustering (`2/8` moss-gold when purified + `PIERRES 2/8` header pill).
-- **4 Build/UI Bugs Caught & Fixed During V13 QA:**
-  1. `src/scene/BattleVfxStage.tsx` (L3620, L3728, L3888, L3893): fixed 4 TS2304 `yaw` → `stageYaw` references.
-  2. `src/ui/DiegeticHud.tsx` (L1121–L1183): added `flex-nowrap` / `whitespace-nowrap shrink-0` so `Défier le Voile` no longer wraps onto 3 lines (uniform `31px` button row).
-  3. `src/ui/BattleHud.tsx` (L573–L595): shifted non-VICTORY/DEFEAT Rank-Up banner from `top-[194px]` → `top-[228px]` (clears target hint & Boss P2 card) and removed redundant `"RANG X ATTEINT"` eyebrow duplication.
-  4. `src/ui/BattleHud.tsx` (L1445–L1464): widened relic chip wrapper to `max-w-[460px]` and replaced `truncate max-w-[130px]` with `whitespace-nowrap` so `Médaillon de Sainte-Marine` renders untruncated.
+- **Build & Packaging (`npx tsc --noEmit && npm run build && npm run build:itch`):** exit `0` (`10.68s`, `1665` modules transformed; `tsconfig.tsbuildinfo` restored).
+  - `dist/` total: **`22,527,207` B (`22.53 MB` / `21.48 MiB`)** — down `-63.7%` from V13's `~62 MB`.
+  - Chunking: `index-*.js` `1.95 kB`, `boot-*.js` `8.47 kB`, `App-*.js` `85.93 kB`, `game-ui` `233.61 kB`, `game-battle` `245.52 kB`, `game-world` `269.86 kB`, `game-core` `294.28 kB`. Verified `index-*.js` imports ONLY `boot`, `vendor-react`, and `vendor-three` (zero static import of `worldColliders.ts`).
+  - `/tmp/penn-ar-bed-crozon-v14-itch.zip`: **`16.42 MB` (`15.66 MiB`)**, `63` files, `unzip -t` clean.
+- **Static Hygiene & Invariants:** `main` untouched at `88639f2`; `if (z <= 24.0) return hCoast;` intact; **`COLLIDER_STATS.total === 320`**; `0` `art/*.jpeg` refs in `src/` and `0` `.jpeg` files in `public/art/`; `0` non-5%-step Tailwind opacities; `0` inverted GLSL `smoothstep` calls; `0` unguarded `.toNonIndexed()` calls; `0` external URLs; `BoneOverlaySlot` intact; explicit `activeNpc` branching verified; zero `scripts/__pycache__/` or Node Playwright deps.
+- **`vite preview` (`:4173`) Runtime:** **`errors=0`, `warnings=0`, `pageerrors=0`, `failed=0`, `external=0`** across `512` requests.
+  - **Fresh boot payload:** **`8,580,048` B (`8.58 MB` / `8.18 MiB`)** uncompressed (`< 10 MB` budget). Only `4` core GLBs fetched (`hero_garde_menhir.glb`, `npc_katell.glb`, `npc_yann.glb`, `prop_breton_boat.glb`); `0` lazy GLBs fetched on boot (`enemy_spectre_voile`, `enemy_ombre_ys`, `boss_sonneur_ys`, `npc_hermit_brasparts`, `npc_tavern_keeper`, `npc_tavern_sailor`, unselected heroes).
+  - Self-hosted fonts `['Cinzel', 'Crimson Pro', 'Inter']` loaded (`Œ` verified in `CHŒUR`).
+  - `LoadingScreen`, `TitleScreen` (fresh & saved `Continuer`, `scrollHeight: 720 / clientHeight: 720`), `ClassSelectScreen` (`Retour au titre`, difficulty selector, lazy `hero_passeur_ecume.glb` load, `720/720`), `Opening Pan` (`Space` skip), clean `DiegeticHud` (`0` debug buttons, `31px` single-line top bar, first-time tutorial show & dismiss), live Gamepad glyph switching (`View`/`[LB]`/`[Y]`/`Stick G` ↔ `[F]`/`[C]`/`ZQSD`), `SettingsModal` (`AZERTY` ↔ `QWERTY` live sync, difficulty switch, `Retour au titre` / `Changer de classe`), `pab_v12_save` → `pab_v14_save` & `pab_v13_save` → `pab_v14_save` auto-migration (incl. `.jpeg` → `.webp` normalization & `hp` clamp), and two-click Reset clearing all 3 keys (`pab_v14_save`, `pab_v13_save`, `pab_v12_save`) all **PASS**.
+- **`vite dev` (`:5173`) Runtime:** **`errors=0`, `warnings=0`, `pageerrors=0`, `failed=0`, `external=0`** across `276` (Part 1) + `280` (Part 2B) requests.
+  - **Dialogues & Lazy Hermit:** Katell (`Entretien` + class greeting + node transition + `Parole libre` tab), Yann (`Entretien` + class opening + trust `5 → 15` & mood `guarded → intrigued` + Sang-Froid QTE flow + `Parole libre`), Frère Ronan (`HermitDialogueModal` + lazy `npc_hermit_brasparts.glb` load).
+  - **Combat, Difficulty & VFX:** Difficulty scaling verified (`veilleur`: HP `68` / guarded hit `6`; `recit`: HP `68` / guarded hit `5` `-25%`; `annwn`: HP `85` `+25%` / guarded hit `8` `+25%`, Boss Annwn HP `425` `+25%`); `BattleHud` difficulty badges & live Gamepad glyphs (`A`/`X`/`B`/`LB`/`Y`/`Croix`); `WeaponSocket`-anchored weapon trail ribbon mid-swing; golden BD parry flash starburst + angular hex shock ring + hit-stop; lazy `enemy_spectre_voile.glb`, `enemy_ombre_ys.glb`, and `boss_sonneur_ys.glb` verified on demand.
+  - **Endings & Multi-Biome Audio:** Both Standard and `trueEndingArmed` (*Fin Véritable* golden storm-break) in-engine *Passe du Large* Ending Climaxes + `VictoryOverlay.tsx` (`Mode Veilleur` / `Rang 4` / `3 / 8` and `Fin Véritable` / `Mode Annwn` / `Rang 6` / `8/8`); `tracks.json` `200 OK` + all 9 music contexts switched with `0` 404s + character motifs (`yann`/`katell`/`ronan`) cleanly triggered.
+- **Visual Audit (`24` screenshots inspected in `/tmp/pab_v14_qa_shots/`):** Every screen (`01`–`23` + `22_v2`) inspected at `1280×720` with crisp Franco-Belgian BD readability and zero layout overflow.
+- **3 Issues Caught & Fixed During V14 QA:**
+  1. `vite.config.ts`: Isolated `preload-helper`, `src/config/finistereDem.ts`, and `src/ui/LoadingScreen.tsx` into a dedicated `boot` chunk so production `index-*.js` never statically imports `worldColliders.ts` before `await loadFinistereWorldData()`.
+  2. `src/scene/characterLoader.ts` & `src/scene/TavernPatrons.tsx`: Deferred `npc_tavern_keeper.glb` & `npc_tavern_sailor.glb` (`1.51 MB`) out of `preloadBootAssets` and gated `TavernPatrons` lazily to `playing` + ≤ 45m, bringing uncompressed fresh boot payload from `10.93 MB` → **`8.58 MB`** (`< 10 MB`).
+  3. `src/ui/DiegeticHud.tsx`: Widened `endingClimaxActive` caption (`max-w-4xl`) and used non-breaking spaces (`«\u00a0…\u00a0»`) so the closing `»` in the *Fin Véritable* climax heading stays cleanly on one line.
 
 ---
 
-## 8. V14 Roadmap
+## 8. V15 Roadmap
 
-- **Deferred Audio & Narrative Polish:**
-  - **Full Breton Voice Acting:** Spoken Breton/French dialogue lines and atmospheric chants for Yann, Katell, Frère Ronan, and *Le Sonneur Englouti d'Ys*.
-  - **New FluidSynth Regional Music Tracks:** Dedicated themes for Pointe de Pen-Hir, Marais du Yeun Elez, Mont Saint-Michel de Brasparts, and Roc'h Ruz.
-- **Deferred 3D Content:**
-  - **New Blender Enemy GLBs:** Dedicated sculpted rigs for `hurleur_voile`, `garde_cairn`, and `lame_brume` (currently reusing `enemy_spectre_voile` / `enemy_ombre_ys` with distinct tints/scales/emissives).
+- **External DAW Regional Music Drop-In:** Master and register dedicated themes for `hamlet_tavern`, `pen_hir`, `yeun_elez`, `brasparts`, and `roch_ruz` in `public/audio/tracks.json` per [`docs/EXTERNAL_ASSETS_SPEC.md`](./EXTERNAL_ASSETS_SPEC.md).
+- **Spoken Breton / French Voice Acting:** Hook recorded voice lines into `soundEngine.playVoiceClip(...)` for Yann, Katell, Frère Ronan, and *Le Sonneur Englouti d'Ys*.
+- **Dedicated Blender Enemy Rigs:** Sculpt bespoke GLB rigs for `hurleur_voile`, `garde_cairn`, and `lame_brume` (currently reusing `enemy_spectre_voile` / `enemy_ombre_ys` with distinct tints/emissives/scales).
+- **itch.io Release & Human Playtest Pass:** Publish `/tmp/penn-ar-bed-crozon-v14-itch.zip` to itch.io (`1280×720` embed + Fullscreen) and run through Section 3 of `docs/EXTERNAL_ASSETS_SPEC.md`.

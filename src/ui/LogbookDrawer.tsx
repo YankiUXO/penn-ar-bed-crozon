@@ -29,6 +29,7 @@ import { LORE_STELES, WAYSIDE_SITES, WORLD_REGIONS } from '../config/crozonWorld
 import { CLASS_MASTERIES, getRankProgress, MAX_RANK } from '../config/progression';
 import { RELIC_LIST, RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
+import { useInputPrompts } from '../engine/input/inputManager';
 import { LogbookEntry, useGameStore } from '../state/gameStore';
 
 type LogbookTab = 'quests' | 'relics' | 'chronicles';
@@ -93,6 +94,7 @@ export const LogbookDrawer: React.FC = () => {
   const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
 
   const [activeTab, setActiveTab] = useState<LogbookTab>('quests');
+  const { glyph } = useInputPrompts();
 
   if (!logbookOpen) return null;
 
@@ -709,9 +711,15 @@ export const LogbookDrawer: React.FC = () => {
         </div>
 
         <div className="px-5 py-3 border-t border-parchment/15 text-[11px] font-sans text-parchment/55 text-center shrink-0">
-          Appuyez sur <kbd className="px-1 py-0.5 bg-[#07090b] border border-parchment/25">Tab</kbd>{' '}
-          ou <kbd className="px-1 py-0.5 bg-[#07090b] border border-parchment/25">Échap</kbd> pour
-          refermer
+          Appuyez sur{' '}
+          <kbd className="px-1 py-0.5 bg-[#07090b] border border-parchment/25">
+            {glyph('logbook')}
+          </kbd>{' '}
+          ou{' '}
+          <kbd className="px-1 py-0.5 bg-[#07090b] border border-parchment/25">
+            {glyph('cancel')}
+          </kbd>{' '}
+          pour refermer
         </div>
       </aside>
     </div>

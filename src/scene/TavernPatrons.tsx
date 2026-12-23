@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { COTTAGE_WEST } from '../config/worldColliders';
 import { createBdToonMaterial } from '../engine/shaders/bdMaterials';
-import { runtimeState } from '../state/gameStore';
+import { runtimeState, useGameStore } from '../state/gameStore';
 import {
   applyBoneOverlay,
   bindBoneOverlaySlot,
@@ -19,6 +19,7 @@ import {
 const TAVERN_FLOOR_Y = 9.22;
 const SAILOR_LOCAL = { lx: 1.05, lz: -2.15, localYaw: -2.42 } as const;
 const KEEPER_LOCAL = { lx: 1.55, lz: 0.55, localYaw: -Math.PI * 0.5 } as const;
+const TAVERN_LOAD_DIST_SQ = 45.0 * 45.0;
 
 function localToWorld(
   ox: number,
@@ -44,11 +45,14 @@ const STOOL_LEG_ANGLES = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3] as const;
  *    beside the roaring stone hearth atop a splayed oak 3-legged tavern stool (`seatTop = 0.48m`).
  *  - Sturdy innkeeper (`npc_tavern_keeper.glb`, `IdleTend` clip) tending bar with oak cider
  *    tankard and cellar keyring.
- * Both run zero-alloc `BoneOverlaySlot` `Head`/`Neck` glances when the player is within 5.5m.
+ * Both load lazily once `screenPhase === 'playing'` within hamlet/tavern proximity and run
+ * zero-alloc `BoneOverlaySlot` `Head`/`Neck` glances when the player is within 5.5m.
  */
 export const TavernPatrons: React.FC = () => {
   const [sailorModel, setSailorModel] = useState<LoadedCharacterInstance | null>(null);
   const [keeperModel, setKeeperModel] = useState<LoadedCharacterInstance | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
+  const loadTriggeredRef = useRef(false);
 
   const sailorNeckSlotRef = useRef(createBoneOverlaySlot());
   const sailorHeadSlotRef = useRef(createBoneOverlaySlot());
@@ -84,8 +88,9 @@ export const TavernPatrons: React.FC = () => {
     };
   }, []);
 
-  // Load sailor & keeper Blender 4.0 rigged GLBs
+  // Load sailor & keeper Blender 4.0 rigged GLBs lazily once playing near the hamlet/tavern
   useEffect(() => {
+    if (!shouldLoad) return;
     let cancelled = false;
     let loadedSailor: LoadedCharacterInstance | null = null;
     let loadedKeeper: LoadedCharacterInstance | null = null;
@@ -143,7 +148,7 @@ export const TavernPatrons: React.FC = () => {
       if (loadedSailor) loadedSailor.dispose();
       if (loadedKeeper) loadedKeeper.dispose();
     };
-  }, []);
+  }, [shouldLoad]);
 
   const stoolMats = useMemo(
     () => ({
@@ -177,6 +182,20 @@ export const TavernPatrons: React.FC = () => {
     const dt = Math.min(rawDelta, 0.05);
     const px = runtimeState.player.x;
     const pz = runtimeState.player.z;
+
+    if (!loadTriggeredRef.current) {
+      const store = useGameStore.getState();
+      if (store.screenPhase === 'playing') {
+        const tdx = px - COTTAGE_WEST.x;
+        const tdz = pz - COTTAGE_WEST.z;
+        if (tdx * tdx + tdz * tdz <= TAVERN_LOAD_DIST_SQ) {
+          loadTriggeredRef.current = true;
+          setShouldLoad(true);
+        }
+      }
+      return;
+    }
+
     const oEuler = overlayEulerRef.current;
     const oQuat = overlayQuatRef.current;
     const damp = Math.min(1, dt * 4.5);

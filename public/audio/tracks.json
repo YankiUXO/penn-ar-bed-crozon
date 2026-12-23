@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "defaultFallback": "theme_exploration.mp3",
+  "contexts": {
+    "menu": {
+      "file": "theme_exploration.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": true,
+      "loop": true,
+      "volume": 0.88,
+      "filterHz": 1800,
+      "label": "Veille sur le Finistère (Menu)"
+    },
+    "hamlet_tavern": {
+      "file": "theme_hamlet.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": false,
+      "loop": true,
+      "volume": 0.92,
+      "filterHz": 5600,
+      "label": "Hameau de Ker-Ys & L'Ancre d'Ys"
+    },
+    "cove": {
+      "file": "theme_exploration.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": true,
+      "loop": true,
+      "volume": 1.0,
+      "filterHz": 18000,
+      "label": "Crique de Crozon & Iroise"
+    },
+    "pen_hir": {
+      "file": "theme_pen_hir.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": false,
+      "loop": true,
+      "volume": 1.0,
+      "filterHz": 18000,
+      "label": "Pointe de Pen-Hir"
+    },
+    "yeun_elez": {
+      "file": "theme_yeun_elez.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": false,
+      "loop": true,
+      "volume": 0.94,
+      "filterHz": 4200,
+      "label": "Marais du Yeun Elez"
+    },
+    "brasparts": {
+      "file": "theme_brasparts.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": false,
+      "loop": true,
+      "volume": 0.96,
+      "filterHz": 12000,
+      "label": "Mont Saint-Michel de Brasparts"
+    },
+    "roch_ruz": {
+      "file": "theme_roch_ruz.mp3",
+      "fallback": "theme_exploration.mp3",
+      "installed": false,
+      "loop": true,
+      "volume": 1.0,
+      "filterHz": 18000,
+      "label": "Crêtes de Roc'h Ruz"
+    },
+    "battle": {
+      "file": "theme_battle.mp3",
+      "fallback": "theme_battle.mp3",
+      "installed": true,
+      "loop": true,
+      "volume": 1.0,
+      "filterHz": 18000,
+      "label": "Affrontement du Voile"
+    },
+    "boss_phase2": {
+      "file": "theme_boss_phase2.mp3",
+      "fallback": "theme_battle.mp3",
+      "installed": true,
+      "loop": true,
+      "volume": 1.05,
+      "filterHz": 18000,
+      "label": "Le Glas d'Ys (Phase II)"
+    }
+  },
+  "stingers": {
+    "counter": {
+      "file": "stinger_parry_counter.mp3",
+      "installed": true
+    },
+    "menhir": {
+      "file": "stinger_menhir.mp3",
+      "installed": true
+    },
+    "victory": {
+      "file": "stinger_victory.mp3",
+      "installed": true
+    }
+  }
+}

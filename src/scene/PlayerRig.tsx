@@ -40,6 +40,11 @@ const SHARD_ANGLES = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
 const SPARK_ANGLES = [0, 1.047, 2.094, 3.142, 4.189, 5.236];
 const MUD_SPLASH_POOL_SIZE = 10;
 
+// Module-level pre-allocated scratch vectors for zero-GC WeaponSocket world tracking
+const _weaponBaseWorldScratch = new THREE.Vector3();
+const _weaponTipWorldScratch = new THREE.Vector3();
+const _weaponVertScratch = new THREE.Vector3();
+
 interface MudDroplet {
   x: number;
   y: number;
@@ -71,6 +76,10 @@ interface CachedHeroBones {
   cloakMid: BoneOverlaySlot;
   cloakHem: BoneOverlaySlot;
   lanternSocket: BoneOverlaySlot;
+  /** Strictly read-only reference to WeaponSocket for weapon trail world anchors */
+  weaponSocket: THREE.Object3D | null;
+  weaponBaseLocal: THREE.Vector3;
+  weaponTipLocal: THREE.Vector3;
   hasEmbeddedLanternMesh: boolean;
 }
 
@@ -101,6 +110,9 @@ export function PlayerRig() {
     cloakMid: createBoneOverlaySlot(),
     cloakHem: createBoneOverlaySlot(),
     lanternSocket: createBoneOverlaySlot(),
+    weaponSocket: null,
+    weaponBaseLocal: new THREE.Vector3(0, 0.14, 0),
+    weaponTipLocal: new THREE.Vector3(0, 1.05, 0),
     hasEmbeddedLanternMesh: false,
   });
 
@@ -191,9 +203,9 @@ export function PlayerRig() {
     initDone: false,
   });
 
-  // Preload all 5 Blender .glb character models in the background on initial mount
+  // Preload active hero + hamlet/cove boot assets once on initial mount
   useEffect(() => {
-    preloadAllCharacterModels();
+    preloadAllCharacterModels(useGameStore.getState().classId);
   }, []);
 
   // Load current class Blender 4.0 SkinnedMesh .glb cleanly
@@ -245,6 +257,45 @@ export function PlayerRig() {
         bSlots.hasEmbeddedLanternMesh = hasEmbeddedLantern;
         setShowFallbackLanternCage(!hasEmbeddedLantern);
 
+        // Bind read-only WeaponSocket & calibrate exact blade base/tip once on load
+        const weaponSock =
+          inst.sockets.weapon ??
+          getCharacterBone(inst, 'WeaponSocket', 'Weapon_Socket', 'Hand_R', 'RightHand');
+        bSlots.weaponSocket = weaponSock;
+        bSlots.weaponBaseLocal.set(0, 0.14, 0);
+        bSlots.weaponTipLocal.set(0, 1.05, 0);
+
+        if (weaponSock) {
+          inst.root.updateMatrixWorld(true);
+          let maxDistSq = 0;
+          let foundFar = false;
+          const scanRoot = inst.handWeaponObj ?? weaponSock;
+          scanRoot.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh || !mesh.geometry) return;
+            const posAttr = mesh.geometry.getAttribute('position');
+            if (!posAttr) return;
+            const stride = Math.max(1, Math.floor(posAttr.count / 120));
+            for (let vi = 0; vi < posAttr.count; vi += stride) {
+              _weaponVertScratch.fromBufferAttribute(posAttr, vi);
+              _weaponVertScratch.applyMatrix4(mesh.matrixWorld);
+              weaponSock.worldToLocal(_weaponVertScratch);
+              const d2 = _weaponVertScratch.lengthSq();
+              if (d2 > maxDistSq && d2 < 6.25) {
+                maxDistSq = d2;
+                bSlots.weaponTipLocal.copy(_weaponVertScratch);
+                foundFar = true;
+              }
+            }
+          });
+          if (foundFar && maxDistSq > 0.09) {
+            const len = Math.sqrt(maxDistSq);
+            const clampedLen = THREE.MathUtils.clamp(len, 0.72, 1.48);
+            bSlots.weaponTipLocal.multiplyScalar(clampedLen / len);
+            bSlots.weaponBaseLocal.copy(bSlots.weaponTipLocal).multiplyScalar(0.26);
+          }
+        }
+
         const walkAction = getCharacterAction(inst, 'Walk');
         const runAction = getCharacterAction(inst, 'Run');
         walkActionRef.current = walkAction;
@@ -291,6 +342,7 @@ export function PlayerRig() {
       lastOneShotKeyRef.current = '';
       const bSlots = bonesRef.current;
       bSlots.hips = null;
+      bSlots.weaponSocket = null;
       bindBoneOverlaySlot(bSlots.spine1, null);
       bindBoneOverlaySlot(bSlots.chest, null);
       bindBoneOverlaySlot(bSlots.neck, null);
@@ -452,10 +504,10 @@ export function PlayerRig() {
     const isRitual = store.mode === 'RITUAL_QTE';
     const isDialogue = store.mode === 'DIALOGUE';
 
-    // Strictly obey FF7 slow-motion timeScale & hitStopTimer!
+    // Strictly obey FF7 slow-motion timeScale & V14 hitStopTimer!
     const cinScale =
       isBattle && cin
-        ? cin.hitStopTimer > 0
+        ? cin.hitStopTimer > 0 || runtimeState.hitStopTimer > 0
           ? 0.04
           : Math.max(0.14, cin.timeScale || b.slowMoFactor || 1)
         : 1;
@@ -1235,11 +1287,14 @@ export function PlayerRig() {
       }
     }
 
-    // 7. Sync fallback lantern cage to LanternSocket & update calibrated shielded PointLight
+    // 7. Sync fallback lantern cage to LanternSocket, export read-only WeaponSocket trail anchors & update PointLight
     const lSock = bonesRef.current.lanternSocket.bone;
+    const wSock = bonesRef.current.weaponSocket;
+    let matrixWorldUpdated = false;
     if (lanternPivotRef.current) {
       if (lSock && heroModel && wrapperRef.current) {
-        heroModel.root.updateMatrixWorld(true);
+        wrapperRef.current.updateMatrixWorld(true);
+        matrixWorldUpdated = true;
         lSock.getWorldPosition(socketLocalScratchRef.current);
         wrapperRef.current.worldToLocal(socketLocalScratchRef.current);
         lanternPivotRef.current.position.copy(socketLocalScratchRef.current);
@@ -1251,6 +1306,40 @@ export function PlayerRig() {
         0,
         anim.lanternRoll + 0.06
       );
+    }
+
+    // Export read-only WeaponSocket base & tip world coordinates for BattleVfxStage weapon trail ribbon (zero GC)
+    if (isBattle && (runtimeState.weaponTrailActive || desiredClip === 'Attack' || cin.kind === 'basic_attack' || cin.kind === 'parry_counter' || cin.kind === 'skill')) {
+      if (wSock && heroModel && wrapperRef.current) {
+        if (!matrixWorldUpdated) {
+          wrapperRef.current.updateMatrixWorld(true);
+        }
+        _weaponBaseWorldScratch
+          .copy(bonesRef.current.weaponBaseLocal)
+          .applyMatrix4(wSock.matrixWorld);
+        _weaponTipWorldScratch
+          .copy(bonesRef.current.weaponTipLocal)
+          .applyMatrix4(wSock.matrixWorld);
+
+        runtimeState.weaponSocketBasePos[0] = _weaponBaseWorldScratch.x;
+        runtimeState.weaponSocketBasePos[1] = _weaponBaseWorldScratch.y;
+        runtimeState.weaponSocketBasePos[2] = _weaponBaseWorldScratch.z;
+        runtimeState.weaponSocketTipPos[0] = _weaponTipWorldScratch.x;
+        runtimeState.weaponSocketTipPos[1] = _weaponTipWorldScratch.y;
+        runtimeState.weaponSocketTipPos[2] = _weaponTipWorldScratch.z;
+      } else {
+        // Fallback hero right-hand arc anchor if GLB is still streaming
+        const fx = -Math.sin(rootYaw);
+        const fz = -Math.cos(rootYaw);
+        const rx = Math.cos(rootYaw);
+        const rz = -Math.sin(rootYaw);
+        runtimeState.weaponSocketBasePos[0] = rootX + rx * 0.32 + fx * 0.28;
+        runtimeState.weaponSocketBasePos[1] = rootY + 1.18;
+        runtimeState.weaponSocketBasePos[2] = rootZ + rz * 0.32 + fz * 0.28;
+        runtimeState.weaponSocketTipPos[0] = rootX + rx * 0.45 + fx * 1.18;
+        runtimeState.weaponSocketTipPos[1] = rootY + 1.42;
+        runtimeState.weaponSocketTipPos[2] = rootZ + rz * 0.45 + fz * 1.18;
+      }
     }
 
     if (lanternLightRef.current) {

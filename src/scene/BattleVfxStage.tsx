@@ -59,6 +59,7 @@ const ALIGN_DEBRIS_COUNT = 16;
 const REQUIEM_PILLAR_COUNT = 6;
 const REQUIEM_SHARD_COUNT = 14;
 const MOISSON_WISP_COUNT = 12;
+const WEAPON_TRAIL_SLOTS = 20;
 
 const SPARK_INDICES = Array.from({ length: SPARK_COUNT }, (_, i) => i);
 const WISP_INDICES = Array.from({ length: WISP_COUNT }, (_, i) => i);
@@ -1175,6 +1176,113 @@ function createRequiemPillarShaderMaterial(): THREE.ShaderMaterial {
   });
 }
 
+function createWeaponTrailRibbonShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColor: { value: new THREE.Color('#4cf2df') },
+      uHotColor: { value: new THREE.Color('#fff8dc') },
+      uInkColor: { value: new THREE.Color('#0c171f') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      uniform vec3 uHotColor;
+      uniform vec3 uInkColor;
+      varying vec2 vUv;
+
+      void main() {
+        float headFade = smoothstep(0.0, 0.08, vUv.x);
+        float tailFade = 1.0 - smoothstep(0.18, 1.0, vUv.x);
+        float innerFade = smoothstep(0.0, 0.22, vUv.y);
+        float bladeEdge = smoothstep(0.16, 0.88, vUv.y);
+        float bristle = 0.5 + 0.5 * sin(vUv.x * 24.0 - uTime * 14.0 + vUv.y * 9.0);
+        float razorCrest = smoothstep(0.74, 0.96, vUv.y) * (1.0 - smoothstep(0.05, 0.65, vUv.x));
+
+        vec3 col = mix(uInkColor, uColor * 1.48, bladeEdge);
+        col = mix(col, uHotColor * 1.9, razorCrest * 0.86);
+
+        float alpha = headFade * tailFade * innerFade * (0.42 + 0.58 * bristle) * uOpacity;
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+function createParryFlashBurstShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uProgress: { value: 0 },
+      uOpacity: { value: 0 },
+      uCoreColor: { value: new THREE.Color('#fffbe6') },
+      uGoldColor: { value: new THREE.Color('#f5c55a') },
+      uEdgeColor: { value: new THREE.Color('#6ef7eb') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uProgress;
+      uniform float uOpacity;
+      uniform vec3 uCoreColor;
+      uniform vec3 uGoldColor;
+      uniform vec3 uEdgeColor;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+
+        float core = 1.0 - smoothstep(0.0, 0.34, r);
+        float crossH = (1.0 - smoothstep(0.0, 0.075, abs(p.y))) * (1.0 - smoothstep(0.0, 0.96, abs(p.x)));
+        float crossV = (1.0 - smoothstep(0.0, 0.075, abs(p.x))) * (1.0 - smoothstep(0.0, 0.96, abs(p.y)));
+        float diagA = (1.0 - smoothstep(0.0, 0.055, abs(p.x - p.y) * 0.7071)) * (1.0 - smoothstep(0.0, 0.78, r));
+        float diagB = (1.0 - smoothstep(0.0, 0.055, abs(p.x + p.y) * 0.7071)) * (1.0 - smoothstep(0.0, 0.78, r));
+        float rays = pow(max(0.0, cos(ang * 8.0 + uProgress * 2.4)), 6.0) * (1.0 - smoothstep(0.12, 0.92, r));
+
+        float ringPos = 0.20 + uProgress * 0.68;
+        float ring = smoothstep(ringPos - 0.09, ringPos, r) * (1.0 - smoothstep(ringPos, ringPos + 0.09, r));
+        float outerMask = 1.0 - smoothstep(0.76, 1.0, r);
+
+        float star = max(core, max(crossH, crossV) * 0.92 + (diagA + diagB) * 0.58);
+        float burst = clamp(star + rays * 0.68 + ring * 0.95, 0.0, 1.0) * outerMask;
+
+        vec3 col = mix(uGoldColor * 1.45, uCoreColor * 2.0, clamp(core + max(crossH, crossV) * 0.6, 0.0, 1.0));
+        col = mix(col, uEdgeColor * 1.55, ring * 0.52);
+
+        float alpha = burst * uOpacity;
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
 // =============================================================================
 // MAIN COMPONENT: BattleVfxStage
 // =============================================================================
@@ -1290,6 +1398,12 @@ export const BattleVfxStage: React.FC = () => {
   const moissonScytheARef = useRef<THREE.Mesh>(null);
   const moissonScytheBRef = useRef<THREE.Mesh>(null);
   const moissonWispRefs = useRef<(THREE.Mesh | null)[]>([]);
+
+  // 4. V14 WeaponSocket-Anchored Weapon Trail Ribbon & Parry Flash Impact Burst
+  const weaponTrailMeshRef = useRef<THREE.Mesh>(null);
+  const parryBurstGroupRef = useRef<THREE.Group>(null);
+  const parryBurstQuadRef = useRef<THREE.Mesh>(null);
+  const parryBurstRingRef = useRef<THREE.Mesh>(null);
 
   // ===========================================================================
   // PRE-ALLOCATED TEXTURES, GEOMETRIES, MATERIALS & METADATA (ZERO GC)
@@ -1863,6 +1977,50 @@ export const BattleVfxStage: React.FC = () => {
       toneMapped: false,
     });
 
+    // V14 WeaponSocket-anchored weapon trail ribbon (pre-allocated ring buffer of quads, zero GC)
+    const weaponTrailPos = new Float32Array(WEAPON_TRAIL_SLOTS * 2 * 3);
+    const weaponTrailUvs = new Float32Array(WEAPON_TRAIL_SLOTS * 2 * 2);
+    const weaponTrailIdx = new Uint16Array((WEAPON_TRAIL_SLOTS - 1) * 6);
+    for (let i = 0; i < WEAPON_TRAIL_SLOTS; i++) {
+      const u = i / (WEAPON_TRAIL_SLOTS - 1);
+      const vi = i * 2;
+      weaponTrailUvs[vi * 2] = u;
+      weaponTrailUvs[vi * 2 + 1] = 0;
+      weaponTrailUvs[(vi + 1) * 2] = u;
+      weaponTrailUvs[(vi + 1) * 2 + 1] = 1;
+      if (i < WEAPON_TRAIL_SLOTS - 1) {
+        const ii = i * 6;
+        weaponTrailIdx[ii] = vi;
+        weaponTrailIdx[ii + 1] = vi + 1;
+        weaponTrailIdx[ii + 2] = vi + 2;
+        weaponTrailIdx[ii + 3] = vi + 1;
+        weaponTrailIdx[ii + 4] = vi + 3;
+        weaponTrailIdx[ii + 5] = vi + 2;
+      }
+    }
+    const weaponTrailGeo = new THREE.BufferGeometry();
+    const trailPosAttr = new THREE.BufferAttribute(weaponTrailPos, 3);
+    trailPosAttr.setUsage(THREE.DynamicDrawUsage);
+    weaponTrailGeo.setAttribute('position', trailPosAttr);
+    weaponTrailGeo.setAttribute('uv', new THREE.BufferAttribute(weaponTrailUvs, 2));
+    weaponTrailGeo.setIndex(new THREE.BufferAttribute(weaponTrailIdx, 1));
+    weaponTrailGeo.setDrawRange(0, 0);
+    const weaponTrailMat = createWeaponTrailRibbonShaderMaterial();
+
+    // V14 Parry Flash Impact Burst (billboard starburst quad + angular hex shock ring, zero spheres)
+    const parryBurstGeo = new THREE.PlaneGeometry(3.4, 3.4);
+    const parryBurstMat = createParryFlashBurstShaderMaterial();
+    const parryBurstRingGeo = new THREE.RingGeometry(0.68, 0.96, 6);
+    const parryBurstRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#ffe48a'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
     // Deterministic static phase arrays for particles/pillars/rays
     const parryRayAngles = new Float32Array(PARRY_RAY_COUNT);
     const parryRayLens = new Float32Array(PARRY_RAY_COUNT);
@@ -2020,6 +2178,14 @@ export const BattleVfxStage: React.FC = () => {
       moissonScytheMatB,
       moissonWispGeo,
       moissonWispMat,
+      // V14 WeaponSocket trail ribbon & parry flash burst
+      weaponTrailPos,
+      weaponTrailGeo,
+      weaponTrailMat,
+      parryBurstGeo,
+      parryBurstMat,
+      parryBurstRingGeo,
+      parryBurstRingMat,
       // Precomputed static arrays
       parryRayAngles,
       parryRayLens,
@@ -2140,6 +2306,14 @@ export const BattleVfxStage: React.FC = () => {
       assets.moissonScytheMatB.dispose();
       assets.moissonWispGeo.dispose();
       assets.moissonWispMat.dispose();
+
+      // V14 WeaponSocket trail ribbon & parry flash burst disposals
+      assets.weaponTrailGeo.dispose();
+      assets.weaponTrailMat.dispose();
+      assets.parryBurstGeo.dispose();
+      assets.parryBurstMat.dispose();
+      assets.parryBurstRingGeo.dispose();
+      assets.parryBurstRingMat.dispose();
     };
   }, [assets]);
 
@@ -2151,6 +2325,12 @@ export const BattleVfxStage: React.FC = () => {
     vfxTime: 0,
     lightningTick: 0,
     rngState: 928371,
+
+    // V14 WeaponSocket trail ribbon ring-buffer state
+    trailCount: 0,
+    trailFade: 0,
+    trailActivePrev: false,
+    lastTrailColor: '#4cf2df',
 
     // Cinematic transition latches
     prevKind: 'none' as BattleCinematicKind,
@@ -2231,7 +2411,12 @@ export const BattleVfxStage: React.FC = () => {
       sim.sparksAlive = false;
       sim.debrisActive = false;
       sim.sprayActive = false;
+      sim.trailCount = 0;
+      sim.trailFade = 0;
+      sim.trailActivePrev = false;
       sim.prevKind = 'none';
+      if (weaponTrailMeshRef.current) weaponTrailMeshRef.current.visible = false;
+      if (parryBurstGroupRef.current) parryBurstGroupRef.current.visible = false;
       if (impactLightRef.current) impactLightRef.current.intensity = 0;
       if (castLightRef.current) castLightRef.current.intensity = 0;
       return;
@@ -2242,11 +2427,15 @@ export const BattleVfxStage: React.FC = () => {
 
     const dt = Math.min(rawDelta, 0.05);
     const hasActiveCin = cin.kind !== 'none' && cin.subPhase !== 'none';
+    const hasParryFlash = runtimeState.parryFlashTimer > 0.001;
+    const hasTrailWork = runtimeState.weaponTrailActive || sim.trailFade > 0.01;
 
-    if (!hasActiveCin && !sim.sparksAlive) {
+    if (!hasActiveCin && !sim.sparksAlive && !hasParryFlash && !hasTrailWork) {
       root.visible = false;
       sim.prevKind = 'none';
       sim.prevImpactTriggered = false;
+      if (weaponTrailMeshRef.current) weaponTrailMeshRef.current.visible = false;
+      if (parryBurstGroupRef.current) parryBurstGroupRef.current.visible = false;
       if (impactLightRef.current) impactLightRef.current.intensity = 0;
       if (castLightRef.current) castLightRef.current.intensity = 0;
       return;
@@ -2261,7 +2450,7 @@ export const BattleVfxStage: React.FC = () => {
     };
 
     // Time-dilated simulation delta (literally slows sparks, debris, lightning & mist!)
-    const hitStop = cin.hitStopTimer > 0;
+    const hitStop = cin.hitStopTimer > 0 || runtimeState.hitStopTimer > 0;
     const rawScale = Math.max(0.06, cin.timeScale);
     const simDt = hitStop ? dt * 0.035 : dt * rawScale;
     sim.vfxTime += simDt;
@@ -4008,6 +4197,129 @@ export const BattleVfxStage: React.FC = () => {
       sparkPoolRef.current.visible = anyAlive;
     }
 
+    // =========================================================================
+    // 4A. V14 WEAPONSOCKET-ANCHORED WEAPON TRAIL RIBBON (ZERO-GC RING BUFFER)
+    // =========================================================================
+    if (weaponTrailMeshRef.current) {
+      const trailActive = runtimeState.weaponTrailActive;
+      const trailPos = assets.weaponTrailPos;
+
+      if (trailActive) {
+        const bx = runtimeState.weaponSocketBasePos[0];
+        const by = runtimeState.weaponSocketBasePos[1];
+        const bz = runtimeState.weaponSocketBasePos[2];
+        const tx = runtimeState.weaponSocketTipPos[0];
+        const ty = runtimeState.weaponSocketTipPos[1];
+        const tz = runtimeState.weaponSocketTipPos[2];
+        const validAnchor =
+          (bx !== 0 || by !== 0 || bz !== 0) &&
+          (tx - bx) * (tx - bx) + (ty - by) * (ty - by) + (tz - bz) * (tz - bz) > 0.01;
+
+        if (validAnchor) {
+          if (!sim.trailActivePrev || sim.trailCount === 0) {
+            // Seed all slots to current weapon blade so there is never a stale jump across swings
+            for (let i = 0; i < WEAPON_TRAIL_SLOTS; i++) {
+              const off = i * 6;
+              trailPos[off] = bx;
+              trailPos[off + 1] = by;
+              trailPos[off + 2] = bz;
+              trailPos[off + 3] = tx;
+              trailPos[off + 4] = ty;
+              trailPos[off + 5] = tz;
+            }
+            sim.trailCount = 1;
+          } else {
+            // Shift previous cross-sections toward tail and stamp newest blade segment at head (slot 0)
+            for (let i = WEAPON_TRAIL_SLOTS - 1; i > 0; i--) {
+              const dst = i * 6;
+              const src = (i - 1) * 6;
+              trailPos[dst] = trailPos[src];
+              trailPos[dst + 1] = trailPos[src + 1];
+              trailPos[dst + 2] = trailPos[src + 2];
+              trailPos[dst + 3] = trailPos[src + 3];
+              trailPos[dst + 4] = trailPos[src + 4];
+              trailPos[dst + 5] = trailPos[src + 5];
+            }
+            trailPos[0] = bx;
+            trailPos[1] = by;
+            trailPos[2] = bz;
+            trailPos[3] = tx;
+            trailPos[4] = ty;
+            trailPos[5] = tz;
+            if (sim.trailCount < WEAPON_TRAIL_SLOTS) {
+              sim.trailCount += 1;
+            }
+          }
+
+          const targetIntensity = clamp01(runtimeState.weaponTrailIntensity || 0.9);
+          sim.trailFade = Math.max(sim.trailFade, targetIntensity);
+
+          const trailHex = runtimeState.weaponTrailColor || '#4cf2df';
+          if (sim.lastTrailColor !== trailHex) {
+            sim.lastTrailColor = trailHex;
+            assets.weaponTrailMat.uniforms.uColor.value.set(trailHex);
+          }
+        }
+      } else if (sim.trailFade > 0) {
+        sim.trailFade = Math.max(0, sim.trailFade - dt * 6.2);
+        if (sim.trailFade <= 0.005) {
+          sim.trailCount = 0;
+        }
+      }
+
+      sim.trailActivePrev = trailActive;
+      const showTrail = sim.trailFade > 0.015 && sim.trailCount >= 2;
+      weaponTrailMeshRef.current.visible = showTrail;
+      if (showTrail) {
+        const posAttr = assets.weaponTrailGeo.getAttribute('position') as THREE.BufferAttribute;
+        posAttr.needsUpdate = true;
+        assets.weaponTrailGeo.setDrawRange(0, (sim.trailCount - 1) * 6);
+        assets.weaponTrailMat.uniforms.uTime.value = vt;
+        assets.weaponTrailMat.uniforms.uOpacity.value = clamp01(sim.trailFade);
+      }
+    }
+
+    // =========================================================================
+    // 4B. V14 CRISP PARRY FLASH IMPACT BURST (DRIVEN BY runtimeState.parryFlashTimer)
+    // =========================================================================
+    if (parryBurstGroupRef.current) {
+      const pf = runtimeState.parryFlashTimer;
+      const showParryBurst = pf > 0.001;
+      parryBurstGroupRef.current.visible = showParryBurst;
+      if (showParryBurst) {
+        const pProg = clamp01(1 - pf / 0.28);
+        const fade = clamp01((1 - pProg) * 1.25);
+        const guardX = heroX + fwdX * 0.72 + rightX * 0.1;
+        const guardY = heroY + 1.32;
+        const guardZ = heroZ + fwdZ * 0.72 + rightZ * 0.1;
+
+        parryBurstGroupRef.current.position.set(guardX, guardY, guardZ);
+        parryBurstGroupRef.current.lookAt(state.camera.position);
+
+        assets.parryBurstMat.uniforms.uProgress.value = pProg;
+        assets.parryBurstMat.uniforms.uOpacity.value = fade;
+        if (parryBurstQuadRef.current) {
+          const quadScale = 0.75 + easeOutCubic(pProg) * 0.95;
+          parryBurstQuadRef.current.scale.setScalar(quadScale);
+          parryBurstQuadRef.current.rotation.z = pProg * 0.42;
+        }
+        if (parryBurstRingRef.current) {
+          const ringScale = 0.45 + easeOutCubic(pProg) * 1.85;
+          parryBurstRingRef.current.scale.setScalar(ringScale);
+          parryBurstRingRef.current.rotation.z = -pProg * 0.9;
+          assets.parryBurstRingMat.opacity = clamp01((1 - pProg) * 0.92);
+        }
+
+        if (castLightIntensity < 7.5 * fade) {
+          castLightIntensity = 7.5 * fade;
+          castLightColorHex = 0xffe48a;
+          castLightX = guardX;
+          castLightY = guardY;
+          castLightZ = guardZ;
+        }
+      }
+    }
+
     // Update dynamic VFX point lights
     if (impactLightRef.current) {
       impactLightRef.current.position.set(impactLightX, impactLightY, impactLightZ);
@@ -4035,6 +4347,33 @@ export const BattleVfxStage: React.FC = () => {
       {/* Dynamic pooled VFX lights */}
       <pointLight ref={impactLightRef} intensity={0} distance={14} decay={2} color="#6ef7eb" />
       <pointLight ref={castLightRef} intensity={0} distance={11} decay={2} color="#f5c85b" />
+
+      {/* V14 WEAPONSOCKET-ANCHORED WEAPON TRAIL RIBBON (WORLD SPACE) */}
+      <mesh
+        ref={weaponTrailMeshRef}
+        geometry={assets.weaponTrailGeo}
+        material={assets.weaponTrailMat}
+        visible={false}
+        frustumCulled={false}
+        renderOrder={6}
+      />
+
+      {/* V14 CRISP PARRY FLASH IMPACT BURST (BILLBOARD STARBURST + ANGULAR HEX RING) */}
+      <group ref={parryBurstGroupRef} visible={false} renderOrder={7}>
+        <mesh
+          ref={parryBurstQuadRef}
+          geometry={assets.parryBurstGeo}
+          material={assets.parryBurstMat}
+          frustumCulled={false}
+        />
+        <mesh
+          ref={parryBurstRingRef}
+          geometry={assets.parryBurstRingGeo}
+          material={assets.parryBurstRingMat}
+          position={[0, 0, 0.04]}
+          frustumCulled={false}
+        />
+      </group>
 
       {/* 1. DYNAMIC CURVED WEAPON SLASH RIBBON */}
       <group ref={slashGroupRef} visible={false}>

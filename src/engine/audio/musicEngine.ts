@@ -3,16 +3,123 @@ import { useGameStore } from '../../state/gameStore';
 
 export type MusicTheme = 'menu' | 'exploration' | 'battle' | 'boss_phase2';
 
-type TrackKey = 'exploration' | 'battle' | 'boss_phase2' | 'counter' | 'menhir' | 'victory';
-type LoopTrackKey = 'exploration' | 'battle' | 'boss_phase2';
+export type MusicContextId =
+  | 'menu'
+  | 'hamlet_tavern'
+  | 'cove'
+  | 'pen_hir'
+  | 'yeun_elez'
+  | 'brasparts'
+  | 'roch_ruz'
+  | 'battle'
+  | 'boss_phase2';
 
-const TRACK_FILES: Record<TrackKey, string> = {
-  exploration: 'theme_exploration.mp3',
-  battle: 'theme_battle.mp3',
-  boss_phase2: 'theme_boss_phase2.mp3',
-  counter: 'stinger_parry_counter.mp3',
-  menhir: 'stinger_menhir.mp3',
-  victory: 'stinger_victory.mp3',
+type StingerKey = 'counter' | 'menhir' | 'victory';
+
+interface ManifestContextEntry {
+  file: string;
+  fallback: string;
+  installed: boolean;
+  loop?: boolean;
+  volume?: number;
+  filterHz?: number;
+  label?: string;
+}
+
+interface ManifestStingerEntry {
+  file: string;
+  installed: boolean;
+}
+
+interface TracksManifest {
+  version: number;
+  defaultFallback: string;
+  contexts: Record<MusicContextId, ManifestContextEntry>;
+  stingers: Record<StingerKey, ManifestStingerEntry>;
+}
+
+const DEFAULT_MANIFEST: TracksManifest = {
+  version: 1,
+  defaultFallback: 'theme_exploration.mp3',
+  contexts: {
+    menu: {
+      file: 'theme_exploration.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: true,
+      loop: true,
+      volume: 0.88,
+      filterHz: 1800,
+    },
+    hamlet_tavern: {
+      file: 'theme_hamlet.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: false,
+      loop: true,
+      volume: 0.92,
+      filterHz: 5600,
+    },
+    cove: {
+      file: 'theme_exploration.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: true,
+      loop: true,
+      volume: 1.0,
+      filterHz: 18000,
+    },
+    pen_hir: {
+      file: 'theme_pen_hir.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: false,
+      loop: true,
+      volume: 1.0,
+      filterHz: 18000,
+    },
+    yeun_elez: {
+      file: 'theme_yeun_elez.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: false,
+      loop: true,
+      volume: 0.94,
+      filterHz: 4200,
+    },
+    brasparts: {
+      file: 'theme_brasparts.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: false,
+      loop: true,
+      volume: 0.96,
+      filterHz: 12000,
+    },
+    roch_ruz: {
+      file: 'theme_roch_ruz.mp3',
+      fallback: 'theme_exploration.mp3',
+      installed: false,
+      loop: true,
+      volume: 1.0,
+      filterHz: 18000,
+    },
+    battle: {
+      file: 'theme_battle.mp3',
+      fallback: 'theme_battle.mp3',
+      installed: true,
+      loop: true,
+      volume: 1.0,
+      filterHz: 18000,
+    },
+    boss_phase2: {
+      file: 'theme_boss_phase2.mp3',
+      fallback: 'theme_battle.mp3',
+      installed: true,
+      loop: true,
+      volume: 1.05,
+      filterHz: 18000,
+    },
+  },
+  stingers: {
+    counter: { file: 'stinger_parry_counter.mp3', installed: true },
+    menhir: { file: 'stinger_menhir.mp3', installed: true },
+    victory: { file: 'stinger_victory.mp3', installed: true },
+  },
 };
 
 const CROSSFADE_SEC = 1.6;
@@ -51,31 +158,39 @@ function createEqualPowerCurve(from: number, to: number, samples = 64): Float32A
   return curve;
 }
 
+interface MusicDeck {
+  gain: GainNode;
+  source: AudioBufferSourceNode | null;
+  filename: string | null;
+  stopTimerId: number | null;
+}
+
 class MusicEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private themeFilter: BiquadFilterNode | null = null;
   private musicDuckGain: GainNode | null = null;
-  private explorationGain: GainNode | null = null;
-  private battleGain: GainNode | null = null;
-  private bossPhase2Gain: GainNode | null = null;
+  private decks: [MusicDeck, MusicDeck] | null = null;
+  private activeDeckIndex: 0 | 1 = 0;
+
   private stingerGain: GainNode | null = null;
   private cueDryGain: GainNode | null = null;
   private cueWetGain: GainNode | null = null;
 
-  private buffers = new Map<TrackKey, AudioBuffer>();
+  private manifest: TracksManifest = DEFAULT_MANIFEST;
+  private manifestLoaded = false;
+  private fileBuffers = new Map<string, AudioBuffer>();
+  private fileFetchInFlight = new Map<string, Promise<AudioBuffer | null>>();
+  private stingerBuffers = new Map<StingerKey, AudioBuffer>();
   private loadingStarted = false;
-
-  // Persistent sample-accurate looping studio sources (zero setInterval jitter!)
-  private explorationSource: AudioBufferSourceNode | null = null;
-  private battleSource: AudioBufferSourceNode | null = null;
-  private bossPhase2Source: AudioBufferSourceNode | null = null;
 
   // Tiny emergency fallback drone ONLY if studio MP3 fetch fails completely offline
   private fallbackOscs: OscillatorNode[] = [];
   private fallbackActive = false;
 
   private currentTheme: MusicTheme = 'menu';
+  private currentContext: MusicContextId = 'menu';
+  private lastExplorationContext: MusicContextId = 'hamlet_tavern';
   private dialogueMuffled = false;
   private volume = 0.55;
   private muted = false;
@@ -141,7 +256,7 @@ class MusicEngine {
 
       this.buildAudioGraph(this.ctx);
       this.initialized = true;
-      this.loadAllStudioTracks();
+      void this.bootstrapManifestAndTracks();
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -150,42 +265,38 @@ class MusicEngine {
   }
 
   private buildAudioGraph(ctx: AudioContext): void {
-    // Master output volume & mute bus
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volume;
     this.masterGain.connect(ctx.destination);
 
-    // Subtle warm lowpass filter: gently muffled (~1800 Hz) in menu/DIALOGUE, wide open (18000 Hz) in exploration/battle
     this.themeFilter = ctx.createBiquadFilter();
     this.themeFilter.type = 'lowpass';
-    this.themeFilter.frequency.value = this.isMuffled() ? 1800 : 18000;
+    this.themeFilter.frequency.value = this.computeTargetFilterHz();
     this.themeFilter.Q.value = 0.65;
     this.themeFilter.connect(this.masterGain);
 
-    // Momentary stinger ducking stage (ducks background loop smoothly during brass/bell/victory stingers)
     this.musicDuckGain = ctx.createGain();
     this.musicDuckGain.gain.value = 1.0;
     this.musicDuckGain.connect(this.themeFilter);
 
-    // Independent equal-power theme gains
-    this.explorationGain = ctx.createGain();
-    this.explorationGain.gain.value = 0;
-    this.explorationGain.connect(this.musicDuckGain);
+    // Dual-deck equal-power crossfader for seamless regional & combat transitions
+    const deckAGain = ctx.createGain();
+    deckAGain.gain.value = 0;
+    deckAGain.connect(this.musicDuckGain);
 
-    this.battleGain = ctx.createGain();
-    this.battleGain.gain.value = 0;
-    this.battleGain.connect(this.musicDuckGain);
+    const deckBGain = ctx.createGain();
+    deckBGain.gain.value = 0;
+    deckBGain.connect(this.musicDuckGain);
 
-    this.bossPhase2Gain = ctx.createGain();
-    this.bossPhase2Gain.gain.value = 0;
-    this.bossPhase2Gain.connect(this.musicDuckGain);
+    this.decks = [
+      { gain: deckAGain, source: null, filename: null, stopTimerId: null },
+      { gain: deckBGain, source: null, filename: null, stopTimerId: null },
+    ];
 
-    // Dedicated full-bandwidth studio stinger bus (bypasses themeFilter & musicDuckGain!)
     this.stingerGain = ctx.createGain();
     this.stingerGain.gain.value = 1.05;
     this.stingerGain.connect(this.masterGain);
 
-    // Crisp Web Audio combat cue bus (telegraph pings, QTE chimes & Boss Phase II bell toll) w/ dark chapel reverb
     this.cueDryGain = ctx.createGain();
     this.cueDryGain.gain.value = 0.85;
     this.cueDryGain.connect(this.masterGain);
@@ -223,125 +334,252 @@ class MusicEngine {
     return buffer;
   }
 
-  private loadAllStudioTracks(): void {
+  private async loadTracksManifestOnce(): Promise<void> {
+    if (this.manifestLoaded) return;
+    this.manifestLoaded = true;
+    try {
+      const resp = await fetch(this.resolveAudioUrl('tracks.json'));
+      if (!resp.ok) return;
+      const json = (await resp.json()) as Partial<TracksManifest>;
+      if (json && json.contexts && typeof json.contexts === 'object') {
+        this.manifest = {
+          version: typeof json.version === 'number' ? json.version : 1,
+          defaultFallback:
+            typeof json.defaultFallback === 'string'
+              ? json.defaultFallback
+              : DEFAULT_MANIFEST.defaultFallback,
+          contexts: {
+            ...DEFAULT_MANIFEST.contexts,
+            ...(json.contexts as Record<MusicContextId, ManifestContextEntry>),
+          },
+          stingers: {
+            ...DEFAULT_MANIFEST.stingers,
+            ...((json.stingers ?? {}) as Record<StingerKey, ManifestStingerEntry>),
+          },
+        };
+      }
+    } catch {
+      // Keep DEFAULT_MANIFEST cleanly without errors
+    }
+  }
+
+  private resolveContextFile(contextId: MusicContextId): {
+    filename: string;
+    volume: number;
+    filterHz: number;
+  } {
+    const entry = this.manifest.contexts[contextId] ?? this.manifest.contexts.cove;
+    const filename = entry.installed
+      ? entry.file
+      : entry.fallback || this.manifest.defaultFallback;
+    return {
+      filename,
+      volume: typeof entry.volume === 'number' ? clamp(entry.volume, 0.2, 1.2) : 1.0,
+      filterHz: typeof entry.filterHz === 'number' ? clamp(entry.filterHz, 900, 18000) : 18000,
+    };
+  }
+
+  private async bootstrapManifestAndTracks(): Promise<void> {
     if (this.loadingStarted || !this.ctx) return;
     this.loadingStarted = true;
 
-    const keys: TrackKey[] = ['exploration', 'battle', 'boss_phase2', 'counter', 'menhir', 'victory'];
-    let failedThemes = 0;
+    await this.loadTracksManifestOnce();
 
-    keys.forEach((key) => {
-      const url = this.resolveAudioUrl(TRACK_FILES[key]);
-      this.fetchAndDecode(url)
-        .then((buf) => {
-          if (!buf || !this.ctx) {
-            if (key === 'exploration' || key === 'battle') {
-              failedThemes++;
-              if (failedThemes >= 2) this.startOfflineFallbackPad();
-            }
-            return;
-          }
+    // Preload currently needed context file + core installed tracks & stingers (NEVER fetching installed:false files -> 0 404s!)
+    const activeResolved = this.resolveContextFile(this.currentContext);
+    const initialBuf = await this.loadAudioFile(activeResolved.filename);
+    if (initialBuf) {
+      this.stopOfflineFallbackPad();
+      this.transitionToContext(this.currentContext, 1.0);
+    } else {
+      this.startOfflineFallbackPad();
+    }
 
-          this.buffers.set(key, buf);
+    // Warm installed battle / boss_phase2 tracks & stingers in background
+    const warmFiles = new Set<string>();
+    const contextKeys: MusicContextId[] = ['cove', 'battle', 'boss_phase2'];
+    for (const k of contextKeys) {
+      const entry = this.manifest.contexts[k];
+      if (entry?.installed && entry.file) warmFiles.add(entry.file);
+    }
+    warmFiles.forEach((f) => {
+      void this.loadAudioFile(f);
+    });
 
-          if (key === 'exploration' || key === 'battle' || key === 'boss_phase2') {
-            this.stopOfflineFallbackPad();
-            this.startPersistentLoop(key, buf);
-          }
-        })
-        .catch(() => {
-          if (key === 'exploration' || key === 'battle') {
-            failedThemes++;
-            if (failedThemes >= 2) this.startOfflineFallbackPad();
-          }
-        });
+    const stingerKeys: StingerKey[] = ['counter', 'menhir', 'victory'];
+    stingerKeys.forEach((key) => {
+      const st = this.manifest.stingers[key];
+      if (!st || !st.installed || !st.file) return;
+      void this.loadAudioFile(st.file).then((buf) => {
+        if (buf) this.stingerBuffers.set(key, buf);
+      });
     });
   }
 
-  private async fetchAndDecode(url: string): Promise<AudioBuffer | null> {
-    if (!this.ctx) return null;
+  private loadAudioFile(filename: string): Promise<AudioBuffer | null> {
+    if (!this.ctx) return Promise.resolve(null);
+    const cached = this.fileBuffers.get(filename);
+    if (cached) return Promise.resolve(cached);
+
+    const pending = this.fileFetchInFlight.get(filename);
+    if (pending) return pending;
+
+    const url = this.resolveAudioUrl(filename);
+    const promise = (async () => {
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) return null;
+        const arrayBuf = await resp.arrayBuffer();
+        if (!this.ctx || arrayBuf.byteLength === 0) return null;
+        const decoded = await this.ctx.decodeAudioData(arrayBuf.slice(0));
+        this.fileBuffers.set(filename, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.fileFetchInFlight.delete(filename);
+      }
+    })();
+
+    this.fileFetchInFlight.set(filename, promise);
+    return promise;
+  }
+
+  private computeTargetFilterHz(): number {
+    if (this.dialogueMuffled || this.currentContext === 'menu') {
+      return 1800;
+    }
+    const entry = this.manifest.contexts[this.currentContext];
+    return typeof entry?.filterHz === 'number' ? clamp(entry.filterHz, 900, 18000) : 18000;
+  }
+
+  private updateThemeFilter(): void {
+    if (!this.ctx || !this.themeFilter) return;
+    const now = this.ctx.currentTime;
+    const targetCutoff = this.computeTargetFilterHz();
+    this.themeFilter.frequency.cancelScheduledValues(now);
+    this.themeFilter.frequency.setTargetAtTime(targetCutoff, now, 0.38);
+  }
+
+  private rampGainEqualPower(gainNode: GainNode, target: number, durationSec: number, now: number): void {
+    const dur = Math.max(0.05, durationSec);
+    const startVal = clamp(gainNode.gain.value, 0, 1.25);
+    const curve = createEqualPowerCurve(startVal, target);
+
+    gainNode.gain.cancelScheduledValues(now);
+    gainNode.gain.setValueAtTime(startVal, now);
     try {
-      const resp = await fetch(url);
-      if (!resp.ok) return null;
-      const arrayBuf = await resp.arrayBuffer();
-      if (!this.ctx || arrayBuf.byteLength === 0) return null;
-      return await this.ctx.decodeAudioData(arrayBuf.slice(0));
+      gainNode.gain.setValueCurveAtTime(curve, now + 0.005, dur);
     } catch {
-      return null;
+      gainNode.gain.linearRampToValueAtTime(target, now + dur);
     }
   }
 
-  private startPersistentLoop(kind: LoopTrackKey, buffer: AudioBuffer): void {
-    if (!this.ctx || !this.explorationGain || !this.battleGain || !this.bossPhase2Gain) return;
-
-    const targetGainNode =
-      kind === 'exploration'
-        ? this.explorationGain
-        : kind === 'battle'
-          ? this.battleGain
-          : this.bossPhase2Gain;
-
-    const isWanted =
-      kind === 'boss_phase2'
-        ? this.currentTheme === 'boss_phase2'
-        : kind === 'battle'
-          ? this.currentTheme === 'battle' ||
-            (this.currentTheme === 'boss_phase2' && !this.bossPhase2Source)
-          : this.currentTheme === 'menu' || this.currentTheme === 'exploration';
-
-    // Stop any previous source if reloaded
-    const prevSource =
-      kind === 'exploration'
-        ? this.explorationSource
-        : kind === 'battle'
-          ? this.battleSource
-          : this.bossPhase2Source;
-    if (prevSource) {
+  private stopDeckSource(deck: MusicDeck): void {
+    if (deck.stopTimerId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(deck.stopTimerId);
+      deck.stopTimerId = null;
+    }
+    if (deck.source) {
       try {
-        prevSource.stop();
-        prevSource.disconnect();
+        deck.source.stop();
+        deck.source.disconnect();
       } catch {
         // ignore
       }
+      deck.source = null;
     }
+    deck.filename = null;
+  }
 
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-    src.loopStart = 0;
-    src.loopEnd = buffer.duration;
-    src.connect(targetGainNode);
-    src.start(0);
+  private transitionToContext(contextId: MusicContextId, fadeSec: number): void {
+    if (!this.initialized || !this.ctx || !this.decks) return;
 
-    if (kind === 'exploration') {
-      this.explorationSource = src;
-    } else if (kind === 'battle') {
-      this.battleSource = src;
-    } else {
-      this.bossPhase2Source = src;
-    }
-
-    // Smoothly bring in if this theme is currently active (and fade out battle if boss_phase2 just arrived)
+    const resolved = this.resolveContextFile(contextId);
+    const activeDeck = this.decks[this.activeDeckIndex];
     const now = this.ctx.currentTime;
-    const targetLevel = isWanted ? (this.currentTheme === 'menu' ? 0.88 : 1.0) : 0.0;
-    this.rampGainEqualPower(targetGainNode, targetLevel, isWanted ? BOSS_PHASE2_CROSSFADE_SEC : 0.25, now);
 
-    if (kind === 'boss_phase2' && this.currentTheme === 'boss_phase2') {
-      this.rampGainEqualPower(this.battleGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
-      this.rampGainEqualPower(this.explorationGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
+    this.updateThemeFilter();
+
+    // If the resolved audio file is ALREADY spinning on the active deck, just adjust its level smoothly (zero glitch!)
+    if (activeDeck.source && activeDeck.filename === resolved.filename) {
+      this.rampGainEqualPower(activeDeck.gain, resolved.volume, Math.min(fadeSec, 0.8), now);
+      return;
     }
+
+    const startDeckWithBuffer = (buf: AudioBuffer) => {
+      if (!this.ctx || !this.decks) return;
+      // Ensure context hasn't changed while decoding
+      if (this.currentContext !== contextId) return;
+
+      const curDeck = this.decks[this.activeDeckIndex];
+      const nextIdx: 0 | 1 = this.activeDeckIndex === 0 ? 1 : 0;
+      const nextDeck = this.decks[nextIdx];
+
+      this.stopDeckSource(nextDeck);
+      this.stopOfflineFallbackPad();
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.loopStart = 0;
+      src.loopEnd = buf.duration;
+      src.connect(nextDeck.gain);
+
+      const tNow = this.ctx.currentTime;
+      nextDeck.gain.gain.cancelScheduledValues(tNow);
+      nextDeck.gain.gain.setValueAtTime(0.0001, tNow);
+      src.start(0);
+      nextDeck.source = src;
+      nextDeck.filename = resolved.filename;
+
+      this.rampGainEqualPower(nextDeck.gain, resolved.volume, fadeSec, tNow);
+      this.rampGainEqualPower(curDeck.gain, 0.0, fadeSec, tNow);
+
+      // Cleanly retire old deck after crossfade completes
+      const retiringDeck = curDeck;
+      if (retiringDeck.stopTimerId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(retiringDeck.stopTimerId);
+      }
+      if (typeof window !== 'undefined') {
+        retiringDeck.stopTimerId = window.setTimeout(() => {
+          retiringDeck.stopTimerId = null;
+          if (this.decks && this.decks[this.activeDeckIndex] !== retiringDeck) {
+            this.stopDeckSource(retiringDeck);
+          }
+        }, Math.round((fadeSec + 0.18) * 1000));
+      }
+
+      this.activeDeckIndex = nextIdx;
+    };
+
+    const cached = this.fileBuffers.get(resolved.filename);
+    if (cached) {
+      startDeckWithBuffer(cached);
+      return;
+    }
+
+    void this.loadAudioFile(resolved.filename).then((buf) => {
+      if (buf) {
+        startDeckWithBuffer(buf);
+      } else if (resolved.filename !== this.manifest.defaultFallback) {
+        void this.loadAudioFile(this.manifest.defaultFallback).then((fallbackBuf) => {
+          if (fallbackBuf) startDeckWithBuffer(fallbackBuf);
+        });
+      }
+    });
   }
 
   private startOfflineFallbackPad(): void {
-    if (!this.ctx || !this.explorationGain || this.fallbackActive) return;
+    if (!this.ctx || !this.decks || this.fallbackActive) return;
     this.fallbackActive = true;
 
     const now = this.ctx.currentTime;
-    const freqs = [73.42, 110.0, 146.83]; // Solemn D2 + A2 + D3 cathedral pad
+    const freqs = [73.42, 110.0, 146.83];
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 420;
-    lp.connect(this.explorationGain);
+    lp.connect(this.decks[0].gain);
 
     freqs.forEach((f, idx) => {
       const osc = this.ctx!.createOscillator();
@@ -355,7 +593,7 @@ class MusicEngine {
       this.fallbackOscs.push(osc);
     });
 
-    this.rampGainEqualPower(this.explorationGain, 0.75, 1.2, now);
+    this.rampGainEqualPower(this.decks[0].gain, 0.75, 1.2, now);
   }
 
   private stopOfflineFallbackPad(): void {
@@ -372,32 +610,6 @@ class MusicEngine {
     this.fallbackOscs = [];
   }
 
-  private isMuffled(): boolean {
-    return this.currentTheme === 'menu' || this.dialogueMuffled;
-  }
-
-  private updateThemeFilter(): void {
-    if (!this.ctx || !this.themeFilter) return;
-    const now = this.ctx.currentTime;
-    const targetCutoff = this.isMuffled() ? 1800 : 18000;
-    this.themeFilter.frequency.cancelScheduledValues(now);
-    this.themeFilter.frequency.setTargetAtTime(targetCutoff, now, 0.35);
-  }
-
-  private rampGainEqualPower(gainNode: GainNode, target: number, durationSec: number, now: number): void {
-    const dur = Math.max(0.05, durationSec);
-    const startVal = clamp(gainNode.gain.value, 0, 1.2);
-    const curve = createEqualPowerCurve(startVal, target);
-
-    gainNode.gain.cancelScheduledValues(now);
-    gainNode.gain.setValueAtTime(startVal, now);
-    try {
-      gainNode.gain.setValueCurveAtTime(curve, now + 0.005, dur);
-    } catch {
-      gainNode.gain.linearRampToValueAtTime(target, now + dur);
-    }
-  }
-
   private duckMusicTemporarily(duckLinear: number, holdSec: number, releaseSec = 0.55): void {
     if (!this.ctx || !this.musicDuckGain) return;
     const now = this.ctx.currentTime;
@@ -410,60 +622,70 @@ class MusicEngine {
     g.linearRampToValueAtTime(1.0, now + holdSec + releaseSec);
   }
 
-  public setTheme(theme: MusicTheme): void {
-    const prev = this.currentTheme;
-    this.currentTheme = theme;
-
+  /**
+   * V14 Dual-Deck Regional & Combat Context Switcher.
+   * Reads `public/audio/tracks.json` with zero 404s and smooth equal-power crossfading.
+   */
+  public setMusicContext(contextId: MusicContextId): void {
     if (
-      !this.initialized ||
-      !this.ctx ||
-      !this.explorationGain ||
-      !this.battleGain ||
-      !this.bossPhase2Gain
+      contextId !== 'menu' &&
+      contextId !== 'battle' &&
+      contextId !== 'boss_phase2'
     ) {
+      this.lastExplorationContext = contextId;
+    }
+
+    const prev = this.currentContext;
+    this.currentContext = contextId;
+    this.currentTheme =
+      contextId === 'menu'
+        ? 'menu'
+        : contextId === 'battle'
+          ? 'battle'
+          : contextId === 'boss_phase2'
+            ? 'boss_phase2'
+            : 'exploration';
+
+    if (!this.initialized || !this.ctx || !this.decks) {
       return;
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
 
-    this.updateThemeFilter();
-
-    if (prev === theme) return;
-
-    const now = this.ctx.currentTime;
-    if (theme === 'boss_phase2') {
-      // Dramatic 1.1s equal-power crossfade into Boss Phase II ("Le Glas d'Ys")
-      if (this.bossPhase2Source) {
-        this.rampGainEqualPower(this.bossPhase2Gain, 1.0, BOSS_PHASE2_CROSSFADE_SEC, now);
-        this.rampGainEqualPower(this.battleGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
-        this.rampGainEqualPower(this.explorationGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
-      } else {
-        // Keep battle music active if boss_phase2 MP3 is still decoding
-        this.rampGainEqualPower(this.battleGain, 1.0, BOSS_PHASE2_CROSSFADE_SEC, now);
-        this.rampGainEqualPower(this.explorationGain, 0.0, BOSS_PHASE2_CROSSFADE_SEC, now);
-      }
-    } else if (theme === 'battle') {
-      // Smooth 1.6s equal-power crossfade into studio Battle theme
-      this.rampGainEqualPower(this.battleGain, 1.0, CROSSFADE_SEC, now);
-      this.rampGainEqualPower(this.explorationGain, 0.0, CROSSFADE_SEC, now);
-      this.rampGainEqualPower(this.bossPhase2Gain, 0.0, CROSSFADE_SEC, now);
-    } else {
-      // Smooth 1.6s equal-power crossfade into studio Exploration / Menu theme
-      const expLevel = theme === 'menu' ? 0.88 : 1.0;
-      this.rampGainEqualPower(this.explorationGain, expLevel, CROSSFADE_SEC, now);
-      this.rampGainEqualPower(this.battleGain, 0.0, CROSSFADE_SEC, now);
-      this.rampGainEqualPower(this.bossPhase2Gain, 0.0, CROSSFADE_SEC, now);
+    if (prev === contextId) {
+      this.updateThemeFilter();
+      return;
     }
+
+    const fadeSec =
+      contextId === 'boss_phase2' ? BOSS_PHASE2_CROSSFADE_SEC : CROSSFADE_SEC;
+    this.transitionToContext(contextId, fadeSec);
+  }
+
+  public getMusicContext(): MusicContextId {
+    return this.currentContext;
   }
 
   /**
-   * Dramatic Boss Phase II transition: immediately crossfades (1.1s) into `theme_boss_phase2.mp3`
-   * and tolls a colossal resonant Bronze Abbey Bell burst ("Le Glas d'Ys")!
+   * Backwards-compatible theme setter delegating cleanly to `setMusicContext`.
    */
+  public setTheme(theme: MusicTheme): void {
+    this.currentTheme = theme;
+    if (theme === 'menu') {
+      this.setMusicContext('menu');
+    } else if (theme === 'battle') {
+      this.setMusicContext('battle');
+    } else if (theme === 'boss_phase2') {
+      this.setMusicContext('boss_phase2');
+    } else {
+      this.setMusicContext(this.lastExplorationContext || 'cove');
+    }
+  }
+
   public onBossPhaseTwo(): void {
     if (!this.initialized) this.init();
-    this.setTheme('boss_phase2');
+    this.setMusicContext('boss_phase2');
     this.playBronzeBellBurst();
   }
 
@@ -476,7 +698,6 @@ class MusicEngine {
     const now = this.ctx.currentTime;
     this.duckMusicTemporarily(0.68, 1.1, 0.65);
 
-    // Colossal sub-octave bronze body impact (D2 -> D1 drop)
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(86, now);
@@ -493,7 +714,6 @@ class MusicEngine {
     sub.start(now);
     sub.stop(now + 1.9);
 
-    // Deep tolling bronze cathedral bell (D3 = 146.83 Hz) with beating prime/tierce partials
     const bellBase = 146.83;
     const bellBus = this.ctx.createGain();
     bellBus.gain.value = 0.58;
@@ -553,18 +773,14 @@ class MusicEngine {
     this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, now, 0.1);
   }
 
-  // ============================================================================
-  // STUDIO ORCHESTRAL STINGERS & CRISP WEB AUDIO COMBAT CUES
-  // ============================================================================
-
-  private playDecodedStinger(key: 'counter' | 'menhir' | 'victory', gainScale = 1.0): boolean {
+  private playDecodedStinger(key: StingerKey, gainScale = 1.0): boolean {
     if (!this.initialized) this.init();
     if (!this.ctx || !this.stingerGain) return false;
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
 
-    const buf = this.buffers.get(key);
+    const buf = this.stingerBuffers.get(key);
     if (!buf) return false;
 
     const src = this.ctx.createBufferSource();
@@ -579,25 +795,17 @@ class MusicEngine {
     return true;
   }
 
-  /**
-   * Plays `stinger_parry_counter.mp3` (brass/choir/timpani/bell hit) with momentary -4 dB music ducking (1.8s).
-   */
   public playCounterSwell(): void {
     if (!this.initialized) this.init();
     if (!this.ctx) return;
 
-    // -4 dB momentary duck (~0.63 linear) for 1.8s so the orchestral counter blast punches through
     this.duckMusicTemporarily(0.63, 1.55, 0.45);
 
     if (this.playDecodedStinger('counter', 1.08)) return;
 
-    // Lightweight acoustic fallback only if MP3 is still decoding
     this.playFallbackChord([38, 50, 57, 65, 74], 1.4, 0.34);
   }
 
-  /**
-   * Plays `stinger_menhir.mp3` (solemn organ/bell/choir menhir awakening chord).
-   */
   public playMenhirStinger(): void {
     if (!this.initialized) this.init();
     if (!this.ctx) return;
@@ -608,9 +816,6 @@ class MusicEngine {
     this.playFallbackChord([38, 45, 50, 53, 62], 2.2, 0.28);
   }
 
-  /**
-   * Plays `stinger_victory.mp3` (bittersweet D-minor -> Picardie D-major cello/choir/harp resolution).
-   */
   public playVictoryStinger(): void {
     if (!this.initialized) this.init();
     if (!this.ctx) return;
@@ -642,10 +847,6 @@ class MusicEngine {
     });
   }
 
-  /**
-   * Unmistakable crystalline dark harp/bell telegraph cue with subtle reverse-swell feel
-   * so players can parry enemy strikes purely by ear!
-   */
   public playTelegraphPing(beatIndex: number): void {
     if (!this.initialized) this.init();
     if (!this.ctx || !this.cueDryGain || !this.cueWetGain) return;
@@ -654,11 +855,10 @@ class MusicEngine {
     }
 
     const now = this.ctx.currentTime;
-    const pingMidis = [81, 86, 88, 89]; // A5 -> D6 -> E6 -> F6
+    const pingMidis = [81, 86, 88, 89];
     const midi = pingMidis[Math.abs(beatIndex) % pingMidis.length];
     const freq = midiToHz(midi);
 
-    // 1. Eerie 95ms reverse-swell spectral harmonic breath leading into the ping
     const swell = this.ctx.createOscillator();
     swell.type = 'sine';
     swell.frequency.setValueAtTime(freq * 0.494, now);
@@ -675,7 +875,6 @@ class MusicEngine {
     swell.start(now);
     swell.stop(now + 0.25);
 
-    // 2. Crisp dark bronze-harp harmonic bell ping right at peak
     const hitTime = now + 0.08;
     const partials: ReadonlyArray<readonly [number, number, number]> = [
       [1.0, 0.34, 0.48],
@@ -702,9 +901,6 @@ class MusicEngine {
     });
   }
 
-  /**
-   * Resonant golden dark-harp/bell chime (perfect) vs muted low felt thud (missed) on Attack QTE.
-   */
   public playQteTimingHit(perfect: boolean): void {
     if (!this.initialized) this.init();
     if (!this.ctx || !this.cueDryGain || !this.cueWetGain) return;
@@ -715,7 +911,6 @@ class MusicEngine {
     const now = this.ctx.currentTime;
 
     if (perfect) {
-      // Golden D-major Picardy bell-harp chime (D5, A5, F#6)
       const notes = [74, 81, 90];
       notes.forEach((midi, idx) => {
         const t = now + idx * 0.022;
@@ -737,7 +932,6 @@ class MusicEngine {
         osc.stop(t + 0.76);
       });
     } else {
-      // Soft muted low drum/felt thud
       const osc = this.ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(118, now);

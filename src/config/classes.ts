@@ -89,7 +89,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
       'Frappe le sol d’un choc runique cyan qui brise la posture des spectres et octroie une peau de pierre.',
     perkLabel: 'Fenêtre élargie de parade parfaite et de contre-attaque',
     lore: 'Gardien des alignements anciens des Monts d’Arrée. Là où le Voile cède, sa masse répond par le poids séculaire de la roche.',
-    artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
     colors: {
       cloak: '#3f4842',
       tunic: '#5c4636',
@@ -168,7 +168,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
       'Propulsion d’écume glacée qui fend l’air et lacère les spectres sur son passage.',
     perkLabel: 'Navigation en barque fluide, tolérante dans la houle et faible dérive',
     lore: 'Né entre Ouessant et Crozon, il lit le suroît avant qu’il ne gonfle les nuages et manie le fer aussi vite que l’aviron.',
-    artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
     colors: {
       cloak: '#2a414c',
       tunic: '#4a3d33',
@@ -247,7 +247,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
       'Libère une onde sonore argentée qui étourdit les entités du Voile et apaise les tensions.',
     perkLabel: 'Jauge de Sang-Froid très stable en négociation et bluff face aux PNJ',
     lore: 'Dépositaire des gwerzioù interdits depuis la submersion d’Ys. Sa voix calme les tempêtes intérieures et délie les langues les plus méfiantes.',
-    artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
     colors: {
       cloak: '#4a3548',
       tunic: '#373b44',
@@ -326,7 +326,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
       'Éveille la vision spectrale, révèle les courants de l’Annwn et entrave les spectres dans des ronces d’ombre.',
     perkLabel: 'Esquive allongée dans la brume et rituels runiques facilités',
     lore: 'Initié au bord du Yeun Elez, porte des Enfers bretons. Les vivants détournent les yeux quand sa lanterne vacille en vert pâle.',
-    artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
     colors: {
       cloak: '#24312a',
       tunic: '#2e2b27',

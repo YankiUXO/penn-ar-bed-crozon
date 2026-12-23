@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Award,
   Bell,
   CheckCircle2,
   Circle,
@@ -16,15 +17,36 @@ import {
 } from 'lucide-react';
 import { countFinistereSeals } from '../config/bounties';
 import { CHARACTER_CLASSES } from '../config/classes';
-import { LORE_STELES, WORLD_REGIONS, WorldRegionId } from '../config/crozonWorld';
+import {
+  LORE_STELES,
+  WAYSIDE_SITES,
+  WORLD_REGIONS,
+  WorldRegionId,
+} from '../config/crozonWorld';
+import { DifficultyId, getDifficultyConfig } from '../config/difficulty';
 import { RELIC_LIST, RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { runtimeState, useGameStore } from '../state/gameStore';
 
 const ALL_REGION_IDS = Object.keys(WORLD_REGIONS) as WorldRegionId[];
 
+function getDifficultyCrestClass(id: DifficultyId): string {
+  switch (id) {
+    case 'annwn':
+      return 'bg-[#361114]/95 border-[#e06666] text-[#fca5a5] shadow-[0_0_14px_rgba(220,38,38,0.35)]';
+    case 'recit':
+      return 'bg-[#102226]/95 border-[#5ccbc2]/70 text-[#9ce3dc]';
+    case 'veilleur':
+    default:
+      return 'bg-[#261c0d]/95 border-[#e6c47c]/80 text-[#f2d68d]';
+  }
+}
+
 export const VictoryOverlay: React.FC = () => {
   const classId = useGameStore((s) => s.classId);
+  const rank = useGameStore((s) => s.rank);
+  const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
+  const lowestDifficultyUsed = useGameStore((s) => s.lowestDifficultyUsed);
   const menhirActivated = useGameStore((s) => s.menhirActivated);
   const banishedWraiths = useGameStore((s) => s.banishedWraiths);
   const bossDefeated = useGameStore((s) => s.bossDefeated);
@@ -32,20 +54,26 @@ export const VictoryOverlay: React.FC = () => {
   const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
   const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
+  const trueEndingArmed = useGameStore((s) => s.trueEndingArmed);
   const discoveredRegions = useGameStore((s) => s.discoveredRegions);
   const relics = useGameStore((s) => s.relics);
   const readSteles = useGameStore((s) => s.readSteles);
   const yann = useGameStore((s) => s.yann);
   const setMode = useGameStore((s) => s.setMode);
-  const resetSlice = useGameStore((s) => s.resetSlice);
+  const returnToTitle = useGameStore((s) => s.returnToTitle);
 
   const cls = CHARACTER_CLASSES[classId];
+  const earnedDifficulty = getDifficultyConfig(lowestDifficultyUsed);
   const revealedSecrets = yann.secrets.filter((s) => s.status === 'revealed');
   const sealsCount = countFinistereSeals({
     penHirCleared,
     yeunElezCleared,
     rochRuzCleared,
   });
+
+  const baseUrl = import.meta.env.BASE_URL || './';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const artUrl = `${normalizedBase}art/cove-boat.webp`;
 
   const handleContinueExplore = () => {
     soundEngine.playUiClick();
@@ -56,9 +84,9 @@ export const VictoryOverlay: React.FC = () => {
     setMode('BOAT');
   };
 
-  const handleRestart = () => {
+  const handleReturnTitle = () => {
     soundEngine.playUiClick();
-    resetSlice();
+    returnToTitle();
   };
 
   const remainingForTrueEnding = [
@@ -68,28 +96,42 @@ export const VictoryOverlay: React.FC = () => {
     { done: braspartsBellRung, label: 'Cloche de Brasparts (Mont Saint-Michel)' },
   ];
 
-  if (braspartsBellRung) {
+  const isTrueEnding = braspartsBellRung || trueEndingArmed;
+
+  if (isTrueEnding) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040709]/90 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
         <div
           className="pointer-events-none fixed inset-0 -z-10 bg-cover bg-center opacity-25"
-          style={{ backgroundImage: `url('${import.meta.env.BASE_URL}art/cove-boat.jpeg')` }}
+          style={{ backgroundImage: `url('${artUrl}')` }}
         />
 
         <div className="bd-panel-parchment w-full max-w-4xl max-h-[96vh] flex flex-col overflow-hidden border-[#e6c47c] ring-1 ring-[#5ccbc2]/45 shadow-[0_0_50px_rgba(92,203,194,0.2),0_0_24px_rgba(200,155,75,0.28)]">
           {/* Elevated True Ending Banner */}
           <div className="relative h-28 sm:h-32 w-full border-b border-[#c89b4b]/55 overflow-hidden shrink-0">
             <img
-              src={`${import.meta.env.BASE_URL}art/cove-boat.jpeg`}
+              src={artUrl}
               alt="Le Voile Déchiré"
               className="w-full h-full object-cover object-center opacity-85"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#090c0e] via-[#0d191c]/55 to-transparent" />
             <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#c89b4b] via-[#5ccbc2] to-[#c89b4b]" />
 
-            <div className="absolute top-2.5 left-4 inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#090c0e]/90 border border-[#e6c47c]/80 text-[10px] font-sans font-bold uppercase tracking-[0.2em] text-[#f2d68d] shadow-[0_0_16px_rgba(200,155,75,0.35)]">
-              <Bell className="w-3 h-3 text-[#5ccbc2]" />
-              <span>Fin Véritable · Le Glas de Brasparts</span>
+            <div className="absolute top-2.5 left-4 right-4 flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#090c0e]/90 border border-[#e6c47c]/80 text-[10px] font-sans font-bold uppercase tracking-[0.2em] text-[#f2d68d] shadow-[0_0_16px_rgba(200,155,75,0.35)]">
+                <Bell className="w-3 h-3 text-[#5ccbc2]" />
+                <span>Fin Véritable · Le Glas de Brasparts</span>
+              </div>
+
+              <div
+                title={`Mode minimal utilisé sur l'expédition : ${earnedDifficulty.label}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 border text-[10px] font-sans font-extrabold uppercase tracking-[0.18em] ${getDifficultyCrestClass(
+                  earnedDifficulty.id
+                )}`}
+              >
+                <Shield className="w-3 h-3" />
+                <span>Mode {earnedDifficulty.label}</span>
+              </div>
             </div>
 
             <div className="absolute bottom-2 left-4 right-4">
@@ -114,14 +156,26 @@ export const VictoryOverlay: React.FC = () => {
               rendit la mer d&apos;Iroise aux vivants.&nbsp;»
             </div>
 
-            {/* Run Summary Strip (7 cols so Lignée never truncates) */}
-            <div className="grid grid-cols-2 sm:grid-cols-7 gap-1.5 text-center">
+            {/* Run Summary Strip (8 cols: Lignée + Rang + Pierres + Sceaux + Reliques + Stèles + Régions) */}
+            <div className="grid grid-cols-2 sm:grid-cols-8 gap-1.5 text-center">
               <div className="sm:col-span-2 p-1.5 bg-[#090c0e]/90 border border-[#c89b4b]/40">
                 <div className="text-[9px] font-sans uppercase tracking-wider text-parchment/60">
                   Lignée
                 </div>
                 <div className="font-serif text-xs font-bold text-[#e6dcc8] mt-0.5 leading-tight">
                   {cls.name}
+                </div>
+              </div>
+              <div className="p-1.5 bg-[#090c0e]/90 border border-[#c89b4b]/60">
+                <div className="text-[9px] font-sans uppercase text-parchment/60">Rang</div>
+                <div className="font-serif text-sm font-bold text-[#f2d68d] tabular-nums leading-tight mt-0.5">
+                  {rank}
+                </div>
+              </div>
+              <div className="p-1.5 bg-[#090c0e]/90 border border-[#a78bfa]/50">
+                <div className="text-[9px] font-sans uppercase text-parchment/60">Pierres</div>
+                <div className="font-serif text-sm font-bold text-[#c4b5fd] tabular-nums leading-tight mt-0.5">
+                  {purifiedWaysides.length}/{WAYSIDE_SITES.length}
                 </div>
               </div>
               <div className="p-1.5 bg-[#090c0e]/90 border border-[#c89b4b]/55">
@@ -148,15 +202,9 @@ export const VictoryOverlay: React.FC = () => {
                   {discoveredRegions.length}/{ALL_REGION_IDS.length}
                 </div>
               </div>
-              <div className="p-1.5 bg-[#090c0e]/90 border border-[#4b9a6f]/45">
-                <div className="text-[9px] font-sans uppercase text-parchment/60">Yann</div>
-                <div className="font-serif text-sm font-bold text-[#86d4a8] tabular-nums leading-tight mt-0.5">
-                  {yann.trust >= 0 ? `+${yann.trust}` : yann.trust}
-                </div>
-              </div>
             </div>
 
-            {/* Full 9-Relic & 9-Region Chronicle Grid (compact 2-col inside each panel) */}
+            {/* Full 9-Relic & 9-Region Chronicle Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {/* 9 Relics */}
               <div className="p-2.5 bg-[#090c0e]/85 border border-[#c89b4b]/40 space-y-1.5">
@@ -244,11 +292,11 @@ export const VictoryOverlay: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={handleRestart}
+                onClick={handleReturnTitle}
                 className="bd-button flex-1 py-2.5 px-4 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2"
               >
                 <RefreshCw className="w-4 h-4" />
-                <span>Nouvelle expédition</span>
+                <span>Retour au titre</span>
               </button>
             </div>
           </div>
@@ -261,21 +309,32 @@ export const VictoryOverlay: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/85 backdrop-blur-sm p-4 overflow-y-auto">
       <div
         className="pointer-events-none fixed inset-0 -z-10 bg-cover bg-center opacity-20 mix-blend-luminosity"
-        style={{ backgroundImage: `url('${import.meta.env.BASE_URL}art/cove-boat.jpeg')` }}
+        style={{ backgroundImage: `url('${artUrl}')` }}
       />
 
       <div className="bd-panel-parchment w-full max-w-2xl max-h-[94vh] flex flex-col overflow-hidden border-[#c89b4b]/65">
         {/* Hero BD Artwork Banner */}
-        <div className="relative h-44 w-full border-b border-[#384044] overflow-hidden shrink-0">
+        <div className="relative h-40 sm:h-44 w-full border-b border-[#384044] overflow-hidden shrink-0">
           <img
-            src={`${import.meta.env.BASE_URL}art/cove-boat.jpeg`}
+            src={artUrl}
             alt="La Passe du Large"
             className="w-full h-full object-cover object-center opacity-85"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#100f0d] via-[#100f0d]/45 to-transparent" />
-          <div className="absolute top-3 left-4 inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#090c0e]/90 border border-[#c89b4b]/55 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">
-            <Trophy className="w-3.5 h-3.5" />
-            <span>Vertical Slice Accompli</span>
+          <div className="absolute top-3 left-4 right-4 flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#090c0e]/90 border border-[#c89b4b]/55 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">
+              <Trophy className="w-3.5 h-3.5" />
+              <span>Traversée Accomplie</span>
+            </div>
+            <div
+              title={`Mode minimal utilisé sur l'expédition : ${earnedDifficulty.label}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 border text-[10.5px] font-sans font-extrabold uppercase tracking-[0.18em] ${getDifficultyCrestClass(
+                earnedDifficulty.id
+              )}`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Mode {earnedDifficulty.label}</span>
+            </div>
           </div>
           <div className="absolute bottom-3 left-5 right-5">
             <h1 className="font-serif text-2xl md:text-3xl font-extrabold text-[#ece3d0] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
@@ -289,24 +348,56 @@ export const VictoryOverlay: React.FC = () => {
         </div>
 
         {/* Run Summary */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            <div className="p-2.5 bg-[#090c0e]/85 border border-[#2f373b]">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="p-2 bg-[#090c0e]/85 border border-[#2f373b]">
               <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
                 <Shield className="w-3 h-3 text-[#c89b4b]" />
                 Lignée
               </div>
-              <div className="font-serif text-sm font-bold text-[#e6dcc8] mt-0.5">{cls.name}</div>
+              <div className="font-serif text-xs sm:text-sm font-bold text-[#e6dcc8] mt-0.5 truncate">
+                {cls.name}
+              </div>
             </div>
 
-            <div className="p-2.5 bg-[#090c0e]/85 border border-[#2f373b]">
+            <div className="p-2 bg-[#090c0e]/85 border border-[#c89b4b]/45">
+              <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
+                <Award className="w-3 h-3 text-[#e6c47c]" />
+                Rang
+              </div>
+              <div className="font-serif text-sm font-bold text-[#f2d68d] mt-0.5 tabular-nums">
+                Rang {rank}
+              </div>
+            </div>
+
+            <div className="p-2 bg-[#090c0e]/85 border border-[#a78bfa]/40">
+              <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-[#a78bfa]" />
+                Pierres &amp; Dolmens
+              </div>
+              <div className="font-serif text-sm font-bold text-[#c4b5fd] mt-0.5 tabular-nums">
+                {purifiedWaysides.length} / {WAYSIDE_SITES.length} purifiés
+              </div>
+            </div>
+
+            <div className="p-2 bg-[#090c0e]/85 border border-[#2f373b]">
+              <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
+                <Gem className="w-3 h-3 text-[#c89b4b]" />
+                Reliques d&apos;Ys
+              </div>
+              <div className="font-serif text-sm font-bold text-[#e6c47c] mt-0.5 tabular-nums">
+                {relics.length} / {RELIC_LIST.length}
+              </div>
+            </div>
+
+            <div className="p-2 bg-[#090c0e]/85 border border-[#2f373b]">
               <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
                 <Skull className="w-3 h-3 text-[#cf6969]" />
                 Sonneur &amp; Menhir
               </div>
-              <div className="font-serif text-sm font-bold text-[#7de0d8] mt-0.5">
+              <div className="font-serif text-xs font-bold text-[#7de0d8] mt-0.5 truncate">
                 {bossDefeated
-                  ? 'Sonneur Englouti vaincu'
+                  ? 'Sonneur vaincu'
                   : banishedWraiths
                   ? 'Spectres bannis'
                   : menhirActivated
@@ -315,43 +406,33 @@ export const VictoryOverlay: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-2.5 bg-[#090c0e]/85 border border-[#2f373b]">
+            <div className="p-2 bg-[#090c0e]/85 border border-[#2f373b]">
               <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
                 <Compass className="w-3 h-3 text-[#86d4a8]" />
                 Yann le Veilleur
               </div>
-              <div className="font-serif text-sm font-bold text-[#86d4a8] mt-0.5">
+              <div className="font-serif text-xs sm:text-sm font-bold text-[#86d4a8] mt-0.5 tabular-nums">
                 Confiance {yann.trust >= 0 ? `+${yann.trust}` : yann.trust}
               </div>
             </div>
 
-            <div className="p-2.5 bg-[#090c0e]/85 border border-[#2f373b]">
-              <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
-                <Gem className="w-3 h-3 text-[#c89b4b]" />
-                Reliques d&apos;Ys
-              </div>
-              <div className="font-serif text-sm font-bold text-[#e6c47c] mt-0.5 tabular-nums">
-                {relics.length} / {RELIC_LIST.length} obtenues
-              </div>
-            </div>
-
-            <div className="p-2.5 bg-[#090c0e]/85 border border-[#2f373b]">
+            <div className="p-2 bg-[#090c0e]/85 border border-[#2f373b]">
               <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
                 <ScrollText className="w-3 h-3 text-[#5ccbc2]" />
-                Stèles Anciennes
+                Stèles
               </div>
               <div className="font-serif text-sm font-bold text-[#7de0d8] mt-0.5 tabular-nums">
-                {readSteles.length} / {LORE_STELES.length} déchiffrées
+                {readSteles.length} / {LORE_STELES.length}
               </div>
             </div>
 
-            <div className="p-2.5 bg-[#090c0e]/85 border border-[#2f373b]">
+            <div className="p-2 bg-[#090c0e]/85 border border-[#2f373b]">
               <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60 flex items-center gap-1">
                 <MapPin className="w-3 h-3 text-[#c89b4b]" />
-                Régions du Finistère
+                Régions
               </div>
               <div className="font-serif text-sm font-bold text-[#c89b4b] mt-0.5 tabular-nums">
-                {discoveredRegions.length} / {ALL_REGION_IDS.length} visitées
+                {discoveredRegions.length} / {ALL_REGION_IDS.length}
               </div>
             </div>
           </div>
@@ -422,18 +503,18 @@ export const VictoryOverlay: React.FC = () => {
             <button
               type="button"
               onClick={handleContinueExplore}
-              className="bd-button flex-1 py-3 px-4 bg-[#141a1e] hover:bg-[#1f282e] text-[#e6dcc8] font-serif font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2"
+              className="bd-button flex-1 py-2.5 px-4 bg-[#141a1e] hover:bg-[#1f282e] text-[#e6dcc8] font-serif font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2"
             >
               <Compass className="w-4 h-4 text-[#5ccbc2]" />
               <span>Continuer à explorer le Finistère</span>
             </button>
             <button
               type="button"
-              onClick={handleRestart}
-              className="bd-button flex-1 py-3 px-4 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-sm uppercase tracking-wider flex items-center justify-center gap-2"
+              onClick={handleReturnTitle}
+              className="bd-button flex-1 py-2.5 px-4 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-sm uppercase tracking-wider flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-4 h-4" />
-              <span>Recommencer avec une autre classe</span>
+              <span>Retour au titre</span>
             </button>
           </div>
         </div>

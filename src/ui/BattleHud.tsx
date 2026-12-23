@@ -29,6 +29,7 @@ import {
   ConsumableId,
   LANTERN_HEAL_MAX_CHARGES,
 } from '../config/consumables';
+import { getDifficultyConfig } from '../config/difficulty';
 import { CLASS_MASTERIES, getRankProgress } from '../config/progression';
 import {
   AFFLICTIONS_CATALOG,
@@ -38,6 +39,10 @@ import {
 } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { battleController } from '../engine/battle/battleController';
+import {
+  subscribeGamepadButtons,
+  useInputPrompts,
+} from '../engine/input/inputManager';
 import { useGameStore } from '../state/gameStore';
 
 function getAfflictionCounterStatus(
@@ -69,6 +74,7 @@ function getAfflictionCounterStatus(
 export const BattleHud: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const classId = useGameStore((s) => s.classId);
+  const difficulty = useGameStore((s) => s.difficulty);
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
   const xp = useGameStore((s) => s.xp);
@@ -85,23 +91,40 @@ export const BattleHud: React.FC = () => {
   const toggleSettings = useGameStore((s) => s.toggleSettings);
   const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
+  const triggerTutorial = useGameStore((s) => s.triggerTutorial);
+  const markTutorialSeen = useGameStore((s) => s.markTutorialSeen);
+
+  const { glyph, isGamepad, layout } = useInputPrompts();
 
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [consumablesOpen, setConsumablesOpen] = useState(false);
+  const [menuFocusIdx, setMenuFocusIdx] = useState(0);
+  const [subFocusIdx, setSubFocusIdx] = useState(0);
   const [calloutVisible, setCalloutVisible] = useState(false);
   const [rankUpVisible, setRankUpVisible] = useState(false);
   const resultEnteredAtRef = useRef<number>(0);
 
-  // Reset submenus whenever leaving PLAYER_MENU; record timestamp on victory/defeat
+  // Reset submenus whenever leaving PLAYER_MENU; record timestamp on victory/defeat; trigger combat_defense tutorial on first telegraph
   useEffect(() => {
     if (battle.phase !== 'PLAYER_MENU') {
       setSkillsOpen(false);
       setConsumablesOpen(false);
+    } else {
+      setMenuFocusIdx(0);
+    }
+    if (battle.phase === 'ENEMY_TELEGRAPH') {
+      triggerTutorial('combat_defense');
     }
     if (battle.phase === 'VICTORY' || battle.phase === 'DEFEAT') {
       resultEnteredAtRef.current = performance.now();
     }
-  }, [battle.phase]);
+  }, [battle.phase, triggerTutorial]);
+
+  useEffect(() => {
+    if (battle.enemyTelegraph?.beatResolved) {
+      markTutorialSeen('combat_defense');
+    }
+  }, [battle.enemyTelegraph?.beatResolved, markTutorialSeen]);
 
   // Auto-fade Rank-Up banner after ~3.8s
   const rankUpSeq = activeRankUpBanner?.seq ?? 0;
@@ -241,7 +264,13 @@ export const BattleHud: React.FC = () => {
             setSkillsOpen(false);
             return;
           }
-          if (e.code === 'Digit1' || e.code === 'KeyA' || keyLower === 'a') {
+          if (
+            e.code === 'Digit1' ||
+            e.code === 'KeyQ' ||
+            e.code === 'KeyA' ||
+            keyLower === 'a' ||
+            keyLower === 'q'
+          ) {
             const sk = cls.battleSkills[0];
             if (sk && state.rank >= (sk.unlockRank ?? 1) && b.ap >= sk.apCost) {
               e.preventDefault();
@@ -261,7 +290,13 @@ export const BattleHud: React.FC = () => {
             }
             return;
           }
-          if (e.code === 'Digit3' || e.code === 'KeyZ' || keyLower === 'z') {
+          if (
+            e.code === 'Digit3' ||
+            e.code === 'KeyW' ||
+            e.code === 'KeyZ' ||
+            keyLower === 'z' ||
+            keyLower === 'w'
+          ) {
             const sk = cls.battleSkills[2];
             if (sk && state.rank >= (sk.unlockRank ?? 1) && b.ap >= sk.apCost) {
               e.preventDefault();
@@ -378,6 +413,187 @@ export const BattleHud: React.FC = () => {
       window.removeEventListener('contextmenu', onContextMenu);
     };
   }, [mode, skillsOpen, consumablesOpen, cycleTarget, endBattle]);
+
+  // Gamepad bindings for Battle Mode (D-pad / A / B / X / Y / LB / RB)
+  useEffect(() => {
+    if (mode !== 'BATTLE') return;
+
+    const consumableOrder: ConsumableId[] = [
+      'cidre_ker_ys',
+      'baume_tourbe',
+      'huile_lanterne',
+      'sel_iroise',
+    ];
+
+    return subscribeGamepadButtons((button) => {
+      const state = useGameStore.getState();
+      if (state.mode !== 'BATTLE' || state.settingsOpen) return;
+
+      const b = state.battle;
+      const cls = CHARACTER_CLASSES[state.classId];
+
+      if (b.phase === 'VICTORY' || b.phase === 'DEFEAT') {
+        if (button === 'A' && performance.now() - resultEnteredAtRef.current > 450) {
+          soundEngine.playUiClick();
+          endBattle(b.phase === 'VICTORY');
+        }
+        return;
+      }
+
+      if (b.phase === 'PLAYER_QTE' && b.attackQte?.active) {
+        if (button === 'A') {
+          battleController.triggerAttackQteInput();
+        }
+        return;
+      }
+
+      if (b.phase === 'ENEMY_TELEGRAPH' && b.enemyTelegraph?.active) {
+        if (button === 'B') {
+          battleController.triggerDefenseInput('dodge');
+        } else if (button === 'RB') {
+          battleController.triggerDefenseInput('parry');
+        }
+        return;
+      }
+
+      if (b.phase !== 'PLAYER_MENU') return;
+
+      if (button === 'DPAD_LEFT') {
+        cycleTarget(-1);
+        return;
+      }
+      if (button === 'DPAD_RIGHT') {
+        cycleTarget(1);
+        return;
+      }
+
+      if (skillsOpen) {
+        const count = cls.battleSkills.length;
+        if (button === 'B') {
+          soundEngine.playUiClick();
+          setSkillsOpen(false);
+          return;
+        }
+        if (button === 'DPAD_UP') {
+          soundEngine.playUiClick();
+          setSubFocusIdx((prev) => (prev - 1 + count) % count);
+          return;
+        }
+        if (button === 'DPAD_DOWN') {
+          soundEngine.playUiClick();
+          setSubFocusIdx((prev) => (prev + 1) % count);
+          return;
+        }
+        const directIdx =
+          button === 'X'
+            ? 0
+            : button === 'Y'
+            ? 1
+            : button === 'RB'
+            ? 2
+            : button === 'A'
+            ? subFocusIdx
+            : -1;
+        if (directIdx >= 0 && directIdx < count) {
+          const sk = cls.battleSkills[directIdx];
+          if (sk && state.rank >= (sk.unlockRank ?? 1) && b.ap >= sk.apCost) {
+            soundEngine.playUiClick();
+            setSkillsOpen(false);
+            battleController.chooseSkill(sk.id);
+          }
+        }
+        return;
+      }
+
+      if (consumablesOpen) {
+        const count = consumableOrder.length;
+        if (button === 'B') {
+          soundEngine.playUiClick();
+          setConsumablesOpen(false);
+          return;
+        }
+        if (button === 'DPAD_UP') {
+          soundEngine.playUiClick();
+          setSubFocusIdx((prev) => (prev - 1 + count) % count);
+          return;
+        }
+        if (button === 'DPAD_DOWN') {
+          soundEngine.playUiClick();
+          setSubFocusIdx((prev) => (prev + 1) % count);
+          return;
+        }
+        const directIdx =
+          button === 'A'
+            ? subFocusIdx
+            : button === 'X'
+            ? 0
+            : button === 'Y'
+            ? 1
+            : button === 'RB'
+            ? 2
+            : -1;
+        if (directIdx >= 0 && directIdx < count) {
+          const cid = consumableOrder[directIdx];
+          const stock = state.consumables[cid] ?? 0;
+          const cidreBlocked = cid === 'cidre_ker_ys' && state.hp >= state.maxHp;
+          if (stock > 0 && !cidreBlocked) {
+            soundEngine.playUiClick();
+            setConsumablesOpen(false);
+            battleController.chooseConsumable(cid);
+          }
+        }
+        return;
+      }
+
+      const lanternCharges = b.lanternHealChargesLeft ?? LANTERN_HEAL_MAX_CHARGES;
+      const canUseLantern = b.ap >= 1 && state.hp < state.maxHp && lanternCharges > 0;
+
+      if (button === 'DPAD_UP') {
+        soundEngine.playUiClick();
+        setMenuFocusIdx((prev) => (prev - 1 + 5) % 5);
+      } else if (button === 'DPAD_DOWN') {
+        soundEngine.playUiClick();
+        setMenuFocusIdx((prev) => (prev + 1) % 5);
+      } else if (button === 'X') {
+        soundEngine.playUiClick();
+        setConsumablesOpen(false);
+        setSubFocusIdx(0);
+        setSkillsOpen(true);
+      } else if (button === 'B') {
+        soundEngine.playUiClick();
+        battleController.chooseGuardFocus();
+      } else if (button === 'LB') {
+        if (canUseLantern) {
+          soundEngine.playUiClick();
+          battleController.chooseLanternHeal();
+        }
+      } else if (button === 'Y') {
+        soundEngine.playUiClick();
+        setSkillsOpen(false);
+        setSubFocusIdx(0);
+        setConsumablesOpen(true);
+      } else if (button === 'A') {
+        soundEngine.playUiClick();
+        if (menuFocusIdx === 0) {
+          battleController.chooseBasicAttack();
+        } else if (menuFocusIdx === 1) {
+          setConsumablesOpen(false);
+          setSubFocusIdx(0);
+          setSkillsOpen(true);
+        } else if (menuFocusIdx === 2) {
+          battleController.chooseGuardFocus();
+        } else if (menuFocusIdx === 3) {
+          if (canUseLantern) {
+            battleController.chooseLanternHeal();
+          }
+        } else if (menuFocusIdx === 4) {
+          setSkillsOpen(false);
+          setSubFocusIdx(0);
+          setConsumablesOpen(true);
+        }
+      }
+    });
+  }, [mode, skillsOpen, consumablesOpen, menuFocusIdx, subFocusIdx, cycleTarget, endBattle]);
 
   if (mode !== 'BATTLE') return null;
 
@@ -566,6 +782,12 @@ export const BattleHud: React.FC = () => {
       <div className="pointer-events-none fixed inset-x-0 top-0 h-24 bg-gradient-to-b from-[#07090b]/85 to-transparent" />
       <div className="pointer-events-none fixed inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#07090b]/90 to-transparent" />
 
+      {/* Crisp Parry-Flash Border Polish */}
+      {(tele?.beatOutcome === 'parry' ||
+        (calloutVisible && battle.callout?.tone === 'gold')) && (
+        <div className="pointer-events-none fixed inset-0 z-40 border-[3px] border-[#f2d68d]/75 shadow-[inset_0_0_48px_rgba(230,196,124,0.45)] transition-opacity duration-200" />
+      )}
+
       {/* RANK-UP CELEBRATION BANNER / TOAST */}
       {activeRankUpBanner && (
         <div
@@ -605,20 +827,35 @@ export const BattleHud: React.FC = () => {
           letterboxActive ? 'opacity-20 -translate-y-2 pointer-events-none' : 'opacity-100'
         }`}
       >
-        {/* Turn Badge + Player Afflictions & Buffs */}
+        {/* Turn Badge + Difficulty Badge + Player Afflictions & Buffs */}
         <div className="pointer-events-auto flex flex-col gap-1 max-w-[235px]">
-          <div className="-skew-x-6 px-3.5 py-1.5 bg-[#0b0e10]/90 border border-[#c89b4b]/55 shadow-[3px_4px_12px_rgba(0,0,0,0.85)] w-fit">
-            <div className="skew-x-6 flex items-center gap-2.5">
-              <Swords className="w-4 h-4 text-[#c89b4b] shrink-0" />
-              <div>
-                <div className="font-serif text-xs font-extrabold uppercase tracking-[0.2em] text-[#c89b4b] leading-none">
-                  Tour {battle.turnNumber}
-                </div>
-                <div className="text-[10.5px] font-sans uppercase tracking-wider text-[#dcd3c0]/80 mt-0.5">
-                  {phaseLabel}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="-skew-x-6 px-3.5 py-1.5 bg-[#0b0e10]/90 border border-[#c89b4b]/55 shadow-[3px_4px_12px_rgba(0,0,0,0.85)] w-fit">
+              <div className="skew-x-6 flex items-center gap-2.5">
+                <Swords className="w-4 h-4 text-[#c89b4b] shrink-0" />
+                <div>
+                  <div className="font-serif text-xs font-extrabold uppercase tracking-[0.2em] text-[#c89b4b] leading-none">
+                    Tour {battle.turnNumber}
+                  </div>
+                  <div className="text-[10.5px] font-sans uppercase tracking-wider text-[#dcd3c0]/80 mt-0.5">
+                    {phaseLabel}
+                  </div>
                 </div>
               </div>
             </div>
+
+            <span
+              title={getDifficultyConfig(difficulty).description}
+              className={`px-2 py-1 text-[9.5px] font-sans font-extrabold uppercase tracking-[0.16em] border shadow-[2px_3px_8px_rgba(0,0,0,0.85)] ${
+                difficulty === 'annwn'
+                  ? 'bg-[#361114]/95 border-[#e06666]/80 text-[#fca5a5]'
+                  : difficulty === 'recit'
+                  ? 'bg-[#0e2326]/95 border-[#5ccbc2]/65 text-[#9ce3dc]'
+                  : 'bg-[#1c160c]/95 border-[#c89b4b]/60 text-[#e6c47c]'
+              }`}
+            >
+              {getDifficultyConfig(difficulty).label}
+            </span>
           </div>
 
           {battle.isBossEncounter && (
@@ -885,10 +1122,24 @@ export const BattleHud: React.FC = () => {
 
           {livingEnemies.length > 1 && battle.phase === 'PLAYER_MENU' && (
             <div className="px-2.5 py-0.5 bg-[#0b0e10]/85 border border-[#3a4144]/70 text-[10px] font-sans text-[#cfc6b4]/70">
-              Cliquez un spectre ou pressez{' '}
-              <kbd className="text-[#c89b4b] font-bold">Tab</kbd> /{' '}
-              <kbd className="text-[#c89b4b] font-bold">Q·D</kbd> pour changer
-              de cible
+              {isGamepad ? (
+                <>
+                  Pressez{' '}
+                  <kbd className="text-[#c89b4b] font-bold">
+                    {glyph('target_prev')} · {glyph('target_next')}
+                  </kbd>{' '}
+                  pour changer de cible
+                </>
+              ) : (
+                <>
+                  Cliquez un spectre ou pressez{' '}
+                  <kbd className="text-[#c89b4b] font-bold">Tab</kbd> /{' '}
+                  <kbd className="text-[#c89b4b] font-bold">
+                    {layout === 'qwerty' ? 'A·D' : 'Q·D'}
+                  </kbd>{' '}
+                  pour changer de cible
+                </>
+              )}
             </div>
           )}
         </div>
@@ -1016,7 +1267,7 @@ export const BattleHud: React.FC = () => {
                 } transition-transform`}
               />
               <span className="font-serif text-xs font-extrabold uppercase tracking-widest text-[#ebe2cf] drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)]">
-                ESPACE
+                {glyph('qte')}
               </span>
             </div>
           </div>
@@ -1033,9 +1284,15 @@ export const BattleHud: React.FC = () => {
               )}
               <span className="text-[#d6ccb8]/80">
                 <kbd className="px-1.5 py-0.5 bg-[#07090b] border border-[#c89b4b]/55 text-[#c89b4b] font-bold">
-                  ESPACE
-                </kbd>{' '}
-                ou <strong>Clic G</strong> à l&apos;alignement
+                  {glyph('qte')}
+                </kbd>
+                {!isGamepad && (
+                  <>
+                    {' '}
+                    ou <strong>Clic G</strong>
+                  </>
+                )}{' '}
+                à l&apos;alignement
               </span>
             </div>
           </div>
@@ -1062,7 +1319,7 @@ export const BattleHud: React.FC = () => {
             {isCrimsonUnblockable && (
               <div className="flex items-center justify-center gap-2 px-3 py-1 bg-[#dc2626] text-white font-serif text-xs font-extrabold uppercase tracking-[0.16em] border border-black animate-pulse">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>ATTAQUE DU VOILE — ESQUIVEZ [ESPACE] ! (IMPARABLE)</span>
+                <span>ATTAQUE DU VOILE — ESQUIVEZ [{glyph('dodge')}] ! (IMPARABLE)</span>
               </div>
             )}
 
@@ -1236,7 +1493,7 @@ export const BattleHud: React.FC = () => {
                 }`}
               >
                 <Wind className="w-4 h-4 shrink-0" />
-                <span>[ESPACE] Esquive</span>
+                <span>[{glyph('dodge')}] Esquive</span>
               </button>
 
               <button
@@ -1259,7 +1516,7 @@ export const BattleHud: React.FC = () => {
                 ) : (
                   <>
                     <Shield className="w-4 h-4 shrink-0" />
-                    <span>[E / Clic D] Parade</span>
+                    <span>[{glyph('parry')}] Parade</span>
                   </>
                 )}
               </button>
@@ -1289,7 +1546,7 @@ export const BattleHud: React.FC = () => {
               ) : isCrimsonUnblockable ? (
                 <span className="text-[#fca5a5]">
                   L&apos;aura <strong className="text-[#ef4444]">écarlate</strong> brise toute garde —{' '}
-                  <strong className="text-[#5ccbc2]">Esquivez [ESPACE]</strong> dans la zone cyan !
+                  <strong className="text-[#5ccbc2]">Esquivez [{glyph('dodge')}]</strong> dans la zone cyan !
                 </span>
               ) : (
                 <span>
@@ -1428,7 +1685,7 @@ export const BattleHud: React.FC = () => {
                 }}
                 className="bd-button px-6 py-2.5 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-sm uppercase tracking-wider"
               >
-                Poursuivre l&apos;exploration
+                Poursuivre l&apos;exploration [{glyph('confirm')}]
               </button>
             </div>
           </div>
@@ -1552,19 +1809,22 @@ export const BattleHud: React.FC = () => {
         <div className="pointer-events-auto flex flex-col items-end gap-1.5 min-w-[270px] sm:min-w-[330px]">
           {battle.phase === 'PLAYER_MENU' && !skillsOpen && !consumablesOpen && (
             <div className="flex flex-col items-end gap-1.5 w-full">
-              {/* [1] Basic Attack */}
+              {/* [1 / A] Basic Attack */}
               <button
                 type="button"
+                onMouseEnter={() => setMenuFocusIdx(0)}
                 onClick={() => {
                   soundEngine.playUiClick();
                   battleController.chooseBasicAttack();
                 }}
-                className="bd-button group -skew-x-6 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#0d1114]/95 to-[#161c1f]/95 hover:from-[#1f1911] hover:to-[#2d2316] border-[#c89b4b]/65 text-left"
+                className={`bd-button group -skew-x-6 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#0d1114]/95 to-[#161c1f]/95 hover:from-[#1f1911] hover:to-[#2d2316] border-[#c89b4b]/65 text-left ${
+                  isGamepad && menuFocusIdx === 0 ? 'ring-1 ring-[#f2d68d]' : ''
+                }`}
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
-                      1
+                    <span className="min-w-[24px] h-6 px-1 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
+                      {glyph('battle_attack')}
                     </span>
                     <div>
                       <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#dfc083] leading-tight">
@@ -1579,20 +1839,24 @@ export const BattleHud: React.FC = () => {
                 </div>
               </button>
 
-              {/* [2] Compétences Runiques */}
+              {/* [2 / X] Compétences Runiques */}
               <button
                 type="button"
+                onMouseEnter={() => setMenuFocusIdx(1)}
                 onClick={() => {
                   soundEngine.playUiClick();
                   setConsumablesOpen(false);
+                  setSubFocusIdx(0);
                   setSkillsOpen(true);
                 }}
-                className="bd-button group -skew-x-6 mr-1.5 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#0b1114]/95 to-[#102024]/95 hover:from-[#13262a] hover:to-[#183338] border-[#5ccbc2]/65 text-left"
+                className={`bd-button group -skew-x-6 mr-1.5 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#0b1114]/95 to-[#102024]/95 hover:from-[#13262a] hover:to-[#183338] border-[#5ccbc2]/65 text-left ${
+                  isGamepad && menuFocusIdx === 1 ? 'ring-1 ring-[#7de0d8]' : ''
+                }`}
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-6 h-6 bg-[#5ccbc2] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
-                      2
+                    <span className="min-w-[24px] h-6 px-1 bg-[#5ccbc2] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
+                      {glyph('battle_skill')}
                     </span>
                     <div className="min-w-0">
                       <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#86ded6] leading-tight">
@@ -1612,19 +1876,22 @@ export const BattleHud: React.FC = () => {
                 </div>
               </button>
 
-              {/* [3] Garde & Focus */}
+              {/* [3 / B] Garde & Focus */}
               <button
                 type="button"
+                onMouseEnter={() => setMenuFocusIdx(2)}
                 onClick={() => {
                   soundEngine.playUiClick();
                   battleController.chooseGuardFocus();
                 }}
-                className="bd-button group -skew-x-6 mr-3 w-[290px] sm:w-[320px] px-3.5 py-2 bg-[#0c1013]/95 hover:bg-[#171e22] border-[#424a4d] text-left"
+                className={`bd-button group -skew-x-6 mr-3 w-[290px] sm:w-[320px] px-3.5 py-2 bg-[#0c1013]/95 hover:bg-[#171e22] border-[#424a4d] text-left ${
+                  isGamepad && menuFocusIdx === 2 ? 'ring-1 ring-[#e6dcc8]' : ''
+                }`}
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 bg-[#2c3337] text-[#e2d9c6] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
-                      3
+                    <span className="min-w-[24px] h-6 px-1 bg-[#2c3337] text-[#e2d9c6] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
+                      {glyph('battle_guard')}
                     </span>
                     <div>
                       <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#c89b4b] leading-tight">
@@ -1639,10 +1906,11 @@ export const BattleHud: React.FC = () => {
                 </div>
               </button>
 
-              {/* [4] Lanterne d'Ys */}
+              {/* [4 / LB] Lanterne d'Ys */}
               <button
                 type="button"
                 disabled={!canHeal}
+                onMouseEnter={() => setMenuFocusIdx(3)}
                 onClick={() => {
                   if (!canHeal) return;
                   soundEngine.playUiClick();
@@ -1652,12 +1920,12 @@ export const BattleHud: React.FC = () => {
                   canHeal
                     ? 'bg-[#0e1112]/95 hover:bg-[#221a10] border-[#c89b4b]/45'
                     : 'bg-[#090c0e]/75 border-[#1e2326] opacity-40 cursor-not-allowed'
-                }`}
+                } ${isGamepad && menuFocusIdx === 3 ? 'ring-1 ring-[#c89b4b]' : ''}`}
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 bg-[#9b7637] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
-                      4
+                    <span className="min-w-[24px] h-6 px-1 bg-[#9b7637] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
+                      {glyph('battle_lantern')}
                     </span>
                     <div>
                       <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] leading-tight">
@@ -1672,20 +1940,24 @@ export const BattleHud: React.FC = () => {
                 </div>
               </button>
 
-              {/* [5] Provisions */}
+              {/* [5 / Y] Provisions */}
               <button
                 type="button"
+                onMouseEnter={() => setMenuFocusIdx(4)}
                 onClick={() => {
                   soundEngine.playUiClick();
                   setSkillsOpen(false);
+                  setSubFocusIdx(0);
                   setConsumablesOpen(true);
                 }}
-                className="bd-button group -skew-x-6 mr-5 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#10110f]/95 to-[#1f1910]/95 hover:from-[#1d1c16] hover:to-[#2e2416] border-[#a88242]/65 text-left"
+                className={`bd-button group -skew-x-6 mr-5 w-[290px] sm:w-[320px] px-3.5 py-2 bg-gradient-to-r from-[#10110f]/95 to-[#1f1910]/95 hover:from-[#1d1c16] hover:to-[#2e2416] border-[#a88242]/65 text-left ${
+                  isGamepad && menuFocusIdx === 4 ? 'ring-1 ring-[#f0d388]' : ''
+                }`}
               >
                 <div className="skew-x-6 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 bg-[#b08742] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
-                      5
+                    <span className="min-w-[24px] h-6 px-1 bg-[#b08742] text-[#090c0e] font-sans font-extrabold text-xs border border-black flex items-center justify-center shrink-0">
+                      {glyph('battle_consumables')}
                     </span>
                     <div>
                       <div className="font-serif text-[13px] font-extrabold uppercase tracking-wider text-[#e2d9c6] group-hover:text-[#f0d388] leading-tight">
@@ -1729,7 +2001,7 @@ export const BattleHud: React.FC = () => {
                   className="bd-button px-2 py-0.5 bg-[#0e1215] hover:bg-[#1a2125] text-[#d5ccb8]/85 text-[10px] font-sans uppercase flex items-center gap-1 shrink-0"
                 >
                   <ChevronLeft className="w-3 h-3" />
-                  <span>Retour</span>
+                  <span>Retour [{glyph('cancel')}]</span>
                 </button>
               </div>
 
@@ -1738,7 +2010,12 @@ export const BattleHud: React.FC = () => {
                 const unlocked = rank >= requiredRank;
                 const affordable = battle.ap >= skill.apCost;
                 const canCast = unlocked && affordable;
-                const hotkeyLabel = idx === 0 ? '1 / A' : idx === 1 ? '2 / E' : '3 / Z';
+                const hotkeyLabel =
+                  idx === 0
+                    ? glyph('skill_1')
+                    : idx === 1
+                    ? glyph('skill_2')
+                    : glyph('skill_3');
                 const targetTag =
                   skill.target === 'all'
                     ? 'Zone'
@@ -1751,6 +2028,7 @@ export const BattleHud: React.FC = () => {
                     key={skill.id}
                     type="button"
                     disabled={!canCast}
+                    onMouseEnter={() => setSubFocusIdx(idx)}
                     onClick={() => {
                       if (!canCast) return;
                       soundEngine.playUiClick();
@@ -1761,7 +2039,7 @@ export const BattleHud: React.FC = () => {
                       canCast
                         ? 'bg-gradient-to-r from-[#0b1013]/95 to-[#102226]/95 hover:from-[#12272c] hover:to-[#18353b] border-[#5ccbc2]/70'
                         : 'bg-[#090c0e]/80 border-[#1e2326] opacity-50 cursor-not-allowed'
-                    }`}
+                    } ${isGamepad && subFocusIdx === idx ? 'ring-1 ring-[#7de0d8]' : ''}`}
                   >
                     <div className="skew-x-3 space-y-0.5">
                       <div className="flex items-center justify-between gap-2">
@@ -1830,7 +2108,7 @@ export const BattleHud: React.FC = () => {
                   className="bd-button px-2 py-0.5 bg-[#0e1215] hover:bg-[#1a2125] text-[#d5ccb8]/85 text-[10px] font-sans uppercase flex items-center gap-1"
                 >
                   <ChevronLeft className="w-3 h-3" />
-                  <span>Retour [Échap]</span>
+                  <span>Retour [{glyph('cancel')}]</span>
                 </button>
               </div>
 
@@ -1840,12 +2118,22 @@ export const BattleHud: React.FC = () => {
                   const stock = consumables[cid] ?? 0;
                   const cidreFull = cid === 'cidre_ker_ys' && hp >= maxHp;
                   const usable = stock > 0 && !cidreFull;
+                  const itemGlyph = isGamepad
+                    ? idx === 0
+                      ? 'X'
+                      : idx === 1
+                      ? 'Y'
+                      : idx === 2
+                      ? 'RB'
+                      : 'A'
+                    : String(idx + 1);
 
                   return (
                     <button
                       key={cid}
                       type="button"
                       disabled={!usable}
+                      onMouseEnter={() => setSubFocusIdx(idx)}
                       onClick={() => {
                         if (!usable) return;
                         soundEngine.playUiClick();
@@ -1856,12 +2144,12 @@ export const BattleHud: React.FC = () => {
                         usable
                           ? 'bg-gradient-to-r from-[#101210]/95 to-[#1f1910]/95 hover:from-[#1d1c16] hover:to-[#2e2416] border-[#c89b4b]/60'
                           : 'bg-[#090c0e]/80 border-[#1e2326] opacity-45 cursor-not-allowed'
-                      }`}
+                      } ${isGamepad && subFocusIdx === idx ? 'ring-1 ring-[#f0d388]' : ''}`}
                     >
                       <div className="skew-x-3 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-5 h-5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10px] border border-black flex items-center justify-center shrink-0">
-                            {idx + 1}
+                          <span className="min-w-[20px] h-5 px-1 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10px] border border-black flex items-center justify-center shrink-0">
+                            {itemGlyph}
                           </span>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
@@ -1906,10 +2194,10 @@ export const BattleHud: React.FC = () => {
                   <span>
                     {battle.phase === 'ENEMY_TELEGRAPH'
                       ? isCrimsonUnblockable
-                        ? 'ATTAQUE ÉCARLATE — ESQUIVEZ [ESPACE] !'
-                        : 'Préparez votre Esquive [ESPACE] ou Parade [E / Clic D] !'
+                        ? `ATTAQUE ÉCARLATE — ESQUIVEZ [${glyph('dodge')}] !`
+                        : `Préparez votre Esquive [${glyph('dodge')}] ou Parade [${glyph('parry')}] !`
                       : battle.phase === 'PLAYER_QTE'
-                      ? 'Pressez [ESPACE] au cœur du losange !'
+                      ? `Pressez [${glyph('qte')}] au cœur du losange !`
                       : battle.phase === 'COUNTER_ANIM'
                       ? 'CONTRE-ATTAQUE RUNIQUE !'
                       : 'Résolution en cours…'}

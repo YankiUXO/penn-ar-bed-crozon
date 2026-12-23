@@ -32,11 +32,32 @@ import {
   countFinistereSeals,
 } from '../config/bounties';
 import {
+  DifficultyId,
+  getDifficultyConfig,
+  pickLowerDifficulty,
+} from '../config/difficulty';
+import {
+  KatellDialogueAction,
+  KatellNodeId,
+  buildKatellDialogueContext,
+} from '../config/katellDialogue';
+import {
+  YannDialogueAction,
+  YannNodeId,
+  buildYannDialogueContext,
+} from '../config/yannDialogue';
+import {
   CLASS_MASTERIES,
   XP_REWARDS,
   computeRankFromXp,
 } from '../config/progression';
 import { AfflictionId, RELICS_CATALOG, RelicId } from '../config/relics';
+import { YANN_SECRETS_CATALOG } from '../ai/yannMemory';
+import {
+  KeyboardLayout,
+  getKeyboardLayout,
+  setKeyboardLayout as setInputKeyboardLayout,
+} from '../engine/input/inputManager';
 import { eventBus } from './eventBus';
 import {
   clearSavedExpedition,
@@ -45,6 +66,28 @@ import {
   loadSavedExpedition,
   saveExpeditionToStorage,
 } from './saveSystem';
+
+export type { KeyboardLayout };
+
+export type ScreenPhase = 'title' | 'class_select' | 'opening_pan' | 'playing';
+
+export type TutorialId =
+  | 'movement'
+  | 'interact'
+  | 'cidre'
+  | 'boat'
+  | 'combat_defense';
+
+export interface PendingDialogueQte {
+  npc: 'yann' | 'katell';
+  optionId: string;
+  label: string;
+  playerLine: string;
+  intent: 'bluff' | 'intimidate' | 'negotiate';
+  difficulty: number;
+  successNodeId: string;
+  failNodeId: string;
+}
 
 export type GameMode =
   | 'CLASS_SELECT'
@@ -460,6 +503,18 @@ export const runtimeState = {
   menhirPulseTimer: 0,
   braspartsBellPulseTimer: 0,
   waysideAmbushGraceTimer: 0,
+  openingPanProgress: 0,
+  endingClimaxProgress: 0,
+  weaponTrailActive: false,
+  weaponTrailColor: '#4cf2df',
+  weaponTrailIntensity: 0,
+  weaponSocketBasePos: [0, 0, 0] as [number, number, number],
+  weaponSocketTipPos: [0, 0, 0] as [number, number, number],
+  hitStopTimer: 0,
+  cameraPunchIntensity: 0,
+  cameraPunchDirX: 0,
+  cameraPunchDirZ: 0,
+  parryFlashTimer: 0,
   lastSavedPlayerPos: {
     x: WORLD_LANDMARKS.playerSpawn.x as number,
     z: WORLD_LANDMARKS.playerSpawn.z as number,
@@ -467,8 +522,15 @@ export const runtimeState = {
 };
 
 export interface GameStore {
+  screenPhase: ScreenPhase;
   mode: GameMode;
   classId: ClassId;
+  difficulty: DifficultyId;
+  lowestDifficultyUsed: DifficultyId;
+  keyboardLayout: KeyboardLayout;
+  seenTutorials: TutorialId[];
+  activeTutorialId: TutorialId | null;
+  endingClimaxActive: boolean;
   hp: number;
   maxHp: number;
   stamina: number;
@@ -523,6 +585,9 @@ export interface GameStore {
   llmMode: 'hybrid' | 'local';
   activeNpc: 'yann' | 'katell' | 'ronan';
   yann: YannState;
+  yannNodeId: YannNodeId;
+  katellNodeId: KatellNodeId;
+  pendingDialogueQte: PendingDialogueQte | null;
   dialogueHistory: DialogueMessage[];
   katellDialogueHistory: DialogueMessage[];
   katellMood: 'warm' | 'ominous';
@@ -567,6 +632,22 @@ export interface GameStore {
     subtitle: string;
     seq: number;
   } | null;
+
+  // V14 Flow, Difficulty, Layout & Tutorial Actions
+  goToClassSelect: () => void;
+  returnToTitle: () => void;
+  startNewExpedition: (classId: ClassId) => void;
+  continueSavedExpedition: () => boolean;
+  skipOpeningPan: () => void;
+  finishOpeningPan: () => void;
+  startEndingClimax: () => void;
+  skipEndingClimax: () => void;
+  finishEndingClimax: () => void;
+  setDifficulty: (d: DifficultyId) => void;
+  setKeyboardLayout: (l: KeyboardLayout) => void;
+  triggerTutorial: (id: TutorialId) => void;
+  markTutorialSeen: (id: TutorialId) => void;
+  dismissActiveTutorial: () => void;
 
   // Actions
   selectClass: (classId: ClassId) => void;
@@ -640,6 +721,12 @@ export interface GameStore {
   openDialogueWithKatell: () => void;
   openDialogueWithHermit: () => void;
   closeDialogue: () => void;
+  setYannNodeId: (nodeId: YannNodeId) => void;
+  setKatellNodeId: (nodeId: KatellNodeId) => void;
+  selectYannChoice: (optionId: string) => void;
+  selectKatellChoice: (optionId: string) => void;
+  completeDialogueQte: (success: boolean) => void;
+  cancelDialogueQte: () => void;
   setDialogueBusy: (busy: boolean) => void;
   addDialogueMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
   addKatellMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
@@ -653,7 +740,7 @@ export interface GameStore {
   inspectTavernSeaChart: () => void;
   talkToTavernPatron: (patron: 'sailor' | 'keeper') => void;
 
-  // V12/V13 Persistence actions
+  // V12/V13/V14 Persistence actions
   saveExpedition: (manual?: boolean) => void;
   resumeSavedExpedition: () => boolean;
   clearSaveAndReset: () => void;
@@ -812,9 +899,110 @@ const STORED_API_KEY =
 
 const INITIAL_SAVED_AT = getSaveSummary()?.savedAt ?? null;
 
+function inferYannMood(trust: number, suspicion: number, requested?: YannMood): YannMood {
+  if (requested) return requested;
+  if (suspicion >= 80 || trust <= -35) return 'hostile';
+  if (trust >= 25 && suspicion <= 40) return 'trusting';
+  if (trust >= 8) return 'intrigued';
+  if (suspicion >= 50) return 'wary';
+  return 'guarded';
+}
+
+function applyYannDialogueAction(action: YannDialogueAction | undefined, store: GameStore): void {
+  if (!action) return;
+
+  if (
+    action.deltaTrust ||
+    action.deltaSuspicion ||
+    action.newMood ||
+    action.memoryNote
+  ) {
+    const dt = action.deltaTrust ?? 0;
+    const ds = action.deltaSuspicion ?? 0;
+    const note = action.memoryNote?.trim() || '';
+    store.updateYannState((prev) => {
+      const trust = Math.max(-100, Math.min(100, prev.trust + dt));
+      const suspicion = Math.max(0, Math.min(100, prev.suspicion + ds));
+      const mood = inferYannMood(trust, suspicion, action.newMood);
+      const episodicMemory =
+        note && !prev.episodicMemory.includes(note)
+          ? [...prev.episodicMemory.slice(-7), note]
+          : prev.episodicMemory;
+      return { ...prev, trust, suspicion, mood, episodicMemory, turnCount: prev.turnCount + 1 };
+    });
+  }
+
+  if (action.revealSecret) {
+    const secretId = action.revealSecret;
+    const lore = YANN_SECRETS_CATALOG[secretId];
+    store.updateYannState((prev) => ({
+      ...prev,
+      secrets: prev.secrets.map((s) =>
+        s.id === secretId ? { ...s, status: 'revealed' } : s
+      ),
+    }));
+    if (lore) {
+      store.addLogbookEntry({
+        id: `secret_${secretId}`,
+        title: lore.logbookTitle,
+        summary: lore.revealSummary,
+        category: 'yann',
+        artImage: lore.artImage,
+      });
+    }
+  }
+
+  if (action.grantItem) {
+    store.grantItem(action.grantItem);
+  }
+
+  if (action.addLogbookNote) {
+    store.addLogbookEntry({
+      id: action.addLogbookNote.id,
+      title: action.addLogbookNote.title,
+      summary: action.addLogbookNote.summary,
+      category: action.addLogbookNote.category ?? 'yann',
+      artImage: action.addLogbookNote.artImage,
+    });
+  }
+
+  if (action.unlockOpenSeaReason) {
+    store.unlockOpenSea(action.unlockOpenSeaReason);
+  }
+}
+
+function applyKatellDialogueAction(
+  action: KatellDialogueAction | undefined,
+  store: GameStore
+): void {
+  if (!action) return;
+  if (action.setMood) {
+    store.setKatellMood(action.setMood);
+  }
+  if (action.healSanctuary) {
+    store.restAtSanctuary('katell');
+  }
+  if (action.addLogbookNote) {
+    store.addLogbookEntry({
+      id: action.addLogbookNote.id,
+      title: action.addLogbookNote.title,
+      summary: action.addLogbookNote.summary,
+      category: action.addLogbookNote.category ?? 'exploration',
+      artImage: action.addLogbookNote.artImage,
+    });
+  }
+}
+
 export const useGameStore = create<GameStore>((set, get) => ({
+  screenPhase: 'title',
   mode: 'CLASS_SELECT',
   classId: 'garde-menhir',
+  difficulty: 'veilleur',
+  lowestDifficultyUsed: 'veilleur',
+  keyboardLayout: getKeyboardLayout(),
+  seenTutorials: [],
+  activeTutorialId: null,
+  endingClimaxActive: false,
   hp: 140,
   maxHp: 140,
   stamina: 110,
@@ -863,6 +1051,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
   llmMode: STORED_API_KEY ? 'hybrid' : 'local',
   activeNpc: 'yann',
   yann: createInitialYann('garde-menhir'),
+  yannNodeId: 'root',
+  katellNodeId: 'root',
+  pendingDialogueQte: null,
   dialogueHistory: [],
   katellDialogueHistory: [],
   katellMood: 'warm',
@@ -892,8 +1083,50 @@ export const useGameStore = create<GameStore>((set, get) => ({
   xpClaimedBounties: [],
   activeRankUpBanner: null,
 
-  selectClass: (classId) => {
+  goToClassSelect: () => {
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({
+      screenPhase: 'class_select',
+      mode: 'CLASS_SELECT',
+      settingsOpen: false,
+      logbookOpen: false,
+      worldMapOpen: false,
+      bountyBoardOpen: false,
+      endingClimaxActive: false,
+    });
+  },
+
+  returnToTitle: () => {
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    const cur = get();
+    if (cur.screenPhase === 'playing' && cur.mode !== 'CLASS_SELECT') {
+      cur.saveExpedition(false);
+    }
+    runtimeState.openingPanProgress = 0;
+    runtimeState.endingClimaxProgress = 0;
+    runtimeState.weaponTrailActive = false;
+    runtimeState.weaponTrailIntensity = 0;
+    set({
+      screenPhase: 'title',
+      mode: 'CLASS_SELECT',
+      settingsOpen: false,
+      logbookOpen: false,
+      worldMapOpen: false,
+      bountyBoardOpen: false,
+      interactPrompt: null,
+      activeTutorialId: null,
+      endingClimaxActive: false,
+      lastSavedAt: getSaveSummary()?.savedAt ?? cur.lastSavedAt,
+    });
+  },
+
+  startNewExpedition: (classId) => {
     const cls = CHARACTER_CLASSES[classId];
+    const currentDifficulty = get().difficulty;
     if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(beaconCutsceneTimeoutId);
       beaconCutsceneTimeoutId = null;
@@ -964,6 +1197,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.menhirPulseTimer = 0;
     runtimeState.braspartsBellPulseTimer = 0;
     runtimeState.waysideAmbushGraceTimer = 0;
+    runtimeState.openingPanProgress = 0;
+    runtimeState.endingClimaxProgress = 0;
+    runtimeState.weaponTrailActive = false;
+    runtimeState.weaponTrailIntensity = 0;
+    runtimeState.hitStopTimer = 0;
+    runtimeState.cameraPunchIntensity = 0;
+    runtimeState.parryFlashTimer = 0;
     runtimeState.lastSavedPlayerPos = {
       x: WORLD_LANDMARKS.playerSpawn.x,
       z: WORLD_LANDMARKS.playerSpawn.z,
@@ -971,7 +1211,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const initialMaxHp = computeEffectiveMaxHp(classId, [], 1);
     set({
+      screenPhase: 'opening_pan',
       classId,
+      difficulty: currentDifficulty,
+      lowestDifficultyUsed: currentDifficulty,
+      endingClimaxActive: false,
+      seenTutorials: [],
+      activeTutorialId: null,
       mode: 'FOOT',
       hp: initialMaxHp,
       maxHp: initialMaxHp,
@@ -1003,6 +1249,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       inventory: ['Lanterne de ceinture en laiton', cls.weaponLabel],
       activeNpc: 'yann',
       yann: createInitialYann(classId),
+      yannNodeId: 'root',
+      katellNodeId: 'root',
+      pendingDialogueQte: null,
       dialogueHistory: [],
       katellDialogueHistory: [],
       katellMood: 'warm',
@@ -1032,7 +1281,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           summary: `Arrivé sous le crachin au hameau de Ker-Ys en tant que ${cls.name}. Katell la Guérisseuse veille près du foyer ; le sentier au Nord mène au Pont du Ruisseau, au Tumulus des Landes, puis à la Crique de Crozon.`,
           timestamp: nowTimeStr(),
           category: 'exploration',
-          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
         },
       ],
     });
@@ -1042,6 +1291,136 @@ export const useGameStore = create<GameStore>((set, get) => ({
       `Voie choisie : ${cls.name} — Parlez à Katell près du feu ou suivez le sentier au Nord vers Crozon`,
       'amber'
     );
+  },
+
+  continueSavedExpedition: () => {
+    const ok = get().resumeSavedExpedition();
+    if (ok) {
+      set({ screenPhase: 'playing', endingClimaxActive: false });
+    }
+    return ok;
+  },
+
+  skipOpeningPan: () => {
+    if (get().screenPhase !== 'opening_pan') return;
+    get().finishOpeningPan();
+  },
+
+  finishOpeningPan: () => {
+    if (get().screenPhase !== 'opening_pan') return;
+    runtimeState.openingPanProgress = 1;
+    runtimeState.camera.yaw = runtimeState.player.yaw;
+    runtimeState.camera.pitch = 0.2;
+    set({ screenPhase: 'playing' });
+    get().triggerTutorial('movement');
+  },
+
+  startEndingClimax: () => {
+    if (get().endingClimaxActive || get().mode === 'VICTORY') return;
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    runtimeState.endingClimaxProgress = 0;
+    set({
+      endingClimaxActive: true,
+      interactPrompt: null,
+      activeTutorialId: null,
+      worldMapOpen: false,
+      logbookOpen: false,
+      settingsOpen: false,
+      bountyBoardOpen: false,
+    });
+  },
+
+  skipEndingClimax: () => {
+    if (!get().endingClimaxActive) return;
+    get().finishEndingClimax();
+  },
+
+  finishEndingClimax: () => {
+    runtimeState.endingClimaxProgress = 1;
+    set({
+      endingClimaxActive: false,
+      mode: 'VICTORY',
+      interactPrompt: null,
+    });
+    eventBus.emit('OPEN_SEA_REACHED', undefined);
+    get().saveExpedition(false);
+  },
+
+  setDifficulty: (d) => {
+    const state = get();
+    const nextLowest =
+      state.screenPhase === 'playing' || state.screenPhase === 'opening_pan'
+        ? pickLowerDifficulty(state.lowestDifficultyUsed, d)
+        : d;
+    set({
+      difficulty: d,
+      lowestDifficultyUsed: nextLowest,
+    });
+    if (state.screenPhase === 'playing') {
+      get().saveExpedition(false);
+    }
+  },
+
+  setKeyboardLayout: (l) => {
+    setInputKeyboardLayout(l);
+    set({ keyboardLayout: l });
+    if (get().screenPhase === 'playing') {
+      get().saveExpedition(false);
+    }
+  },
+
+  triggerTutorial: (id) => {
+    const state = get();
+    if (state.seenTutorials.includes(id)) return;
+    if (state.activeTutorialId === id) return;
+    set({ activeTutorialId: id });
+  },
+
+  markTutorialSeen: (id) => {
+    const state = get();
+    const alreadySeen = state.seenTutorials.includes(id);
+    const shouldClear = state.activeTutorialId === id;
+    if (alreadySeen && !shouldClear) return;
+    set({
+      seenTutorials: alreadySeen ? state.seenTutorials : [...state.seenTutorials, id],
+      activeTutorialId: shouldClear ? null : state.activeTutorialId,
+    });
+    if (!alreadySeen && state.screenPhase === 'playing') {
+      get().saveExpedition(false);
+    }
+  },
+
+  dismissActiveTutorial: () => {
+    const active = get().activeTutorialId;
+    if (active) {
+      get().markTutorialSeen(active);
+    }
+  },
+
+  selectClass: (classId) => {
+    const state = get();
+    const startingFresh =
+      state.screenPhase === 'title' ||
+      state.screenPhase === 'class_select' ||
+      state.mode === 'CLASS_SELECT';
+    if (startingFresh) {
+      get().startNewExpedition(classId);
+      return;
+    }
+    // Mid-expedition class switch (e.g. via Settings): preserve playing state smoothly
+    const cls = CHARACTER_CLASSES[classId];
+    const nextMaxHp = computeEffectiveMaxHp(classId, state.relics, state.rank);
+    set({
+      classId,
+      maxHp: nextMaxHp,
+      hp: Math.min(nextMaxHp, Math.max(1, state.hp)),
+      maxStamina: cls.stats.maxStamina,
+      stamina: Math.min(cls.stats.maxStamina, state.stamina),
+    });
+    get().saveExpedition(false);
+    get().pushToast(`Voie changée : ${cls.name}`, 'amber');
   },
 
   setMode: (mode) => {
@@ -1143,7 +1522,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         title: `Avis de quête : ${def.title}`,
         summary: def.posterText,
         category: def.isMainCall ? 'ritual' : 'exploration',
-        artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+        artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
       });
     }
 
@@ -1180,7 +1559,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           title: `Avis de quête : ${def.title}`,
           summary: def.posterText,
           category: def.isMainCall ? 'ritual' : 'exploration',
-          artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
         });
       }
       eventBus.emit('BOUNTY_ACCEPTED', { bountyId: def.id, title: def.title });
@@ -1280,7 +1659,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       summary:
         "Après avoir brisé les sceaux de Pen-Hir, du Youdig et de Roc'h Ruz, vous avez fait retentir la cloche d'airain du Mont Saint-Michel. Son souffle sacré fend la tempête jusqu'à Crozon et éveille l'Écho de Saint-Michel.",
       category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
     });
 
     eventBus.emit('BRASPARTS_BELL_RUNG', undefined);
@@ -1325,7 +1704,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       title: `Relique : ${relic.name}`,
       summary: `${relic.lore} Effet : ${relic.shortEffect}`,
       category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
     });
 
     eventBus.emit('RELIC_GRANTED', { relicId: id, name: relic.name });
@@ -1458,7 +1837,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       title: stele.title,
       summary: stele.summary,
       category: 'exploration',
-      artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+      artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
     });
     eventBus.emit('LORE_STELE_READ', { steleId: stele.id, title: stele.title });
     get().pushToast(`Stèle déchiffrée : ${stele.title}`, 'cyan');
@@ -1685,7 +2064,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       title: 'Réveil du Menhir de Crozon',
       summary: `Les sceaux runiques se sont alignés (${perfectCount}/3 parfaits). Le Voile d'Ys s'est fissuré, révélant les courants de l'Annwn et libérant deux Spectres anciens.`,
       category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
     });
 
     eventBus.emit('RUNE_ACTIVATED', { classId: state.classId, perfectCount });
@@ -2088,6 +2467,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
                       },
                     ];
 
+    const diffCfg = getDifficultyConfig(state.difficulty);
+    if (diffCfg.enemyHpMultiplier !== 1.0) {
+      for (let i = 0; i < enemies.length; i++) {
+        const scaledMax = Math.max(1, Math.round(enemies[i].maxHp * diffCfg.enemyHpMultiplier));
+        enemies[i].maxHp = scaledMax;
+        enemies[i].hp = scaledMax;
+      }
+    }
+
     const playerAfflictions: AfflictionId[] = [];
     if (isPenHir) {
       playerAfflictions.push('brulure_sel');
@@ -2325,7 +2713,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           summary:
             "Le titan sonneur du glas englouti et son ombre ont été renvoyés dans l'Annwn au pied du menhir. L'écho d'Ys résonne désormais vers la chapelle de l'îlot.",
           category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
         });
         get().grantRelic('eclat_menhir');
         eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
@@ -2343,7 +2731,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           summary:
             "Les spectres veillant devant la sépulture mégalithique ont été dissipés. Parmi les pierres levées reposait le Torc du Tumulus.",
           category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
         });
         get().grantRelic('torc_tumulus');
         if (!alreadyCleared) {
@@ -2360,7 +2748,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           summary:
             "Le Revenant de Pen-Hir et le Guetteur des Falaises ont été renvoyés vers la mer d'Iroise. Sur le promontoire battu par les embruns brillait l'Écaille de Pen-Hir.",
           category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
         });
         get().grantRelic('ecaille_pen_hir');
         if (!alreadyCleared) {
@@ -2385,7 +2773,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           summary:
             "Les âmes noyées du marais noir ont regagné le silence de la tourbe. Sur l'îlot central reposait la Tourbe du Yeun.",
           category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
         });
         get().grantRelic('tourbe_yeun');
         if (!alreadyCleared) {
@@ -2410,7 +2798,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           summary:
             "La Sentinelle de Quartz et l'Ombre de l'Arrée ont été brisées sur la plus haute crête du Finistère. Un cristal pur de Quartz de Roc'h Ruz repose au pied du cairn.",
           category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
         });
         get().grantRelic('quartz_roch_ruz');
         if (!alreadyCleared) {
@@ -2511,7 +2899,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         summary:
           'Les entités surgies du menhir ont été dissipées. L’écho d’Ys vibre désormais vers la chapelle de l’îlot.',
         category: 'combat',
-        artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+        artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
       });
       eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
       state.pushToast(
@@ -2561,7 +2949,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           ? 'Traversée périlleuse dans le clapot de Crozon — la barque a embarqué de l’eau. La chapelle en ruine domine le piton.'
           : 'Traversée maîtrisée à travers les courants de la crique. Une lanterne vacille devant le porche de la chapelle.',
         category: 'navigation',
-        artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+        artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
       });
       state.pushToast(
         'Accosté au ponton de la chapelle ! Montez rencontrer Yann le Veilleur.',
@@ -2595,7 +2983,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         summary:
           "La barque a touché la cale abritée sous les falaises de grès armoricain. Plus haut veillent le calvaire et les Tas de Pois fouettés par l'Iroise.",
         category: 'navigation',
-        artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+        artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
       });
       state.pushToast(
         "Accosté à l'Anse de Pen-Hir ! Montez vers le calvaire et les falaises.",
@@ -2629,7 +3017,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         summary:
           "La barque est amarrée à l'est de la crique. Le sentier escarpé s'élève vers le dôme de Mont Saint-Michel de Brasparts et les Monts d'Arrée.",
         category: 'navigation',
-        artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+        artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
       });
       state.pushToast(
         "Accosté à la Cale de l'Anse Est ! Le sentier monte vers Brasparts.",
@@ -2700,7 +3088,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       title: 'La Passe du Large est ouverte',
       summary: `Yann le Veilleur vous a confié les amers entre les récifs : ${reason}. Les balises s'embraseront au nord de la crique, dévoilant au loin les flèches englouties d'Ys.`,
       category: 'yann',
-      artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+      artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
     });
 
     eventBus.emit('BEACON_CUTSCENE_STARTED', undefined);
@@ -2787,6 +3175,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         mode: 'DIALOGUE',
         activeNpc: 'yann',
+        yannNodeId: 'root',
+        pendingDialogueQte: null,
+        pendingTensionChoice: null,
         interactPrompt: null,
         dialogueHistory: [
           {
@@ -2797,7 +3188,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ],
       });
     } else {
-      set({ mode: 'DIALOGUE', activeNpc: 'yann', interactPrompt: null });
+      set({
+        mode: 'DIALOGUE',
+        activeNpc: 'yann',
+        yannNodeId: 'root',
+        pendingDialogueQte: null,
+        pendingTensionChoice: null,
+        interactPrompt: null,
+      });
     }
   },
 
@@ -2840,6 +3238,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         mode: 'DIALOGUE',
         activeNpc: 'katell',
+        katellNodeId: 'root',
+        pendingDialogueQte: null,
+        pendingTensionChoice: null,
         interactPrompt: null,
         katellDialogueHistory: [
           {
@@ -2850,7 +3251,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ],
       });
     } else {
-      set({ mode: 'DIALOGUE', activeNpc: 'katell', interactPrompt: null });
+      set({
+        mode: 'DIALOGUE',
+        activeNpc: 'katell',
+        katellNodeId: 'root',
+        pendingDialogueQte: null,
+        pendingTensionChoice: null,
+        interactPrompt: null,
+      });
     }
   },
 
@@ -2887,7 +3295,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         summary:
           "Au sommet de Brasparts, l'ermite Frère Ronan veille sur la cloche d'airain qui répond au glas englouti d'Ys. Brisez les trois sceaux du Finistère — Pen-Hir, le Youdig et Roc'h Ruz — avant de la faire retentir.",
         category: 'exploration',
-        artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+        artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
       });
     }
 
@@ -2895,9 +3303,194 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   closeDialogue: () => {
-    set({ mode: 'FOOT', pendingTensionChoice: null });
+    set({
+      mode: 'FOOT',
+      pendingTensionChoice: null,
+      pendingDialogueQte: null,
+      yannNodeId: 'root',
+      katellNodeId: 'root',
+    });
     get().saveExpedition(false);
   },
+
+  setYannNodeId: (nodeId) => set({ yannNodeId: nodeId, pendingDialogueQte: null }),
+
+  setKatellNodeId: (nodeId) => set({ katellNodeId: nodeId, pendingDialogueQte: null }),
+
+  selectYannChoice: (optionId) => {
+    const state = get();
+    const ctx = buildYannDialogueContext({
+      classId: state.classId,
+      yann: state.yann,
+      menhirActivated: state.menhirActivated,
+      banishedWraiths: state.banishedWraiths,
+      bossDefeated: state.bossDefeated,
+      arrivedByBoat: state.arrivedByBoat,
+      waterloggedBoat: state.waterloggedBoat,
+      openSeaUnlocked: state.openSeaUnlocked,
+      penHirCleared: state.penHirCleared,
+      yeunElezCleared: state.yeunElezCleared,
+      rochRuzCleared: state.rochRuzCleared,
+      hermitMet: state.hermitMet,
+      braspartsBellRung: state.braspartsBellRung,
+      trueEndingArmed: state.trueEndingArmed,
+      relics: state.relics,
+      purifiedWaysides: state.purifiedWaysides,
+      inventory: state.inventory,
+    });
+    const currentNode = ctx.nodes[state.yannNodeId] ?? ctx.nodes.root;
+    const option = currentNode.options.find((o) => o.id === optionId);
+    if (!option) return;
+
+    if (option.sangFroid) {
+      set({
+        pendingDialogueQte: {
+          npc: 'yann',
+          optionId: option.id,
+          label: option.label,
+          playerLine: option.sangFroid.playerLine,
+          intent: option.sangFroid.intent,
+          difficulty: option.sangFroid.difficulty,
+          successNodeId: option.sangFroid.successNodeId,
+          failNodeId: option.sangFroid.failNodeId,
+        },
+      });
+      return;
+    }
+
+    applyYannDialogueAction(option.action, get());
+
+    if (option.nextNodeId === 'CLOSE') {
+      get().closeDialogue();
+      return;
+    }
+
+    const nextNode = ctx.nodes[option.nextNodeId];
+    set({ yannNodeId: option.nextNodeId, pendingDialogueQte: null });
+    if (nextNode?.action) {
+      applyYannDialogueAction(nextNode.action, get());
+    }
+    get().saveExpedition(false);
+  },
+
+  selectKatellChoice: (optionId) => {
+    const state = get();
+    const ctx = buildKatellDialogueContext({
+      classId: state.classId,
+      katellMood: state.katellMood,
+      barrowCleared: state.barrowCleared,
+      menhirActivated: state.menhirActivated,
+      bossDefeated: state.bossDefeated,
+      openSeaUnlocked: state.openSeaUnlocked,
+      penHirCleared: state.penHirCleared,
+      yeunElezCleared: state.yeunElezCleared,
+      rochRuzCleared: state.rochRuzCleared,
+      hermitMet: state.hermitMet,
+      braspartsBellRung: state.braspartsBellRung,
+      trueEndingArmed: state.trueEndingArmed,
+      relics: state.relics,
+      purifiedWaysides: state.purifiedWaysides,
+      hp: state.hp,
+      maxHp: state.maxHp,
+    });
+    const currentNode = ctx.nodes[state.katellNodeId] ?? ctx.nodes.root;
+    const option = currentNode.options.find((o) => o.id === optionId);
+    if (!option) return;
+
+    if (option.sangFroid) {
+      set({
+        pendingDialogueQte: {
+          npc: 'katell',
+          optionId: option.id,
+          label: option.label,
+          playerLine: option.sangFroid.playerLine,
+          intent: option.sangFroid.intent,
+          difficulty: option.sangFroid.difficulty,
+          successNodeId: option.sangFroid.successNodeId,
+          failNodeId: option.sangFroid.failNodeId,
+        },
+      });
+      return;
+    }
+
+    applyKatellDialogueAction(option.action, get());
+
+    if (option.nextNodeId === 'CLOSE') {
+      get().closeDialogue();
+      return;
+    }
+
+    const nextNode = ctx.nodes[option.nextNodeId];
+    set({ katellNodeId: option.nextNodeId, pendingDialogueQte: null });
+    if (nextNode?.action) {
+      applyKatellDialogueAction(nextNode.action, get());
+    }
+    get().saveExpedition(false);
+  },
+
+  completeDialogueQte: (success) => {
+    const state = get();
+    const pending = state.pendingDialogueQte;
+    if (!pending) return;
+
+    if (pending.npc === 'yann') {
+      const targetId = (success ? pending.successNodeId : pending.failNodeId) as YannNodeId;
+      const ctx = buildYannDialogueContext({
+        classId: state.classId,
+        yann: state.yann,
+        menhirActivated: state.menhirActivated,
+        banishedWraiths: state.banishedWraiths,
+        bossDefeated: state.bossDefeated,
+        arrivedByBoat: state.arrivedByBoat,
+        waterloggedBoat: state.waterloggedBoat,
+        openSeaUnlocked: state.openSeaUnlocked,
+        penHirCleared: state.penHirCleared,
+        yeunElezCleared: state.yeunElezCleared,
+        rochRuzCleared: state.rochRuzCleared,
+        hermitMet: state.hermitMet,
+        braspartsBellRung: state.braspartsBellRung,
+        trueEndingArmed: state.trueEndingArmed,
+        relics: state.relics,
+        purifiedWaysides: state.purifiedWaysides,
+        inventory: state.inventory,
+      });
+      const targetNode = ctx.nodes[targetId] ?? ctx.nodes.root;
+      set({ yannNodeId: targetNode.id, pendingDialogueQte: null });
+      if (targetNode.action) {
+        applyYannDialogueAction(targetNode.action, get());
+      }
+      get().saveExpedition(false);
+      return;
+    }
+
+    const targetId = (success ? pending.successNodeId : pending.failNodeId) as KatellNodeId;
+    const ctx = buildKatellDialogueContext({
+      classId: state.classId,
+      katellMood: state.katellMood,
+      barrowCleared: state.barrowCleared,
+      menhirActivated: state.menhirActivated,
+      bossDefeated: state.bossDefeated,
+      openSeaUnlocked: state.openSeaUnlocked,
+      penHirCleared: state.penHirCleared,
+      yeunElezCleared: state.yeunElezCleared,
+      rochRuzCleared: state.rochRuzCleared,
+      hermitMet: state.hermitMet,
+      braspartsBellRung: state.braspartsBellRung,
+      trueEndingArmed: state.trueEndingArmed,
+      relics: state.relics,
+      purifiedWaysides: state.purifiedWaysides,
+      hp: state.hp,
+      maxHp: state.maxHp,
+    });
+    const targetNode = ctx.nodes[targetId] ?? ctx.nodes.root;
+    set({ katellNodeId: targetNode.id, pendingDialogueQte: null });
+    if (targetNode.action) {
+      applyKatellDialogueAction(targetNode.action, get());
+    }
+    get().saveExpedition(false);
+  },
+
+  cancelDialogueQte: () => set({ pendingDialogueQte: null }),
 
   setDialogueBusy: (busy) => set({ dialogueBusy: busy }),
 
@@ -3112,6 +3705,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.menhirPulseTimer = 0;
     runtimeState.braspartsBellPulseTimer = 0;
     runtimeState.waysideAmbushGraceTimer = 3.0;
+    runtimeState.openingPanProgress = 1;
+    runtimeState.endingClimaxProgress = 0;
+    runtimeState.weaponTrailActive = false;
+    runtimeState.weaponTrailIntensity = 0;
+    runtimeState.hitStopTimer = 0;
+    runtimeState.cameraPunchIntensity = 0;
+    runtimeState.parryFlashTimer = 0;
     runtimeState.lastSavedPlayerPos = {
       x: save.player.x,
       z: save.player.z,
@@ -3125,9 +3725,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
       ])
     );
 
+    setInputKeyboardLayout(save.keyboardLayout);
+
     set({
+      screenPhase: 'playing',
       mode: save.mode,
       classId: save.classId,
+      difficulty: save.difficulty,
+      lowestDifficultyUsed: save.lowestDifficultyUsed,
+      keyboardLayout: save.keyboardLayout,
+      seenTutorials: save.seenTutorials,
+      activeTutorialId: null,
+      endingClimaxActive: false,
       hp: Math.min(maxHp, Math.max(1, save.hp)),
       maxHp,
       stamina: Math.min(maxStamina, Math.max(0, save.stamina)),
@@ -3174,6 +3783,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       battle: createInitialBattleState(),
       activeNpc: 'yann',
       yann: save.yann,
+      yannNodeId: 'root',
+      katellNodeId: 'root',
+      pendingDialogueQte: null,
       dialogueHistory: save.dialogueHistory,
       katellDialogueHistory: save.katellDialogueHistory,
       katellMood: save.katellMood,
@@ -3232,9 +3844,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.wraiths = [];
     runtimeState.braspartsBellPulseTimer = 0;
     runtimeState.waysideAmbushGraceTimer = 0;
+    runtimeState.openingPanProgress = 0;
+    runtimeState.endingClimaxProgress = 0;
+    runtimeState.weaponTrailActive = false;
+    runtimeState.weaponTrailIntensity = 0;
+    runtimeState.hitStopTimer = 0;
+    runtimeState.cameraPunchIntensity = 0;
+    runtimeState.parryFlashTimer = 0;
     const baseMaxHp = computeEffectiveMaxHp(get().classId, [], 1);
     set({
+      screenPhase: 'title',
       mode: 'CLASS_SELECT',
+      endingClimaxActive: false,
+      activeTutorialId: null,
       hp: baseMaxHp,
       maxHp: baseMaxHp,
       xp: 0,
@@ -3250,6 +3872,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       beaconCutsceneActive: false,
       bossDefeated: false,
       activeNpc: 'yann',
+      yannNodeId: 'root',
+      katellNodeId: 'root',
+      pendingDialogueQte: null,
       dialogueHistory: [],
       katellDialogueHistory: [],
       katellMood: 'warm',

@@ -29,6 +29,8 @@ const HERMIT_CULL_DIST_SQ = 110.0 * 110.0;
  */
 export const HermitNpc: React.FC = () => {
   const [hermitModel, setHermitModel] = useState<LoadedCharacterInstance | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
+  const loadTriggeredRef = useRef(false);
 
   const figureRef = useRef<THREE.Group>(null);
   const lanternLightRef = useRef<THREE.PointLight | null>(null);
@@ -58,6 +60,7 @@ export const HermitNpc: React.FC = () => {
   const currentYawRef = useRef<number>(defaultYaw);
 
   useEffect(() => {
+    if (!shouldLoad) return;
     let cancelled = false;
     let loaded: LoadedCharacterInstance | null = null;
     let attachedLight: THREE.PointLight | null = null;
@@ -112,7 +115,7 @@ export const HermitNpc: React.FC = () => {
         loaded.dispose();
       }
     };
-  }, []);
+  }, [shouldLoad]);
 
   useFrame(({ clock, camera }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -128,6 +131,16 @@ export const HermitNpc: React.FC = () => {
     const distToPlayerSq =
       (px - BRASPARTS_HERMIT_WORLD.x) * (px - BRASPARTS_HERMIT_WORLD.x) +
       (pz - BRASPARTS_HERMIT_WORLD.z) * (pz - BRASPARTS_HERMIT_WORLD.z);
+
+    if (
+      !loadTriggeredRef.current &&
+      (isRonanDialogue ||
+        isBellPrayer ||
+        (store.screenPhase === 'playing' && distToPlayerSq <= 135.0 * 135.0))
+    ) {
+      loadTriggeredRef.current = true;
+      setShouldLoad(true);
+    }
 
     // Distance cull animation mixer updates beyond 110m (never during Ronan dialogue/cutscene)
     if (!isRonanDialogue && !isBellPrayer && distToPlayerSq > HERMIT_CULL_DIST_SQ) {

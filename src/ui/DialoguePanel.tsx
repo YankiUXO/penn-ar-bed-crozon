@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -10,13 +11,27 @@ import {
   History,
   Lock,
   LogOut,
+  MessageSquare,
   Send,
+  Shield,
   Sparkles,
 } from 'lucide-react';
-import { sendToKatell, sendToYann, TensionIntent, TensionResult } from '../ai/llmBridge';
+import { sendToKatell, sendToYann, TensionResult } from '../ai/llmBridge';
+import { CHARACTER_CLASSES } from '../config/classes';
+import {
+  buildKatellDialogueContext,
+  KatellDialogueOption,
+} from '../config/katellDialogue';
+import {
+  buildYannDialogueContext,
+  YannDialogueOption,
+} from '../config/yannDialogue';
 import { soundEngine } from '../engine/audio/soundEngine';
+import { useInputPrompts } from '../engine/input/inputManager';
 import { useGameStore, YannMood } from '../state/gameStore';
 import { SangFroidQte } from './SangFroidQte';
+
+type DialogueTab = 'entretien' | 'libre';
 
 const MOOD_META: Record<YannMood, { label: string; colorClass: string }> = {
   wary: { label: 'Soupçonneux', colorClass: 'bg-[#2b2010]/90 text-[#dfb76c] border-[#c89b4b]/50' },
@@ -46,20 +61,40 @@ const KATELL_MOOD_META: Record<'warm' | 'ominous', { label: string; colorClass: 
   },
 };
 
-interface QuickChoice {
-  id: string;
-  label: string;
-  playerText: string;
-  tension?: {
-    intent: TensionIntent;
-    difficulty: number;
-    badge: string;
-  };
+function getOptionToneClass(
+  tone: 'default' | 'gold' | 'cyan' | 'crimson' | undefined,
+  isClose: boolean,
+  hasSangFroid: boolean
+): string {
+  if (hasSangFroid) {
+    return 'bg-[#241a0d]/95 hover:bg-[#332412] border-[#c89b4b]/70 text-[#f2e4c4]';
+  }
+  if (tone === 'gold') {
+    return 'bg-[#261d0e]/95 hover:bg-[#352813] border-[#e6c47c]/75 text-[#f5dda0]';
+  }
+  if (tone === 'cyan') {
+    return 'bg-[#0d2024]/95 hover:bg-[#132e34] border-[#5ccbc2]/65 text-[#b6f0ea]';
+  }
+  if (tone === 'crimson') {
+    return 'bg-[#2b1013]/95 hover:bg-[#3d161b] border-[#c95353]/70 text-[#f7c8c8]';
+  }
+  if (isClose) {
+    return 'bg-[#0c1013]/90 hover:bg-[#171d22] border-[#3d464a] text-[#cfc6b4]';
+  }
+  return 'bg-[#101518]/90 hover:bg-[#1a2227] border-[#343d42] text-[#dfd6c3]';
 }
 
 export const DialoguePanel: React.FC = () => {
   const activeNpc = useGameStore((s) => s.activeNpc);
   const yann = useGameStore((s) => s.yann);
+  const yannNodeId = useGameStore((s) => s.yannNodeId);
+  const katellNodeId = useGameStore((s) => s.katellNodeId);
+  const pendingDialogueQte = useGameStore((s) => s.pendingDialogueQte);
+  const selectYannChoice = useGameStore((s) => s.selectYannChoice);
+  const selectKatellChoice = useGameStore((s) => s.selectKatellChoice);
+  const completeDialogueQte = useGameStore((s) => s.completeDialogueQte);
+  const cancelDialogueQte = useGameStore((s) => s.cancelDialogueQte);
+
   const dialogueHistory = useGameStore((s) => s.dialogueHistory);
   const katellDialogueHistory = useGameStore((s) => s.katellDialogueHistory);
   const katellMood = useGameStore((s) => s.katellMood);
@@ -71,28 +106,157 @@ export const DialoguePanel: React.FC = () => {
   const setPendingTensionChoice = useGameStore((s) => s.setPendingTensionChoice);
   const closeDialogue = useGameStore((s) => s.closeDialogue);
   const llmMode = useGameStore((s) => s.llmMode);
+
   const barrowCleared = useGameStore((s) => s.barrowCleared);
   const menhirActivated = useGameStore((s) => s.menhirActivated);
   const banishedWraiths = useGameStore((s) => s.banishedWraiths);
+  const bossDefeated = useGameStore((s) => s.bossDefeated);
+  const arrivedByBoat = useGameStore((s) => s.arrivedByBoat);
+  const waterloggedBoat = useGameStore((s) => s.waterloggedBoat);
   const openSeaUnlocked = useGameStore((s) => s.openSeaUnlocked);
   const relics = useGameStore((s) => s.relics);
+  const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
+  const inventory = useGameStore((s) => s.inventory);
   const classId = useGameStore((s) => s.classId);
   const penHirCleared = useGameStore((s) => s.penHirCleared);
   const yeunElezCleared = useGameStore((s) => s.yeunElezCleared);
   const rochRuzCleared = useGameStore((s) => s.rochRuzCleared);
   const hermitMet = useGameStore((s) => s.hermitMet);
   const braspartsBellRung = useGameStore((s) => s.braspartsBellRung);
-  const acceptedBounties = useGameStore((s) => s.acceptedBounties);
-  const discoveredRegions = useGameStore((s) => s.discoveredRegions);
+  const trueEndingArmed = useGameStore((s) => s.trueEndingArmed);
 
+  const { glyph } = useInputPrompts();
+
+  const [activeTab, setActiveTab] = useState<DialogueTab>('entretien');
   const [customText, setCustomText] = useState('');
   const [attachSangFroid, setAttachSangFroid] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);
+  const lastSpokenFreeIdRef = useRef<string | null>(null);
 
+  // Explicit activeNpc branching — never assume !== 'katell' means 'yann'
+  const isYann = activeNpc === 'yann';
   const isKatell = activeNpc === 'katell';
-  const activeHistory = isKatell ? katellDialogueHistory : dialogueHistory;
-  const hasCompasAmers = relics.includes('compas_amers');
+
+  // Reset to primary "Entretien" tab whenever opening dialogue with a different NPC
+  useEffect(() => {
+    setActiveTab('entretien');
+    setHistoryOpen(false);
+  }, [activeNpc]);
+
+  const yannContext = useMemo(
+    () =>
+      buildYannDialogueContext({
+        classId,
+        yann,
+        menhirActivated,
+        banishedWraiths,
+        bossDefeated,
+        arrivedByBoat,
+        waterloggedBoat,
+        openSeaUnlocked,
+        penHirCleared,
+        yeunElezCleared,
+        rochRuzCleared,
+        hermitMet,
+        braspartsBellRung,
+        trueEndingArmed,
+        relics,
+        purifiedWaysides,
+        inventory,
+      }),
+    [
+      arrivedByBoat,
+      banishedWraiths,
+      bossDefeated,
+      braspartsBellRung,
+      classId,
+      hermitMet,
+      inventory,
+      menhirActivated,
+      openSeaUnlocked,
+      penHirCleared,
+      purifiedWaysides,
+      relics,
+      rochRuzCleared,
+      trueEndingArmed,
+      waterloggedBoat,
+      yann,
+      yeunElezCleared,
+    ]
+  );
+
+  const katellContext = useMemo(
+    () =>
+      buildKatellDialogueContext({
+        classId,
+        katellMood,
+        barrowCleared,
+        menhirActivated,
+        bossDefeated,
+        openSeaUnlocked,
+        penHirCleared,
+        yeunElezCleared,
+        rochRuzCleared,
+        hermitMet,
+        braspartsBellRung,
+        trueEndingArmed,
+        relics,
+        purifiedWaysides,
+        hp,
+        maxHp,
+      }),
+    [
+      barrowCleared,
+      bossDefeated,
+      braspartsBellRung,
+      classId,
+      hermitMet,
+      hp,
+      katellMood,
+      maxHp,
+      menhirActivated,
+      openSeaUnlocked,
+      penHirCleared,
+      purifiedWaysides,
+      relics,
+      rochRuzCleared,
+      trueEndingArmed,
+      yeunElezCleared,
+    ]
+  );
+
+  const activeYannNode = yannContext.nodes[yannNodeId] ?? yannContext.nodes.root;
+  const activeKatellNode = katellContext.nodes[katellNodeId] ?? katellContext.nodes.root;
+
+  // Trigger stylized Breton character audio motif whenever a new Entretien node is displayed
+  useEffect(() => {
+    if (activeTab !== 'entretien') return;
+    if (isYann) {
+      soundEngine.playCharacterMotif('yann', activeYannNode.motifMood ?? 'calm');
+    } else if (isKatell) {
+      soundEngine.playCharacterMotif('katell', activeKatellNode.motifMood ?? 'calm');
+    }
+  }, [activeTab, isYann, isKatell, yannNodeId, katellNodeId, activeYannNode.motifMood, activeKatellNode.motifMood]);
+
+  const activeHistory = isKatell ? katellDialogueHistory : isYann ? dialogueHistory : [];
+  const latestNpcMsg =
+    [...activeHistory]
+      .reverse()
+      .find((m) => m.sender === (isKatell ? 'katell' : 'yann')) ??
+    activeHistory[activeHistory.length - 1];
+
+  // Trigger character motif when a new Parole libre reply arrives
+  useEffect(() => {
+    if (activeTab !== 'libre' || !latestNpcMsg) return;
+    if (latestNpcMsg.id === lastSpokenFreeIdRef.current) return;
+    lastSpokenFreeIdRef.current = latestNpcMsg.id;
+    if (isYann && latestNpcMsg.sender === 'yann') {
+      soundEngine.playCharacterMotif('yann', yann.mood === 'hostile' ? 'ominous' : 'calm');
+    } else if (isKatell && latestNpcMsg.sender === 'katell') {
+      soundEngine.playCharacterMotif('katell', katellMood === 'ominous' ? 'ominous' : 'calm');
+    }
+  }, [activeTab, latestNpcMsg, isYann, isKatell, yann.mood, katellMood]);
 
   useEffect(() => {
     if (historyOpen) {
@@ -100,216 +264,25 @@ export const DialoguePanel: React.FC = () => {
     }
   }, [activeHistory, dialogueBusy, historyOpen]);
 
-  const yannChoices = useMemo<QuickChoice[]>(() => {
-    const choices: QuickChoice[] = [];
+  if (!isYann && !isKatell) return null;
 
-    if (banishedWraiths && !openSeaUnlocked) {
-      choices.push({
-        id: 'report_wraiths',
-        label: 'Annoncer que le Sonneur et les Spectres sont bannis',
-        playerText:
-          "J'ai réveillé le menhir du promontoire et renvoyé les Spectres de l'Annwn dans la brume. Maintenant, donne-moi les amers de la Passe du Large.",
-      });
-    } else if (menhirActivated) {
-      choices.push({
-        id: 'ask_menhir_awake',
-        label: 'Interroger Yann sur le lien entre le menhir et Ys',
-        playerText:
-          "Le menhir a répondu à mon appel sur la falaise. Quel est son lien avec la cité engloutie d'Ys ?",
-      });
-    } else {
-      choices.push({
-        id: 'ask_ys_bell',
-        label: "Demander ce qui hante la baie d'Ys",
-        playerText:
-          "On raconte que le glas d'Ys tinte encore sous cette crique. Qu'est-ce que tu guettes depuis cette chapelle ?",
-      });
-    }
+  const hasCompasAmers = relics.includes('compas_amers');
+  const yannMoodMeta = MOOD_META[yann.mood];
+  const katellMoodMeta = KATELL_MOOD_META[katellMood];
+  const trustPct = Math.round(((yann.trust + 100) / 200) * 100);
+  const revealedSecretsCount = yann.secrets.filter((s) => s.status === 'revealed').length;
 
-    const chapelRevealed = yann.secrets.some(
-      (s) => s.id === 'chapel_relic' && s.status === 'revealed'
-    );
-    if (!chapelRevealed) {
-      choices.push({
-        id: 'ask_chapel',
-        label: 'Honorer la chapelle en ruine et son histoire',
-        playerText:
-          'Cette chapelle tient encore face aux grains. Qui veilles-tu ici depuis tant d’hivers, Yann ?',
-      });
-    }
-
-    if (!openSeaUnlocked) {
-      choices.push({
-        id: 'negotiate_passage',
-        label: 'Négocier calmement les amers de la Passe du Large',
-        playerText:
-          "Je ne suis pas un pillard d'épaves. Partage les amers de la Passe du Large, et je veillerai à ce que le Voile ne déborde pas sur la côte.",
-        tension: {
-          intent: 'negotiate',
-          difficulty: classId === 'passeur-ecume' ? 1.0 : 1.25,
-          badge: 'Sang-Froid · Négociation',
-        },
-      });
-
-      choices.push({
-        id: 'bluff_passage',
-        label: 'Bluffer sur un mandat des pilotes de Douarnenez',
-        playerText:
-          "Les anciens pilotes de Douarnenez m'ont envoyé relever tes feux d'amers avant la grande marée. Ouvre la Passe du Large sans tarder.",
-        tension: {
-          intent: 'bluff',
-          difficulty: 1.4,
-          badge: 'Sang-Froid · Bluff',
-        },
-      });
-    } else {
-      choices.push({
-        id: 'ask_route_confirm',
-        label: 'Vérifier le cap entre les deux aiguilles du Nord',
-        playerText:
-          'Les balises sont allumées. Un dernier conseil avant que je ne reprenne les avirons vers le large ?',
-      });
-    }
-
-    const sealsCount =
-      (penHirCleared ? 1 : 0) + (yeunElezCleared ? 1 : 0) + (rochRuzCleared ? 1 : 0);
-    const hasFinistereProgress =
-      sealsCount > 0 ||
-      hermitMet ||
-      acceptedBounties.length > 0 ||
-      discoveredRegions.some(
-        (r) => r === 'pen_hir' || r === 'yeun_elez' || r === 'roch_ruz' || r === 'brasparts'
-      );
-
-    if (braspartsBellRung) {
-      choices.push({
-        id: 'ask_brasparts_bell_rung',
-        label: 'Annoncer que le Glas de Brasparts a fendu le Voile',
-        playerText:
-          "J'ai sonné la grande cloche de Mont Saint-Michel de Brasparts auprès de Frère Ronan. L'airain a répondu au glas englouti d'Ys — le sens-tu jusqu'ici ?",
-      });
-    } else if (hasFinistereProgress) {
-      choices.push({
-        id: 'ask_finistere_seals',
-        label: hermitMet
-          ? 'Parler de Frère Ronan et de la Cloche de Brasparts'
-          : 'Interroger Yann sur les 3 sceaux du Finistère',
-        playerText: hermitMet
-          ? `J'ai rencontré Frère Ronan au Mont Saint-Michel de Brasparts (${sealsCount}/3 sceaux brisés). Que sais-tu de la cloche d'airain qui répond à Ys ?`
-          : `On parle de trois sceaux — Pen-Hir, le Gouffre du Youdig et Roc'h Ruz (${sealsCount}/3 brisés). Que sait le veilleur de Crozon de ces hauts-lieux ?`,
-      });
-    }
-
-    return choices.slice(0, 5);
-  }, [
-    acceptedBounties.length,
-    banishedWraiths,
-    braspartsBellRung,
-    classId,
-    discoveredRegions,
-    hermitMet,
-    menhirActivated,
-    openSeaUnlocked,
-    penHirCleared,
-    rochRuzCleared,
-    yann.secrets,
-    yeunElezCleared,
-  ]);
-
-  const katellChoices = useMemo<QuickChoice[]>(() => {
-    const choices: QuickChoice[] = [
-      {
-        id: 'katell_barrow',
-        label: barrowCleared
-          ? 'Parler du Torc trouvé au Tumulus des Landes'
-          : 'Interroger Katell sur le Tumulus des Landes',
-        playerText: barrowCleared
-          ? "J'ai dissipé les ombres du Tumulus des Landes et récupéré le vieux Torc. Que sais-tu de cet anneau ?"
-          : 'Quelle est cette brume étrange autour du Tumulus et des pierres levées au nord du ruisseau ?',
-      },
-      {
-        id: 'katell_cove_yann',
-        label: 'Demander la route vers la Crique et Yann le Veilleur',
-        playerText:
-          'Quel chemin mène du hameau jusqu’à la Crique de Crozon, et comment aborder Yann le Veilleur à la chapelle ?',
-      },
-      {
-        id: 'katell_ys_bell',
-        label: "Écouter l'avertissement sur le Glas d'Ys et le Sonneur",
-        playerText:
-          "On entend comme une cloche lointaine dans le vent d'ouest… Qu'est-ce qui rôde autour du menhir de la crique ?",
-      },
-      {
-        id: 'katell_class',
-        label: 'Demander ce que Katell lit dans votre lignée',
-        playerText:
-          'Tu m’observes depuis mon arrivée près du foyer, Katell. Que disent les vieux signes sur ma voie ?',
-      },
-    ];
-
-    const sealsCount =
-      (penHirCleared ? 1 : 0) + (yeunElezCleared ? 1 : 0) + (rochRuzCleared ? 1 : 0);
-    const hasRegionalBounty = acceptedBounties.some((b) => b !== 'quest_brasparts');
-    const foundOuterRegion = discoveredRegions.some(
-      (r) => r === 'pen_hir' || r === 'yeun_elez' || r === 'roch_ruz' || r === 'brasparts'
-    );
-
-    if (braspartsBellRung) {
-      choices.push({
-        id: 'katell_brasparts_bell',
-        label: 'Évoquer le Glas de Brasparts qui a retenti sur les landes',
-        playerText:
-          "La cloche de Saint-Michel de Brasparts a sonné par-delà le brouillard, Katell. L'entends-tu apaiser la tourbe et les flots ?",
-      });
-    } else if (hermitMet || acceptedBounties.includes('quest_brasparts') || discoveredRegions.includes('brasparts')) {
-      choices.push({
-        id: 'katell_ronan',
-        label: 'Interroger Katell sur Frère Ronan et Brasparts',
-        playerText:
-          `Que racontent les anciens du hameau au sujet de Frère Ronan et du Mont Saint-Michel de Brasparts (${sealsCount}/3 sceaux brisés) ?`,
-      });
-    } else if (hasRegionalBounty || sealsCount > 0 || foundOuterRegion) {
-      choices.push({
-        id: 'katell_finistere',
-        label: 'Parler des avis de la taverne et des terres du Finistère',
-        playerText:
-          `Des avis scellés évoquent Pen-Hir, le Youdig et Roc'h Ruz (${sealsCount}/3 sceaux brisés). Quel danger guette les routes hors du hameau ?`,
-      });
-    }
-
-    return choices;
-  }, [
-    acceptedBounties,
-    barrowCleared,
-    braspartsBellRung,
-    discoveredRegions,
-    hermitMet,
-    penHirCleared,
-    rochRuzCleared,
-    yeunElezCleared,
-  ]);
-
-  if (activeNpc === 'ronan') return null;
-
-  const activeChoices = isKatell ? katellChoices : yannChoices;
-
-  const handleSelectChoice = (choice: QuickChoice) => {
-    if (dialogueBusy) return;
+  const handleSelectTreeOption = (opt: YannDialogueOption | KatellDialogueOption) => {
     soundEngine.playUiClick();
-    if (isKatell) {
-      void sendToKatell({ playerText: choice.playerText });
-      return;
+    if (isYann) {
+      selectYannChoice(opt.id);
+    } else if (isKatell) {
+      selectKatellChoice(opt.id);
     }
-    if (choice.tension) {
-      setPendingTensionChoice({
-        label: choice.playerText,
-        playerText: choice.playerText,
-        intent: choice.tension.intent,
-        difficulty: choice.tension.difficulty,
-      });
-    } else {
-      void sendToYann({ playerText: choice.playerText });
-    }
+  };
+
+  const handleResolveTreeQte = (result: TensionResult) => {
+    completeDialogueQte(result.success);
   };
 
   const handleSubmitCustom = (e: React.FormEvent) => {
@@ -337,7 +310,7 @@ export const DialoguePanel: React.FC = () => {
     }
   };
 
-  const handleResolveTension = (result: TensionResult) => {
+  const handleResolveFreeTension = (result: TensionResult) => {
     const pending = useGameStore.getState().pendingTensionChoice;
     setPendingTensionChoice(null);
     if (pending) {
@@ -345,53 +318,40 @@ export const DialoguePanel: React.FC = () => {
     }
   };
 
-  const yannMoodMeta = MOOD_META[yann.mood];
-  const katellMoodMeta = KATELL_MOOD_META[katellMood];
-  const trustPct = Math.round(((yann.trust + 100) / 200) * 100);
-  const revealedSecretsCount = yann.secrets.filter((s) => s.status === 'revealed').length;
+  const currentNode = isKatell ? activeKatellNode : activeYannNode;
+  const activeTreeOptions: ReadonlyArray<YannDialogueOption | KatellDialogueOption> =
+    currentNode.options;
 
-  const latestNpcMsg =
-    [...activeHistory]
-      .reverse()
-      .find((m) => m.sender === (isKatell ? 'katell' : 'yann')) ??
-    activeHistory[activeHistory.length - 1];
+  const activeTreeQte =
+    pendingDialogueQte &&
+    ((isYann && pendingDialogueQte.npc === 'yann') ||
+      (isKatell && pendingDialogueQte.npc === 'katell'))
+      ? pendingDialogueQte
+      : null;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between p-3 md:p-4 select-none">
-      {/* Subtle bottom atmospheric gradient only — upper ~56% stays 100% open to the live 3D NPC Dialogue Camera! */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[44%] -z-10 bg-gradient-to-t from-[#06080a]/95 via-[#07090b]/70 to-transparent" />
+      {/* Subtle bottom atmospheric gradient only — upper ~56% stays completely open to the live 3D NPC Dialogue Camera */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[46%] -z-10 bg-gradient-to-t from-[#06080a]/95 via-[#07090b]/70 to-transparent" />
 
-      {/* TOP BAR: Compact Dark-Iron NPC Status Strip (Left) + Leave/Journal (Right) */}
+      {/* TOP BAR: Compact Dark-Iron NPC Status Strip (Left) + Mode Tabs & Leave Action (Right) */}
       <div className="flex items-start justify-between gap-3">
         {isKatell ? (
-          /* Top-Left Compact Katell Status & Herbal Heal Strip */
-          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[360px] space-y-2">
+          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[385px] space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
                   Katell la Guérisseuse
                 </h2>
                 <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60">
-                  Hameau de Ker-Ys · Herboriste
+                  Hameau de Ker-Ys · Herboriste · {katellContext.sealsCount}/3 Sceaux
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`px-2 py-0.5 text-[10px] font-sans font-semibold border ${katellMoodMeta.colorClass}`}
-                >
-                  {katellMoodMeta.label}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-sans font-semibold uppercase border ${
-                    llmMode === 'hybrid'
-                      ? 'bg-[#0e2326]/90 text-[#5ccbc2] border-[#5ccbc2]/45'
-                      : 'bg-[#121619]/90 text-[#c89b4b] border-[#c89b4b]/40'
-                  }`}
-                >
-                  <Cpu className="w-2.5 h-2.5" />
-                  {llmMode === 'hybrid' ? 'Gemini' : 'Local'}
-                </span>
-              </div>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-sans font-semibold border shrink-0 ${katellMoodMeta.colorClass}`}
+              >
+                {katellMoodMeta.label}
+              </span>
             </div>
 
             <button
@@ -409,34 +369,21 @@ export const DialoguePanel: React.FC = () => {
             </button>
           </div>
         ) : (
-          /* Top-Left Compact Yann Status Strip */
-          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[340px] space-y-2">
+          <div className="pointer-events-auto bd-panel px-3.5 py-2.5 max-w-[360px] space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-serif text-sm font-bold text-[#e6dcc8] leading-tight">
                   Yann le Veilleur
                 </h2>
                 <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/60">
-                  Chapelle de Crozon
+                  Chapelle de Crozon · {yannContext.sealsCount}/3 Sceaux
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`px-2 py-0.5 text-[10px] font-sans font-semibold border ${yannMoodMeta.colorClass}`}
-                >
-                  {yannMoodMeta.label}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-sans font-semibold uppercase border ${
-                    llmMode === 'hybrid'
-                      ? 'bg-[#0e2326]/90 text-[#5ccbc2] border-[#5ccbc2]/45'
-                      : 'bg-[#121619]/90 text-[#c89b4b] border-[#c89b4b]/40'
-                  }`}
-                >
-                  <Cpu className="w-2.5 h-2.5" />
-                  {llmMode === 'hybrid' ? 'Gemini' : 'Local'}
-                </span>
-              </div>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-sans font-semibold border shrink-0 ${yannMoodMeta.colorClass}`}
+              >
+                {yannMoodMeta.label}
+              </span>
             </div>
 
             {/* Compact Trust & Suspicion Bars */}
@@ -503,47 +450,52 @@ export const DialoguePanel: React.FC = () => {
         )}
 
         {/* Top-Right Compact Actions */}
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          {!isKatell && openSeaUnlocked && (
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+          {isYann && openSeaUnlocked && (
             <span className="px-2.5 py-1.5 text-[10.5px] font-sans font-semibold bg-[#0e2326]/90 border border-[#5ccbc2]/50 text-[#7de0d8] shadow-[0_3px_10px_rgba(0,0,0,0.8)]">
               Passe du Large ouverte
             </span>
           )}
+
+          {activeTab === 'libre' && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setHistoryOpen((v) => !v);
+              }}
+              className="bd-button px-2.5 py-1.5 bg-[#0e1215]/90 hover:bg-[#1a2126] text-[#d6ccb8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
+            >
+              <History className="w-3.5 h-3.5 text-[#c89b4b]" />
+              <span>Journal ({activeHistory.length})</span>
+              {historyOpen ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronUp className="w-3 h-3" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setHistoryOpen((v) => !v);
-            }}
-            className="bd-button px-2.5 py-1.5 bg-[#0e1215]/90 hover:bg-[#1a2126] text-[#d6ccb8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
-          >
-            <History className="w-3.5 h-3.5 text-[#c89b4b]" />
-            <span>Journal ({activeHistory.length})</span>
-            {historyOpen ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronUp className="w-3 h-3" />
-            )}
-          </button>
-          <button
-            type="button"
+            disabled={Boolean(activeTreeQte || pendingTensionChoice)}
             onClick={() => {
               soundEngine.playUiClick();
               closeDialogue();
             }}
-            className="bd-button px-3 py-1.5 bg-[#12171b]/90 hover:bg-[#22292f] text-[#e6dcc8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
+            className="bd-button px-3 py-1.5 bg-[#12171b]/90 hover:bg-[#22292f] text-[#e6dcc8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-45"
           >
             <LogOut className="w-3.5 h-3.5 text-[#c89b4b]" />
-            <span>Prendre congé [Échap]</span>
+            <span>[{glyph('cancel')}] Prendre congé</span>
           </button>
         </div>
       </div>
 
       {/* BOTTOM DOCKED CINEMATIC RPG DIALOGUE PANEL */}
       <div className="pointer-events-auto w-full max-w-4xl mx-auto space-y-2">
-        {/* Optional Expandable Transcript Drawer */}
-        {historyOpen && (
-          <div className="bd-panel max-h-[190px] overflow-y-auto px-4 py-3 space-y-2">
+        {/* Optional Expandable Transcript Drawer (Parole libre tab) */}
+        {activeTab === 'libre' && historyOpen && (
+          <div className="bd-panel max-h-[180px] overflow-y-auto px-4 py-3 space-y-2">
             {activeHistory.map((msg) => {
               const isPlayer = msg.sender === 'player';
               const speakerLabel = isPlayer
@@ -579,147 +531,255 @@ export const DialoguePanel: React.FC = () => {
           </div>
         )}
 
-        {/* Main Sleek RPG Subtitle & Interaction Panel */}
-        <div className="bd-panel-parchment px-4 py-3 space-y-2.5 border-[#c89b4b]/45">
-          {/* NPC's Latest Spoken Subtitle Line */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+        {/* Main Sleek RPG Dialogue Panel */}
+        <div className="bd-panel-parchment px-4 py-3 space-y-2.5 border-[#c89b4b]/50">
+          {/* Speaker Header + Entretien / Parole libre Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-parchment/15">
+            <div className="flex items-center flex-wrap gap-2">
               <span className="font-serif text-xs font-extrabold uppercase tracking-[0.2em] text-[#c89b4b]">
-                {isKatell ? 'Katell la Guérisseuse' : 'Yann le Veilleur'}
+                {activeTab === 'entretien'
+                  ? currentNode.speaker
+                  : isKatell
+                  ? 'Katell la Guérisseuse'
+                  : 'Yann le Veilleur'}
               </span>
-              {!isKatell && hasCompasAmers && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#0e2024]/90 border border-[#5ccbc2]/40 text-[10px] font-sans text-[#7de0d8]">
+              {activeTab === 'entretien' && (
+                <span className="px-2 py-0.5 bg-[#0e1214]/90 border border-[#c89b4b]/35 text-[10px] font-sans text-[#dfd6c3]/85">
+                  {currentNode.title}
+                </span>
+              )}
+              {hasCompasAmers && (
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 bg-[#0e2024]/90 border border-[#5ccbc2]/40 text-[10px] font-sans text-[#7de0d8]">
                   <Compass className="w-3 h-3" />
-                  Compas des Amers · Sang-Froid +25%
+                  Sang-Froid +25%
                 </span>
               )}
             </div>
 
-            {dialogueBusy ? (
-              <p className="text-sm italic text-[#c89b4b] animate-pulse py-1">
-                {isKatell
-                  ? 'Katell remue les herbes fumantes près du foyer…'
-                  : 'Yann scrute votre regard à la lueur de la lanterne…'}
+            {/* Mode Switcher: Primary Crafted Entretien vs Secondary Parole libre */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={Boolean(activeTreeQte || pendingTensionChoice)}
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setActiveTab('entretien');
+                }}
+                className={`bd-button px-2.5 py-1 text-[10px] font-sans font-bold uppercase tracking-wider flex items-center gap-1 transition-colors ${
+                  activeTab === 'entretien'
+                    ? 'bg-[#c89b4b] text-[#090c0e] border-[#f0d388]'
+                    : 'bg-[#0e1316]/90 hover:bg-[#192126] text-[#d6ccb8]/75 border-[#323a3e]'
+                }`}
+              >
+                <BookOpen className="w-3 h-3" />
+                <span>Entretien</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(activeTreeQte || pendingTensionChoice)}
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setActiveTab('libre');
+                }}
+                className={`bd-button px-2.5 py-1 text-[10px] font-sans font-bold uppercase tracking-wider flex items-center gap-1 transition-colors ${
+                  activeTab === 'libre'
+                    ? 'bg-[#5ccbc2] text-[#090c0e] border-[#9ce3dc]'
+                    : 'bg-[#0e1316]/90 hover:bg-[#192126] text-[#d6ccb8]/75 border-[#323a3e]'
+                }`}
+              >
+                <MessageSquare className="w-3 h-3" />
+                <span>Parole libre</span>
+                <span className="hidden sm:inline-flex items-center gap-0.5 opacity-80">
+                  · {llmMode === 'hybrid' ? 'Gemini' : 'Local'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* PRIMARY VIEW: CRAFTED BRANCHING RPG DIALOGUE TREE ("Entretien") */}
+          {activeTab === 'entretien' && (
+            <>
+              <p className="font-body text-[15px] md:text-base leading-snug text-[#ece3d0]">
+                {'«\u00a0'}
+                {currentNode.text}
+                {'\u00a0»'}
               </p>
-            ) : latestNpcMsg ? (
-              <>
-                <p className="font-body text-[15px] md:text-base leading-snug text-[#ece3d0]">
-                  « {latestNpcMsg.text} »
-                </p>
-                {latestNpcMsg.toolEffects && latestNpcMsg.toolEffects.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {latestNpcMsg.toolEffects.map((badge, i) => {
-                      const isCyan =
-                        badge.includes('Route') ||
-                        badge.includes('Secret') ||
-                        badge.includes('Confiance +') ||
-                        badge.includes('Carnet');
-                      const isDanger =
-                        badge.includes('hostile') ||
-                        badge.includes('Confiance -') ||
-                        badge.includes('Méfiance +');
+
+              <div className="pt-2 border-t border-parchment/15">
+                {activeTreeQte ? (
+                  <SangFroidQte
+                    label={activeTreeQte.playerLine || activeTreeQte.label}
+                    intent={activeTreeQte.intent}
+                    difficulty={activeTreeQte.difficulty}
+                    onResolve={handleResolveTreeQte}
+                    onCancel={cancelDialogueQte}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {activeTreeOptions.map((opt) => {
+                      const isClose = opt.nextNodeId === 'CLOSE';
+                      const hasSangFroid = Boolean(opt.sangFroid);
+                      const classTagName = opt.classTag
+                        ? CHARACTER_CLASSES[opt.classTag].name
+                        : null;
                       return (
-                        <span
-                          key={`${latestNpcMsg.id}-fx-${i}`}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-sans font-medium border ${
-                            isDanger
-                              ? 'bg-[#361010]/85 text-red-200 border-[#a63434]/60'
-                              : isCyan
-                              ? 'bg-[#0e2326]/85 text-[#7de0d8] border-[#5ccbc2]/45'
-                              : 'bg-[#261d10]/85 text-[#dfb76c] border-[#c89b4b]/45'
-                          }`}
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectTreeOption(opt)}
+                          className={`bd-button text-left px-3 py-1.5 text-xs md:text-[13px] leading-snug transition-colors space-y-0.5 ${getOptionToneClass(
+                            opt.tone,
+                            isClose,
+                            hasSangFroid
+                          )}`}
                         >
-                          <Sparkles className="w-3 h-3" />
-                          {badge}
-                        </span>
+                          {(opt.sangFroid || classTagName || opt.tag) && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[9.5px] font-sans font-bold uppercase tracking-wider">
+                              {opt.sangFroid && (
+                                <span className="inline-flex items-center gap-1 text-[#e6c47c]">
+                                  <Flame className="w-3 h-3 text-[#c89b4b]" />
+                                  [{opt.sangFroid.badge}]
+                                </span>
+                              )}
+                              {classTagName && (
+                                <span className="inline-flex items-center gap-1 text-[#7de0d8]">
+                                  <Shield className="w-2.5 h-2.5" />
+                                  [{classTagName}]
+                                </span>
+                              )}
+                              {opt.tag && !opt.sangFroid && (
+                                <span className="text-[#c89b4b]/90">[{opt.tag}]</span>
+                              )}
+                            </div>
+                          )}
+                          <div className="block">{opt.label}</div>
+                        </button>
                       );
                     })}
                   </div>
                 )}
-              </>
-            ) : null}
-          </div>
+              </div>
+            </>
+          )}
 
-          {/* Embedded Sang-Froid QTE (Yann only) OR Choices + Free-Text */}
-          <div className="pt-2 border-t border-parchment/15 space-y-2">
-            {!isKatell && pendingTensionChoice ? (
-              <SangFroidQte
-                label={pendingTensionChoice.label}
-                intent={pendingTensionChoice.intent}
-                difficulty={pendingTensionChoice.difficulty}
-                onResolve={handleResolveTension}
-                onCancel={() => setPendingTensionChoice(null)}
-              />
-            ) : (
-              <>
-                {/* Contextual RPG Dialogue Choices */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {activeChoices.map((choice) => (
-                    <button
-                      key={choice.id}
-                      type="button"
-                      disabled={dialogueBusy}
-                      onClick={() => handleSelectChoice(choice)}
-                      className={`bd-button text-left px-3 py-1.5 text-xs md:text-[13px] leading-snug transition-colors disabled:opacity-50 ${
-                        choice.tension
-                          ? 'bg-[#221a10]/90 hover:bg-[#312516] text-[#ece3d0] border-[#c89b4b]/55'
-                          : 'bg-[#101518]/90 hover:bg-[#1a2227] text-[#dfd6c3]'
-                      }`}
-                    >
-                      {choice.tension && (
-                        <div className="flex items-center gap-1 text-[9.5px] font-sans font-bold uppercase tracking-wider text-[#c89b4b]">
-                          <Flame className="w-3 h-3" />
-                          <span>[{choice.tension.badge}]</span>
-                        </div>
-                      )}
-                      <span>{choice.label}</span>
-                    </button>
-                  ))}
+          {/* SECONDARY VIEW: OPTIONAL GEMINI / LOCAL FREE-TEXT CHAT ("Parole libre") */}
+          {activeTab === 'libre' && (
+            <>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-sans text-parchment/60">
+                  <span>
+                    Conversation libre en français (mots-clés locaux ou Gemini 2.0 Flash)
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 font-semibold uppercase border ${
+                      llmMode === 'hybrid'
+                        ? 'bg-[#0e2326]/90 text-[#5ccbc2] border-[#5ccbc2]/45'
+                        : 'bg-[#121619]/90 text-[#c89b4b] border-[#c89b4b]/40'
+                    }`}
+                  >
+                    <Cpu className="w-2.5 h-2.5" />
+                    {llmMode === 'hybrid' ? 'Gemini Live' : 'Cerveau Local'}
+                  </span>
                 </div>
 
-                {/* Free-text French Input + Optional Sang-Froid Toggle (Yann only) */}
-                <form
-                  onSubmit={handleSubmitCustom}
-                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-                >
-                  <div className="flex flex-1 gap-1.5">
-                    <input
-                      type="text"
-                      value={customText}
-                      onChange={(e) => setCustomText(e.target.value)}
-                      disabled={dialogueBusy}
-                      placeholder={
-                        isKatell
-                          ? 'Parlez librement à Katell en français (tumulus, tisane, Yann, Ys…)'
-                          : 'Parlez librement à Yann en français (Ys, menhir, passe, chapelle…)'
-                      }
-                      className="flex-1 px-3 py-1.5 bg-[#07090b]/95 border border-[#343c40] text-xs sm:text-sm text-[#e6dcc8] placeholder:text-parchment/40 focus:outline-none focus:border-[#c89b4b]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={dialogueBusy || !customText.trim()}
-                      className="bd-button px-3.5 py-1.5 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-45"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Dire</span>
-                    </button>
-                  </div>
-                  {!isKatell && (
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-sans text-parchment/70 cursor-pointer shrink-0">
+                {dialogueBusy ? (
+                  <p className="text-sm italic text-[#c89b4b] animate-pulse py-1">
+                    {isKatell
+                      ? 'Katell remue les herbes fumantes près du foyer…'
+                      : 'Yann scrute votre regard à la lueur de la lanterne…'}
+                  </p>
+                ) : latestNpcMsg ? (
+                  <>
+                    <p className="font-body text-[15px] md:text-base leading-snug text-[#ece3d0]">
+                      « {latestNpcMsg.text} »
+                    </p>
+                    {latestNpcMsg.toolEffects && latestNpcMsg.toolEffects.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {latestNpcMsg.toolEffects.map((badge, i) => {
+                          const isCyan =
+                            badge.includes('Route') ||
+                            badge.includes('Secret') ||
+                            badge.includes('Confiance +') ||
+                            badge.includes('Carnet');
+                          const isDanger =
+                            badge.includes('hostile') ||
+                            badge.includes('Confiance -') ||
+                            badge.includes('Méfiance +');
+                          return (
+                            <span
+                              key={`${latestNpcMsg.id}-fx-${i}`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-sans font-medium border ${
+                                isDanger
+                                  ? 'bg-[#361010]/85 text-red-200 border-[#a63434]/60'
+                                  : isCyan
+                                  ? 'bg-[#0e2326]/85 text-[#7de0d8] border-[#5ccbc2]/45'
+                                  : 'bg-[#261d10]/85 text-[#dfb76c] border-[#c89b4b]/45'
+                              }`}
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              {badge}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : null}
+              </div>
+
+              <div className="pt-2 border-t border-parchment/15">
+                {isYann && pendingTensionChoice ? (
+                  <SangFroidQte
+                    label={pendingTensionChoice.label}
+                    intent={pendingTensionChoice.intent}
+                    difficulty={pendingTensionChoice.difficulty}
+                    onResolve={handleResolveFreeTension}
+                    onCancel={() => setPendingTensionChoice(null)}
+                  />
+                ) : (
+                  <form
+                    onSubmit={handleSubmitCustom}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                  >
+                    <div className="flex flex-1 gap-1.5">
                       <input
-                        type="checkbox"
-                        checked={attachSangFroid}
-                        onChange={(e) => setAttachSangFroid(e.target.checked)}
-                        className="accent-[#c89b4b]"
+                        type="text"
+                        value={customText}
+                        onChange={(e) => setCustomText(e.target.value)}
+                        disabled={dialogueBusy}
+                        placeholder={
+                          isKatell
+                            ? 'Parlez librement à Katell en français (tumulus, tisane, Yann, Ys…)'
+                            : 'Parlez librement à Yann en français (Ys, menhir, passe, chapelle…)'
+                        }
+                        className="flex-1 px-3 py-1.5 bg-[#07090b]/95 border border-[#343c40] text-xs sm:text-sm text-[#e6dcc8] placeholder:text-parchment/40 focus:outline-none focus:border-[#c89b4b]"
                       />
-                      <Flame className="w-3 h-3 text-[#c89b4b]" />
-                      <span>Sang-Froid</span>
-                    </label>
-                  )}
-                </form>
-              </>
-            )}
-          </div>
+                      <button
+                        type="submit"
+                        disabled={dialogueBusy || !customText.trim()}
+                        className="bd-button px-3.5 py-1.5 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-45"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Dire</span>
+                      </button>
+                    </div>
+                    {isYann && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-sans text-parchment/70 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={attachSangFroid}
+                          onChange={(e) => setAttachSangFroid(e.target.checked)}
+                          className="accent-[#c89b4b]"
+                        />
+                        <Flame className="w-3 h-3 text-[#c89b4b]" />
+                        <span>Sang-Froid</span>
+                      </label>
+                    )}
+                  </form>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

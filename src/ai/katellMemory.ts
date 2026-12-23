@@ -36,28 +36,28 @@ export const KATELL_RUMORS_CATALOG = {
     title: 'Rumeur de Ker-Ys : Le Tumulus des Landes',
     summary:
       'Katell avertit qu’au-delà du Pont du Ruisseau, le vieux Tumulus entouré de pierres levées laisse échapper une brume pâle. Un ancien Torc runique reposerait parmi les ombres qui hantent son seuil.',
-    artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
   },
   yann: {
     id: 'katell_yann_rumor',
     title: 'Conseil de Katell : Yann et la Chapelle',
     summary:
       'En descendant plein Nord depuis Ker-Ys jusqu’au promontoire de la crique, on rejoint la grève et la barque vers la chapelle. Yann le Veilleur s’y terre depuis la noyade de son frère ; il se méfie des étrangers mais honore la franchise.',
-    artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
   },
   ys: {
     id: 'katell_ys_rumor',
     title: 'Avertissement : Le Glas du Sonneur Englouti',
     summary:
       'Katell murmure que la cloche immergée d’Ys tinte sous les récifs avant chaque grain noir. Les assauts écarlates du Voile brisent toute garde : seule une esquive vive permet d’y échapper.',
-    artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
   },
   brasparts: {
     id: 'katell_brasparts_rumor',
     title: 'Récit de Katell : Les Trois Sceaux & Brasparts',
     summary:
       "Katell rappelle qu'au-delà de Crozon s'étendent Pen-Hir, le Gouffre du Youdig et Roc'h Ruz. Lorsque ces trois sceaux seront purifiés, la cloche de Frère Ronan au Mont Saint-Michel de Brasparts pourra répondre au glas d'Ys.",
-    artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
   },
 } as const satisfies Record<string, KatellRumorEntry>;
 

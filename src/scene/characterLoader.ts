@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ClassId } from '../config/classes';
 
@@ -62,7 +63,11 @@ export interface LoadedCharacterInstance {
 }
 
 const gltfLoader = new GLTFLoader();
+// Self-hosted zero-network MeshoptDecoder (bundled directly from three/examples/jsm)
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+
 const baseGltfPromiseCache = new Map<string, Promise<GLTF>>();
+const resolvedGltfUrls = new Set<string>();
 const customModelUrls = new Map<CharacterModelId, string>();
 
 /**
@@ -73,6 +78,7 @@ export function registerCustomModelUrl(id: CharacterModelId, url: string): void 
   const prevUrl = getModelUrl(id);
   customModelUrls.set(id, url);
   baseGltfPromiseCache.delete(prevUrl);
+  resolvedGltfUrls.delete(prevUrl);
 }
 
 export function getModelUrl(id: CharacterModelId): string {
@@ -83,6 +89,17 @@ export function getModelUrl(id: CharacterModelId): string {
   return `${normalizedBase}models/${id}.glb`;
 }
 
+export function getPropModelUrl(modelFile: string): string {
+  const cleanName = modelFile.endsWith('.glb') ? modelFile : `${modelFile}.glb`;
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}models/${cleanName}`;
+}
+
+export function isModelLoaded(id: CharacterModelId): boolean {
+  return resolvedGltfUrls.has(getModelUrl(id));
+}
+
 function loadBaseGltf(url: string): Promise<GLTF> {
   const existing = baseGltfPromiseCache.get(url);
   if (existing) return existing;
@@ -90,7 +107,10 @@ function loadBaseGltf(url: string): Promise<GLTF> {
   const promise = new Promise<GLTF>((resolve, reject) => {
     gltfLoader.load(
       url,
-      (gltf) => resolve(gltf),
+      (gltf) => {
+        resolvedGltfUrls.add(url);
+        resolve(gltf);
+      },
       undefined,
       (err) => {
         baseGltfPromiseCache.delete(url);
@@ -410,10 +430,7 @@ export interface LoadedPropInstance {
  * with enhanced Painterly PBR-Ink materials, shadows enabled, and clean disposal.
  */
 export async function loadPropModel(modelFile: string): Promise<LoadedPropInstance> {
-  const cleanName = modelFile.endsWith('.glb') ? modelFile : `${modelFile}.glb`;
-  const base = import.meta.env.BASE_URL || '/';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  const url = `${normalizedBase}models/${cleanName}`;
+  const url = getPropModelUrl(modelFile);
   const gltf = await loadBaseGltf(url);
   const root = gltf.scene.clone(true);
   const clonedMaterials: THREE.Material[] = [];
@@ -453,29 +470,66 @@ export async function loadPropModel(modelFile: string): Promise<LoadedPropInstan
 }
 
 /**
- * Preloads hero & NPC .glb files in the background so switching classes in CLASS_SELECT
- * is instantaneous with zero hitch.
+ * V14 Lazy Boot Preloader: loads ONLY the selected hero and the active outdoor hamlet/cove core
+ * (`npc_katell`, `npc_yann`, `prop_breton_boat`), keeping initial raw uncompressed boot payload
+ * strictly under 10 MB. Interior tavern patrons, enemies, Boss, Frère Ronan, and unselected heroes
+ * load lazily on demand with in-flight promise caching.
  */
-export function preloadAllCharacterModels(): void {
-  const ids: CharacterModelId[] = [
-    'hero_garde_menhir',
-    'hero_passeur_ecume',
-    'hero_barde_tisseur',
-    'hero_ombrier_yeun',
-    'npc_yann',
-    'npc_katell',
-    'npc_tavern_sailor',
-    'npc_tavern_keeper',
+export async function preloadBootAssets(
+  classId: ClassId,
+  onProgress?: (pct: number, label: string) => void
+): Promise<void> {
+  const heroModelId = classIdToModelId(classId);
+  const bootEntries: ReadonlyArray<{ url: string; label: string }> = [
+    { url: getModelUrl(heroModelId), label: 'Éveil du Veilleur…' },
+    { url: getModelUrl('npc_katell'), label: 'Foyer de Katell à Ker-Ys…' },
+    { url: getModelUrl('npc_yann'), label: 'Lanterne de Yann à la chapelle…' },
+    { url: getPropModelUrl('prop_breton_boat'), label: 'Barque de Crozon amarrée…' },
   ];
-  for (let i = 0; i < ids.length; i++) {
-    loadBaseGltf(getModelUrl(ids[i])).catch(() => {
-      // Silently ignore preload race; component mount will retry cleanly
-    });
+
+  const total = bootEntries.length;
+  let completed = 0;
+
+  onProgress?.(0, bootEntries[0].label);
+
+  await Promise.all(
+    bootEntries.map((entry) =>
+      loadBaseGltf(entry.url)
+        .catch(() => {
+          // Non-fatal: component mount will retry cleanly if a single preload hiccups
+        })
+        .finally(() => {
+          completed += 1;
+          const pct = Math.round((completed / total) * 100);
+          const nextEntry = bootEntries[Math.min(completed, total - 1)];
+          onProgress?.(pct, completed >= total ? 'Le Finistère s’éveille…' : nextEntry.label);
+        })
+    )
+  );
+}
+
+/**
+ * Lazily warms a single character model on demand (e.g. class switch, proximity, battle entry)
+ * with in-flight promise deduplication.
+ */
+export async function preloadModelOnDemand(id: CharacterModelId): Promise<void> {
+  try {
+    await loadBaseGltf(getModelUrl(id));
+  } catch {
+    // Component mount handles retry gracefully
   }
 }
 
 /**
- * Safely preloads the 4 V12 enemy, boss, and hermit GLBs in the background.
+ * Legacy compatibility shim: in V14, preloads ONLY the selected hero + hamlet/cove core
+ * instead of eagerly downloading all 4 heroes at startup.
+ */
+export function preloadAllCharacterModels(classId: ClassId = 'garde-menhir'): void {
+  void preloadBootAssets(classId);
+}
+
+/**
+ * Safely preloads the 4 enemy, boss, and hermit GLBs ONLY when explicitly requested on demand.
  */
 export function preloadEnemyAndHermitModels(): void {
   const ids: CharacterModelId[] = [
@@ -555,4 +609,3 @@ export function applyBoneOverlay(
     slot.bone.quaternion.multiply(tmpQuat);
   }
 }
-

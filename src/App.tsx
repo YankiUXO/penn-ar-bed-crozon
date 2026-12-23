@@ -1,36 +1,69 @@
-import React, { useEffect } from 'react';
-import { musicEngine } from './engine/audio/musicEngine';
+import React, { useEffect, useState } from 'react';
+import { getWorldRegion } from './config/crozonWorld';
+import { musicEngine, MusicContextId } from './engine/audio/musicEngine';
 import { soundEngine } from './engine/audio/soundEngine';
-import { preloadEnemyAndHermitModels } from './scene/characterLoader';
+import {
+  setKeyboardLayout as setInputKeyboardLayout,
+  subscribeGamepadButtons,
+  useInputPrompts,
+} from './engine/input/inputManager';
+import { preloadBootAssets } from './scene/characterLoader';
 import { GameCanvas } from './scene/GameCanvas';
-import { useGameStore } from './state/gameStore';
+import { runtimeState, ScreenPhase, useGameStore } from './state/gameStore';
 import { BattleHud } from './ui/BattleHud';
 import { BountyBoardModal } from './ui/BountyBoardModal';
 import { ClassSelectScreen } from './ui/ClassSelectScreen';
 import { DialoguePanel } from './ui/DialoguePanel';
 import { DiegeticHud } from './ui/DiegeticHud';
 import { HermitDialogueModal } from './ui/HermitDialogueModal';
+import { LoadingScreen } from './ui/LoadingScreen';
 import { LogbookDrawer } from './ui/LogbookDrawer';
 import { MenhirQteOverlay } from './ui/MenhirQteOverlay';
 import { SettingsModal } from './ui/SettingsModal';
+import { TitleScreen } from './ui/TitleScreen';
 import { VictoryOverlay } from './ui/VictoryOverlay';
 import { WorldMapModal } from './ui/WorldMapModal';
 
-function resolveMusicTheme(
+function resolveMusicContext(
+  screenPhase: ScreenPhase,
   mode: ReturnType<typeof useGameStore.getState>['mode'],
   bossPhase: 1 | 2
-): 'menu' | 'exploration' | 'battle' | 'boss_phase2' {
-  if (mode === 'CLASS_SELECT') return 'menu';
+): MusicContextId {
+  if (screenPhase === 'title' || screenPhase === 'class_select') {
+    return 'menu';
+  }
   if (mode === 'BATTLE') {
     return bossPhase === 2 ? 'boss_phase2' : 'battle';
   }
-  return 'exploration';
+  const actorX = mode === 'BOAT' ? runtimeState.boat.x : runtimeState.player.x;
+  const actorZ = mode === 'BOAT' ? runtimeState.boat.z : runtimeState.player.z;
+  const region = getWorldRegion(actorX, actorZ);
+  switch (region) {
+    case 'hamlet':
+    case 'creek':
+    case 'barrow':
+      return 'hamlet_tavern';
+    case 'pen_hir':
+      return 'pen_hir';
+    case 'yeun_elez':
+      return 'yeun_elez';
+    case 'brasparts':
+      return 'brasparts';
+    case 'roch_ruz':
+      return 'roch_ruz';
+    case 'cove':
+    case 'open_sea':
+    default:
+      return 'cove';
+  }
 }
 
 export const App: React.FC = () => {
+  const screenPhase = useGameStore((s) => s.screenPhase);
   const mode = useGameStore((s) => s.mode);
   const activeNpc = useGameStore((s) => s.activeNpc);
   const bossPhase = useGameStore((s) => s.battle.bossPhase);
+  const endingClimaxActive = useGameStore((s) => s.endingClimaxActive);
   const beaconCutsceneActive = useGameStore((s) => s.beaconCutsceneActive);
   const setBeaconCutsceneActive = useGameStore((s) => s.setBeaconCutsceneActive);
   const braspartsBellCutsceneActive = useGameStore((s) => s.braspartsBellCutsceneActive);
@@ -40,16 +73,71 @@ export const App: React.FC = () => {
   const musicVolume = useGameStore((s) => s.musicVolume);
   const sfxVolume = useGameStore((s) => s.sfxVolume);
 
-  // Preload enemy & Frère Ronan Blender GLB models once on mount
+  const { glyph } = useInputPrompts();
+
+  // Seamless handoff from main.tsx LoadingScreen while preloading only initial hero + hamlet/cove core (<10 MB)
+  const [bootProgress, setBootProgress] = useState(55);
+  const [bootPhaseLabel, setBootPhaseLabel] = useState(
+    'Chargement du veilleur et du hameau de Ker-Ys…'
+  );
+  const [bootFadingOut, setBootFadingOut] = useState(false);
+  const [bootOverlayVisible, setBootOverlayVisible] = useState(true);
+
   useEffect(() => {
-    preloadEnemyAndHermitModels();
+    let cancelled = false;
+    let unmountTimer: number | null = null;
+    const initialState = useGameStore.getState();
+
+    // Sync persisted keyboard layout into inputManager on boot
+    setInputKeyboardLayout(initialState.keyboardLayout);
+
+    const finishBoot = () => {
+      if (cancelled) return;
+      setBootProgress(100);
+      setBootPhaseLabel('Crique de Crozon prête');
+      setBootFadingOut(true);
+      unmountTimer = window.setTimeout(() => {
+        if (!cancelled) {
+          setBootOverlayVisible(false);
+        }
+      }, 460);
+    };
+
+    const safetyTimer = window.setTimeout(finishBoot, 6500);
+
+    preloadBootAssets(initialState.classId, (pct, label) => {
+      if (cancelled) return;
+      const mapped = Math.min(99, Math.max(55, Math.round(55 + pct * 0.44)));
+      setBootProgress(mapped);
+      if (label) {
+        setBootPhaseLabel(label);
+      }
+    })
+      .catch((err) => {
+        console.error('[Penn Ar Bed] Boot asset preload warning:', err);
+      })
+      .finally(() => {
+        window.clearTimeout(safetyTimer);
+        finishBoot();
+      });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(safetyTimer);
+      if (unmountTimer !== null) {
+        window.clearTimeout(unmountTimer);
+      }
+    };
   }, []);
 
   // Auto-save expedition when leaving or backgrounding the page during exploration
   useEffect(() => {
     const saveIfExploring = () => {
       const state = useGameStore.getState();
-      if (state.mode === 'FOOT' || state.mode === 'BOAT') {
+      if (
+        state.screenPhase === 'playing' &&
+        (state.mode === 'FOOT' || state.mode === 'BOAT')
+      ) {
         state.saveExpedition(false);
       }
     };
@@ -79,7 +167,9 @@ export const App: React.FC = () => {
       musicEngine.init();
       musicEngine.setMuted(state.musicMuted);
       musicEngine.setVolume(state.musicVolume);
-      musicEngine.setTheme(resolveMusicTheme(state.mode, state.battle.bossPhase));
+      musicEngine.setMusicContext(
+        resolveMusicContext(state.screenPhase, state.mode, state.battle.bossPhase)
+      );
     };
 
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
@@ -102,12 +192,12 @@ export const App: React.FC = () => {
     musicEngine.setVolume(musicVolume);
   }, [musicMuted, musicVolume]);
 
-  // Crossfade studio music theme cleanly across mode & Boss Phase 2 transitions
+  // Crossfade studio music cleanly across screenPhase, mode & Boss Phase 2 transitions
   useEffect(() => {
-    musicEngine.setTheme(resolveMusicTheme(mode, bossPhase));
-  }, [mode, bossPhase]);
+    musicEngine.setMusicContext(resolveMusicContext(screenPhase, mode, bossPhase));
+  }, [screenPhase, mode, bossPhase]);
 
-  // Global Tab (Logbook), M (World Map), Escape (Close drawers/modals/dialogue), and Space (skip Cutscenes)
+  // Global Keyboard bindings (Tab, M, C, Escape, Space skip for Opening Pan / Ending Climax / Cutscenes)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -119,6 +209,32 @@ export const App: React.FC = () => {
 
       const state = useGameStore.getState();
 
+      // Skip Opening Camera Pan
+      if (
+        state.screenPhase === 'opening_pan' &&
+        !state.settingsOpen &&
+        !e.repeat &&
+        (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter')
+      ) {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        state.skipOpeningPan();
+        return;
+      }
+
+      // Skip Passe du Large Ending Climax
+      if (
+        state.endingClimaxActive &&
+        !e.repeat &&
+        (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter')
+      ) {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        state.skipEndingClimax();
+        return;
+      }
+
+      // Skip Brasparts Bell Cutscene
       if (
         state.braspartsBellCutsceneActive &&
         !e.repeat &&
@@ -130,6 +246,7 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Skip Open Sea Beacon Cutscene
       if (state.beaconCutsceneActive && !e.repeat && (e.code === 'Space' || e.code === 'Escape')) {
         e.preventDefault();
         soundEngine.playUiClick();
@@ -138,6 +255,8 @@ export const App: React.FC = () => {
       }
 
       const overlayBlockingHotkeys =
+        state.screenPhase !== 'playing' ||
+        state.endingClimaxActive ||
         state.beaconCutsceneActive ||
         state.braspartsBellCutsceneActive ||
         state.bountyBoardOpen;
@@ -191,10 +310,18 @@ export const App: React.FC = () => {
           e.preventDefault();
           soundEngine.playUiClick();
           state.toggleLogbook(false);
-        } else if (state.mode === 'DIALOGUE' && !state.pendingTensionChoice) {
+        } else if (
+          state.mode === 'DIALOGUE' &&
+          !state.pendingTensionChoice &&
+          !state.pendingDialogueQte
+        ) {
           e.preventDefault();
           soundEngine.playUiClick();
           state.closeDialogue();
+        } else if (state.screenPhase === 'class_select') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.returnToTitle();
         }
       }
     };
@@ -203,25 +330,149 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Global Gamepad bindings (A skip cutscenes/pans, Start toggle settings, Select toggle map, DPAD_UP toggle logbook, B close overlays)
+  useEffect(() => {
+    return subscribeGamepadButtons((button) => {
+      const state = useGameStore.getState();
+
+      // Unlock audio smoothly on first gamepad press too
+      soundEngine.init();
+      musicEngine.init();
+
+      if (button === 'A') {
+        if (state.screenPhase === 'opening_pan' && !state.settingsOpen) {
+          soundEngine.playUiClick();
+          state.skipOpeningPan();
+          return;
+        }
+        if (state.endingClimaxActive) {
+          soundEngine.playUiClick();
+          state.skipEndingClimax();
+          return;
+        }
+        if (state.braspartsBellCutsceneActive) {
+          soundEngine.playUiClick();
+          state.setBraspartsBellCutsceneActive(false);
+          return;
+        }
+        if (state.beaconCutsceneActive) {
+          soundEngine.playUiClick();
+          state.setBeaconCutsceneActive(false);
+          return;
+        }
+      }
+
+      if (button === 'START') {
+        if (state.settingsOpen) {
+          soundEngine.playUiClick();
+          state.toggleSettings(false);
+          return;
+        }
+        if (state.screenPhase !== 'title') {
+          soundEngine.playUiClick();
+          state.toggleSettings(true);
+          return;
+        }
+      }
+
+      if (button === 'B') {
+        if (state.settingsOpen) {
+          soundEngine.playUiClick();
+          state.toggleSettings(false);
+          return;
+        }
+        if (state.bountyBoardOpen) {
+          soundEngine.playUiClick();
+          state.toggleBountyBoard(false);
+          return;
+        }
+        if (state.worldMapOpen) {
+          soundEngine.playUiClick();
+          state.toggleWorldMap(false);
+          return;
+        }
+        if (state.logbookOpen) {
+          soundEngine.playUiClick();
+          state.toggleLogbook(false);
+          return;
+        }
+        if (
+          state.mode === 'DIALOGUE' &&
+          !state.pendingTensionChoice &&
+          !state.pendingDialogueQte
+        ) {
+          soundEngine.playUiClick();
+          state.closeDialogue();
+          return;
+        }
+      }
+
+      const overlayBlocking =
+        state.screenPhase !== 'playing' ||
+        state.endingClimaxActive ||
+        state.beaconCutsceneActive ||
+        state.braspartsBellCutsceneActive ||
+        state.bountyBoardOpen ||
+        state.settingsOpen;
+
+      if (
+        button === 'SELECT' &&
+        (state.mode === 'FOOT' || state.mode === 'BOAT') &&
+        !overlayBlocking
+      ) {
+        soundEngine.playUiClick();
+        state.toggleWorldMap();
+        return;
+      }
+
+      if (
+        button === 'DPAD_UP' &&
+        (state.mode === 'FOOT' || state.mode === 'BOAT') &&
+        !overlayBlocking &&
+        !state.worldMapOpen
+      ) {
+        soundEngine.playUiClick();
+        state.toggleLogbook();
+      }
+    });
+  }, []);
+
   const cutsceneActive = beaconCutsceneActive || braspartsBellCutsceneActive;
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-granite-950 text-parchment select-none">
-      {/* Live 3D Breton Cove Scene */}
+      {/* Live 3D Breton Cove Scene (always mounted so TitleScreen / ClassSelect float over live stormy Finistère) */}
       <GameCanvas />
 
       {/* Subtle Franco-Belgian inked vignette */}
       <div className="bd-vignette fixed inset-0 z-10 pointer-events-none" />
 
-      {/* Mode-Driven UI Overlays */}
-      {mode === 'CLASS_SELECT' && <ClassSelectScreen />}
-      {(mode === 'FOOT' || mode === 'BOAT') && !cutsceneActive && <DiegeticHud />}
-      {mode === 'BATTLE' && <BattleHud />}
-      {mode === 'RITUAL_QTE' && <MenhirQteOverlay />}
-      {mode === 'DIALOGUE' &&
-        !cutsceneActive &&
-        (activeNpc === 'ronan' ? <HermitDialogueModal /> : <DialoguePanel />)}
-      {mode === 'VICTORY' && <VictoryOverlay />}
+      {/* Screen-Phase & Mode-Driven Indie RPG Flow */}
+      {screenPhase === 'title' && <TitleScreen />}
+      {screenPhase === 'class_select' && <ClassSelectScreen />}
+      {screenPhase === 'opening_pan' && <DiegeticHud />}
+
+      {screenPhase === 'playing' && (
+        <>
+          {endingClimaxActive ? (
+            <DiegeticHud />
+          ) : (
+            <>
+              {(mode === 'FOOT' || mode === 'BOAT') && !cutsceneActive && <DiegeticHud />}
+              {mode === 'BATTLE' && <BattleHud />}
+              {mode === 'RITUAL_QTE' && <MenhirQteOverlay />}
+              {mode === 'DIALOGUE' &&
+                !cutsceneActive &&
+                (activeNpc === 'ronan' ? (
+                  <HermitDialogueModal />
+                ) : activeNpc === 'yann' || activeNpc === 'katell' ? (
+                  <DialoguePanel />
+                ) : null)}
+              {mode === 'VICTORY' && <VictoryOverlay />}
+            </>
+          )}
+        </>
+      )}
 
       {/* Brasparts Sanctuary Bell Cutscene Letterbox Overlay */}
       {braspartsBellCutsceneActive && (
@@ -250,7 +501,7 @@ export const App: React.FC = () => {
               }}
               className="pointer-events-auto bd-button px-3 py-1 bg-[#0b0e10]/90 hover:bg-[#171e22] text-[11px] font-sans uppercase tracking-wider text-[#d6ccb8]/85 border-[#485256]"
             >
-              [Espace] Passer
+              [{glyph('skip')}] Passer
             </button>
           </div>
           <div className="h-11 md:h-14 w-full bg-[#040608] border-t border-[#5ccbc2]/50" />
@@ -281,7 +532,7 @@ export const App: React.FC = () => {
               }}
               className="pointer-events-auto bd-button px-3 py-1 bg-[#0b0e10]/90 hover:bg-[#171e22] text-[11px] font-sans uppercase tracking-wider text-[#d6ccb8]/85 border-[#485256]"
             >
-              [Espace] Passer
+              [{glyph('skip')}] Passer
             </button>
           </div>
           <div className="h-11 md:h-14 w-full bg-[#040608] border-t border-[#c89b4b]/45" />
@@ -293,6 +544,16 @@ export const App: React.FC = () => {
       <WorldMapModal />
       <LogbookDrawer />
       <SettingsModal />
+
+      {/* Smooth Boot Handoff Illustrated LoadingScreen */}
+      {bootOverlayVisible && (
+        <LoadingScreen
+          progress={bootProgress}
+          phaseLabel={bootPhaseLabel}
+          subtitle="Initialisation de la Crique de Crozon et de la bande-son orchestrale"
+          fadingOut={bootFadingOut}
+        />
+      )}
     </div>
   );
 };

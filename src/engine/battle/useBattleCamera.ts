@@ -18,6 +18,8 @@ const BATTLE_HALF_SPAN = 3.4;
 const BATTLE_ENEMY_LATERAL = 1.4;
 const BEACON_CUTSCENE_DURATION = 4.2;
 const BRASPARTS_BELL_CUTSCENE_DURATION = 4.8;
+const OPENING_PAN_DURATION = 5.5;
+const ENDING_CLIMAX_DURATION = 5.5;
 const BRASPARTS_COS = Math.cos(BRASPARTS_CHAPEL_FACING_YAW);
 const BRASPARTS_SIN = Math.sin(BRASPARTS_CHAPEL_FACING_YAW);
 
@@ -48,12 +50,15 @@ function smoothstep(t: number): number {
 
 /**
  * R3F hook driving:
- *  1) V5/V6 Expedition 33 & FF7 Battle Tick + Dynamic Battle Camera Director (`BATTLE`)
- *  2) Live 3D Class Showcase Camera (`CLASS_SELECT`)
- *  3) Menhir Palm-on-Stone Ritual Camera (`RITUAL_QTE`)
- *  4) Cinematic RPG Dialogue Camera framing Yann le Veilleur, Katell, or Frère Ronan (`DIALOGUE`)
- *  5) 4.2s Sweeping Open-Sea Beacon & Drowned Spires of Ys Cutscene (`beaconCutsceneActive`)
- *  6) 4.8s Sweeping Mont Saint-Michel de Brasparts Sanctuary Bell Cutscene (`braspartsBellCutsceneActive`)
+ *  1) V14 Title Screen Stormy Finistère Backdrop Orbit (`TITLE_ORBIT`)
+ *  2) V14 Skippable 5.5s Opening Camera Pan from Crozon Cove to Hameau de Ker-Ys (`OPENING_PAN`)
+ *  3) V14 5.5s Passe du Large Ending Climax Nautical Sweep (`ENDING_CLIMAX`)
+ *  4) V5/V6 Expedition 33 & FF7 Battle Tick + Dynamic Battle Camera Director (`BATTLE`)
+ *  5) Live 3D Class Showcase Camera (`CLASS_SELECT`)
+ *  6) Menhir Palm-on-Stone Ritual Camera (`RITUAL_QTE`)
+ *  7) Cinematic RPG Dialogue Camera framing Yann le Veilleur, Katell, or Frère Ronan (`DIALOGUE`)
+ *  8) 4.2s Sweeping Open-Sea Beacon & Drowned Spires of Ys Cutscene (`beaconCutsceneActive`)
+ *  9) 4.8s Sweeping Mont Saint-Michel de Brasparts Sanctuary Bell Cutscene (`braspartsBellCutsceneActive`)
  * Strictly zero allocations inside `useFrame`.
  */
 export function useBattleCamera(): void {
@@ -64,6 +69,8 @@ export function useBattleCamera(): void {
   const rollRef = useRef(0);
   const beaconElapsedRef = useRef(0);
   const braspartsElapsedRef = useRef(0);
+  const openingPanElapsedRef = useRef(0);
+  const endingClimaxElapsedRef = useRef(0);
   const lastStageRef = useRef({ x: 0, z: 0, valid: false });
 
   // Pre-allocated vectors for zero-GC 60fps camera damping
@@ -76,16 +83,24 @@ export function useBattleCamera(): void {
     const dt = Math.min(rawDelta, 0.05);
     timeRef.current += dt;
 
-    const directorMode = store.braspartsBellCutsceneActive
-      ? 'BRASPARTS_BELL_CUTSCENE'
-      : store.beaconCutsceneActive
-        ? 'BEACON_CUTSCENE'
-        : store.mode === 'BATTLE' ||
-            store.mode === 'CLASS_SELECT' ||
-            store.mode === 'RITUAL_QTE' ||
-            store.mode === 'DIALOGUE'
-          ? store.mode
-          : 'NONE';
+    const directorMode = store.endingClimaxActive
+      ? 'ENDING_CLIMAX'
+      : store.screenPhase === 'title'
+        ? 'TITLE_ORBIT'
+        : store.screenPhase === 'class_select'
+          ? 'CLASS_SELECT'
+          : store.screenPhase === 'opening_pan'
+            ? 'OPENING_PAN'
+            : store.braspartsBellCutsceneActive
+              ? 'BRASPARTS_BELL_CUTSCENE'
+              : store.beaconCutsceneActive
+                ? 'BEACON_CUTSCENE'
+                : store.mode === 'BATTLE' ||
+                    store.mode === 'CLASS_SELECT' ||
+                    store.mode === 'RITUAL_QTE' ||
+                    store.mode === 'DIALOGUE'
+                  ? store.mode
+                  : 'NONE';
 
     if (directorMode === 'NONE') {
       if (activeDirectorModeRef.current !== 'NONE') {
@@ -93,6 +108,8 @@ export function useBattleCamera(): void {
         rollRef.current = 0;
         beaconElapsedRef.current = 0;
         braspartsElapsedRef.current = 0;
+        openingPanElapsedRef.current = 0;
+        endingClimaxElapsedRef.current = 0;
         lastStageRef.current.valid = false;
         if (camera instanceof THREE.PerspectiveCamera) {
           if (Math.abs(camera.fov - DEFAULT_EXPLORATION_FOV) > 0.05) {
@@ -111,6 +128,11 @@ export function useBattleCamera(): void {
         beaconElapsedRef.current = 0;
       } else if (directorMode === 'BRASPARTS_BELL_CUTSCENE') {
         braspartsElapsedRef.current = 0;
+      } else if (directorMode === 'OPENING_PAN') {
+        openingPanElapsedRef.current = 0;
+        runtimeState.openingPanProgress = 0;
+      } else if (directorMode === 'ENDING_CLIMAX') {
+        endingClimaxElapsedRef.current = 0;
       }
     }
 
@@ -123,9 +145,130 @@ export function useBattleCamera(): void {
     let clampToGround = true;
 
     // =========================================================================
+    // 0A. V14 TITLE SCREEN STORMY FINISTÈRE BACKDROP ORBIT (TITLE_ORBIT)
+    // =========================================================================
+    if (directorMode === 'TITLE_ORBIT') {
+      // Majestic slow aerial sweep over Crique de Crozon, Menhir bluff, Ruined Chapel & Drowned Spires
+      const orbitAng = 0.62 + Math.sin(t * 0.085) * 0.42;
+      const radius = 34.0 + Math.cos(t * 0.11) * 3.5;
+      const centerX = -2.0;
+      const centerZ = 14.0;
+      const camX = centerX + Math.sin(orbitAng) * radius;
+      const camZ = centerZ + Math.cos(orbitAng) * radius;
+      const groundAtCam = getTerrainHeight(camX, camZ);
+      const camY = Math.max(15.5, groundAtCam + 6.5) + Math.sin(t * 0.22) * 1.1;
+
+      tp.set(camX, camY, camZ);
+      tl.set(
+        2.0 + Math.sin(t * 0.07) * 5.0,
+        5.8 + Math.cos(t * 0.14) * 0.6,
+        -18.0
+      );
+      targetFov = 48;
+      targetRoll = Math.sin(t * 0.13) * 0.012;
+      lerpSpeed = 2.4;
+      clampToGround = false;
+    }
+    // =========================================================================
+    // 0B. V14 SKIPPABLE 5.5s OPENING CAMERA PAN (Crozon Cove -> Hameau de Ker-Ys)
+    // =========================================================================
+    else if (directorMode === 'OPENING_PAN') {
+      openingPanElapsedRef.current += dt;
+      const rawP = clamp01(openingPanElapsedRef.current / OPENING_PAN_DURATION);
+      runtimeState.openingPanProgress = rawP;
+      const p = smoothstep(rawP);
+
+      const sp = WORLD_LANDMARKS.playerSpawn;
+      const heroY = getWalkableHeight(sp.x, sp.z).height;
+      const pyaw = runtimeState.player.yaw;
+      const rightX = Math.cos(pyaw);
+      const rightZ = -Math.sin(pyaw);
+
+      // End target matches exact over-the-shoulder TPS landing pose behind the player
+      const endX = sp.x + Math.sin(pyaw) * 5.4 + rightX * 0.62;
+      const endZ = sp.z + Math.cos(pyaw) * 5.4 + rightZ * 0.62;
+      const endY = heroY + 3.15;
+
+      // Quadratic Bezier arc from Crozon Cove overlook (-15, 22, 16) -> mid-ridge (-12, 18.5, 68) -> Hameau spawn
+      const inv = 1 - p;
+      const startX = -15.5;
+      const startY = 21.5;
+      const startZ = 16.0;
+      const ctrlX = -11.5;
+      const ctrlY = 18.0;
+      const ctrlZ = 68.0;
+
+      const camX = inv * inv * startX + 2 * inv * p * ctrlX + p * p * endX;
+      const camZ = inv * inv * startZ + 2 * inv * p * ctrlZ + p * p * endZ;
+      const rawCamY = inv * inv * startY + 2 * inv * p * ctrlY + p * p * endY;
+      const minClearY = getTerrainHeight(camX, camZ) + (2.4 * (1 - p) + 0.9 * p);
+      tp.set(camX, Math.max(rawCamY, minClearY), camZ);
+
+      // Look sweeps from the stormy cove & menhir across the stone bridge down to the hero in Hameau de Ker-Ys
+      const lookStartX = -4.0;
+      const lookStartY = 6.2;
+      const lookStartZ = 8.0;
+      const lookCtrlX = -5.0;
+      const lookCtrlY = 10.5;
+      const lookCtrlZ = 74.0;
+      const lookEndX = sp.x + rightX * 0.3 - Math.sin(pyaw) * 1.5;
+      const lookEndY = heroY + 1.55;
+      const lookEndZ = sp.z + rightZ * 0.3 - Math.cos(pyaw) * 1.5;
+
+      tl.set(
+        inv * inv * lookStartX + 2 * inv * p * lookCtrlX + p * p * lookEndX,
+        inv * inv * lookStartY + 2 * inv * p * lookCtrlY + p * p * lookEndY,
+        inv * inv * lookStartZ + 2 * inv * p * lookCtrlZ + p * p * lookEndZ
+      );
+
+      targetFov = 50 + p * (DEFAULT_EXPLORATION_FOV - 50);
+      targetRoll = Math.sin(p * Math.PI) * -0.022;
+      lerpSpeed = 4.8;
+      clampToGround = false;
+
+      if (openingPanElapsedRef.current >= OPENING_PAN_DURATION) {
+        openingPanElapsedRef.current = 0;
+        store.finishOpeningPan();
+      }
+    }
+    // =========================================================================
+    // 0C. V14 5.5s PASSE DU LARGE ENDING CLIMAX CAMERA CHOREOGRAPHY
+    // =========================================================================
+    else if (directorMode === 'ENDING_CLIMAX') {
+      endingClimaxElapsedRef.current += dt;
+      const rawP = clamp01(
+        Math.max(runtimeState.endingClimaxProgress, endingClimaxElapsedRef.current / ENDING_CLIMAX_DURATION)
+      );
+      const p = smoothstep(rawP);
+      const boat = runtimeState.boat;
+      const isTrueEnding = store.trueEndingArmed;
+
+      // Low dramatic nautical track grazing past the ignited twin iron beacons (-2, -42)
+      // alongside the gliding boat, rising majestically toward the Drowned Spires of Ys (-2, -74)
+      const sideOffset = (1 - p) * 9.5 + p * (isTrueEnding ? -6.5 : -4.2);
+      const trailZ = (1 - p) * 8.5 + p * 12.5;
+      const camHeight =
+        2.35 + p * (isTrueEnding ? 11.2 : 8.4) + Math.sin(p * Math.PI) * 1.8;
+
+      tp.set(boat.x + sideOffset, Math.max(1.8, boat.y + camHeight), boat.z + trailZ);
+
+      // Look shifts smoothly from boat bow & ignited beacons up to the distant Drowned Spires of Ys
+      const spireBlend = smoothstep((rawP - 0.18) / 0.82);
+      const lookX = boat.x * (1 - spireBlend) + -2.0 * spireBlend;
+      const lookY =
+        (boat.y + 1.6) * (1 - spireBlend) + (isTrueEnding ? 13.5 : 9.8) * spireBlend;
+      const lookZ = (boat.z - 8.0) * (1 - spireBlend) + -76.0 * spireBlend;
+
+      tl.set(lookX, lookY, lookZ);
+      targetFov = isTrueEnding ? 54 - p * 8 : 52 - p * 7;
+      targetRoll = Math.sin(p * Math.PI) * (isTrueEnding ? -0.024 : -0.016);
+      lerpSpeed = 3.6;
+      clampToGround = false;
+    }
+    // =========================================================================
     // 0. 4.8s SWEEPING BRASPARTS SANCTUARY BELL CUTSCENE
     // =========================================================================
-    if (directorMode === 'BRASPARTS_BELL_CUTSCENE') {
+    else if (directorMode === 'BRASPARTS_BELL_CUTSCENE') {
       braspartsElapsedRef.current += dt;
       const p = smoothstep(braspartsElapsedRef.current / BRASPARTS_BELL_CUTSCENE_DURATION);
       const bc = WORLD_LANDMARKS.braspartsChapel;
@@ -765,7 +908,8 @@ export function useBattleCamera(): void {
       (modeJustSwitched &&
         directorMode !== 'DIALOGUE' &&
         directorMode !== 'BEACON_CUTSCENE' &&
-        directorMode !== 'BRASPARTS_BELL_CUTSCENE')
+        directorMode !== 'BRASPARTS_BELL_CUTSCENE' &&
+        directorMode !== 'ENDING_CLIMAX')
     ) {
       camera.position.copy(tp);
       currentLookRef.current.copy(tl);
@@ -784,6 +928,33 @@ export function useBattleCamera(): void {
       rollRef.current += (targetRoll - rollRef.current) * alpha;
     }
 
+    // Crisp V14 directional hit-stop camera punch & parry-impact snap (zero allocations)
+    let punchFovDelta = 0;
+    let parryRollDelta = 0;
+    if (directorMode === 'BATTLE') {
+      const punch = runtimeState.cameraPunchIntensity;
+      if (punch > 0.004) {
+        const pushMag = punch * 0.34;
+        camera.position.x += runtimeState.cameraPunchDirX * pushMag;
+        camera.position.z += runtimeState.cameraPunchDirZ * pushMag;
+        camera.position.y += punch * 0.06;
+        punchFovDelta -= punch * 2.8;
+      }
+
+      if (runtimeState.hitStopTimer > 0.001) {
+        const jolt = 0.032;
+        camera.position.x += Math.sin(t * 210.0) * jolt;
+        camera.position.y += Math.cos(t * 257.0) * jolt;
+      }
+
+      if (runtimeState.parryFlashTimer > 0.001) {
+        const parryNorm = clamp01(runtimeState.parryFlashTimer / 0.28);
+        const snapCurve = parryNorm * parryNorm;
+        punchFovDelta -= snapCurve * 3.4;
+        parryRollDelta = -snapCurve * 0.038;
+      }
+    }
+
     if (runtimeState.camera.shake > 0.002) {
       const s = runtimeState.camera.shake * 0.24;
       camera.position.x += (Math.random() - 0.5) * s;
@@ -792,12 +963,15 @@ export function useBattleCamera(): void {
     }
 
     camera.lookAt(currentLookRef.current);
-    if (Math.abs(rollRef.current) > 0.0005) {
-      camera.rotateZ(rollRef.current);
+    const finalRoll = rollRef.current + parryRollDelta;
+    if (Math.abs(finalRoll) > 0.0005) {
+      camera.rotateZ(finalRoll);
     }
 
     if (camera instanceof THREE.PerspectiveCamera) {
-      const nextFov = camera.fov + (targetFov - camera.fov) * (1 - Math.exp(-6.2 * dt));
+      const desiredFov = Math.max(32, targetFov + punchFovDelta);
+      const fovSpeed = punchFovDelta !== 0 ? 14.0 : 6.2;
+      const nextFov = camera.fov + (desiredFov - camera.fov) * (1 - Math.exp(-fovSpeed * dt));
       if (Math.abs(nextFov - camera.fov) > 0.02) {
         camera.fov = nextFov;
         camera.updateProjectionMatrix();

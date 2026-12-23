@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 4173"
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "build:itch": "npm run build && node scripts/pack_itch.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.1",

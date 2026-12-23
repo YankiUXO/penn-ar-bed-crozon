@@ -19,27 +19,39 @@ import {
   WORLD_REGIONS,
   WorldRegionId,
 } from '../config/crozonWorld';
+import {
+  DifficultyId,
+  isDifficultyId,
+  pickLowerDifficulty,
+} from '../config/difficulty';
 import { computeRankFromXp, getRankHpMultiplier } from '../config/progression';
 import { RELICS_CATALOG, RelicId } from '../config/relics';
+import type { KeyboardLayout } from '../engine/input/inputManager';
 import type {
   DialogueMessage,
   GameStore,
   LogbookEntry,
   StoryWeatherStage,
+  TutorialId,
   YannMood,
   YannSecret,
   YannState,
   runtimeState,
 } from './gameStore';
 
-export const SAVE_KEY = 'pab_v13_save';
+export const SAVE_KEY = 'pab_v14_save';
+export const LEGACY_V13_SAVE_KEY = 'pab_v13_save';
 export const LEGACY_V12_SAVE_KEY = 'pab_v12_save';
-export const SAVE_VERSION = 13;
+export const SAVE_VERSION = 14;
 
-export interface SaveDataV13 {
-  version: 13;
+export interface SaveDataV14 {
+  version: 14;
   savedAt: number;
   classId: ClassId;
+  difficulty: DifficultyId;
+  lowestDifficultyUsed: DifficultyId;
+  keyboardLayout: KeyboardLayout;
+  seenTutorials: TutorialId[];
   mode: 'FOOT' | 'BOAT';
   player: {
     x: number;
@@ -92,9 +104,13 @@ export interface SaveDataV13 {
   katellMood: 'warm' | 'ominous';
 }
 
+export type SaveDataV13 = SaveDataV14;
+
 export interface SaveSummary {
   savedAt: number;
   classId: ClassId;
+  difficulty: DifficultyId;
+  lowestDifficultyUsed: DifficultyId;
   sealsCount: number;
   relicsCount: number;
   regionsCount: number;
@@ -112,6 +128,13 @@ const VALID_REGION_IDS = new Set<string>(Object.keys(WORLD_REGIONS));
 const VALID_FAST_TRAVEL_IDS = new Set<string>(FAST_TRAVEL_POINTS.map((p) => p.id));
 const VALID_BOUNTY_IDS = new Set<string>(BOUNTY_LIST.map((b) => b.id));
 const VALID_WAYSIDE_IDS = new Set<string>(WAYSIDE_SITES.map((w) => w.id));
+const VALID_TUTORIAL_IDS = new Set<string>([
+  'movement',
+  'interact',
+  'cidre',
+  'boat',
+  'combat_defense',
+]);
 const VALID_WEATHER_STAGES = new Set<string>(['drizzle', 'squall', 'storm_break']);
 const VALID_YANN_MOODS = new Set<string>(['wary', 'guarded', 'intrigued', 'trusting', 'hostile']);
 const VALID_SECRET_STATUSES = new Set<string>(['locked', 'hinted', 'revealed']);
@@ -135,6 +158,10 @@ function isFiniteNumber(v: unknown): v is number {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function normalizeArtImagePath(artImage: string): string {
+  return artImage.replace(/\.jpeg$/i, '.webp');
 }
 
 function filterUniqueEnum<T extends string>(raw: unknown, allowed: Set<string>): T[] {
@@ -191,7 +218,7 @@ function sanitizeLogbook(raw: unknown): LogbookEntry[] {
       category: obj.category as LogbookEntry['category'],
     };
     if (typeof obj.artImage === 'string') {
-      entry.artImage = obj.artImage;
+      entry.artImage = normalizeArtImagePath(obj.artImage);
     }
     out.push(entry);
     if (out.length >= 64) break;
@@ -304,7 +331,7 @@ export function computeEffectiveMaxHp(
 export function saveExpeditionToStorage(
   store: GameStore,
   runtime: typeof runtimeState
-): SaveDataV13 | null {
+): SaveDataV14 | null {
   if (typeof window === 'undefined') return null;
 
   const savedAt = Date.now();
@@ -342,6 +369,18 @@ export function saveExpeditionToStorage(
     store.xpClaimedBounties,
     VALID_BOUNTY_IDS
   );
+  const difficulty: DifficultyId = isDifficultyId(store.difficulty)
+    ? store.difficulty
+    : 'veilleur';
+  const lowestDifficultyUsed: DifficultyId = isDifficultyId(store.lowestDifficultyUsed)
+    ? pickLowerDifficulty(store.lowestDifficultyUsed, difficulty)
+    : difficulty;
+  const keyboardLayout: KeyboardLayout =
+    store.keyboardLayout === 'qwerty' ? 'qwerty' : 'azerty';
+  const seenTutorials = filterUniqueEnum<TutorialId>(
+    store.seenTutorials,
+    VALID_TUTORIAL_IDS
+  );
 
   const maxHp = computeEffectiveMaxHp(store.classId, store.relics, rank);
   const hp = Math.round(clamp(isFiniteNumber(store.hp) ? store.hp : maxHp, 1, maxHp));
@@ -350,10 +389,14 @@ export function saveExpeditionToStorage(
     clamp(isFiniteNumber(store.stamina) ? store.stamina : maxStamina, 0, maxStamina)
   );
 
-  const payload: SaveDataV13 = {
+  const payload: SaveDataV14 = {
     version: SAVE_VERSION,
     savedAt,
     classId: store.classId,
+    difficulty,
+    lowestDifficultyUsed,
+    keyboardLayout,
+    seenTutorials,
     mode,
     player: { x: playerX, y: playerY, z: playerZ, yaw: playerYaw },
     boat: { x: boatX, z: boatZ, yaw: boatYaw, waterLevel: boatWater },
@@ -410,8 +453,8 @@ export function saveExpeditionToStorage(
 
 function parseRawSave(
   rawStr: string,
-  expectedVersion: 12 | 13
-): SaveDataV13 | null {
+  expectedVersion: 12 | 13 | 14
+): SaveDataV14 | null {
   const raw = JSON.parse(rawStr) as Record<string, unknown> | null;
   if (!raw || typeof raw !== 'object') return null;
   if (raw.version !== expectedVersion) return null;
@@ -436,19 +479,32 @@ function parseRawSave(
 
   const classId = raw.classId as ClassId;
   const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
-  const isV13 = expectedVersion === 13;
+  const hasV13Fields = expectedVersion >= 13;
+  const hasV14Fields = expectedVersion >= 14;
 
   const xp =
-    isV13 && isFiniteNumber(raw.xp) && raw.xp > 0 ? Math.floor(raw.xp) : 0;
-  const rank = isV13 ? computeRankFromXp(xp) : 1;
-  const consumables = isV13
+    hasV13Fields && isFiniteNumber(raw.xp) && raw.xp > 0 ? Math.floor(raw.xp) : 0;
+  const rank = hasV13Fields ? computeRankFromXp(xp) : 1;
+  const consumables = hasV13Fields
     ? sanitizeConsumables(raw.consumables)
     : createBaseConsumables();
-  const purifiedWaysides = isV13
+  const purifiedWaysides = hasV13Fields
     ? filterUniqueEnum<WaysideSiteId>(raw.purifiedWaysides, VALID_WAYSIDE_IDS)
     : [];
-  const xpClaimedBounties = isV13
+  const xpClaimedBounties = hasV13Fields
     ? filterUniqueEnum<BountyId>(raw.xpClaimedBounties, VALID_BOUNTY_IDS)
+    : [];
+
+  const difficulty: DifficultyId =
+    hasV14Fields && isDifficultyId(raw.difficulty) ? raw.difficulty : 'veilleur';
+  const lowestDifficultyUsed: DifficultyId =
+    hasV14Fields && isDifficultyId(raw.lowestDifficultyUsed)
+      ? pickLowerDifficulty(raw.lowestDifficultyUsed, difficulty)
+      : difficulty;
+  const keyboardLayout: KeyboardLayout =
+    hasV14Fields && raw.keyboardLayout === 'qwerty' ? 'qwerty' : 'azerty';
+  const seenTutorials = hasV14Fields
+    ? filterUniqueEnum<TutorialId>(raw.seenTutorials, VALID_TUTORIAL_IDS)
     : [];
 
   const maxHp = computeEffectiveMaxHp(classId, relics, rank);
@@ -478,6 +534,10 @@ function parseRawSave(
     version: SAVE_VERSION,
     savedAt: raw.savedAt,
     classId,
+    difficulty,
+    lowestDifficultyUsed,
+    keyboardLayout,
+    seenTutorials,
     mode,
     player: {
       x: clamp(rawPlayer.x, WORLD_MIN_X, WORLD_MAX_X),
@@ -545,18 +605,39 @@ function parseRawSave(
   };
 }
 
-export function loadSavedExpedition(): SaveDataV13 | null {
+export function loadSavedExpedition(): SaveDataV14 | null {
   if (typeof window === 'undefined') return null;
+
+  // 1. Primary V14 save
   try {
-    const rawV13 = window.localStorage.getItem(SAVE_KEY);
-    if (rawV13) {
-      const parsed = parseRawSave(rawV13, 13);
+    const rawV14 = window.localStorage.getItem(SAVE_KEY);
+    if (rawV14) {
+      const parsed = parseRawSave(rawV14, 14);
       if (parsed) return parsed;
     }
   } catch {
-    // Fall through to legacy v12 migration check
+    // Fall through to legacy migration checks
   }
 
+  // 2. Seamless auto-migration from V13 save -> V14 save
+  try {
+    const rawV13 = window.localStorage.getItem(LEGACY_V13_SAVE_KEY);
+    if (rawV13) {
+      const migrated = parseRawSave(rawV13, 13);
+      if (migrated) {
+        try {
+          window.localStorage.setItem(SAVE_KEY, JSON.stringify(migrated));
+        } catch {
+          // Ignore storage quota/privacy failures during migration persist
+        }
+        return migrated;
+      }
+    }
+  } catch {
+    // Fall through to V12 migration check
+  }
+
+  // 3. Seamless auto-migration from V12 save -> V14 save
   try {
     const rawV12 = window.localStorage.getItem(LEGACY_V12_SAVE_KEY);
     if (!rawV12) return null;
@@ -579,6 +660,8 @@ export function getSaveSummary(): SaveSummary | null {
   return {
     savedAt: data.savedAt,
     classId: data.classId,
+    difficulty: data.difficulty,
+    lowestDifficultyUsed: data.lowestDifficultyUsed,
     sealsCount: countFinistereSeals(data),
     relicsCount: data.relics.length,
     regionsCount: data.discoveredRegions.length,
@@ -594,6 +677,7 @@ export function clearSavedExpedition(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(SAVE_KEY);
+    window.localStorage.removeItem(LEGACY_V13_SAVE_KEY);
     window.localStorage.removeItem(LEGACY_V12_SAVE_KEY);
   } catch {
     // Ignore storage quota/privacy mode failures

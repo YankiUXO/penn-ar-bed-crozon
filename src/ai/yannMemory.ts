@@ -21,7 +21,7 @@ export const YANN_SECRETS_CATALOG: Record<SecretId, SecretLoreEntry> = {
     revealSummary:
       'Par grande marée d’équinoxe, le glas d’Ys résonne sous les récifs au nord-ouest de Crozon. Le menhir du promontoire répond directement à cette cloche immergée : quand ses runes s’allument, le Voile s’ouvre sur l’Annwn.',
     logbookTitle: 'Secret de Yann : Le Glas englouti d’Ys',
-    artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
   },
   open_sea_passage: {
     id: 'open_sea_passage',
@@ -30,7 +30,7 @@ export const YANN_SECRETS_CATALOG: Record<SecretId, SecretLoreEntry> = {
     revealSummary:
       'Pour franchir la Passe du Large, il faut garder le cap plein Nord entre les deux aiguilles de granit et viser les balises embrasées dès que le ressac retombe. Yann y a ravivé les feux d’amers.',
     logbookTitle: 'Secret de Yann : La Passe des Écueils',
-    artImage: `${import.meta.env.BASE_URL}art/cove-boat.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
   },
   chapel_relic: {
     id: 'chapel_relic',
@@ -39,7 +39,7 @@ export const YANN_SECRETS_CATALOG: Record<SecretId, SecretLoreEntry> = {
     revealSummary:
       'Sous l’autel fendu de la chapelle reposait le Médaillon de Sainte-Marine, bénit contre les noyades et les spectres du Voile. Yann le gardait caché depuis le naufrage de son frère.',
     logbookTitle: 'Secret de Yann : Le Médaillon de Sainte-Marine',
-    artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+    artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
   },
 };
 

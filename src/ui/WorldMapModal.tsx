@@ -34,6 +34,7 @@ import {
 } from '../config/crozonWorld';
 import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
+import { useInputPrompts } from '../engine/input/inputManager';
 import { runtimeState, useGameStore } from '../state/gameStore';
 
 const FOG_CANVAS_SIZE = 512;
@@ -240,6 +241,7 @@ export const WorldMapModal: React.FC = () => {
   const [hoveredPoint, setHoveredPoint] = useState<FastTravelPoint | null>(null);
   const [hoveredWayside, setHoveredWayside] = useState<WaysideSiteDef | null>(null);
   const [mapLoadError, setMapLoadError] = useState(false);
+  const { glyph } = useInputPrompts();
 
   // Clear stale hover card when closing the modal
   useEffect(() => {
@@ -481,7 +483,9 @@ export const WorldMapModal: React.FC = () => {
               className="bd-button px-2.5 py-1 bg-[#14191d] hover:bg-[#1f262c] text-[10.5px] font-sans uppercase tracking-wider text-[#e6dcc8] flex items-center gap-1.5 ml-1"
               aria-label="Fermer la carte"
             >
-              <span className="hidden md:inline text-[#c89b4b] font-semibold">[M] / [Échap]</span>
+              <span className="hidden md:inline text-[#c89b4b] font-semibold">
+                [{glyph('map')}] / [{glyph('cancel')}]
+              </span>
               <X className="w-3.5 h-3.5" />
             </button>
           </div>

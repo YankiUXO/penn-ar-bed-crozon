@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Compass,
   Cpu,
+  Gamepad2,
   HardDrive,
   Keyboard,
   KeyRound,
+  LogOut,
   Monitor,
   Music,
+  RefreshCw,
   RotateCcw,
   Save,
+  Shield,
   Trash2,
   Volume2,
   VolumeX,
@@ -15,8 +20,17 @@ import {
 } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
 import { WAYSIDE_SITES, WORLD_REGIONS } from '../config/crozonWorld';
+import {
+  DIFFICULTY_LIST,
+  DifficultyId,
+  getDifficultyConfig,
+} from '../config/difficulty';
 import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
+import {
+  KeyboardLayout,
+  useInputPrompts,
+} from '../engine/input/inputManager';
 import { GraphicsQuality, useGameStore } from '../state/gameStore';
 import {
   formatSaveTimestamp,
@@ -36,8 +50,16 @@ const QUALITY_OPTIONS: Array<{
 
 export const SettingsModal: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
+  const screenPhase = useGameStore((s) => s.screenPhase);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const toggleSettings = useGameStore((s) => s.toggleSettings);
+  const difficulty = useGameStore((s) => s.difficulty);
+  const setDifficulty = useGameStore((s) => s.setDifficulty);
+  const keyboardLayout = useGameStore((s) => s.keyboardLayout);
+  const setKeyboardLayout = useGameStore((s) => s.setKeyboardLayout);
+  const returnToTitle = useGameStore((s) => s.returnToTitle);
+  const goToClassSelect = useGameStore((s) => s.goToClassSelect);
+
   const geminiApiKey = useGameStore((s) => s.geminiApiKey);
   const llmMode = useGameStore((s) => s.llmMode);
   const setGeminiApiKey = useGameStore((s) => s.setGeminiApiKey);
@@ -57,6 +79,8 @@ export const SettingsModal: React.FC = () => {
 
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
+
+  const { isGamepad, gamepadConnected, layout } = useInputPrompts();
 
   const [draftKey, setDraftKey] = useState(geminiApiKey);
   const [saveSummary, setSaveSummary] = useState<SaveSummary | null>(() => getSaveSummary());
@@ -81,14 +105,17 @@ export const SettingsModal: React.FC = () => {
 
   if (!settingsOpen) return null;
 
+  const isInExpedition =
+    screenPhase === 'playing' || screenPhase === 'opening_pan';
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     soundEngine.playUiClick();
     setGeminiApiKey(draftKey);
     pushToast(
       draftKey.trim()
-        ? 'Clé Gemini enregistrée — Yann utilise désormais Gemini Live Function Calling.'
-        : 'Mode Cerveau Local activé pour Yann le Veilleur.',
+        ? 'Clé Gemini enregistrée — mode Parole libre enrichi par Gemini Live.'
+        : 'Mode Cerveau Local activé pour la Parole libre.',
       draftKey.trim() ? 'cyan' : 'amber'
     );
     toggleSettings(false);
@@ -103,20 +130,51 @@ export const SettingsModal: React.FC = () => {
 
   const activeQualityMeta =
     QUALITY_OPTIONS.find((q) => q.id === graphicsQuality) ?? QUALITY_OPTIONS[2];
+  const activeDiffMeta = getDifficultyConfig(difficulty);
+  const moveKeysLabel = layout === 'qwerty' ? 'W / A / S / D' : 'Z / Q / S / D';
+  const targetKeysLabel = layout === 'qwerty' ? 'Tab / A · D' : 'Tab / Q · D';
+
+  const controlsLegend: Array<[string, string]> = isGamepad
+    ? [
+        ['Stick G / LT·L3', 'Marcher / Barrer · Courir'],
+        ['Stick D', 'Orbite libre de la caméra'],
+        ['A / B', 'Interagir, Confirmer / Esquive, Retour'],
+        ['LB / Y / X', 'Lanterne / Cidre / Sort runique'],
+        ['RB (Combat)', 'Parade Parfaite (Attaques Or)'],
+        ['B (Combat)', 'Esquive (Or & Écarlate) · Garde'],
+        ['A / X / Y (Combat)', 'Attaque / Compétences / Provisions'],
+        ['Croix ← · →', 'Changer de cible spectrale'],
+        ['RT · A / X (Mer)', 'Souquer en rythme / Écoper la cale'],
+        ['View / Croix ↑ / Menu', 'Carte / Carnet / Options'],
+      ]
+    : [
+        [moveKeysLabel, 'Marcher / Barrer la barque'],
+        ['Shift gauche', 'Sprint sur la lande'],
+        ['Flèches / Souris', 'Caméra libre (clic) ou orbite douce (Clic D)'],
+        ['Espace (Explo)', 'Esquive / Ramer en rythme / QTE'],
+        ['E (Explo)', 'Interagir (Menhir, Autel, Stèles, PNJ)'],
+        ['F / R / C', 'Lanterne / Sort runique / Cidre de Ker-Ys'],
+        ['1–5 (Combat)', 'Attaque, Compétences, Garde, Lanterne, Provisions'],
+        ['Espace (Combat)', 'QTE Critique · Esquive (Or & Écarlate)'],
+        ['E / Clic D (Combat)', 'Parade Parfaite (Attaques Or uniquement)'],
+        [targetKeysLabel, 'Changer de cible spectrale'],
+        ['B (En mer)', 'Écoper la barque'],
+        ['M / Tab / Échap', 'Carte / Carnet & Reliques / Fermer'],
+      ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080a]/80 backdrop-blur-sm p-4">
       <div className="bd-panel w-full max-w-xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#343c40] bg-[#090c0e]/85 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[#343c40] bg-[#090c0e]/90 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Cpu className="w-5 h-5 text-[#5ccbc2]" />
             <div>
               <h2 className="font-serif text-lg font-bold text-[#e6dcc8]">
-                Audio, Graphismes, IA &amp; Réglages
+                Options &amp; Réglages
               </h2>
               <p className="text-xs text-parchment/60">
-                Bande-Son Orchestrale · Qualité 3D · Pont Gemini / Cerveau Local
+                Difficulté · Clavier &amp; Manette · Audio · Graphismes · Sauvegarde
               </p>
             </div>
           </div>
@@ -127,14 +185,171 @@ export const SettingsModal: React.FC = () => {
               toggleSettings(false);
             }}
             className="bd-button p-1.5 bg-[#12171a] hover:bg-[#1e262b] text-parchment"
+            aria-label="Fermer les options"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 max-h-[80vh] overflow-y-auto">
-          {/* Graphics Quality Preset */}
+        <div className="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
+          {/* Expedition Navigation Actions (replaces removed HUD tech-demo buttons) */}
+          {isInExpedition && (
+            <section className="bg-[#0a0e11]/85 border border-[#c89b4b]/35 p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-sans text-parchment/80">
+                <Compass className="w-4 h-4 text-[#c89b4b] shrink-0" />
+                <span>Navigation de l&apos;expédition</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    saveExpedition(false);
+                    toggleSettings(false);
+                    goToClassSelect();
+                  }}
+                  className="bd-button px-3 py-1.5 bg-[#141a1e] hover:bg-[#1f282e] border-[#424d52] text-[#e6dcc8] text-[11px] font-sans font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                  <span>Changer de classe</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    toggleSettings(false);
+                    returnToTitle();
+                  }}
+                  className="bd-button px-3 py-1.5 bg-[#1b150c] hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#f0d388] text-[11px] font-sans font-bold uppercase tracking-wider flex items-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-[#c89b4b]" />
+                  <span>Retour au titre</span>
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* Difficulty Mode Selector (3 modes: Récit / Veilleur / Annwn) */}
           <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
+                <Shield className="w-4 h-4" />
+                <span>Difficulté de l&apos;Expédition</span>
+              </div>
+              <span className="text-[11px] font-sans text-[#9ce3dc]">
+                {activeDiffMeta.subtitle}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {DIFFICULTY_LIST.map((opt) => {
+                const active = opt.id === difficulty;
+                const activeTone =
+                  opt.id === 'annwn'
+                    ? 'bg-[#6b1a1f] text-[#fde2e2] border-[#e06666]'
+                    : opt.id === 'recit'
+                    ? 'bg-[#123338] text-[#b4f2ec] border-[#5ccbc2]'
+                    : 'bg-[#c89b4b] text-[#090c0e] border-[#f0d388]';
+                const shortStat =
+                  opt.id === 'recit'
+                    ? '+40% fenêtre · -25% dégâts'
+                    : opt.id === 'annwn'
+                    ? '-15% fenêtre · +25% PV/ATQ'
+                    : 'Équilibre V13 d’origine';
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setDifficulty(opt.id as DifficultyId);
+                    }}
+                    className={`bd-button py-2 px-2.5 text-left transition-all ${
+                      active
+                        ? activeTone
+                        : 'bg-[#0c1013] hover:bg-[#171e22] text-[#d6ccb8]/85 border-[#323a3e]'
+                    }`}
+                  >
+                    <div className="font-serif text-xs font-extrabold uppercase tracking-wider">
+                      {opt.label}
+                    </div>
+                    <div
+                      className={`text-[9.5px] font-sans leading-tight mt-0.5 ${
+                        active ? 'opacity-90' : 'text-parchment/60'
+                      }`}
+                    >
+                      {shortStat}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] font-body italic text-parchment/75 leading-snug">
+              {activeDiffMeta.description}
+            </p>
+          </section>
+
+          {/* Keyboard Layout Toggle (AZERTY / QWERTY) + Gamepad Status */}
+          <section className="pt-4 border-t border-parchment/15 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
+                <Keyboard className="w-4 h-4" />
+                <span>Disposition Clavier &amp; Manette</span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-sans text-parchment/70">
+                <Gamepad2
+                  className={`w-3.5 h-3.5 ${
+                    gamepadConnected ? 'text-[#5ccbc2]' : 'text-parchment/45'
+                  }`}
+                />
+                {gamepadConnected
+                  ? isGamepad
+                    ? 'Manette active (glyphes auto)'
+                    : 'Manette détectée (auto au toucher)'
+                  : 'Manette : Plug & Play'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'azerty', label: 'AZERTY (Français)', keys: 'Z Q S D · Déplacement' },
+                  { id: 'qwerty', label: 'QWERTY (International)', keys: 'W A S D · Déplacement' },
+                ] as Array<{ id: KeyboardLayout; label: string; keys: string }>
+              ).map((opt) => {
+                const active = opt.id === keyboardLayout;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setKeyboardLayout(opt.id);
+                    }}
+                    className={`bd-button py-2 px-3 text-left transition-all ${
+                      active
+                        ? 'bg-[#122a2e] border-[#5ccbc2] text-[#e6fcf9]'
+                        : 'bg-[#0c1013] hover:bg-[#171e22] border-[#323a3e] text-[#d6ccb8]/85'
+                    }`}
+                  >
+                    <div className="font-sans text-xs font-bold uppercase tracking-wider">
+                      {opt.label}
+                    </div>
+                    <div
+                      className={`text-[10px] font-sans mt-0.5 ${
+                        active ? 'text-[#9ce3dc]' : 'text-parchment/60'
+                      }`}
+                    >
+                      {opt.keys}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Graphics Quality Preset */}
+          <section className="pt-4 border-t border-parchment/15 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
                 <Monitor className="w-4 h-4" />
@@ -282,9 +497,14 @@ export const SettingsModal: React.FC = () => {
             <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3.5 space-y-3">
               {saveSummary ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
-                  <div>
-                    <div className="font-serif font-bold text-[#e6dcc8]">
-                      {CHARACTER_CLASSES[saveSummary.classId].name}
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-serif font-bold text-[#e6dcc8]">
+                        {CHARACTER_CLASSES[saveSummary.classId].name}
+                      </span>
+                      <span className="px-1.5 py-0.5 bg-[#1b150c] border border-[#c89b4b]/55 text-[9.5px] font-sans font-bold uppercase text-[#f0d388]">
+                        {getDifficultyConfig(saveSummary.difficulty).label}
+                      </span>
                     </div>
                     <div className="text-[11px] text-parchment/65 tabular-nums">
                       Rang {saveSummary.rank} · Pierres {saveSummary.purifiedWaysidesCount}/
@@ -362,7 +582,7 @@ export const SettingsModal: React.FC = () => {
             </div>
           </section>
 
-          {/* Gemini API Key Config */}
+          {/* Gemini API Key Config (Optional secondary Parole libre tab) */}
           <form onSubmit={handleSave} className="pt-4 border-t border-parchment/15 space-y-3">
             <div className="flex items-center justify-between">
               <label
@@ -370,7 +590,7 @@ export const SettingsModal: React.FC = () => {
                 className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>Clé API Google Gemini (Optionnelle)</span>
+                <span>Clé API Google Gemini (Parole libre · Optionnelle)</span>
               </label>
               <span
                 className={`px-2 py-0.5 text-[10px] font-sans font-bold uppercase border ${
@@ -384,10 +604,9 @@ export const SettingsModal: React.FC = () => {
             </div>
 
             <p className="text-xs leading-relaxed text-parchment/75">
-              Sans clé API, Yann le Veilleur fonctionne 100% hors-ligne avec son moteur narratif
-              local réactif aux mots-clés, à votre classe et aux tests de Sang-Froid. Renseignez une
-              clé Gemini (stockée uniquement dans votre <code>localStorage</code>) pour activer
-              l&apos;improvisation temps réel avec Function Calling.
+              Les entretiens principaux avec Yann, Katell et Frère Ronan fonctionnent 100%
+              hors-ligne. Une clé Gemini optionnelle (stockée localement) enrichit l&apos;onglet
+              secondaire <em>Parole libre</em> avec l&apos;improvisation temps réel.
             </p>
 
             <input
@@ -421,27 +640,23 @@ export const SettingsModal: React.FC = () => {
             </div>
           </form>
 
-          {/* Controls Reference */}
+          {/* Controls Reference (auto-reflects AZERTY / QWERTY / Gamepad) */}
           <section className="pt-4 border-t border-parchment/15 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
-              <Keyboard className="w-4 h-4" />
-              <span>Référence complète des commandes (AZERTY)</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
+                {isGamepad ? (
+                  <Gamepad2 className="w-4 h-4 text-[#5ccbc2]" />
+                ) : (
+                  <Keyboard className="w-4 h-4" />
+                )}
+                <span>
+                  Référence des commandes (
+                  {isGamepad ? 'Manette' : layout.toUpperCase()})
+                </span>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-sans">
-              {[
-                ['Z / Q / S / D', 'Marcher / Barrer la barque'],
-                ['Shift gauche', 'Sprint sur la lande'],
-                ['Flèches / Souris', 'Caméra libre (clic) ou orbite douce (Clic D)'],
-                ['Espace (Explo)', 'Esquive / Ramer en rythme / QTE'],
-                ['E (Explo)', 'Interagir (Menhir, Autel, Stèles, Faille, Yann)'],
-                ['F / R / C', 'Lanterne / Sort runique / Cidre de Ker-Ys'],
-                ['1–5 (Combat)', 'Attaque, Compétences, Garde, Lanterne, Provisions'],
-                ['Espace (Combat)', 'QTE Critique · Esquive (Or & Écarlate)'],
-                ['E / Clic D (Combat)', 'Parade Parfaite (Attaques Or uniquement)'],
-                ['Tab / Q · D (Combat)', 'Changer de cible spectrale'],
-                ['B (En mer)', 'Écoper la barque'],
-                ['Tab / Échap', 'Carnet & Reliques / Fermer les panneaux'],
-              ].map(([key, desc]) => (
+              {controlsLegend.map(([key, desc]) => (
                 <div
                   key={key}
                   className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#090c0e]/80 border border-parchment/10"

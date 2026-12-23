@@ -1,35 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import {
   Anchor,
+  ArrowLeft,
   Award,
-  Clock,
   Compass,
   Eye,
   Feather,
-  Gem,
   Lock,
-  Play,
+  Settings,
   Shield,
   Sparkles,
   Sword,
   Wind,
 } from 'lucide-react';
 import { CHARACTER_CLASSES, CLASS_LIST, ClassId } from '../config/classes';
-import {
-  getWorldRegion,
-  WAYSIDE_SITES,
-  WORLD_REGIONS,
-} from '../config/crozonWorld';
+import { DIFFICULTY_LIST, DifficultyId } from '../config/difficulty';
 import { CLASS_MASTERIES } from '../config/progression';
-import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
-import { useGameStore } from '../state/gameStore';
 import {
-  formatSaveTimestamp,
-  getSaveSummary,
-  loadSavedExpedition,
-  SaveSummary,
-} from '../state/saveSystem';
+  subscribeGamepadButtons,
+  useInputPrompts,
+} from '../engine/input/inputManager';
+import { useGameStore } from '../state/gameStore';
 
 const CLASS_VISUAL_IDENTITY: Record<
   ClassId,
@@ -94,45 +86,13 @@ function StatBar({ label, value, max, colorClass }: StatBarProps) {
 
 export const ClassSelectScreen: React.FC = () => {
   const selectedId = useGameStore((s) => s.classId);
-  const selectClass = useGameStore((s) => s.selectClass);
-  const resumeSavedExpedition = useGameStore((s) => s.resumeSavedExpedition);
-  const lastSavedAt = useGameStore((s) => s.lastSavedAt);
+  const difficulty = useGameStore((s) => s.difficulty);
+  const setDifficulty = useGameStore((s) => s.setDifficulty);
+  const startNewExpedition = useGameStore((s) => s.startNewExpedition);
+  const returnToTitle = useGameStore((s) => s.returnToTitle);
+  const toggleSettings = useGameStore((s) => s.toggleSettings);
 
-  const [saveInfo, setSaveInfo] = useState<{
-    summary: SaveSummary;
-    regionTitle: string;
-  } | null>(() => {
-    const summary = getSaveSummary();
-    if (!summary) return null;
-    const data = loadSavedExpedition();
-    const pos = data
-      ? data.mode === 'BOAT'
-        ? data.boat
-        : data.player
-      : null;
-    const regionTitle = pos
-      ? WORLD_REGIONS[getWorldRegion(pos.x, pos.z)].title
-      : WORLD_REGIONS.hamlet.title;
-    return { summary, regionTitle };
-  });
-
-  useEffect(() => {
-    const summary = getSaveSummary();
-    if (!summary) {
-      setSaveInfo(null);
-      return;
-    }
-    const data = loadSavedExpedition();
-    const pos = data
-      ? data.mode === 'BOAT'
-        ? data.boat
-        : data.player
-      : null;
-    const regionTitle = pos
-      ? WORLD_REGIONS[getWorldRegion(pos.x, pos.z)].title
-      : WORLD_REGIONS.hamlet.title;
-    setSaveInfo({ summary, regionTitle });
-  }, [lastSavedAt]);
+  const { glyph } = useInputPrompts();
 
   const activeClass = CHARACTER_CLASSES[selectedId];
   const activeIdentity = CLASS_VISUAL_IDENTITY[selectedId];
@@ -143,7 +103,7 @@ export const ClassSelectScreen: React.FC = () => {
   const handlePreviewClass = (id: ClassId) => {
     soundEngine.init();
     soundEngine.playUiClick();
-    // Live-swap the 3D sculpted hero on the stormy Crozon bluff instantaneously!
+    // Live-swap the 3D sculpted hero on the stormy Crozon bluff instantaneously
     const cls = CHARACTER_CLASSES[id];
     useGameStore.setState({
       classId: id,
@@ -154,17 +114,42 @@ export const ClassSelectScreen: React.FC = () => {
     });
   };
 
-  const handleResume = () => {
-    soundEngine.init();
-    soundEngine.playUiClick();
-    resumeSavedExpedition();
-  };
-
   const handleEmbark = () => {
     soundEngine.init();
     soundEngine.playUiClick();
-    selectClass(selectedId);
+    startNewExpedition(selectedId);
   };
+
+  const handleReturnTitle = () => {
+    soundEngine.init();
+    soundEngine.playUiClick();
+    returnToTitle();
+  };
+
+  // Gamepad navigation inside ClassSelectScreen (D-pad cycle classes, A embark, B back to title)
+  useEffect(() => {
+    return subscribeGamepadButtons((button) => {
+      const state = useGameStore.getState();
+      if (state.screenPhase !== 'class_select' || state.settingsOpen) return;
+
+      const idx = CLASS_LIST.findIndex((c) => c.id === state.classId);
+      if (button === 'DPAD_RIGHT' || button === 'DPAD_DOWN') {
+        const next = CLASS_LIST[(idx + 1) % CLASS_LIST.length];
+        handlePreviewClass(next.id);
+      } else if (button === 'DPAD_LEFT' || button === 'DPAD_UP') {
+        const prev = CLASS_LIST[(idx - 1 + CLASS_LIST.length) % CLASS_LIST.length];
+        handlePreviewClass(prev.id);
+      } else if (button === 'A') {
+        soundEngine.init();
+        soundEngine.playUiClick();
+        state.startNewExpedition(state.classId);
+      } else if (button === 'B') {
+        soundEngine.init();
+        soundEngine.playUiClick();
+        state.returnToTitle();
+      }
+    });
+  }, []);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex flex-col md:flex-row justify-between overflow-hidden">
@@ -177,21 +162,46 @@ export const ClassSelectScreen: React.FC = () => {
         }}
       />
 
-      {/* LEFT SIDEBAR: Title + 4 Compact Dark-Iron Class Cards + Lore/Skills + Embark CTA */}
+      {/* LEFT SIDEBAR: Navigation + 4 Compact Class Cards + Lore/Skills + Difficulty Strip + Embark CTA */}
       <aside className="pointer-events-auto w-full md:w-[475px] lg:w-[515px] h-full flex flex-col justify-between px-3.5 sm:px-4 py-2 overflow-y-auto gap-1.5">
-        {/* Title Header */}
-        <header className="space-y-0.5">
-          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#c89b4b]/45 bg-[#090c0e]/90 text-[9.5px] font-sans uppercase tracking-[0.2em] text-[#c89b4b]">
-            <Compass className="w-3 h-3" />
-            <span>Finistère, XIVe siècle · Crique de Crozon</span>
+        {/* Top Navigation & Title Header */}
+        <header className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleReturnTitle}
+              className="bd-button px-2.5 py-1 bg-[#0c1013]/90 hover:bg-[#171f24] border-[#3a4348] text-[#e2d9c6] text-[10px] font-sans font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3 h-3 text-[#c89b4b]" />
+              <span>Retour au titre</span>
+              <span className="text-[9px] text-parchment/55">[{glyph('cancel')}]</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.init();
+                soundEngine.playUiClick();
+                toggleSettings(true);
+              }}
+              className="bd-button px-2 py-1 bg-[#0c1013]/90 hover:bg-[#171f24] border-[#3a4348] text-[#9ce3dc] text-[10px] font-sans uppercase tracking-wider inline-flex items-center gap-1"
+              title="Ouvrir les Options"
+            >
+              <Settings className="w-3 h-3 text-[#5ccbc2]" />
+              <span>Options</span>
+            </button>
           </div>
-          <h1 className="font-serif text-xl sm:text-[23px] font-extrabold tracking-[0.05em] text-[#e6dcc8] leading-tight whitespace-nowrap drop-shadow-[0_3px_0_rgba(5,7,9,0.95)]">
-            PENN-AR-BED :{' '}
-            <span className="text-[#c89b4b]">LE VOILE D&apos;YS</span>
-          </h1>
-          <p className="font-body italic text-[11px] text-parchment/75 leading-tight">
-            Choisissez votre lignée — votre héros se tient vivant sur la lande battue par la pluie.
-          </p>
+
+          <div className="flex items-baseline justify-between gap-2">
+            <h1 className="font-serif text-lg sm:text-[21px] font-extrabold tracking-[0.05em] text-[#e6dcc8] leading-tight whitespace-nowrap drop-shadow-[0_3px_0_rgba(5,7,9,0.95)]">
+              NOUVELLE EXPÉDITION{' '}
+              <span className="text-[#c89b4b] font-bold">· LIGNÉE</span>
+            </h1>
+            <span className="hidden sm:inline-flex items-center gap-1 text-[9.5px] font-sans uppercase tracking-[0.16em] text-[#c89b4b]/85 shrink-0">
+              <Compass className="w-3 h-3" />
+              Crozon
+            </span>
+          </div>
         </header>
 
         {/* 2x2 Compact Dark-Iron Class Selector Grid */}
@@ -249,7 +259,7 @@ export const ClassSelectScreen: React.FC = () => {
               {activeClass.name}
             </h2>
             <span className="text-[9.5px] font-sans uppercase tracking-wider px-1.5 py-0.5 bg-[#090c0e]/90 border border-[#5ccbc2]/35 text-[#5ccbc2]">
-              Sort [R] : {activeClass.magicName}
+              Sort [{glyph('spell')}] : {activeClass.magicName}
             </span>
           </div>
 
@@ -355,51 +365,49 @@ export const ClassSelectScreen: React.FC = () => {
           </p>
         </section>
 
-        {/* Resume Saved Expedition CTA + Primary Fresh Start CTA + Controls Footer */}
-        <div className="space-y-1">
-          {saveInfo && (
-            <button
-              type="button"
-              onClick={handleResume}
-              className="bd-button w-full px-3 py-1.5 bg-gradient-to-r from-[#112226]/95 via-[#181711]/95 to-[#21190c]/95 hover:from-[#162d32] hover:to-[#2d2210] border-[#5ccbc2]/70 ring-1 ring-[#c89b4b]/45 text-left flex items-center justify-between gap-2"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-[9.5px] font-sans font-bold uppercase tracking-[0.16em] text-[#7de0d8]">
-                  <span className="inline-flex items-center gap-1">
-                    <Play className="w-2.5 h-2.5 fill-[#7de0d8]" />
-                    Reprendre l&apos;expédition
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[#5ccbc2]/90 font-normal normal-case tracking-normal tabular-nums">
-                    <Clock className="w-2.5 h-2.5" />
-                    {formatSaveTimestamp(saveInfo.summary.savedAt)}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-tight mt-0.5">
-                  <span className="font-serif font-bold text-[#ece3d0] truncate">
-                    {CHARACTER_CLASSES[saveInfo.summary.classId].name} ·{' '}
-                    <span className="text-[#e6c47c] font-normal italic">
-                      {saveInfo.regionTitle}
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[9.5px] font-sans font-bold text-[#f0d388] tabular-nums shrink-0">
-                    <Award className="w-2.5 h-2.5 text-[#c89b4b]" />
-                    Rang {saveInfo.summary.rank}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[9.5px] font-sans text-[#9ce3dc] tabular-nums shrink-0">
-                    <Sparkles className="w-2.5 h-2.5 text-[#a78bfa]" />
-                    Pierres {saveInfo.summary.purifiedWaysidesCount}/{WAYSIDE_SITES.length}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[9.5px] font-sans text-parchment/75 tabular-nums shrink-0">
-                    <Gem className="w-2.5 h-2.5 text-[#c89b4b]" />
-                    {saveInfo.summary.relicsCount}/{RELIC_LIST.length}
-                  </span>
-                </div>
-              </div>
-              <span className="px-2 py-0.5 bg-[#c89b4b]/20 border border-[#c89b4b]/60 text-[#f0dca8] text-[9.5px] font-sans font-bold uppercase tracking-wider shrink-0">
-                Continuer
+        {/* Compact Difficulty Selector + Primary Embark CTA */}
+        <div className="space-y-1.5">
+          <div className="bg-[#0a0e11]/90 border border-[#323b40] px-2.5 py-1.5 space-y-1">
+            <div className="flex items-center justify-between text-[9.5px] font-sans uppercase tracking-wider">
+              <span className="text-[#c89b4b] font-bold flex items-center gap-1">
+                <Shield className="w-3 h-3" />
+                Difficulté
               </span>
-            </button>
-          )}
+              <span className="text-parchment/65 normal-case tracking-normal truncate max-w-[290px]">
+                {DIFFICULTY_LIST.find((d) => d.id === difficulty)?.subtitle}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {DIFFICULTY_LIST.map((diff) => {
+                const active = diff.id === difficulty;
+                const activeTone =
+                  diff.id === 'annwn'
+                    ? 'bg-[#6b1a1f] border-[#e06666] text-[#fde2e2]'
+                    : diff.id === 'recit'
+                    ? 'bg-[#133338] border-[#5ccbc2] text-[#b4f2ec]'
+                    : 'bg-[#c89b4b] border-[#f0d388] text-[#090c0e]';
+                return (
+                  <button
+                    key={diff.id}
+                    type="button"
+                    title={diff.description}
+                    onClick={() => {
+                      soundEngine.init();
+                      soundEngine.playUiClick();
+                      setDifficulty(diff.id as DifficultyId);
+                    }}
+                    className={`bd-button py-1 px-2 text-[10.5px] font-sans font-bold uppercase tracking-wider transition-all ${
+                      active
+                        ? activeTone
+                        : 'bg-[#0d1114] hover:bg-[#171e22] border-[#2e363a] text-[#d6ccb8]/75'
+                    }`}
+                  >
+                    {diff.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <button
             type="button"
@@ -407,15 +415,17 @@ export const ClassSelectScreen: React.FC = () => {
             className="bd-button w-full py-2 px-4 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-serif font-extrabold text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-2"
           >
             <Anchor className="w-4 h-4" />
-            <span>{saveInfo ? 'Nouvelle expédition' : 'Embarquer vers Crozon'}</span>
+            <span>Embarquer vers Ker-Ys</span>
           </button>
-          <div className="text-center text-[9.5px] font-sans text-parchment/50 tracking-wide leading-tight">
-            ZQSD Déplacement • E Interagir • C Cidre • Combat : 1-5, Espace, E
+
+          <div className="text-center text-[9.5px] font-sans text-parchment/55 tracking-wide leading-tight">
+            {glyph('move')} Déplacement • {glyph('interact')} Interagir • {glyph('cidre')} Cidre •{' '}
+            {glyph('parry')} Parade • {glyph('dodge')} Esquive
           </div>
         </div>
       </aside>
 
-      {/* RIGHT-SIDE LIVE 3D SHOWCASE LABEL (unobstructed view of sculpted V5 hero on the stormy bluff) */}
+      {/* RIGHT-SIDE LIVE 3D SHOWCASE LABEL */}
       <div className="pointer-events-none hidden md:flex flex-col justify-end items-end flex-1 p-6">
         <div className="bg-[#090c0e]/80 backdrop-blur-[2px] border-r-2 border-[#c89b4b] px-4 py-2 text-right shadow-[0_6px_20px_rgba(0,0,0,0.8)]">
           <div className="text-[10px] font-sans uppercase tracking-[0.22em] text-[#c89b4b]">

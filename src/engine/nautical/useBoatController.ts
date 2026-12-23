@@ -11,31 +11,52 @@ import {
 import { eventBus } from '../../state/eventBus';
 import { runtimeState, useGameStore } from '../../state/gameStore';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  getGamepadSnapshot,
+  getKeyboardLayout,
+  getMovementVectorFromKeys,
+  matchesActionKey,
+  type MovementVectorOut,
+} from '../input/inputManager';
+
+const ENDING_CLIMAX_DURATION = 5.5;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 export function useBoatController(): void {
   const { camera, gl } = useThree();
 
+  const codesRef = useRef<Set<string>>(new Set());
   const keysRef = useRef<Set<string>>(new Set());
   const rowCooldownRef = useRef<number>(0);
   const bailCooldownRef = useRef<number>(0);
   const gateToastCooldownRef = useRef<number>(0);
   const hudSyncAccumRef = useRef<number>(0);
   const autoSaveAccumRef = useRef<number>(0);
+  const paddleTutAccumRef = useRef<number>(0);
+  const endingClimaxElapsedRef = useRef<number>(0);
   const wasBoatModeRef = useRef<boolean>(false);
-  const victoryTriggeredRef = useRef<boolean>(false);
+  const climaxStartedRef = useRef<boolean>(false);
 
   // Reusable vectors — zero allocations in useFrame
   const camTargetPosRef = useRef(new THREE.Vector3());
   const camLookAtRef = useRef(new THREE.Vector3());
   const camCurrentLookRef = useRef(new THREE.Vector3());
+  const moveInputScratchRef = useRef<MovementVectorOut>({ x: 0, z: 0 });
 
   const triggerRowStroke = () => {
     const store = useGameStore.getState();
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -47,6 +68,7 @@ export function useBoatController(): void {
     }
     if (rowCooldownRef.current > 0) return;
 
+    store.markTutorialSeen('boat');
     rowCooldownRef.current = 0.36;
     const cls = CHARACTER_CLASSES[store.classId];
     const boat = runtimeState.boat;
@@ -95,6 +117,8 @@ export function useBoatController(): void {
   const triggerBail = () => {
     const store = useGameStore.getState();
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -118,6 +142,8 @@ export function useBoatController(): void {
   const handleBoatInteract = () => {
     const store = useGameStore.getState();
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'BOAT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -148,6 +174,8 @@ export function useBoatController(): void {
     const onMouseDown = (e: MouseEvent) => {
       const store = useGameStore.getState();
       if (
+        store.screenPhase !== 'playing' ||
+        store.endingClimaxActive ||
         store.mode !== 'BOAT' ||
         store.logbookOpen ||
         store.settingsOpen ||
@@ -174,10 +202,15 @@ export function useBoatController(): void {
         return;
       }
 
-      keysRef.current.add(e.code);
+      codesRef.current.add(e.code);
+      if (e.key) {
+        keysRef.current.add(e.key.toLowerCase());
+      }
 
       const store = useGameStore.getState();
       if (
+        store.screenPhase !== 'playing' ||
+        store.endingClimaxActive ||
         store.mode !== 'BOAT' ||
         store.logbookOpen ||
         store.settingsOpen ||
@@ -189,24 +222,29 @@ export function useBoatController(): void {
       }
       if (e.repeat) return;
 
-      if (e.code === 'Space') {
+      const layout = getKeyboardLayout();
+      if (matchesActionKey(e, 'row', layout)) {
         e.preventDefault();
         triggerRowStroke();
-      } else if (e.code === 'KeyB') {
+      } else if (matchesActionKey(e, 'bail', layout)) {
         triggerBail();
-      } else if (e.code === 'KeyE') {
+      } else if (matchesActionKey(e, 'interact', layout)) {
         handleBoatInteract();
-      } else if (e.code === 'KeyF') {
+      } else if (matchesActionKey(e, 'lantern', layout)) {
         store.toggleLantern();
         soundEngine.playUiClick();
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      keysRef.current.delete(e.code);
+      codesRef.current.delete(e.code);
+      if (e.key) {
+        keysRef.current.delete(e.key.toLowerCase());
+      }
     };
 
     const onBlur = () => {
+      codesRef.current.clear();
       keysRef.current.clear();
     };
 
@@ -254,24 +292,71 @@ export function useBoatController(): void {
     boat.pitch += (targetPitch - boat.pitch) * buoyAlpha;
     boat.roll += (targetRoll - boat.roll) * buoyAlpha;
 
-    if (store.mode !== 'BOAT' || store.braspartsBellCutsceneActive) {
+    // V14 In-Engine Passe du Large Ending Climax (5.5s smooth nautical glide toward Drowned Spires of Ys)
+    if (store.endingClimaxActive) {
+      if (endingClimaxElapsedRef.current === 0) {
+        // Ensure boat sits cleanly near the open sea gate channel if climax was triggered
+        if (boat.z > -32.0) {
+          boat.x = WORLD_LANDMARKS.openSeaGate.x;
+          boat.z = WORLD_LANDMARKS.openSeaGate.z + 4.0;
+        }
+        boat.waterLevel = 0;
+        boat.angularVel = 0;
+      }
+
+      endingClimaxElapsedRef.current += dt;
+      const progress = clamp(endingClimaxElapsedRef.current / ENDING_CLIMAX_DURATION, 0, 1);
+      runtimeState.endingClimaxProgress = progress;
+
+      // Align heading straight North (-Z, yaw = PI) past ignited beacons toward Drowned Spires (-2, -74)
+      boat.yaw = lerpAngle(boat.yaw, Math.PI, Math.min(1, dt * 2.8));
+      const glideSpeed = store.trueEndingArmed ? 5.8 : 5.2;
+      boat.vx = (WORLD_LANDMARKS.openSeaGate.x - boat.x) * 0.85;
+      boat.vz = -glideSpeed;
+      boat.x += boat.vx * dt;
+      boat.z += boat.vz * dt;
+      boat.oarStrokeBoost = 0.55;
+      boat.oarPhase = (boat.oarPhase + dt * 4.4) % (Math.PI * 2);
+
+      const playerPos = runtimeState.player as { x: number; y: number; z: number };
+      playerPos.x = boat.x;
+      playerPos.y = boat.y + 0.6;
+      playerPos.z = boat.z;
+
+      if (endingClimaxElapsedRef.current >= ENDING_CLIMAX_DURATION) {
+        endingClimaxElapsedRef.current = 0;
+        store.finishEndingClimax();
+      }
+      return;
+    } else if (endingClimaxElapsedRef.current > 0) {
+      endingClimaxElapsedRef.current = 0;
+    }
+
+    if (
+      store.screenPhase !== 'playing' ||
+      store.mode !== 'BOAT' ||
+      store.braspartsBellCutsceneActive
+    ) {
       wasBoatModeRef.current = false;
-      victoryTriggeredRef.current = false;
+      climaxStartedRef.current = false;
       // Gentle idle oar rest
       boat.oarStrokeBoost = Math.max(0, boat.oarStrokeBoost - dt * 1.5);
       return;
     }
 
-    // Align camera smoothly behind the stern on the first frame after boarding
+    // Align camera smoothly behind the stern on the first frame after boarding & trigger 'boat' tutorial
     if (!wasBoatModeRef.current) {
       wasBoatModeRef.current = true;
       runtimeState.camera.yaw = boat.yaw + Math.PI;
       runtimeState.camera.pitch = 0.24;
       camCurrentLookRef.current.set(boat.x, boat.y + 1.0, boat.z);
+      store.triggerTutorial('boat');
     }
 
     const cls = CHARACTER_CLASSES[store.classId];
+    const codes = codesRef.current;
     const keys = keysRef.current;
+    const gp = getGamepadSnapshot();
     const controlsBlocked =
       store.logbookOpen ||
       store.settingsOpen ||
@@ -290,19 +375,68 @@ export function useBoatController(): void {
       if (boat.lastRowTimer <= 0) boat.lastRowResult = '';
     }
 
+    // Gamepad discrete boat actions + right-stick camera orbit
+    if (!controlsBlocked && gp.connected) {
+      if (gp.justPressed.A) {
+        if (store.interactPrompt) {
+          handleBoatInteract();
+        } else {
+          triggerRowStroke();
+        }
+      } else if (gp.justPressed.RT) {
+        triggerRowStroke();
+      } else if (gp.justPressed.X) {
+        triggerBail();
+      } else if (gp.justPressed.LB) {
+        store.toggleLantern();
+        soundEngine.playUiClick();
+      }
+
+      if (Math.abs(gp.lookX) > 0.01) {
+        runtimeState.camera.yaw -= gp.lookX * 2.15 * dt;
+      }
+      if (Math.abs(gp.lookY) > 0.01) {
+        runtimeState.camera.pitch = clamp(
+          runtimeState.camera.pitch + gp.lookY * 1.25 * dt,
+          -0.05,
+          0.72
+        );
+      }
+    }
+
     // Continuous rowing swell cadence cycle (~0.62 cycles/sec)
     boat.swellPhase = (boat.swellPhase + dt * 0.62) % 1.0;
 
-    // Rudder steering & steady fallback paddling
-    const steerInput =
-      !controlsBlocked
-        ? (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
-          (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)
-        : 0;
-    const paddleFwd =
-      !controlsBlocked && (keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0;
-    const paddleBack =
-      !controlsBlocked && (keys.has('KeyS') || keys.has('ArrowDown')) ? 1 : 0;
+    // Rudder steering & steady fallback paddling (AZERTY/QWERTY + Arrows + Gamepad left stick)
+    let steerInput = 0;
+    let paddleFwd = 0;
+    let paddleBack = 0;
+    if (!controlsBlocked) {
+      const mv = getMovementVectorFromKeys(
+        codes,
+        keys,
+        getKeyboardLayout(),
+        moveInputScratchRef.current,
+        true
+      );
+      let stickX = mv.x;
+      let stickZ = mv.z;
+      if (gp.connected) {
+        stickX += gp.moveX;
+        stickZ += gp.moveY;
+      }
+      // Positive steerInput turns left (increases yaw), so invert horizontal axis
+      steerInput = clamp(-stickX, -1, 1);
+      paddleFwd = clamp(stickZ, 0, 1);
+      paddleBack = clamp(-stickZ, 0, 1);
+
+      if (paddleFwd > 0.25 && !store.seenTutorials.includes('boat')) {
+        paddleTutAccumRef.current += dt;
+        if (paddleTutAccumRef.current >= 0.7) {
+          store.markTutorialSeen('boat');
+        }
+      }
+    }
 
     const turnAccel = 2.45;
     boat.angularVel += steerInput * turnAccel * dt;
@@ -319,12 +453,12 @@ export function useBoatController(): void {
     const floodSlowdown = 1 - (boat.waterLevel / 100) * 0.45;
 
     if (paddleFwd > 0) {
-      const steadyThrust = 2.85 * floodSlowdown;
+      const steadyThrust = 2.85 * paddleFwd * floodSlowdown;
       boat.vx += fwdX * steadyThrust * dt;
       boat.vz += fwdZ * steadyThrust * dt;
     } else if (paddleBack > 0) {
-      boat.vx -= fwdX * 1.9 * dt;
-      boat.vz -= fwdZ * 1.9 * dt;
+      boat.vx -= fwdX * 1.9 * paddleBack * dt;
+      boat.vz -= fwdZ * 1.9 * paddleBack * dt;
     }
 
     // Coastal Atlantic wind & current drift (scaled by class seaDriftFactor)
@@ -391,19 +525,18 @@ export function useBoatController(): void {
     playerPos.y = boatPos.y + 0.6;
     playerPos.z = boatPos.z;
 
-    // Localized open-sea beacon Victory check (keeps West Pen-Hir & East Anse coastal sailing free!)
+    // Localized open-sea beacon trigger -> V14 in-engine Passe du Large Ending Climax!
     const gate = WORLD_LANDMARKS.openSeaGate;
     const distGate = Math.hypot(boat.x - gate.x, boat.z - gate.z);
     if (
       store.openSeaUnlocked &&
       distGate < 12.0 &&
       boat.z < -40.5 &&
-      !victoryTriggeredRef.current
+      !climaxStartedRef.current
     ) {
-      victoryTriggeredRef.current = true;
-      eventBus.emit('OPEN_SEA_REACHED', undefined);
-      store.setInteractPrompt(null);
-      store.setMode('VICTORY');
+      climaxStartedRef.current = true;
+      endingClimaxElapsedRef.current = 0;
+      store.startEndingClimax();
       return;
     }
 

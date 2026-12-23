@@ -1535,6 +1535,8 @@ const OverworldGuardian: React.FC<OverworldGuardianProps> = ({
   purified,
 }) => {
   const [modelInst, setModelInst] = useState<LoadedCharacterInstance | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
+  const loadTriggeredRef = useRef(false);
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const mistRef = useRef<THREE.Mesh>(null);
@@ -1560,12 +1562,14 @@ const OverworldGuardian: React.FC<OverworldGuardianProps> = ({
     };
   }, [mistGeo, mistMat, mistInnerMat]);
 
-  // Only load GLB if not yet purified
+  // Lazily load GLB ONLY once player approaches within cull range (and not yet purified)
   useEffect(() => {
     if (purified) {
       setModelInst(null);
       return;
     }
+    if (!shouldLoad) return;
+
     let cancelled = false;
     let loaded: LoadedCharacterInstance | null = null;
 
@@ -1597,7 +1601,7 @@ const OverworldGuardian: React.FC<OverworldGuardianProps> = ({
       cancelled = true;
       if (loaded) loaded.dispose();
     };
-  }, [id, modelId, purified, colorTintHex, emissiveTintHex]);
+  }, [id, modelId, purified, shouldLoad, colorTintHex, emissiveTintHex]);
 
   useFrame(({ clock }, rawDelta) => {
     if (!rootRef.current) return;
@@ -1606,7 +1610,7 @@ const OverworldGuardian: React.FC<OverworldGuardianProps> = ({
       return;
     }
     const store = useGameStore.getState();
-    if (store.mode !== 'FOOT') {
+    if (store.mode !== 'FOOT' || store.screenPhase !== 'playing') {
       rootRef.current.visible = false;
       return;
     }
@@ -1619,6 +1623,11 @@ const OverworldGuardian: React.FC<OverworldGuardianProps> = ({
     if (distSq > GUARDIAN_CULL_DIST_SQ) {
       rootRef.current.visible = false;
       return;
+    }
+
+    if (!loadTriggeredRef.current) {
+      loadTriggeredRef.current = true;
+      setShouldLoad(true);
     }
 
     const dt = Math.min(rawDelta, 0.05);

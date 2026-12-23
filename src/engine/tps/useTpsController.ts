@@ -31,8 +31,15 @@ import {
 } from '../../config/worldColliders';
 import { eventBus } from '../../state/eventBus';
 import { runtimeState, useGameStore } from '../../state/gameStore';
-import { musicEngine } from '../audio/musicEngine';
+import { musicEngine, type MusicContextId } from '../audio/musicEngine';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  getGamepadSnapshot,
+  getKeyboardLayout,
+  getMovementVectorFromKeys,
+  matchesActionKey,
+  type MovementVectorOut,
+} from '../input/inputManager';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -44,12 +51,22 @@ function lerpAngle(current: number, target: number, alpha: number): number {
   return current + diff * alpha;
 }
 
+function resolveRegionMusicContext(region: string, inTavern: boolean): MusicContextId {
+  if (inTavern || region === 'hamlet') return 'hamlet_tavern';
+  if (region === 'pen_hir') return 'pen_hir';
+  if (region === 'yeun_elez') return 'yeun_elez';
+  if (region === 'brasparts') return 'brasparts';
+  if (region === 'roch_ruz') return 'roch_ruz';
+  return 'cove';
+}
+
 const BARROW_PORTAL_X = BARROW_PORTAL.x;
 const BARROW_PORTAL_Z = BARROW_PORTAL.z;
 
 export function useTpsController(): void {
   const { camera, gl } = useThree();
 
+  const codesRef = useRef<Set<string>>(new Set());
   const keysRef = useRef<Set<string>>(new Set());
   const leftBtnRef = useRef({
     down: false,
@@ -73,8 +90,11 @@ export function useTpsController(): void {
   const hudSyncAccumRef = useRef<number>(0);
   const regionAmbienceAccumRef = useRef<number>(0);
   const autoSaveAccumRef = useRef<number>(0);
+  const movedTutAccumRef = useRef<number>(0);
+  const prevCidreCountRef = useRef<number>(useGameStore.getState().consumables.cidre_ker_ys);
   const seenShrineToastsRef = useRef<Set<string>>(new Set());
   const dodgeDirRef = useRef({ x: 0, z: -1 });
+  const moveInputScratchRef = useRef<MovementVectorOut>({ x: 0, z: 0 });
 
   // Reusable vectors & solver scratch structs — zero allocations in useFrame
   const camTargetPosRef = useRef(new THREE.Vector3());
@@ -97,6 +117,8 @@ export function useTpsController(): void {
   const performDodge = () => {
     const store = useGameStore.getState();
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'FOOT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -115,13 +137,16 @@ export function useTpsController(): void {
     if (staminaRef.current < 12) return;
     staminaRef.current = Math.max(0, staminaRef.current - cost);
 
-    const keys = keysRef.current;
-    let inX = 0;
-    let inZ = 0;
-    if (keys.has('KeyW')) inZ += 1;
-    if (keys.has('KeyS')) inZ -= 1;
-    if (keys.has('KeyD')) inX += 1;
-    if (keys.has('KeyA')) inX -= 1;
+    const mv = getMovementVectorFromKeys(
+      codesRef.current,
+      keysRef.current,
+      getKeyboardLayout(),
+      moveInputScratchRef.current,
+      false
+    );
+    const gp = getGamepadSnapshot();
+    const inX = Math.abs(mv.x) > 0.01 ? mv.x : gp.connected ? gp.moveX : 0;
+    const inZ = Math.abs(mv.z) > 0.01 ? mv.z : gp.connected ? gp.moveY : 0;
 
     const camYaw = runtimeState.camera.yaw;
     const fwdX = -Math.sin(camYaw);
@@ -152,6 +177,8 @@ export function useTpsController(): void {
   const performExplorationSpell = () => {
     const store = useGameStore.getState();
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'FOOT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -211,6 +238,8 @@ export function useTpsController(): void {
   const handleInteract = () => {
     const store = useGameStore.getState();
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'FOOT' ||
       store.logbookOpen ||
       store.settingsOpen ||
@@ -225,6 +254,7 @@ export function useTpsController(): void {
     const prompt = store.interactPrompt;
     if (!prompt) return;
 
+    store.markTutorialSeen('interact');
     soundEngine.playUiClick();
     if (prompt.id === 'katell') {
       store.openDialogueWithKatell();
@@ -295,6 +325,8 @@ export function useTpsController(): void {
     const onMouseDown = (e: MouseEvent) => {
       const store = useGameStore.getState();
       if (
+        store.screenPhase !== 'playing' ||
+        store.endingClimaxActive ||
         store.logbookOpen ||
         store.settingsOpen ||
         store.worldMapOpen ||
@@ -331,6 +363,8 @@ export function useTpsController(): void {
     const onMouseMove = (e: MouseEvent) => {
       const store = useGameStore.getState();
       if (
+        store.screenPhase !== 'playing' ||
+        store.endingClimaxActive ||
         store.logbookOpen ||
         store.settingsOpen ||
         store.worldMapOpen ||
@@ -399,6 +433,8 @@ export function useTpsController(): void {
         if (wasClick && document.pointerLockElement !== dom) {
           const store = useGameStore.getState();
           if (
+            store.screenPhase === 'playing' &&
+            !store.endingClimaxActive &&
             !store.logbookOpen &&
             !store.settingsOpen &&
             !store.worldMapOpen &&
@@ -426,10 +462,15 @@ export function useTpsController(): void {
         return;
       }
 
-      keysRef.current.add(e.code);
+      codesRef.current.add(e.code);
+      if (e.key) {
+        keysRef.current.add(e.key.toLowerCase());
+      }
 
       const store = useGameStore.getState();
       if (
+        store.screenPhase !== 'playing' ||
+        store.endingClimaxActive ||
         store.mode !== 'FOOT' ||
         store.logbookOpen ||
         store.settingsOpen ||
@@ -453,25 +494,29 @@ export function useTpsController(): void {
 
       if (e.repeat) return;
 
-      const keyLower = e.key.toLowerCase();
-      if (e.code === 'Space') {
+      const layout = getKeyboardLayout();
+      if (matchesActionKey(e, 'dodge', layout)) {
         e.preventDefault();
         performDodge();
-      } else if (e.code === 'KeyF' || keyLower === 'f') {
+      } else if (matchesActionKey(e, 'lantern', layout)) {
         store.toggleLantern();
         soundEngine.playUiClick();
-      } else if (e.code === 'KeyR' || keyLower === 'r') {
+      } else if (matchesActionKey(e, 'spell', layout)) {
         performExplorationSpell();
-      } else if (e.code === 'KeyE' || keyLower === 'e') {
+      } else if (matchesActionKey(e, 'interact', layout)) {
         handleInteract();
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      keysRef.current.delete(e.code);
+      codesRef.current.delete(e.code);
+      if (e.key) {
+        keysRef.current.delete(e.key.toLowerCase());
+      }
     };
 
     const onBlur = () => {
+      codesRef.current.clear();
       keysRef.current.clear();
       leftBtnRef.current.down = false;
       leftBtnRef.current.dragging = false;
@@ -510,6 +555,13 @@ export function useTpsController(): void {
       staminaRef.current = store.maxStamina;
     }
 
+    // Track Cidre usage for contextual tutorial completion (keyboard C or gamepad Y or Logbook)
+    const curCidre = store.consumables.cidre_ker_ys;
+    if (curCidre < prevCidreCountRef.current) {
+      store.markTutorialSeen('cidre');
+    }
+    prevCidreCountRef.current = curCidre;
+
     // Decay global spell VFX and camera shake
     if (runtimeState.spellVfx.active) {
       runtimeState.spellVfx.timer -= dt;
@@ -528,7 +580,7 @@ export function useTpsController(): void {
       runtimeState.braspartsBellPulseTimer = Math.max(0, runtimeState.braspartsBellPulseTimer - dt);
     }
 
-    // Spatial biome soundscape + region discovery (~10 Hz) in FOOT/BOAT/CLASS_SELECT
+    // Spatial biome soundscape + region discovery + regional dynamic music (~10 Hz)
     regionAmbienceAccumRef.current += dt;
     if (regionAmbienceAccumRef.current >= 0.1) {
       regionAmbienceAccumRef.current = 0;
@@ -537,14 +589,23 @@ export function useTpsController(): void {
       const inTavernNow = store.mode === 'FOOT' && isInsideTavern(sx, sz);
       soundEngine.updateSpatialAmbience(sx, sz, inTavernNow);
 
-      if (store.mode === 'FOOT' || store.mode === 'BOAT') {
+      if (
+        store.screenPhase === 'playing' &&
+        !store.endingClimaxActive &&
+        (store.mode === 'FOOT' || store.mode === 'BOAT')
+      ) {
         const region = getWorldRegion(sx, sz);
         if (!store.discoveredRegions.includes(region)) {
           store.discoverRegion(region);
         }
+
+        const nextMusicCtx = resolveRegionMusicContext(region, inTavernNow);
+        if (musicEngine.getMusicContext() !== nextMusicCtx) {
+          musicEngine.setMusicContext(nextMusicCtx);
+        }
       }
 
-      if (store.mode === 'FOOT') {
+      if (store.screenPhase === 'playing' && !store.endingClimaxActive && store.mode === 'FOOT') {
         for (let i = 0; i < DISCOVERABLE_CALVAIRES.length; i++) {
           const cal = DISCOVERABLE_CALVAIRES[i];
           if (
@@ -569,8 +630,10 @@ export function useTpsController(): void {
       }
     }
 
-    // Pause TPS movement & camera cleanly during non-FOOT modes or Cutscenes
+    // Pause TPS movement & camera cleanly during non-FOOT modes, Title/ClassSelect/OpeningPan, EndingClimax or Cutscenes
     if (
+      store.screenPhase !== 'playing' ||
+      store.endingClimaxActive ||
       store.mode !== 'FOOT' ||
       store.beaconCutsceneActive ||
       store.braspartsBellCutsceneActive
@@ -583,7 +646,9 @@ export function useTpsController(): void {
 
     const cls = CHARACTER_CLASSES[store.classId];
     const p = runtimeState.player;
+    const codes = codesRef.current;
     const keys = keysRef.current;
+    const gp = getGamepadSnapshot();
     const controlsBlocked =
       store.logbookOpen ||
       store.settingsOpen ||
@@ -614,14 +679,36 @@ export function useTpsController(): void {
       }
     }
 
-    // Trackpad-friendly keyboard camera turning via Arrow keys
+    // Gamepad discrete exploration actions (A interact, B dodge, X spell, Y cidre, LB lantern)
+    if (!controlsBlocked && gp.connected) {
+      if (gp.justPressed.A) {
+        handleInteract();
+      } else if (gp.justPressed.B) {
+        performDodge();
+      } else if (gp.justPressed.X) {
+        performExplorationSpell();
+      } else if (gp.justPressed.Y) {
+        store.useExplorationCidre();
+        store.markTutorialSeen('cidre');
+      } else if (gp.justPressed.LB) {
+        store.toggleLantern();
+        soundEngine.playUiClick();
+      }
+    }
+
+    // Trackpad-friendly keyboard camera turning via Arrow keys + Gamepad right stick orbit
     if (!controlsBlocked) {
       let yawTurn = 0;
       let pitchTurn = 0;
-      if (keys.has('ArrowLeft')) yawTurn += 1;
-      if (keys.has('ArrowRight')) yawTurn -= 1;
-      if (keys.has('ArrowUp')) pitchTurn -= 1;
-      if (keys.has('ArrowDown')) pitchTurn += 1;
+      if (codes.has('ArrowLeft')) yawTurn += 1;
+      if (codes.has('ArrowRight')) yawTurn -= 1;
+      if (codes.has('ArrowUp')) pitchTurn -= 1;
+      if (codes.has('ArrowDown')) pitchTurn += 1;
+
+      if (gp.connected) {
+        if (Math.abs(gp.lookX) > 0.01) yawTurn -= gp.lookX * 1.18;
+        if (Math.abs(gp.lookY) > 0.01) pitchTurn += gp.lookY * 1.1;
+      }
 
       if (yawTurn !== 0) {
         runtimeState.camera.yaw += yawTurn * 2.15 * dt;
@@ -637,7 +724,7 @@ export function useTpsController(): void {
       }
     }
 
-    // Snappy exploration movement with responsive acceleration & crisp stopping
+    // Snappy exploration movement with AZERTY/QWERTY + Gamepad left stick
     let targetVx = 0;
     let targetVz = 0;
     let sprinting = false;
@@ -651,21 +738,30 @@ export function useTpsController(): void {
       velRef.current.z = dodgeDirRef.current.z * dodgeSpeed;
     } else {
       if (!controlsBlocked && p.action !== 'spell') {
-        let inX = 0;
-        let inZ = 0;
-        if (keys.has('KeyW')) inZ += 1;
-        if (keys.has('KeyS')) inZ -= 1;
-        if (keys.has('KeyD')) inX += 1;
-        if (keys.has('KeyA')) inX -= 1;
+        const mv = getMovementVectorFromKeys(
+          codes,
+          keys,
+          getKeyboardLayout(),
+          moveInputScratchRef.current,
+          false
+        );
+        let inX = mv.x;
+        let inZ = mv.z;
 
-        strafeInput = inX;
-        forwardInput = inZ;
+        if (gp.connected && (Math.abs(gp.moveX) > 0.01 || Math.abs(gp.moveY) > 0.01)) {
+          inX += gp.moveX;
+          inZ += gp.moveY;
+        }
 
-        const inputLen = Math.hypot(inX, inZ);
-        if (inputLen > 0.01) {
+        strafeInput = clamp(inX, -1, 1);
+        forwardInput = clamp(inZ, -1, 1);
+
+        const rawMag = Math.hypot(inX, inZ);
+        if (rawMag > 0.01) {
           hasMoveInput = true;
-          inX /= inputLen;
-          inZ /= inputLen;
+          const analogScale = Math.min(1, rawMag);
+          inX /= rawMag;
+          inZ /= rawMag;
 
           const camYaw = runtimeState.camera.yaw;
           const fwdX = -Math.sin(camYaw);
@@ -676,13 +772,17 @@ export function useTpsController(): void {
           const dirX = fwdX * inZ + rightX * inX;
           const dirZ = fwdZ * inZ + rightZ * inX;
 
+          const sprintPressed =
+            codes.has('ShiftLeft') ||
+            codes.has('ShiftRight') ||
+            (gp.connected && (gp.buttons.L3 || gp.buttons.RT || gp.buttons.LT));
           const wantsSprint =
-            (keys.has('ShiftLeft') || keys.has('ShiftRight')) &&
+            sprintPressed &&
             p.action === 'idle' &&
             staminaRef.current > 2;
           sprinting = wantsSprint;
 
-          const targetSpeed = wantsSprint ? cls.stats.sprintSpeed : cls.stats.moveSpeed;
+          const targetSpeed = (wantsSprint ? cls.stats.sprintSpeed : cls.stats.moveSpeed) * analogScale;
           targetVx = dirX * targetSpeed;
           targetVz = dirZ * targetSpeed;
 
@@ -713,6 +813,27 @@ export function useTpsController(): void {
       if (!hasMoveInput && Math.hypot(velRef.current.x, velRef.current.z) < 0.05) {
         velRef.current.x = 0;
         velRef.current.z = 0;
+      }
+    }
+
+    // Contextual first-time diegetic tutorials: movement & cidre
+    if (!controlsBlocked) {
+      if (!store.seenTutorials.includes('movement')) {
+        if (store.activeTutorialId !== 'movement' && store.activeTutorialId === null) {
+          store.triggerTutorial('movement');
+        }
+        if (hasMoveInput) {
+          movedTutAccumRef.current += dt;
+          if (movedTutAccumRef.current >= 0.45) {
+            store.markTutorialSeen('movement');
+          }
+        }
+      } else if (
+        !store.seenTutorials.includes('cidre') &&
+        store.hp < store.maxHp * 0.78 &&
+        store.consumables.cidre_ker_ys > 0
+      ) {
+        store.triggerTutorial('cidre');
       }
     }
 
@@ -1130,6 +1251,15 @@ export function useTpsController(): void {
       });
     } else {
       store.setInteractPrompt(null);
+    }
+
+    if (
+      !controlsBlocked &&
+      !store.seenTutorials.includes('interact') &&
+      (store.seenTutorials.includes('movement') || store.activeTutorialId === null) &&
+      useGameStore.getState().interactPrompt !== null
+    ) {
+      store.triggerTutorial('interact');
     }
 
     // Over-the-shoulder TPS camera with spring-arm collision (zero allocations)

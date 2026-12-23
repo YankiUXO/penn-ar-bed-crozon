@@ -138,7 +138,7 @@ export function executeYannToolCalls(calls: YannToolCall[], store: GameStore): s
             title,
             summary,
             category: 'yann',
-            artImage: `${import.meta.env.BASE_URL}art/yann-tavern.jpeg`,
+            artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
           });
           badges.push('Carnet mis à jour');
         }

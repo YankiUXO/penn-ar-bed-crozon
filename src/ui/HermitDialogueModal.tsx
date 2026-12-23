@@ -13,6 +13,7 @@ import {
   HermitNodeId,
 } from '../config/hermitDialogue';
 import { soundEngine } from '../engine/audio/soundEngine';
+import { useInputPrompts } from '../engine/input/inputManager';
 import { useGameStore } from '../state/gameStore';
 
 export const HermitDialogueModal: React.FC = () => {
@@ -31,11 +32,17 @@ export const HermitDialogueModal: React.FC = () => {
 
   const [currentNodeId, setCurrentNodeId] = useState<HermitNodeId>('root');
   const [healedThisVisit, setHealedThisVisit] = useState(false);
+  const { glyph } = useInputPrompts();
 
   useEffect(() => {
     setCurrentNodeId('root');
     setHealedThisVisit(false);
   }, [activeNpc]);
+
+  useEffect(() => {
+    if (activeNpc !== 'ronan') return;
+    soundEngine.playCharacterMotif('ronan', braspartsBellRung ? 'intense' : 'calm');
+  }, [activeNpc, currentNodeId, braspartsBellRung]);
 
   const context = useMemo(
     () =>
@@ -93,7 +100,7 @@ export const HermitDialogueModal: React.FC = () => {
           title: note.title,
           summary: note.summary,
           category: note.category ?? 'exploration',
-          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.jpeg`,
+          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
         });
       }
     }
@@ -192,7 +199,7 @@ export const HermitDialogueModal: React.FC = () => {
             className="bd-button px-3 py-1.5 bg-[#12171b]/90 hover:bg-[#22292f] text-[#e6dcc8] text-[11px] font-sans uppercase tracking-wider flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5 text-[#c89b4b]" />
-            <span>[Échap] Prendre congé</span>
+            <span>[{glyph('cancel')}] Prendre congé</span>
           </button>
         </div>
       </div>

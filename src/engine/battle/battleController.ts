@@ -1,6 +1,7 @@
 import { BattleSkillDef, CHARACTER_CLASSES } from '../../config/classes';
 import { CONSUMABLES_CATALOG, ConsumableId } from '../../config/consumables';
 import { getWaysideSiteById } from '../../config/crozonWorld';
+import { getDifficultyConfig } from '../../config/difficulty';
 import {
   XP_REWARDS,
   computeRankFromXp,
@@ -495,9 +496,20 @@ class BattleController {
   private resetCinematic(): void {
     Object.assign(runtimeState.battle.cinematic, createIdleBattleCinematic());
     runtimeState.battle.slowMoFactor = 1.0;
+    runtimeState.weaponTrailActive = false;
+    runtimeState.weaponTrailIntensity = 0;
     this.cinematicElapsed = 0;
     this.cinematicDuration = 0;
     this.spellMidSfxFired = false;
+  }
+
+  private triggerImpactPunch(intensity: number, hitStopSec: number, pushBack = false): void {
+    const yaw = runtimeState.battle.stageYaw;
+    const sign = pushBack ? 1 : -1;
+    runtimeState.cameraPunchDirX = Math.sin(yaw) * sign;
+    runtimeState.cameraPunchDirZ = Math.cos(yaw) * sign;
+    runtimeState.cameraPunchIntensity = Math.max(runtimeState.cameraPunchIntensity, intensity);
+    runtimeState.hitStopTimer = Math.max(runtimeState.hitStopTimer, hitStopSec);
   }
 
   private resetInternalState(): void {
@@ -520,6 +532,9 @@ class BattleController {
     this.counterBonusActive = false;
     this.skipBrokenEnemy = false;
     this.activeEnemyIndex = 0;
+    runtimeState.hitStopTimer = 0;
+    runtimeState.cameraPunchIntensity = 0;
+    runtimeState.parryFlashTimer = 0;
     this.resetCinematic();
   }
 
@@ -552,6 +567,7 @@ class BattleController {
   private computeAttackQteSettings(): { tolerance: number; beatDuration: number } {
     const store = useGameStore.getState();
     const { battle } = store;
+    const diffCfg = getDifficultyConfig(store.difficulty);
 
     let tolerance =
       battle.encounterTier === 'wayside'
@@ -565,6 +581,8 @@ class BattleController {
         : battle.encounterTier === 'boss'
           ? 0.84
           : 0.88;
+
+    tolerance *= diffCfg.timingMultiplier;
 
     if (store.relics.includes('compas_amers')) {
       tolerance *= 1.18;
@@ -582,7 +600,7 @@ class BattleController {
     }
 
     return {
-      tolerance: Math.max(0.065, Math.min(0.18, tolerance)),
+      tolerance: Math.max(0.06, Math.min(0.24, tolerance)),
       beatDuration: Math.max(0.72, Math.min(1.22, beatDuration)),
     };
   }
@@ -691,6 +709,8 @@ class BattleController {
       );
     }
 
+    soundEngine.playCharacterMotif('sonneur', 'intense');
+
     const wBoss = runtimeState.wraiths[bossIdx];
     runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.65);
     runtimeState.spellVfx = {
@@ -734,6 +754,7 @@ class BattleController {
     const store = useGameStore.getState();
     const { battle } = store;
     const cls = CHARACTER_CLASSES[store.classId];
+    const diffCfg = getDifficultyConfig(store.difficulty);
 
     let beatDuration = 1.02;
     let slowMoFactor = 0.85;
@@ -762,13 +783,13 @@ class BattleController {
     } else if (battle.encounterTier === 'boss') {
       if (battle.bossPhase === 2) {
         beatDuration = 0.88;
-        slowMoFactor = 0.92;
+        slowMoFactor = 1.0 - (1.0 - 0.92) * diffCfg.bossSlowMoScale;
         parrySpan = 0.124;
         dodgeSpan = 0.224;
         tierLabel = 'BOSS · PHASE II';
       } else {
         beatDuration = 0.94;
-        slowMoFactor = 0.92;
+        slowMoFactor = 1.0 - (1.0 - 0.92) * diffCfg.bossSlowMoScale;
         parrySpan = 0.118;
         dodgeSpan = 0.21;
         tierLabel = 'BOSS · PHASE I';
@@ -804,13 +825,17 @@ class BattleController {
       dodgeSpan *= 1.15;
     }
 
-    dodgeSpan = Math.min(0.42, Math.max(0.16, dodgeSpan));
-    parrySpan = Math.min(dodgeSpan - 0.03, Math.max(0.09, parrySpan));
+    // Apply V14 Difficulty timing multiplier (Récit 1.40x, Veilleur 1.0x, Annwn 0.85x)
+    parrySpan *= diffCfg.timingMultiplier;
+    dodgeSpan *= diffCfg.timingMultiplier;
+
+    dodgeSpan = Math.min(0.48, Math.max(0.14, dodgeSpan));
+    parrySpan = Math.min(dodgeSpan - 0.03, Math.max(0.075, parrySpan));
 
     const parryCenter = 0.77;
     const dodgeCenter = 0.76;
-    const dodgeStart = Math.max(0.46, dodgeCenter - dodgeSpan * 0.5);
-    const dodgeEnd = Math.min(0.95, dodgeStart + dodgeSpan);
+    const dodgeStart = Math.max(0.42, dodgeCenter - dodgeSpan * 0.5);
+    const dodgeEnd = Math.min(0.96, dodgeStart + dodgeSpan);
     const parryStart = Math.max(dodgeStart + 0.015, parryCenter - parrySpan * 0.5);
     const parryEnd = Math.min(dodgeEnd - 0.01, parryStart + parrySpan);
 
@@ -1125,6 +1150,7 @@ class BattleController {
       musicEngine.playQteTimingHit(true);
       eventBus.emit('BATTLE_QTE_HIT', { perfect: true });
       runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.16);
+      this.triggerImpactPunch(0.35, 0.03, false);
       callout = this.nextCallout('CRITIQUE RUNIQUE !', 'gold');
     } else if (dist <= goodThreshold) {
       hits += 1;
@@ -1207,7 +1233,11 @@ class BattleController {
         runtimeState.battle.heroAnim = 'parry';
         runtimeState.battle.heroAnimTimer = 0.48;
         runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.28);
+        runtimeState.parryFlashTimer = 0.28;
+        this.triggerImpactPunch(0.72, 0.055, true);
         soundEngine.playPerfectParry();
+        soundEngine.playParryFlashAccent();
+        store.markTutorialSeen('combat_defense');
         eventBus.emit('BATTLE_PARRY', { counterTriggered: willCounter });
 
         const popup = this.createPopup(
@@ -1265,6 +1295,7 @@ class BattleController {
     ) {
       runtimeState.battle.heroAnim = 'dodge';
       runtimeState.battle.heroAnimTimer = 0.48;
+      store.markTutorialSeen('combat_defense');
       eventBus.emit('BATTLE_DODGE', undefined);
 
       const hasGoutteAnnwn = store.relics.includes('goutte_annwn');
@@ -1679,6 +1710,8 @@ class BattleController {
       soundEngine.playSwing(isPerfect);
       soundEngine.playHit();
       sfx.playSlowMoImpact?.(isPerfect);
+      soundEngine.playHitStopPunch(isPerfect);
+      this.triggerImpactPunch(isPerfect ? 0.85 : 0.55, isPerfect ? 0.085 : 0.055, false);
       runtimeState.camera.shake = Math.max(
         runtimeState.camera.shake,
         isPerfect ? 0.42 : 0.24
@@ -1773,6 +1806,8 @@ class BattleController {
         soundEngine.playSpell(store.classId);
         soundEngine.playHit();
         sfx.playSlowMoImpact?.(true);
+        soundEngine.playHitStopPunch(true);
+        this.triggerImpactPunch(perfects > 0 ? 0.95 : 0.72, 0.09, false);
         runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.48);
         runtimeState.spellVfx = {
           active: true,
@@ -1835,6 +1870,8 @@ class BattleController {
         soundEngine.playSpell(store.classId);
         soundEngine.playHit();
         sfx.playSlowMoImpact?.(true);
+        soundEngine.playHitStopPunch(perfects > 0);
+        this.triggerImpactPunch(perfects > 0 ? 0.96 : 0.72, perfects > 0 ? 0.095 : 0.07, false);
         runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.46);
 
         const wTarget = runtimeState.wraiths[targetIdx];
@@ -1899,6 +1936,8 @@ class BattleController {
   private tickPlayerCinematic(dt: number): boolean {
     const res = this.pendingResolution;
     if (!res || res.kind === 'guard') {
+      runtimeState.weaponTrailActive = false;
+      runtimeState.weaponTrailIntensity = 0;
       this.phaseTimer -= dt;
       return this.phaseTimer <= 0;
     }
@@ -1917,6 +1956,9 @@ class BattleController {
     cin.progress = prog;
 
     const targetSide = res.targetIndex === 0 ? -1.4 : 1.4;
+    const cls = CHARACTER_CLASSES[useGameStore.getState().classId];
+    let trailActive = false;
+    let trailIntensity = 0;
 
     if (res.kind === 'basic_attack') {
       const wEnd = 0.22;
@@ -1931,6 +1973,8 @@ class BattleController {
         cin.heroOffsetFwd = -0.35 * easeOutCubic(cin.phaseProgress);
         cin.heroOffsetSide = 0;
         cin.heroJumpY = 0;
+        trailActive = cin.phaseProgress > 0.55;
+        trailIntensity = trailActive ? (cin.phaseProgress - 0.55) / 0.45 * 0.6 : 0;
       } else if (prog < aEnd) {
         cin.subPhase = 'approach';
         cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
@@ -1939,6 +1983,8 @@ class BattleController {
         cin.heroOffsetFwd = lerp(-0.35, 4.85, e);
         cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
         cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.55;
+        trailActive = true;
+        trailIntensity = 1.0;
       } else if (prog < sEnd) {
         cin.subPhase = 'impact_slowmo';
         cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
@@ -1951,6 +1997,8 @@ class BattleController {
         cin.heroOffsetFwd = 4.85 + 0.35 * easeOutCubic(cin.phaseProgress);
         cin.heroOffsetSide = targetSide * 0.85;
         cin.heroJumpY = 0;
+        trailActive = true;
+        trailIntensity = lerp(1.0, 0.35, cin.phaseProgress);
       } else if (prog < fEnd) {
         cin.subPhase = 'follow_through';
         cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
@@ -1958,6 +2006,8 @@ class BattleController {
         cin.heroOffsetFwd = 5.2;
         cin.heroOffsetSide = targetSide * 0.85;
         cin.heroJumpY = 0;
+        trailActive = cin.phaseProgress < 0.6;
+        trailIntensity = trailActive ? (1 - cin.phaseProgress / 0.6) * 0.35 : 0;
       } else {
         cin.subPhase = 'return';
         cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
@@ -1971,6 +2021,7 @@ class BattleController {
       const skillId = cin.skillId;
       const isLeap = isMeleeLeapSkill(skillId);
       const isDash = isMeleeDashSkill(skillId);
+      const isMelee = isLeap || isDash;
       const wEnd = 0.26;
       const aEnd = 0.5;
       const sEnd = 0.82;
@@ -1981,11 +2032,15 @@ class BattleController {
         cin.phaseProgress = clamp01(prog / wEnd);
         cin.timeScale = 0.92;
         cin.heroOffsetFwd =
-          isLeap || isDash
+          isMelee
             ? -0.4 * easeOutCubic(cin.phaseProgress)
             : 0.25 * easeOutCubic(cin.phaseProgress);
         cin.heroOffsetSide = 0;
         cin.heroJumpY = 0;
+        if (isMelee && cin.phaseProgress > 0.5) {
+          trailActive = true;
+          trailIntensity = (cin.phaseProgress - 0.5) * 1.4;
+        }
       } else if (prog < aEnd) {
         cin.subPhase = 'approach';
         cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
@@ -1999,10 +2054,14 @@ class BattleController {
           cin.heroOffsetFwd = lerp(-0.4, 4.65, e);
           cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
           cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 2.45;
+          trailActive = true;
+          trailIntensity = 1.0;
         } else if (isDash) {
           cin.heroOffsetFwd = lerp(-0.4, 4.75, e);
           cin.heroOffsetSide = lerp(0, targetSide * 0.85, e);
           cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.35;
+          trailActive = true;
+          trailIntensity = 1.0;
         } else {
           cin.heroOffsetFwd = lerp(0.25, 1.25, e);
           cin.heroOffsetSide = 0;
@@ -2017,11 +2076,13 @@ class BattleController {
           this.triggerPlayerCinematicImpact();
         }
         cin.timeScale = 0.22;
-        if (isLeap || isDash) {
+        if (isMelee) {
           cin.heroOffsetFwd =
             (isLeap ? 4.65 : 4.75) + 0.3 * easeOutCubic(cin.phaseProgress);
           cin.heroOffsetSide = targetSide * 0.85;
           cin.heroJumpY = 0;
+          trailActive = true;
+          trailIntensity = lerp(1.0, 0.35, cin.phaseProgress);
         } else {
           cin.heroOffsetFwd = 1.25;
           cin.heroOffsetSide = 0;
@@ -2031,17 +2092,21 @@ class BattleController {
         cin.subPhase = 'follow_through';
         cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
         cin.timeScale = lerp(0.35, 1.0, cin.phaseProgress);
+        if (isMelee && cin.phaseProgress < 0.5) {
+          trailActive = true;
+          trailIntensity = (1 - cin.phaseProgress * 2) * 0.35;
+        }
       } else {
         cin.subPhase = 'return';
         cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
         cin.timeScale = 1.0;
         const e = easeInOutQuad(cin.phaseProgress);
         const startFwd = isLeap ? 4.95 : isDash ? 5.05 : 1.25;
-        const startSide = isLeap || isDash ? targetSide * 0.85 : 0;
+        const startSide = isMelee ? targetSide * 0.85 : 0;
         cin.heroOffsetFwd = lerp(startFwd, 0, e);
         cin.heroOffsetSide = lerp(startSide, 0, e);
         cin.heroJumpY =
-          isLeap || isDash ? Math.sin(cin.phaseProgress * Math.PI) * 0.5 : 0;
+          isMelee ? Math.sin(cin.phaseProgress * Math.PI) * 0.5 : 0;
       }
     } else if (res.kind === 'lantern_heal' || res.kind === 'consumable') {
       const wEnd = 0.28;
@@ -2078,6 +2143,10 @@ class BattleController {
         cin.heroOffsetFwd = lerp(0.38, 0, easeInOutQuad(cin.phaseProgress));
       }
     }
+
+    runtimeState.weaponTrailActive = trailActive;
+    runtimeState.weaponTrailColor = res.isCrit ? '#f6c358' : cls.colors.magic;
+    runtimeState.weaponTrailIntensity = trailIntensity;
 
     runtimeState.battle.slowMoFactor = cin.timeScale;
     const storeBattle = useGameStore.getState().battle;
@@ -2326,6 +2395,8 @@ class BattleController {
     runtimeState.battle.enemyAnims[enemyIndex] = 'windup';
     runtimeState.battle.enemyAnimTimers[enemyIndex] = beatDuration;
 
+    store.triggerTutorial('combat_defense');
+
     store.setBattleState({
       phase: 'ENEMY_TELEGRAPH',
       enemyTelegraph: {
@@ -2491,6 +2562,8 @@ class BattleController {
     soundEngine.playSwing(true);
     soundEngine.playHit();
     sfx.playSlowMoImpact?.(true);
+    soundEngine.playHitStopPunch(true);
+    this.triggerImpactPunch(1.0, 0.11, false);
     if (brokeTarget) {
       soundEngine.playRuneChime(5, true);
       this.applyMenhirBreakShockwave(enemies, newPopups);
@@ -2692,6 +2765,18 @@ class BattleController {
     }
     if (runtimeState.player.hitFlash > 0) {
       runtimeState.player.hitFlash = Math.max(0, runtimeState.player.hitFlash - dt);
+    }
+    if (runtimeState.hitStopTimer > 0) {
+      runtimeState.hitStopTimer = Math.max(0, runtimeState.hitStopTimer - dt);
+    }
+    if (runtimeState.cameraPunchIntensity > 0) {
+      runtimeState.cameraPunchIntensity = Math.max(
+        0,
+        runtimeState.cameraPunchIntensity - dt * 5.2
+      );
+    }
+    if (runtimeState.parryFlashTimer > 0) {
+      runtimeState.parryFlashTimer = Math.max(0, runtimeState.parryFlashTimer - dt);
     }
     if (runtimeState.battle.heroAnimTimer > 0) {
       runtimeState.battle.heroAnimTimer = Math.max(
@@ -3023,7 +3108,11 @@ class BattleController {
           if (resolvedOutcome === 'hit') {
             this.currentEnemyHitLanded = true;
             const enemy = activeBattle.enemies[tel.enemyIndex];
-            const rawDmg = enemy ? enemy.damagePerBeat : 15;
+            const diffCfg = getDifficultyConfig(store.difficulty);
+            const rawDmg = Math.max(
+              1,
+              Math.round((enemy ? enemy.damagePerBeat : 15) * diffCfg.enemyDamageMultiplier)
+            );
             // Crimson unblockable strikes pierce normal guard (only 20% mitigation vs 50%).
             // Active `brulure_sel` weakens guard (+15% damage taken unless mitigated by relics).
             let guardFactor =
@@ -3165,6 +3254,8 @@ class BattleController {
         const aEnd = 0.46;
         const sEnd = 0.78;
         const fEnd = 0.9;
+        let counterTrailActive = false;
+        let counterTrailIntensity = 0;
 
         if (prog < wEnd) {
           cin.subPhase = 'windup';
@@ -3175,6 +3266,8 @@ class BattleController {
           cin.heroJumpY = 0;
           cin.enemyLungeFwd = lerp(3.4, 2.2, easeOutCubic(cin.phaseProgress));
           cin.enemyLungeSide = lerp(cin.enemyLungeSide, 0, cin.phaseProgress * 0.4);
+          counterTrailActive = cin.phaseProgress > 0.45;
+          counterTrailIntensity = counterTrailActive ? (cin.phaseProgress - 0.45) / 0.55 * 0.7 : 0;
         } else if (prog < aEnd) {
           cin.subPhase = 'approach';
           cin.phaseProgress = clamp01((prog - wEnd) / (aEnd - wEnd));
@@ -3185,6 +3278,8 @@ class BattleController {
           cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 1.15;
           cin.enemyLungeFwd = lerp(2.2, 0, e);
           cin.enemyLungeSide = 0;
+          counterTrailActive = true;
+          counterTrailIntensity = 1.0;
         } else if (prog < sEnd) {
           cin.subPhase = 'impact_slowmo';
           cin.phaseProgress = clamp01((prog - aEnd) / (sEnd - aEnd));
@@ -3199,10 +3294,14 @@ class BattleController {
           cin.heroJumpY = 0;
           cin.enemyLungeFwd = 0;
           cin.enemyLungeSide = 0;
+          counterTrailActive = true;
+          counterTrailIntensity = lerp(1.0, 0.4, cin.phaseProgress);
         } else if (prog < fEnd) {
           cin.subPhase = 'follow_through';
           cin.phaseProgress = clamp01((prog - sEnd) / (fEnd - sEnd));
           cin.timeScale = lerp(0.32, 1.0, cin.phaseProgress);
+          counterTrailActive = cin.phaseProgress < 0.6;
+          counterTrailIntensity = counterTrailActive ? (1 - cin.phaseProgress / 0.6) * 0.4 : 0;
         } else {
           cin.subPhase = 'return';
           cin.phaseProgress = clamp01((prog - fEnd) / (1 - fEnd));
@@ -3212,6 +3311,10 @@ class BattleController {
           cin.heroOffsetSide = lerp(targetSide * 0.85, 0, e);
           cin.heroJumpY = Math.sin(cin.phaseProgress * Math.PI) * 0.55;
         }
+
+        runtimeState.weaponTrailActive = counterTrailActive;
+        runtimeState.weaponTrailColor = '#f5c55a';
+        runtimeState.weaponTrailIntensity = counterTrailIntensity;
 
         runtimeState.battle.slowMoFactor = cin.timeScale;
         if (Math.abs(cin.timeScale - activeBattle.slowMoFactor) > 0.04) {
