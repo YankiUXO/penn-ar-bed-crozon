@@ -1,0 +1,190 @@
+{
+  "uvOrigin": "top-left",
+  "atlasSize": [
+    1024,
+    1024
+  ],
+  "grid": [
+    4,
+    4
+  ],
+  "tileSize": 256,
+  "tiles": {
+    "granite_wall": {
+      "col": 0,
+      "row": 0,
+      "uv": [
+        0.0,
+        0.0,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "timber_plaster_wall": {
+      "col": 1,
+      "row": 0,
+      "uv": [
+        0.25,
+        0.0,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "slate_roof": {
+      "col": 2,
+      "row": 0,
+      "uv": [
+        0.5,
+        0.0,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "mossy_slate_roof": {
+      "col": 3,
+      "row": 0,
+      "uv": [
+        0.75,
+        0.0,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "stone_door": {
+      "col": 0,
+      "row": 1,
+      "uv": [
+        0.0,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "timber_double_door": {
+      "col": 1,
+      "row": 1,
+      "uv": [
+        0.25,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "window_shutter_blue": {
+      "col": 2,
+      "row": 1,
+      "uv": [
+        0.5,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "emissive": true
+    },
+    "window_shutter_ochre": {
+      "col": 3,
+      "row": 1,
+      "uv": [
+        0.75,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "emissive": true
+    },
+    "window_tavern_mullion": {
+      "col": 0,
+      "row": 2,
+      "uv": [
+        0.0,
+        0.5,
+        0.25,
+        0.25
+      ],
+      "emissive": true
+    },
+    "church_lancet_window": {
+      "col": 1,
+      "row": 2,
+      "uv": [
+        0.25,
+        0.5,
+        0.25,
+        0.25
+      ],
+      "emissive": true
+    },
+    "wood_planks_wall": {
+      "col": 2,
+      "row": 2,
+      "uv": [
+        0.5,
+        0.5,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "wreck_hull_planks": {
+      "col": 3,
+      "row": 2,
+      "uv": [
+        0.75,
+        0.5,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "granite_plinth": {
+      "col": 0,
+      "row": 3,
+      "uv": [
+        0.0,
+        0.75,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "chimney_masonry": {
+      "col": 1,
+      "row": 3,
+      "uv": [
+        0.25,
+        0.75,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "chapel_stone_arch": {
+      "col": 2,
+      "row": 3,
+      "uv": [
+        0.5,
+        0.75,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    },
+    "iron_brazier_parapet": {
+      "col": 3,
+      "row": 3,
+      "uv": [
+        0.75,
+        0.75,
+        0.25,
+        0.25
+      ],
+      "emissive": false
+    }
+  }
+}
