@@ -1,0 +1,237 @@
+{
+  "biome": "crozon_coast",
+  "atlasSize": [
+    1024,
+    1024
+  ],
+  "tileSize": 128,
+  "columns": 8,
+  "rows": 8,
+  "uvOrigin": "top-left",
+  "tiles": [
+    {
+      "gid": 1,
+      "id": "ocean_seabed",
+      "group": "water",
+      "walkable": false,
+      "col": 0,
+      "row": 0,
+      "uv": [
+        0.0,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 2,
+      "id": "wet_sand",
+      "group": "sand",
+      "walkable": true,
+      "col": 1,
+      "row": 0,
+      "uv": [
+        0.125,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 3,
+      "id": "granite_cliff_face",
+      "group": "rock",
+      "walkable": true,
+      "col": 2,
+      "row": 0,
+      "uv": [
+        0.25,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 4,
+      "id": "harbor_cobble",
+      "group": "cobble",
+      "walkable": true,
+      "col": 3,
+      "row": 0,
+      "uv": [
+        0.375,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 5,
+      "id": "heather_turf",
+      "group": "turf",
+      "walkable": true,
+      "col": 4,
+      "row": 0,
+      "uv": [
+        0.5,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 6,
+      "id": "peat_trail",
+      "group": "dirt",
+      "walkable": true,
+      "col": 5,
+      "row": 0,
+      "uv": [
+        0.625,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 7,
+      "id": "pier_planks",
+      "group": "wood",
+      "walkable": true,
+      "col": 6,
+      "row": 0,
+      "uv": [
+        0.75,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 8,
+      "id": "mossy_rubble",
+      "group": "rubble",
+      "walkable": true,
+      "col": 7,
+      "row": 0,
+      "uv": [
+        0.875,
+        0.0,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 9,
+      "id": "ocean_foam_var",
+      "group": "water",
+      "walkable": false,
+      "col": 0,
+      "row": 1,
+      "uv": [
+        0.0,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 10,
+      "id": "wet_sand_shells",
+      "group": "sand",
+      "walkable": true,
+      "col": 1,
+      "row": 1,
+      "uv": [
+        0.125,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 11,
+      "id": "heather_bloom_var",
+      "group": "turf",
+      "walkable": true,
+      "col": 2,
+      "row": 1,
+      "uv": [
+        0.25,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 12,
+      "id": "cobble_moss_var",
+      "group": "cobble",
+      "walkable": true,
+      "col": 3,
+      "row": 1,
+      "uv": [
+        0.375,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 13,
+      "id": "cliff_lichen_var",
+      "group": "rock",
+      "walkable": true,
+      "col": 4,
+      "row": 1,
+      "uv": [
+        0.5,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 14,
+      "id": "peat_puddles_var",
+      "group": "dirt",
+      "walkable": true,
+      "col": 5,
+      "row": 1,
+      "uv": [
+        0.625,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 15,
+      "id": "pier_rope_var",
+      "group": "wood",
+      "walkable": true,
+      "col": 6,
+      "row": 1,
+      "uv": [
+        0.75,
+        0.125,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 16,
+      "id": "rubble_rune_var",
+      "group": "rubble",
+      "walkable": true,
+      "col": 7,
+      "row": 1,
+      "uv": [
+        0.875,
+        0.125,
+        0.125,
+        0.125
+      ]
+    }
+  ]
+}

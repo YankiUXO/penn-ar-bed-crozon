@@ -1,5 +1,5 @@
-import { WORLD_LANDMARKS, WorldRegionId } from './crozonWorld';
-import { RelicId } from './relics';
+import type { RelicId } from './relics';
+import { getAnchor, type AnchorId, type WorldRegionId, type ZoneId } from './worldContract';
 
 export type BountyId =
   | 'bounty_pen_hir'
@@ -13,13 +13,16 @@ export interface BountyDef {
   id: BountyId;
   title: string;
   subtitle: string;
+  zoneId: ZoneId;
   regionId: WorldRegionId;
+  anchorId: AnchorId;
   targetX: number;
   targetZ: number;
   rewardRelicId: RelicId;
   posterText: string;
   waxColor: string;
   isMainCall: boolean;
+  playableInSlice: boolean;
 }
 
 export interface BountyProgressState {
@@ -30,58 +33,80 @@ export interface BountyProgressState {
   braspartsBellRung: boolean;
 }
 
+function anchorCoords(zoneId: ZoneId, anchorId: AnchorId): { x: number; z: number } {
+  const a = getAnchor(zoneId, anchorId);
+  return a ? { x: a.x, z: a.z } : { x: 80, z: 80 };
+}
+
+const penHirPos = anchorCoords('pen_hir', 'pen_hir_encounter');
+const yeunPos = anchorCoords('yeun_elez', 'yeun_elez_encounter');
+const rochRuzPos = anchorCoords('roch_ruz', 'roch_ruz_encounter');
+const braspartsPos = anchorCoords('brasparts', 'brasparts_chapel');
+
 export const BOUNTIES_CATALOG: Record<BountyId, BountyDef> = {
   bounty_pen_hir: {
     id: 'bounty_pen_hir',
     title: 'Gardiens de Pen-Hir',
     subtitle: "Pointe de Pen-Hir · Sceau de l'Iroise",
+    zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    targetX: WORLD_LANDMARKS.penHirEncounter.x,
-    targetZ: WORLD_LANDMARKS.penHirEncounter.z,
+    anchorId: 'pen_hir_encounter',
+    targetX: penHirPos.x,
+    targetZ: penHirPos.z,
     rewardRelicId: 'ecaille_pen_hir',
     posterText:
-      "Avis aux vigies de Cornouaille : sur les falaises de Pen-Hir face aux Tas de Pois, deux silhouettes de sel et de grès bloquent les feux côtiers. Brisez ce premier sceau et arrachez l'Écaille de Pen-Hir à la bourrasque.",
+      "Avis aux vigies de Cornouaille : sur les falaises de Pen-Hir face aux Tas de Pois, des silhouettes de sel et de grès bloquent les feux côtiers. Ouvrez d'abord la passe en brisant le Sonneur Englouti dans la Rade de Crozon.",
     waxColor: '#7a2222',
     isMainCall: false,
+    playableInSlice: false,
   },
   bounty_yeun_elez: {
     id: 'bounty_yeun_elez',
     title: 'Gouffre du Youdig',
     subtitle: 'Marais du Yeun Elez · Sceau de la Tourbe',
+    zoneId: 'yeun_elez',
     regionId: 'yeun_elez',
-    targetX: WORLD_LANDMARKS.yeunEncounter.x,
-    targetZ: WORLD_LANDMARKS.yeunEncounter.z,
+    anchorId: 'yeun_elez_encounter',
+    targetX: yeunPos.x,
+    targetZ: yeunPos.z,
     rewardRelicId: 'tourbe_yeun',
     posterText:
-      "Par décret de l'ancienne garde de Brasparts : les noyés remontent par les passerelles du Yeun Elez jusqu'au cercle du Youdig. Apaisez la tourbe noire pour sceller la bouche de l'Annwn et recueillir la Tourbe du Yeun.",
+      "Par décret de l'ancienne garde de Brasparts : les noyés remontent par les passerelles du Yeun Elez jusqu'au cercle du Youdig. Contrat post-slice verrouillé derrière les passes orientales.",
     waxColor: '#245849',
     isMainCall: false,
+    playableInSlice: false,
   },
   bounty_roch_ruz: {
     id: 'bounty_roch_ruz',
     title: "Vigie de Roc'h Ruz",
     subtitle: "Monts d'Arrée · Sceau du Quartz",
+    zoneId: 'roch_ruz',
     regionId: 'roch_ruz',
-    targetX: WORLD_LANDMARKS.rochRuzEncounter.x,
-    targetZ: WORLD_LANDMARKS.rochRuzEncounter.z,
+    anchorId: 'roch_ruz_encounter',
+    targetX: rochRuzPos.x,
+    targetZ: rochRuzPos.z,
     rewardRelicId: 'quartz_roch_ruz',
     posterText:
-      "Là-haut, sur la plus haute crête de quartzite du Finistère, une sentinelle du Voile répond au glas englouti. Renversez la vigie de Roc'h Ruz pour libérer les hauts vents et réclamer son Quartz pur.",
+      "Là-haut, sur la plus haute crête de quartzite du Finistère, une sentinelle du Voile répond au glas englouti. Contrat post-slice réservé aux veilleurs confirmés.",
     waxColor: '#4a5f7a',
     isMainCall: false,
+    playableInSlice: false,
   },
   quest_brasparts: {
     id: 'quest_brasparts',
     title: "L'Appel de Brasparts",
     subtitle: "Mont Saint-Michel de Brasparts · Cloche d'Airain",
+    zoneId: 'brasparts',
     regionId: 'brasparts',
-    targetX: WORLD_LANDMARKS.braspartsChapel.x,
-    targetZ: WORLD_LANDMARKS.braspartsChapel.z,
+    anchorId: 'brasparts_chapel',
+    targetX: braspartsPos.x,
+    targetZ: braspartsPos.z,
     rewardRelicId: 'echo_saint_michel',
     posterText:
-      "Lettre scellée de Frère Ronan, ermite du Mont Saint-Michel : lorsque les trois sceaux du Finistère — Pen-Hir, le Youdig et Roc'h Ruz — seront rompus, gravissez le dôme sacré et sonnez la grande cloche d'airain pour fendre le Voile d'Ys.",
+      "Lettre scellée de Frère Ronan, ermite du Mont Saint-Michel : lorsque les trois sceaux du Finistère seront rompus, gravissez le dôme sacré et sonnez la grande cloche d'airain.",
     waxColor: '#a87d28',
     isMainCall: true,
+    playableInSlice: false,
   },
 };
 

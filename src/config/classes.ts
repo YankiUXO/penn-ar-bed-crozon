@@ -288,7 +288,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         name: "Chant d'Apaisement",
         apCost: 2,
         description:
-          "Mélopée ancienne qui restaure l'élan vital et régénère des Points d'Action pour le tour suivant.",
+          "Mélopée ancienne qui restaure l'élan vital en combat et régénère des Points d'Action pour le tour suivant.",
         target: 'self',
         damageMultiplier: 0,
         breakPower: 0,
@@ -400,4 +400,9 @@ export const CLASS_LIST: CharacterClassConfig[] = [
   CHARACTER_CLASSES['passeur-ecume'],
   CHARACTER_CLASSES['barde-tisseur'],
   CHARACTER_CLASSES['ombrier-yeun'],
+];
+
+export const VERTICAL_SLICE_CLASS_IDS: ReadonlyArray<ClassId> = [
+  'garde-menhir',
+  'passeur-ecume',
 ];

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   Compass,
   Cpu,
   Gamepad2,
@@ -13,21 +14,30 @@ import {
   RotateCcw,
   Save,
   Shield,
+  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  ALLOWED_LLM_PROVIDERS,
+  DEFAULT_PROVIDER_MODELS,
+  type LlmConfig,
+  type LlmProvider,
+  clearLlmConfig,
+  loadLlmConfig,
+  saveLlmConfig,
+  testLlmConnection,
+} from '../ai/roastLlmEngine';
 import { CHARACTER_CLASSES } from '../config/classes';
-import { WAYSIDE_SITES, WORLD_REGIONS } from '../config/crozonWorld';
 import {
   DIFFICULTY_LIST,
   DifficultyId,
   getDifficultyConfig,
 } from '../config/difficulty';
 import { RELIC_LIST } from '../config/relics';
-import { HIDDEN_COVES } from '../config/seaEvents';
-import { WORLD_SECRETS } from '../config/worldSecrets';
+import { ENCOUNTER_SITES, WORLD_REGIONS } from '../config/worldContract';
 import { soundEngine } from '../engine/audio/soundEngine';
 import {
   KeyboardLayout,
@@ -35,23 +45,28 @@ import {
 } from '../engine/input/inputManager';
 import { GraphicsQuality, useGameStore } from '../state/gameStore';
 import {
+  SAVE_KEY,
+  SaveSummary,
   formatSaveTimestamp,
   getSaveSummary,
-  SaveSummary,
 } from '../state/saveSystem';
 
-const QUALITY_OPTIONS: Array<{
-  id: GraphicsQuality;
-  label: string;
-  desc: string;
-}> = [
-  { id: 'low', label: 'Basse', desc: 'Pluie légère · Flore 35% · Sans bloom' },
-  { id: 'medium', label: 'Moyenne', desc: 'Pluie modérée · Flore 68% · Bloom doux' },
-  { id: 'high', label: 'Haute', desc: 'Tempête complète · Flore 100% · Bloom & braises' },
+const QUALITY_OPTIONS: Array<{ id: GraphicsQuality; label: string; desc: string }> = [
+  { id: 'low', label: 'Basse', desc: 'Pluie légère · Sans post-traitement lourd' },
+  { id: 'medium', label: 'Moyenne', desc: 'Pluie modérée · Bloom doux HD-2D' },
+  { id: 'high', label: 'Haute', desc: 'Tempête complète · Halos & profondeur BD' },
 ];
 
+const PROVIDER_LABELS: Record<LlmProvider, string> = {
+  offline: 'Hors-ligne (Curé)',
+  proxy: 'Proxy Cloudflare',
+  gemini: 'Google Gemini (BYOK)',
+  openai_compatible: 'OpenAI / OpenRouter',
+  anthropic: 'Anthropic Claude',
+  ollama: 'Ollama Local',
+};
+
 export const SettingsModal: React.FC = () => {
-  const mode = useGameStore((s) => s.mode);
   const screenPhase = useGameStore((s) => s.screenPhase);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const toggleSettings = useGameStore((s) => s.toggleSettings);
@@ -61,10 +76,6 @@ export const SettingsModal: React.FC = () => {
   const setKeyboardLayout = useGameStore((s) => s.setKeyboardLayout);
   const returnToTitle = useGameStore((s) => s.returnToTitle);
   const goToClassSelect = useGameStore((s) => s.goToClassSelect);
-
-  const geminiApiKey = useGameStore((s) => s.geminiApiKey);
-  const llmMode = useGameStore((s) => s.llmMode);
-  const setGeminiApiKey = useGameStore((s) => s.setGeminiApiKey);
   const pushToast = useGameStore((s) => s.pushToast);
   const lastSavedAt = useGameStore((s) => s.lastSavedAt);
   const saveExpedition = useGameStore((s) => s.saveExpedition);
@@ -84,17 +95,18 @@ export const SettingsModal: React.FC = () => {
 
   const { isGamepad, gamepadConnected, layout } = useInputPrompts();
 
-  const [draftKey, setDraftKey] = useState(geminiApiKey);
+  const [llmDraft, setLlmDraft] = useState<LlmConfig>(() => loadLlmConfig());
+  const [testingLlm, setTestingLlm] = useState(false);
+  const [llmTestNote, setLlmTestNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [saveSummary, setSaveSummary] = useState<SaveSummary | null>(() => getSaveSummary());
   const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
-    setDraftKey(geminiApiKey);
-  }, [geminiApiKey, settingsOpen]);
-
-  useEffect(() => {
-    setSaveSummary(getSaveSummary());
-    if (!settingsOpen) {
+    if (settingsOpen) {
+      setLlmDraft(loadLlmConfig());
+      setSaveSummary(getSaveSummary());
+      setLlmTestNote(null);
+    } else {
       setConfirmReset(false);
     }
   }, [settingsOpen, lastSavedAt]);
@@ -107,61 +119,67 @@ export const SettingsModal: React.FC = () => {
 
   if (!settingsOpen) return null;
 
-  const isInExpedition =
-    screenPhase === 'playing' || screenPhase === 'opening_pan';
+  const isInExpedition = screenPhase === 'playing' || screenPhase === 'opening_pan';
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSaveLlm = (e: React.FormEvent) => {
     e.preventDefault();
     soundEngine.playUiClick();
-    setGeminiApiKey(draftKey);
+    saveLlmConfig(llmDraft);
     pushToast(
-      draftKey.trim()
-        ? 'Clé Gemini enregistrée — mode Parole libre enrichi par Gemini Live.'
-        : 'Mode Cerveau Local activé pour la Parole libre.',
-      draftKey.trim() ? 'cyan' : 'amber'
+      llmDraft.provider === 'offline'
+        ? 'Roast IA : mode Hors-ligne activé (0 requête réseau).'
+        : `Roast IA configuré : ${PROVIDER_LABELS[llmDraft.provider]}.`,
+      llmDraft.provider === 'offline' ? 'info' : 'cyan'
     );
-    toggleSettings(false);
   };
 
-  const handleClear = () => {
+  const handleTestLlm = async () => {
     soundEngine.playUiClick();
-    setDraftKey('');
-    setGeminiApiKey('');
-    pushToast('Clé Gemini effacée — retour au Cerveau Local hors-ligne.', 'info');
+    setTestingLlm(true);
+    setLlmTestNote(null);
+    try {
+      const res = await testLlmConnection(llmDraft);
+      setLlmTestNote({
+        ok: res.ok,
+        text: res.ok
+          ? `${res.message} (${res.latencyMs} ms)${res.sampleTaunt ? ` — « ${res.sampleTaunt} »` : ''}`
+          : res.error || res.message,
+      });
+    } finally {
+      setTestingLlm(false);
+    }
+  };
+
+  const handleClearLlm = () => {
+    soundEngine.playUiClick();
+    clearLlmConfig();
+    setLlmDraft(loadLlmConfig());
+    setLlmTestNote(null);
+    pushToast('Configuration Roast IA réinitialisée (hors-ligne).', 'info');
   };
 
   const activeQualityMeta =
     QUALITY_OPTIONS.find((q) => q.id === graphicsQuality) ?? QUALITY_OPTIONS[2];
   const activeDiffMeta = getDifficultyConfig(difficulty);
   const moveKeysLabel = layout === 'qwerty' ? 'W / A / S / D' : 'Z / Q / S / D';
-  const targetKeysLabel = layout === 'qwerty' ? 'Tab / A · D' : 'Tab / Q · D';
 
   const controlsLegend: Array<[string, string]> = isGamepad
     ? [
-        ['Stick G / LT·L3', 'Marcher / Barrer · Courir'],
-        ['Stick D', 'Orbite libre de la caméra'],
-        ['A / B', 'Interagir, Confirmer / Esquive, Retour'],
-        ['LB / Y / X', 'Lanterne / Cidre / Sort runique'],
-        ['RB (Combat)', 'Parade Parfaite (Attaques Or)'],
-        ['B (Combat)', 'Esquive (Or & Écarlate) · Garde'],
-        ['A / X / Y (Combat)', 'Attaque / Compétences / Provisions'],
-        ['Croix ← · →', 'Changer de cible spectrale'],
-        ['RT · A / X (Mer)', 'Souquer en rythme / Écoper la cale'],
-        ['View / Croix ↑ / Menu', 'Carte / Carnet / Options'],
+        ['Stick G', 'Marcher / Barrer'],
+        ['A / B', 'Interagir / Retour'],
+        ['LB / Y / X', 'Lanterne / Cidre / Sort'],
+        ['RB / B (Combat)', 'Parer (Or) / Esquiver'],
+        ['A / X / Y / RB', 'Attaque / Compétences 1–3'],
+        ['View / Croix ↑ / Menu', 'Portulan / Carnet / Options'],
       ]
     : [
-        [moveKeysLabel, 'Marcher / Barrer la barque'],
-        ['Shift gauche', 'Sprint sur la lande'],
-        ['Flèches / Souris', 'Caméra libre (clic) ou orbite douce (Clic D)'],
-        ['Espace (Explo)', 'Esquive / Ramer en rythme / QTE'],
-        ['E (Explo)', 'Interagir (PNJ, Récolte, Secrets, Âtre)'],
-        ['F / R / C', 'Lanterne / Sort [R] (Secrets) / Cidre de Ker-Ys'],
-        ['1–5 (Combat)', 'Attaque, Compétences, Garde, Lanterne, Provisions'],
-        ['Espace (Combat)', 'QTE Critique · Esquive (Or & Écarlate)'],
-        ['E / Clic D (Combat)', 'Parade Parfaite (Attaques Or uniquement)'],
-        [targetKeysLabel, 'Changer de cible spectrale'],
-        ['B (En mer)', 'Écoper la barque'],
-        ['M / Tab / Échap', 'Carte / Carnet & Reliques / Fermer'],
+        [moveKeysLabel, 'Marcher / Barrer'],
+        ['E / Clic', 'Interagir (PNJ, Taverne, Récolte)'],
+        ['F / R / C', 'Lanterne / Sort / Cidre'],
+        ['1 / 2–4 / G / L', 'Attaque / Compétences / Garde / Lanterne'],
+        ['C / V / F (Combat)', 'Cidre / Provision / Retraite'],
+        ['Espace / E (Défense)', 'Esquive / Parade Parfaite (Or)'],
+        ['M / Tab / Échap', 'Portulan / Carnet / Fermer'],
       ];
 
   return (
@@ -176,7 +194,7 @@ export const SettingsModal: React.FC = () => {
                 Options &amp; Réglages
               </h2>
               <p className="text-xs text-parchment/60">
-                Difficulté · Clavier &amp; Manette · Audio · Graphismes · Sauvegarde
+                V2 HD-2D · Difficulté · Audio · Sauvegarde · Roast IA
               </p>
             </div>
           </div>
@@ -187,21 +205,20 @@ export const SettingsModal: React.FC = () => {
               toggleSettings(false);
             }}
             className="bd-button p-1.5 bg-[#12171a] hover:bg-[#1e262b] text-parchment"
-            aria-label="Fermer les options"
+            aria-label="Fermer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
-          {/* Expedition Navigation Actions (replaces removed HUD tech-demo buttons) */}
           {isInExpedition && (
             <section className="bg-[#0a0e11]/85 border border-[#c89b4b]/35 p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-sans text-parchment/80">
-                <Compass className="w-4 h-4 text-[#c89b4b] shrink-0" />
+                <Compass className="w-4 h-4 text-[#c89b4b]" />
                 <span>Navigation de l&apos;expédition</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -210,7 +227,7 @@ export const SettingsModal: React.FC = () => {
                     toggleSettings(false);
                     goToClassSelect();
                   }}
-                  className="bd-button px-3 py-1.5 bg-[#141a1e] hover:bg-[#1f282e] border-[#424d52] text-[#e6dcc8] text-[11px] font-sans font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                  className="bd-button px-3 py-1.5 bg-[#141a1e] border-[#424d52] text-[#e6dcc8] text-[11px] font-sans font-semibold uppercase flex items-center gap-1.5"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-[#5ccbc2]" />
                   <span>Changer de classe</span>
@@ -222,42 +239,27 @@ export const SettingsModal: React.FC = () => {
                     toggleSettings(false);
                     returnToTitle();
                   }}
-                  className="bd-button px-3 py-1.5 bg-[#1b150c] hover:bg-[#2a2011] border-[#c89b4b]/60 text-[#f0d388] text-[11px] font-sans font-bold uppercase tracking-wider flex items-center gap-1.5"
+                  className="bd-button px-3 py-1.5 bg-[#1b150c] border-[#c89b4b]/60 text-[#f0d388] text-[11px] font-sans font-bold uppercase flex items-center gap-1.5"
                 >
                   <LogOut className="w-3.5 h-3.5 text-[#c89b4b]" />
-                  <span>Retour au titre</span>
+                  <span>Titre</span>
                 </button>
               </div>
             </section>
           )}
 
-          {/* Difficulty Mode Selector (3 modes: Récit / Veilleur / Annwn) */}
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
+          {/* Difficulty */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs font-sans">
+              <span className="uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
                 <Shield className="w-4 h-4" />
-                <span>Difficulté de l&apos;Expédition</span>
-              </div>
-              <span className="text-[11px] font-sans text-[#9ce3dc]">
-                {activeDiffMeta.subtitle}
+                Difficulté
               </span>
+              <span className="text-[#9ce3dc]">{activeDiffMeta.subtitle}</span>
             </div>
-
             <div className="grid grid-cols-3 gap-2">
               {DIFFICULTY_LIST.map((opt) => {
                 const active = opt.id === difficulty;
-                const activeTone =
-                  opt.id === 'annwn'
-                    ? 'bg-[#6b1a1f] text-[#fde2e2] border-[#e06666]'
-                    : opt.id === 'recit'
-                    ? 'bg-[#123338] text-[#b4f2ec] border-[#5ccbc2]'
-                    : 'bg-[#c89b4b] text-[#090c0e] border-[#f0d388]';
-                const shortStat =
-                  opt.id === 'recit'
-                    ? '+40% fenêtre · -25% dégâts'
-                    : opt.id === 'annwn'
-                    ? '-15% fenêtre · +25% PV/ATQ'
-                    : 'Équilibre V13 d’origine';
                 return (
                   <button
                     key={opt.id}
@@ -266,117 +268,10 @@ export const SettingsModal: React.FC = () => {
                       soundEngine.playUiClick();
                       setDifficulty(opt.id as DifficultyId);
                     }}
-                    className={`bd-button py-2 px-2.5 text-left transition-all ${
+                    className={`bd-button py-2 px-2.5 text-left font-serif text-xs font-extrabold uppercase ${
                       active
-                        ? activeTone
-                        : 'bg-[#0c1013] hover:bg-[#171e22] text-[#d6ccb8]/85 border-[#323a3e]'
-                    }`}
-                  >
-                    <div className="font-serif text-xs font-extrabold uppercase tracking-wider">
-                      {opt.label}
-                    </div>
-                    <div
-                      className={`text-[9.5px] font-sans leading-tight mt-0.5 ${
-                        active ? 'opacity-90' : 'text-parchment/60'
-                      }`}
-                    >
-                      {shortStat}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[11px] font-body italic text-parchment/75 leading-snug">
-              {activeDiffMeta.description}
-            </p>
-          </section>
-
-          {/* Keyboard Layout Toggle (AZERTY / QWERTY) + Gamepad Status */}
-          <section className="pt-4 border-t border-parchment/15 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
-                <Keyboard className="w-4 h-4" />
-                <span>Disposition Clavier &amp; Manette</span>
-              </div>
-              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-sans text-parchment/70">
-                <Gamepad2
-                  className={`w-3.5 h-3.5 ${
-                    gamepadConnected ? 'text-[#5ccbc2]' : 'text-parchment/45'
-                  }`}
-                />
-                {gamepadConnected
-                  ? isGamepad
-                    ? 'Manette active (glyphes auto)'
-                    : 'Manette détectée (auto au toucher)'
-                  : 'Manette : Plug & Play'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: 'azerty', label: 'AZERTY (Français)', keys: 'Z Q S D · Déplacement' },
-                  { id: 'qwerty', label: 'QWERTY (International)', keys: 'W A S D · Déplacement' },
-                ] as Array<{ id: KeyboardLayout; label: string; keys: string }>
-              ).map((opt) => {
-                const active = opt.id === keyboardLayout;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setKeyboardLayout(opt.id);
-                    }}
-                    className={`bd-button py-2 px-3 text-left transition-all ${
-                      active
-                        ? 'bg-[#122a2e] border-[#5ccbc2] text-[#e6fcf9]'
-                        : 'bg-[#0c1013] hover:bg-[#171e22] border-[#323a3e] text-[#d6ccb8]/85'
-                    }`}
-                  >
-                    <div className="font-sans text-xs font-bold uppercase tracking-wider">
-                      {opt.label}
-                    </div>
-                    <div
-                      className={`text-[10px] font-sans mt-0.5 ${
-                        active ? 'text-[#9ce3dc]' : 'text-parchment/60'
-                      }`}
-                    >
-                      {opt.keys}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Graphics Quality Preset */}
-          <section className="pt-4 border-t border-parchment/15 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
-                <Monitor className="w-4 h-4" />
-                <span>Qualité Graphique 3D</span>
-              </div>
-              <span className="text-[11px] font-sans text-parchment/65">
-                {activeQualityMeta.desc}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {QUALITY_OPTIONS.map((opt) => {
-                const active = opt.id === graphicsQuality;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setGraphicsQuality(opt.id);
-                    }}
-                    className={`bd-button py-2 px-3 font-sans text-xs font-bold uppercase tracking-wider transition-all ${
-                      active
-                        ? 'bg-[#c89b4b] text-[#090c0e] border-[#e6c37a]'
-                        : 'bg-[#0c1013] hover:bg-[#171e22] text-[#d6ccb8]/85 border-[#323a3e]'
+                        ? 'bg-[#c89b4b] text-[#090c0e] border-[#f0d388]'
+                        : 'bg-[#0c1013] text-[#d6ccb8]/85 border-[#323a3e]'
                     }`}
                   >
                     {opt.label}
@@ -386,169 +281,309 @@ export const SettingsModal: React.FC = () => {
             </div>
           </section>
 
-          {/* Gothic Orchestral Soundtrack & Storm Audio Mix */}
-          <section className="pt-4 border-t border-parchment/15 space-y-3">
-            <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
-              <Music className="w-4 h-4" />
-              <span>Bande-Son Orchestrale — Orgue, Violoncelle, Chœur &amp; Clavecin</span>
+          {/* Keyboard Layout */}
+          <section className="pt-3 border-t border-parchment/15 space-y-2">
+            <div className="flex items-center justify-between text-xs font-sans">
+              <span className="uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
+                <Keyboard className="w-4 h-4" />
+                Clavier &amp; Manette
+              </span>
+              <span className="text-[10.5px] text-parchment/70 flex items-center gap-1">
+                <Gamepad2 className={`w-3.5 h-3.5 ${gamepadConnected ? 'text-[#5ccbc2]' : 'text-parchment/45'}`} />
+                {gamepadConnected ? (isGamepad ? 'Manette active' : 'Détectée') : 'Plug & Play'}
+              </span>
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(['azerty', 'qwerty'] as KeyboardLayout[]).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setKeyboardLayout(opt);
+                  }}
+                  className={`bd-button py-1.5 px-3 text-xs font-sans font-bold uppercase ${
+                    opt === keyboardLayout
+                      ? 'bg-[#122a2e] border-[#5ccbc2] text-[#e6fcf9]'
+                      : 'bg-[#0c1013] border-[#323a3e] text-[#d6ccb8]/85'
+                  }`}
+                >
+                  {opt === 'azerty' ? 'AZERTY (ZQSD)' : 'QWERTY (WASD)'}
+                </button>
+              ))}
+            </div>
+          </section>
 
-            <div className="space-y-2.5 bg-[#0a0d0f]/80 border border-parchment/15 p-3.5">
-              {/* Music Volume */}
+          {/* Graphics */}
+          <section className="pt-3 border-t border-parchment/15 space-y-2">
+            <div className="flex items-center justify-between text-xs font-sans">
+              <span className="uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
+                <Monitor className="w-4 h-4" />
+                Qualité HD-2D
+              </span>
+              <span className="text-[11px] text-parchment/65">{activeQualityMeta.desc}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {QUALITY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setGraphicsQuality(opt.id);
+                  }}
+                  className={`bd-button py-1.5 text-xs font-sans font-bold uppercase ${
+                    opt.id === graphicsQuality
+                      ? 'bg-[#c89b4b] text-[#090c0e]'
+                      : 'bg-[#0c1013] text-[#d6ccb8]/85 border-[#323a3e]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Audio */}
+          <section className="pt-3 border-t border-parchment/15 space-y-2">
+            <div className="text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
+              <Music className="w-4 h-4" />
+              Audio
+            </div>
+            <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3 space-y-2.5">
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs font-sans">
-                  <label
-                    htmlFor="music-volume-slider"
-                    className="text-parchment/90 font-medium flex items-center gap-1.5"
+                  <span>Musique ({musicMuted ? 'Muet' : `${Math.round(musicVolume * 100)}%`})</span>
+                  <button
+                    type="button"
+                    onClick={toggleMusicMuted}
+                    className="bd-button px-2 py-0.5 text-[10px] font-bold uppercase bg-[#171d20] text-[#c89b4b]"
                   >
-                    <Music className="w-3.5 h-3.5 text-[#c89b4b]" />
-                    <span>Volume Musique</span>
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-parchment/70 tabular-nums w-9 text-right">
-                      {musicMuted ? 'Muet' : `${Math.round(musicVolume * 100)}%`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        toggleMusicMuted();
-                      }}
-                      className={`bd-button px-2 py-0.5 text-[10px] font-sans uppercase font-bold ${
-                        musicMuted
-                          ? 'bg-[#4f1414]/80 text-red-200'
-                          : 'bg-[#171d20] hover:bg-[#232c30] text-[#c89b4b]'
-                      }`}
-                    >
-                      {musicMuted ? 'Réactiver' : 'Couper'}
-                    </button>
-                  </div>
+                    {musicMuted ? 'Réactiver' : 'Couper'}
+                  </button>
                 </div>
                 <input
-                  id="music-volume-slider"
                   type="range"
                   min={0}
                   max={100}
                   value={Math.round(musicVolume * 100)}
                   onChange={(e) => setMusicVolume(Number(e.target.value) / 100)}
-                  className="w-full accent-[#c89b4b] cursor-pointer"
+                  className="w-full accent-[#c89b4b]"
                 />
               </div>
-
-              {/* SFX & Storm Volume */}
-              <div className="space-y-1 pt-2 border-t border-parchment/10">
+              <div className="space-y-1 pt-1 border-t border-parchment/10">
                 <div className="flex items-center justify-between text-xs font-sans">
-                  <label
-                    htmlFor="sfx-volume-slider"
-                    className="text-parchment/90 font-medium flex items-center gap-1.5"
+                  <span className="flex items-center gap-1">
+                    {audioMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5 text-[#5ccbc2]" />}
+                    Effets ({audioMuted ? 'Muet' : `${Math.round(sfxVolume * 100)}%`})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleAudioMuted}
+                    className="bd-button px-2 py-0.5 text-[10px] font-bold uppercase bg-[#171d20] text-[#5ccbc2]"
                   >
-                    {audioMuted ? (
-                      <VolumeX className="w-3.5 h-3.5 text-red-400" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-[#5ccbc2]" />
-                    )}
-                    <span>Volume Effets &amp; Tempête</span>
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-parchment/70 tabular-nums w-9 text-right">
-                      {audioMuted ? 'Muet' : `${Math.round(sfxVolume * 100)}%`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        toggleAudioMuted();
-                      }}
-                      className={`bd-button px-2 py-0.5 text-[10px] font-sans uppercase font-bold ${
-                        audioMuted
-                          ? 'bg-[#4f1414]/80 text-red-200'
-                          : 'bg-[#171d20] hover:bg-[#232c30] text-[#5ccbc2]'
-                      }`}
-                    >
-                      {audioMuted ? 'Réactiver' : 'Couper'}
-                    </button>
-                  </div>
+                    {audioMuted ? 'Réactiver' : 'Couper'}
+                  </button>
                 </div>
                 <input
-                  id="sfx-volume-slider"
                   type="range"
                   min={0}
                   max={100}
                   value={Math.round(sfxVolume * 100)}
                   onChange={(e) => setSfxVolume(Number(e.target.value) / 100)}
-                  className="w-full accent-[#5ccbc2] cursor-pointer"
+                  className="w-full accent-[#5ccbc2]"
                 />
               </div>
             </div>
           </section>
 
-          {/* Expedition Save (localStorage) */}
-          <section className="pt-4 border-t border-parchment/15 space-y-3">
+          {/* Roast IA (Multi-Provider BYOK / Proxy) */}
+          <form onSubmit={handleSaveLlm} className="pt-3 border-t border-parchment/15 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
-                <HardDrive className="w-4 h-4" />
-                <span>Sauvegarde de l&apos;Expédition (localStorage)</span>
+                <KeyRound className="w-4 h-4" />
+                <span>Roast IA (Joutes)</span>
               </div>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-sans font-bold uppercase border ${
+                  llmDraft.provider === 'offline'
+                    ? 'bg-[#1b1710] border-[#c89b4b]/50 text-[#e6c47c]'
+                    : 'bg-[#0e2326] border-[#5ccbc2]/60 text-[#9ce3dc]'
+                }`}
+              >
+                {PROVIDER_LABELS[llmDraft.provider]}
+              </span>
+            </div>
+
+            <div className="bg-[#0a0d0f]/85 border border-parchment/15 p-3 space-y-2.5 text-xs font-sans">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] uppercase text-parchment/65">Fournisseur</span>
+                  <select
+                    value={llmDraft.provider}
+                    onChange={(e) => {
+                      const nextProvider = e.target.value as LlmProvider;
+                      setLlmDraft((prev) => ({
+                        ...prev,
+                        provider: nextProvider,
+                        model: DEFAULT_PROVIDER_MODELS[nextProvider] || prev.model,
+                      }));
+                      setLlmTestNote(null);
+                    }}
+                    className="w-full px-2 py-1.5 bg-[#07090b] border border-[#343c40] text-[#e6dcc8]"
+                  >
+                    {ALLOWED_LLM_PROVIDERS.map((p) => (
+                      <option key={p} value={p}>
+                        {PROVIDER_LABELS[p]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[10px] uppercase text-parchment/65">Modèle</span>
+                  <input
+                    type="text"
+                    disabled={llmDraft.provider === 'offline'}
+                    value={llmDraft.model}
+                    onChange={(e) =>
+                      setLlmDraft((prev) => ({ ...prev, model: e.target.value }))
+                    }
+                    placeholder="gemini-2.5-flash"
+                    className="w-full px-2 py-1.5 bg-[#07090b] border border-[#343c40] text-[#e6dcc8] disabled:opacity-45"
+                  />
+                </label>
+              </div>
+
+              {(llmDraft.provider === 'proxy' ||
+                llmDraft.provider === 'openai_compatible' ||
+                llmDraft.provider === 'ollama') && (
+                <label className="block space-y-1">
+                  <span className="text-[10px] uppercase text-parchment/65">
+                    {llmDraft.provider === 'proxy' ? 'URL du Proxy Cloudflare' : 'URL de base (Optionnelle)'}
+                  </span>
+                  <input
+                    type="url"
+                    value={llmDraft.proxyUrl}
+                    onChange={(e) =>
+                      setLlmDraft((prev) => ({ ...prev, proxyUrl: e.target.value }))
+                    }
+                    placeholder={
+                      llmDraft.provider === 'proxy'
+                        ? 'https://penn-ar-bed-roast-proxy.workers.dev'
+                        : llmDraft.provider === 'ollama'
+                          ? 'http://localhost:11434'
+                          : 'https://api.openai.com/v1'
+                    }
+                    className="w-full px-2 py-1.5 bg-[#07090b] border border-[#343c40] text-[#e6dcc8]"
+                  />
+                </label>
+              )}
+
+              {(llmDraft.provider === 'gemini' ||
+                llmDraft.provider === 'openai_compatible' ||
+                llmDraft.provider === 'anthropic') && (
+                <label className="block space-y-1">
+                  <span className="text-[10px] uppercase text-parchment/65">Clé API (stockée localement)</span>
+                  <input
+                    type="password"
+                    value={llmDraft.apiKey}
+                    onChange={(e) =>
+                      setLlmDraft((prev) => ({ ...prev, apiKey: e.target.value }))
+                    }
+                    placeholder="Clé secrète…"
+                    autoComplete="off"
+                    className="w-full px-2 py-1.5 bg-[#07090b] border border-[#343c40] text-[#e6dcc8]"
+                  />
+                </label>
+              )}
+
+              <p className="text-[10.5px] font-body text-parchment/65">
+                En mode hors-ligne, aucune requête réseau n&apos;est envoyée : toutes les joutes utilisent le paquet breton intégré.
+              </p>
+
+              {llmTestNote && (
+                <div
+                  className={`p-2 border text-[11px] flex items-start gap-1.5 ${
+                    llmTestNote.ok
+                      ? 'bg-[#0c241d] border-[#4ec9a0]/70 text-[#8cf2c8]'
+                      : 'bg-[#2c1215] border-[#e05252]/70 text-[#fca5a5]'
+                  }`}
+                >
+                  {llmTestNote.ok && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                  <span>{llmTestNote.text}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  className="bd-button px-3 py-1.5 bg-[#5ccbc2] hover:bg-[#77dcd4] text-[#090c0e] font-bold text-[11px] uppercase flex items-center gap-1.5"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Enregistrer</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={testingLlm || llmDraft.provider === 'offline'}
+                  onClick={() => void handleTestLlm()}
+                  className="bd-button px-3 py-1.5 bg-[#1b160c] hover:bg-[#2a2212] border-[#c89b4b]/65 text-[#f2d68d] font-bold text-[11px] uppercase flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{testingLlm ? 'Test…' : 'Tester la connexion'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearLlm}
+                  className="bd-button px-2.5 py-1.5 bg-[#171d20] text-parchment/75 text-[11px] uppercase"
+                >
+                  Effacer
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Save Management (pab_v2_hd2d_save) */}
+          <section className="pt-3 border-t border-parchment/15 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-sans">
+              <span className="uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
+                <HardDrive className="w-4 h-4" />
+                Sauvegarde ({SAVE_KEY})
+              </span>
               {saveSummary && (
-                <span className="text-[10.5px] font-sans text-[#5ccbc2] tabular-nums">
+                <span className="text-[10.5px] text-[#5ccbc2] tabular-nums">
                   {formatSaveTimestamp(saveSummary.savedAt)}
                 </span>
               )}
             </div>
 
-            <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3.5 space-y-3">
+            <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3 space-y-2.5">
               {saveSummary ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-serif font-bold text-[#e6dcc8]">
-                        {CHARACTER_CLASSES[saveSummary.classId].name}
-                      </span>
-                      <span className="px-1.5 py-0.5 bg-[#1b150c] border border-[#c89b4b]/55 text-[9.5px] font-sans font-bold uppercase text-[#f0d388]">
-                        {getDifficultyConfig(saveSummary.difficulty).label}
-                      </span>
-                      <span className="px-1.5 py-0.5 bg-[#0e2326]/90 border border-[#5ccbc2]/55 text-[9.5px] font-sans font-bold uppercase text-[#8cf3ea] tabular-nums">
-                        Arme +{saveSummary.weaponUpgradeTier}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-parchment/65 tabular-nums">
-                      Rang {saveSummary.rank} · Pierres {saveSummary.purifiedWaysidesCount}/
-                      {WAYSIDE_SITES.length} · Reliques {saveSummary.relicsCount}/
-                      {RELIC_LIST.length} · Sceaux {saveSummary.sealsCount}/3 · Régions{' '}
-                      {saveSummary.regionsCount}/{Object.keys(WORLD_REGIONS).length}
-                      {saveSummary.braspartsBellRung ? ' · Cloche sonnée' : ''}
-                    </div>
-                    <div className="text-[11px] text-[#9ce3dc]/85 tabular-nums">
-                      Essence d&apos;Ys : {saveSummary.essenceYs} · Secrets{' '}
-                      {saveSummary.unlockedSecretsCount}/{WORLD_SECRETS.length} · Criques{' '}
-                      {saveSummary.discoveredCovesCount}/{HIDDEN_COVES.length}
-                      {saveSummary.seaGuardianCleared ? " · Vigie d'Ys vaincue" : ''}
-                    </div>
+                <div className="text-[11px] font-sans text-parchment/75 space-y-0.5">
+                  <div className="font-serif font-bold text-[#e6dcc8]">
+                    {CHARACTER_CLASSES[saveSummary.classId].name} · Rang {saveSummary.rank} · Arme +{saveSummary.weaponUpgradeTier}
+                  </div>
+                  <div className="tabular-nums">
+                    Cycle {saveSummary.expeditionCycle} · Cartes {saveSummary.collectedComebackCount} · Reliques {saveSummary.relicsCount}/{RELIC_LIST.length} · Épreuves {saveSummary.purifiedWaysidesCount}/{ENCOUNTER_SITES.length} · Régions {saveSummary.regionsCount}/{Object.keys(WORLD_REGIONS).length}
                   </div>
                 </div>
               ) : (
-                <p className="text-xs italic text-parchment/60">Aucune sauvegarde</p>
+                <p className="text-xs italic text-parchment/60">Aucune sauvegarde V2.</p>
               )}
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={mode === 'CLASS_SELECT'}
+                  disabled={screenPhase !== 'playing'}
                   onClick={() => {
                     soundEngine.playUiClick();
                     saveExpedition(true);
                   }}
-                  title={
-                    mode === 'CLASS_SELECT'
-                      ? 'Démarrez une expédition avant de sauvegarder'
-                      : "Enregistrer l'avancée actuelle"
-                  }
-                  className="bd-button px-4 py-2 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-45"
+                  className="bd-button px-3.5 py-1.5 bg-[#c89b4b] text-[#090c0e] font-sans font-bold text-xs uppercase flex items-center gap-1.5 disabled:opacity-45"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Sauvegarder</span>
                 </button>
-
                 {confirmReset ? (
                   <>
                     <button
@@ -559,18 +594,15 @@ export const SettingsModal: React.FC = () => {
                         setConfirmReset(false);
                         toggleSettings(false);
                       }}
-                      className="bd-button px-3.5 py-2 bg-[#7a1e1e] hover:bg-[#992626] border-[#d95b5b] text-red-100 font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5"
+                      className="bd-button px-3 py-1.5 bg-[#7a1e1e] border-[#d95b5b] text-red-100 font-sans font-bold text-xs uppercase flex items-center gap-1.5"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Confirmer la suppression</span>
+                      <span>Confirmer</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        setConfirmReset(false);
-                      }}
-                      className="bd-button px-3 py-2 bg-[#14191d] hover:bg-[#1f262c] text-parchment/80 font-sans text-xs uppercase tracking-wider"
+                      onClick={() => setConfirmReset(false)}
+                      className="bd-button px-3 py-1.5 bg-[#14191d] text-parchment/80 font-sans text-xs uppercase"
                     >
                       Annuler
                     </button>
@@ -578,109 +610,27 @@ export const SettingsModal: React.FC = () => {
                 ) : (
                   <button
                     type="button"
-                    disabled={!saveSummary && mode === 'CLASS_SELECT'}
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setConfirmReset(true);
-                    }}
-                    title="Efface les sauvegardes locales v15 / v14 / v13 / v12"
-                    className="bd-button px-3.5 py-2 bg-[#171d20] hover:bg-[#4f1414]/80 border-[#5b3030] text-parchment/85 font-sans text-xs uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-40"
+                    onClick={() => setConfirmReset(true)}
+                    className="bd-button px-3 py-1.5 bg-[#171d20] border-[#5b3030] text-parchment/85 font-sans text-xs uppercase flex items-center gap-1.5"
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-[#cf6969]" />
                     <span>Réinitialiser</span>
                   </button>
                 )}
               </div>
-
-              <p className="text-[10.5px] font-sans text-parchment/55 leading-snug">
-                {confirmReset
-                  ? 'Attention : la suppression effacera définitivement toutes les sauvegardes locales (v15, v14, v13 et v12).'
-                  : 'Sauvegarde automatique en cours d’expédition (migration auto v12–v14 → v15 ; réinitialisation efface v15/v14/v13/v12).'}
-              </p>
             </div>
           </section>
 
-          {/* Gemini API Key Config (Optional secondary Parole libre tab) */}
-          <form onSubmit={handleSave} className="pt-4 border-t border-parchment/15 space-y-3">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="gemini-api-key"
-                className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Clé API Google Gemini (Parole libre · Optionnelle)</span>
-              </label>
-              <span
-                className={`px-2 py-0.5 text-[10px] font-sans font-bold uppercase border ${
-                  llmMode === 'hybrid'
-                    ? 'bg-[#5ccbc2]/15 text-[#5ccbc2] border-[#5ccbc2]/50'
-                    : 'bg-[#c89b4b]/15 text-[#c89b4b] border-[#c89b4b]/40'
-                }`}
-              >
-                Actif : {llmMode === 'hybrid' ? 'Gemini 2.0 Flash Live' : 'Cerveau Local'}
-              </span>
+          {/* Controls */}
+          <section className="pt-3 border-t border-parchment/15 space-y-2">
+            <div className="text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
+              Commandes ({isGamepad ? 'Manette' : layout.toUpperCase()})
             </div>
-
-            <p className="text-xs leading-relaxed text-parchment/75">
-              Les entretiens principaux avec Yann, Katell et Frère Ronan fonctionnent 100%
-              hors-ligne. Une clé Gemini optionnelle (stockée localement) enrichit l&apos;onglet
-              secondaire <em>Parole libre</em> avec l&apos;improvisation temps réel.
-            </p>
-
-            <input
-              id="gemini-api-key"
-              type="password"
-              value={draftKey}
-              onChange={(e) => setDraftKey(e.target.value)}
-              placeholder="AIzaSy…"
-              autoComplete="off"
-              className="w-full px-3 py-2 bg-[#07090b] border border-[#343c40] text-sm font-sans text-parchment placeholder:text-parchment/35 focus:outline-none focus:border-[#5ccbc2]"
-            />
-
-            <div className="flex items-center gap-2">
-              <button
-                type="submit"
-                className="bd-button px-4 py-2 bg-[#5ccbc2] hover:bg-[#77dcd4] text-[#090c0e] font-sans font-bold text-xs uppercase tracking-wider flex items-center gap-1.5"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Enregistrer</span>
-              </button>
-              {geminiApiKey && (
-                <button
-                  type="button"
-                  onClick={handleClear}
-                  className="bd-button px-3 py-2 bg-[#171d20] hover:bg-[#4f1414]/80 text-parchment/85 font-sans text-xs uppercase tracking-wider flex items-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Effacer</span>
-                </button>
-              )}
-            </div>
-          </form>
-
-          {/* Controls Reference (auto-reflects AZERTY / QWERTY / Gamepad) */}
-          <section className="pt-4 border-t border-parchment/15 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-semibold">
-                {isGamepad ? (
-                  <Gamepad2 className="w-4 h-4 text-[#5ccbc2]" />
-                ) : (
-                  <Keyboard className="w-4 h-4" />
-                )}
-                <span>
-                  Référence des commandes (
-                  {isGamepad ? 'Manette' : layout.toUpperCase()})
-                </span>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-sans">
-              {controlsLegend.map(([key, desc]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#090c0e]/80 border border-parchment/10"
-                >
-                  <kbd className="text-[#c89b4b] font-semibold shrink-0">{key}</kbd>
-                  <span className="text-parchment/75 text-right">{desc}</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] font-sans">
+              {controlsLegend.map(([k, v]) => (
+                <div key={k} className="flex items-center justify-between gap-2 px-2 py-1 bg-[#090c0e] border border-parchment/10">
+                  <kbd className="text-[#c89b4b] font-semibold shrink-0">{k}</kbd>
+                  <span className="text-parchment/75 text-right">{v}</span>
                 </div>
               ))}
             </div>

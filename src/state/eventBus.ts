@@ -1,4 +1,4 @@
-import type { PierId } from '../config/crozonWorld';
+import type { NpcId, PierId, PlateId } from '../config/worldContract';
 
 export type GameEventMap = {
   RUNE_ACTIVATED: { classId: string; perfectCount: number };
@@ -18,6 +18,7 @@ export type GameEventMap = {
   TOAST: { text: string; tone?: 'info' | 'cyan' | 'amber' | 'danger' };
   BATTLE_STARTED: { isStoryEncounter: boolean };
   BATTLE_ENDED: { victory: boolean; isStoryEncounter: boolean };
+  BATTLE_RETREATED: { veilPenalty: number; cargoLostPct: number };
   BATTLE_PARRY: { counterTriggered: boolean };
   BATTLE_DODGE: undefined;
   BATTLE_QTE_HIT: { perfect: boolean };
@@ -36,6 +37,12 @@ export type GameEventMap = {
   RANK_UP: { prevRank: number; nextRank: number; title: string };
   CONSUMABLE_USED: { id: string; inBattle: boolean };
   WAYSIDE_PURIFIED: { siteId: string; name: string };
+  SCENE_PLATE_ENTERED: { plateId: PlateId };
+  ROAST_DUEL_ENDED: { npcId: NpcId; result: 'win' | 'lose' };
+  EXTRACTION_BANKED: { essenceBanked: number; cycle: number };
+  SHIPWRECKED: { essenceLost: number; cycle: number };
+  HAVRE_UPGRADE_PURCHASED: { id: string };
+  VEIL_TIER_CHANGED: { tier: 'crachin' | 'grain' | 'glas' };
 };
 
 type Listener<T> = (payload: T) => void;

@@ -1,0 +1,12 @@
+name = "penn-ar-bed-roast-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+GEMINI_MODEL = "gemini-2.5-flash"
+ALLOWED_ORIGINS = "https://yankiuxo.github.io,https://*.itch.io,https://*.hwcdn.net,http://localhost:5173,http://localhost:4173"
+RATE_LIMIT_MAX_REQUESTS = "20"
+RATE_LIMIT_WINDOW_MS = "3600000"
+
+# Store the Gemini API key as a Cloudflare secret (NEVER put it in [vars]):
+#   npx wrangler secret put GEMINI_API_KEY

@@ -1,8 +1,24 @@
 import { countFinistereSeals } from './bounties';
 import { ClassId } from './classes';
-import { WaysideSiteId } from './crozonWorld';
+import type { WaysideSiteId } from './worldContract';
 import { RelicId } from './relics';
-import type { YannMood, YannSecret, YannState } from '../state/gameStore';
+
+export type YannMood = 'wary' | 'guarded' | 'intrigued' | 'trusting' | 'hostile';
+
+export interface YannSecret {
+  id: 'ys_bell_location' | 'open_sea_passage' | 'chapel_relic';
+  title: string;
+  status: 'locked' | 'hinted' | 'revealed';
+}
+
+export interface YannState {
+  trust: number;
+  suspicion: number;
+  mood: YannMood;
+  secrets: YannSecret[];
+  episodicMemory: string[];
+  turnCount: number;
+}
 
 export type YannNodeId =
   | 'root'

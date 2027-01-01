@@ -1,0 +1,30 @@
+{
+  "id": "cliff_menhir",
+  "kind": "vista",
+  "palette": [
+    "#1a2228",
+    "#43535c",
+    "#74837d",
+    "#58e8df",
+    "#f0b454"
+  ],
+  "weather": "coastal_mist",
+  "base": "base.webp",
+  "fxMask": "fx_mask.webp",
+  "lights": [
+    {
+      "x": 0.21,
+      "y": 0.39,
+      "color": "#58e8df",
+      "radius": 0.2,
+      "flicker": 0.22
+    },
+    {
+      "x": 0.37,
+      "y": 0.61,
+      "color": "#ffb84d",
+      "radius": 0.1,
+      "flicker": 0.25
+    }
+  ]
+}

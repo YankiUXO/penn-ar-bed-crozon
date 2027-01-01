@@ -115,8 +115,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           </div>
 
           <div className="flex items-center justify-between text-[10px] font-sans uppercase tracking-[0.18em] text-[#ded5c3]/50">
-            <span>Le Finistère Vivant · V15</span>
-            <span>Relief réel du Finistère · 100% hors-ligne</span>
+            <span>V2 HD-2D · La Veille de Crozon</span>
+            <span>Rade de Crozon · 100% hors-ligne</span>
           </div>
         </div>
       </div>

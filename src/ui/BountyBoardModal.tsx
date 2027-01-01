@@ -15,7 +15,7 @@ import {
   countFinistereSeals,
   getBountyStatus,
 } from '../config/bounties';
-import { WORLD_REGIONS } from '../config/crozonWorld';
+import { WORLD_REGIONS } from '../config/worldContract';
 import { RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useGameStore } from '../state/gameStore';

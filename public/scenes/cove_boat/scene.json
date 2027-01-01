@@ -1,0 +1,85 @@
+{
+  "id": "cove_boat",
+  "kind": "vista",
+  "palette": [
+    "#162026",
+    "#374b52",
+    "#6c7f80",
+    "#f2b254",
+    "#8db4b0"
+  ],
+  "weather": "storm_sea",
+  "base": "base.webp",
+  "fxMask": "fx_mask.webp",
+  "lights": [
+    {
+      "x": 0.54,
+      "y": 0.45,
+      "color": "#ffbd59",
+      "radius": 0.16,
+      "flicker": 0.25
+    },
+    {
+      "x": 0.4,
+      "y": 0.94,
+      "color": "#f6a945",
+      "radius": 0.12,
+      "flicker": 0.3
+    },
+    {
+      "x": 0.71,
+      "y": 0.25,
+      "color": "#f2c478",
+      "radius": 0.13,
+      "flicker": 0.15
+    }
+  ],
+  "hotspots": [
+    {
+      "id": "npc:yann",
+      "label": "Yann le Veilleur",
+      "poly": [
+        [
+          0.41,
+          0.45
+        ],
+        [
+          0.56,
+          0.45
+        ],
+        [
+          0.56,
+          0.69
+        ],
+        [
+          0.41,
+          0.69
+        ]
+      ],
+      "action": "npc:yann"
+    },
+    {
+      "id": "exit:crozon_rade",
+      "label": "Retourner à la Rade",
+      "poly": [
+        [
+          0.03,
+          0.58
+        ],
+        [
+          0.33,
+          0.58
+        ],
+        [
+          0.33,
+          0.94
+        ],
+        [
+          0.03,
+          0.94
+        ]
+      ],
+      "action": "exit:crozon_rade"
+    }
+  ]
+}

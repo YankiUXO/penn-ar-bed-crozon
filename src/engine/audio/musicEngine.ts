@@ -213,11 +213,11 @@ class MusicEngine {
     const initial = useGameStore.getState();
     this.volume = clamp(initial.musicVolume, 0, 1);
     this.muted = initial.musicMuted;
-    this.dialogueMuffled = initial.mode === 'DIALOGUE';
+    this.dialogueMuffled = initial.activeNpcId !== null;
 
     useGameStore.subscribe((state, prevState) => {
-      if (state.mode !== prevState.mode) {
-        const nextMuffled = state.mode === 'DIALOGUE';
+      if (state.activeNpcId !== prevState.activeNpcId) {
+        const nextMuffled = state.activeNpcId !== null;
         if (nextMuffled !== this.dialogueMuffled) {
           this.dialogueMuffled = nextMuffled;
           this.updateThemeFilter();
