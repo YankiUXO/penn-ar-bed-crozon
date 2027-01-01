@@ -364,6 +364,44 @@ export class AssetCache {
     const uniqueNpcs = Array.from(new Set(resolvedNpcs));
 
     const queue: Array<() => Promise<unknown>> = [];
+    // Living-world shared atlases & directional sprite sheets (hits cache instantaneously if already pinned)
+    queue.push(() => this.loadJson('biomes/crozon_coast/props_ext_atlas.json').catch(() => null));
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/props_ext_atlas.webp', {
+        colorKind: 'srgb',
+        anisotropy: 4,
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/props_ext_normal.webp', {
+        colorKind: 'linear',
+        anisotropy: 4,
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/fx_anim_sheet.webp', {
+        colorKind: 'srgb',
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() => this.loadJson('characters/boat/boat_manifest.json').catch(() => null));
+    queue.push(() =>
+      this.loadTexture('characters/boat/boat_sheet.webp', {
+        colorKind: 'srgb',
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadJson(`characters/${activeHeroClass}/overworld_manifest.json`).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture(`characters/${activeHeroClass}/overworld_sheet.webp`, {
+        colorKind: 'srgb',
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
     for (const pid of uniquePlates) {
       queue.push(() => this.loadJson(`scenes/${pid}/scene.json`).catch(() => null));
       queue.push(() =>

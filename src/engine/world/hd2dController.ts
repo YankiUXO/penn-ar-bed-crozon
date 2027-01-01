@@ -1,3 +1,4 @@
+import { getDayPhase } from '../../config/atmosphere';
 import {
   LORE_STELES,
   getWorldRegion,
@@ -467,6 +468,7 @@ export class Hd2dController {
 
     runtimeState.boat.lastRowResult = quality;
     runtimeState.boat.lastRowTimer = 0.7;
+    this.worldScene.triggerRowStroke();
     const nextBilge = Math.max(0, Math.min(100, store.boatBilge + bilgeDelta));
     runtimeState.boat.waterLevel = nextBilge;
 
@@ -530,6 +532,11 @@ export class Hd2dController {
     }
     if (inputMag > 0.1) {
       this.moveGoal = null;
+    }
+
+    const { thunderJustTriggered } = store.tickAtmosphere(dt, this.map.zoneId);
+    if (thunderJustTriggered) {
+      this.worldScene.notifyThunder();
     }
 
     this.reefHitCooldown = Math.max(0, this.reefHitCooldown - dt);
@@ -772,18 +779,20 @@ export class Hd2dController {
       soundEngine.setAmbienceMix(region.defaultAmbience);
     }
 
-    // 2. Veil pressure & lantern oil economy
+    // 2. Veil pressure & lantern oil economy (nighttime halves sanctuary calm & deepens unlit darkness)
+    const isNight = getDayPhase(runtimeState.atmosphere.worldTimeHours) === 'nuit';
     const inKerYs = this.map.zoneId === 'crozon_rade' && region.id === 'hamlet' && !isBoat;
     if (inKerYs) {
       if (store.veilPressure > 0) {
-        store.adjustVeilPressure(-dt * 4.5);
+        store.adjustVeilPressure(-dt * (isNight ? 2.25 : 4.5));
       }
       if (store.lanternOil < 100) {
         store.refillLanternOil(dt * 26);
       }
     } else {
       const inFog = runtimeState.seaFogDensity > 0.15;
-      const veilRate = (isBoat ? 0.72 : 0.40) + (inFog ? 1.85 : 0) + (store.lanternOn ? 0 : 0.55);
+      const unlitPenalty = store.lanternOn ? 0 : isNight ? 1.1 : 0.55;
+      const veilRate = (isBoat ? 0.72 : 0.40) + (inFog ? 1.85 : 0) + unlitPenalty;
       if (elapsedSec % 1.0 < dt * 1.05) {
         store.adjustVeilPressure(veilRate);
       }
