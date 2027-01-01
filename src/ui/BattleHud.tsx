@@ -402,7 +402,7 @@ export const BattleHud: React.FC = () => {
         </div>
       )}
 
-      {/* TOP BAR: Compact Encounter Header + Roast Pill + 1-3 Enemy Cards */}
+      {/* TOP BAR: Compact Encounter Header + Top-Margin Callout Banner + Enemy Cards Anchored Above Slots */}
       <div className="flex flex-col gap-2">
         <div className="flex items-start justify-between gap-2">
           {/* Left Meta */}
@@ -412,21 +412,21 @@ export const BattleHud: React.FC = () => {
                 Tour {battle.turnNumber}
               </span>
               <span className="text-parchment/40">·</span>
-              <span className="text-[#9ce3dc] uppercase text-[10px]">
+              <span className="text-[#9ce3dc] uppercase text-[10.5px]">
                 {battle.plateId === 'sea_battle'
                   ? 'En mer'
                   : battle.plateId === 'pen_hir_combat'
                     ? 'Pen-Hir'
                     : 'Dolmen'}
               </span>
-              <span className="px-1.5 py-[1px] bg-[#0b0e10] border border-[#3a4348] text-[9.5px] text-parchment/75">
+              <span className="px-1.5 py-[1px] bg-[#0b0e10] border border-[#3a4348] text-[10px] text-parchment/80">
                 {diffCfg.label}
               </span>
             </div>
 
             {activeRoastBuff && (
               <span
-                className={`px-2 py-1 border text-[10px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1 ${
+                className={`px-2 py-1 border text-[10.5px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1 ${
                   activeRoastBuff === 'verbe_tranchant'
                     ? 'bg-[#21190a]/95 border-[#e6c47c] text-[#f5d88f]'
                     : 'bg-[#2e1214]/95 border-[#e05252] text-[#fca5a5]'
@@ -437,6 +437,26 @@ export const BattleHud: React.FC = () => {
                   ? 'Verbe Tranchant (+1 PA T1)'
                   : 'Risée du Port (-1 PA T1)'}
               </span>
+            )}
+          </div>
+
+          {/* Center Top-Margin Callout Banner (TOUR X — À VOUS, strictly ABOVE enemy bodies) */}
+          <div className="hidden md:flex flex-1 justify-center items-center px-2 min-h-[28px]">
+            {calloutVisible && battle.callout && battle.phase !== 'VICTORY' && battle.phase !== 'DEFEAT' && (
+              <div
+                key={battle.callout.seq}
+                className={`bd-panel px-4 py-1 border-y-2 border-x font-serif text-xs md:text-sm font-extrabold uppercase tracking-[0.16em] whitespace-nowrap ${
+                  battle.callout.tone === 'gold'
+                    ? 'border-[#e6c47c] text-[#f5d88f]'
+                    : battle.callout.tone === 'crimson'
+                      ? 'border-[#e05252] text-[#fca5a5]'
+                      : battle.callout.tone === 'cyan'
+                        ? 'border-[#5ccbc2] text-[#98f5eb]'
+                        : 'border-[#6d787f] text-[#e6dcc8]'
+                }`}
+              >
+                {battle.callout.text}
+              </div>
             )}
           </div>
 
@@ -482,8 +502,28 @@ export const BattleHud: React.FC = () => {
           </div>
         </div>
 
-        {/* Compact 1-3 Enemy Cards Row */}
-        <div className="flex flex-wrap justify-center gap-2">
+        {/* Mobile Callout Banner (above enemy cards) */}
+        {calloutVisible && battle.callout && battle.phase !== 'VICTORY' && battle.phase !== 'DEFEAT' && (
+          <div className="flex md:hidden justify-center">
+            <div
+              key={battle.callout.seq}
+              className={`bd-panel px-4 py-1 border-y-2 border-x font-serif text-xs font-extrabold uppercase tracking-[0.14em] whitespace-nowrap ${
+                battle.callout.tone === 'gold'
+                  ? 'border-[#e6c47c] text-[#f5d88f]'
+                  : battle.callout.tone === 'crimson'
+                    ? 'border-[#e05252] text-[#fca5a5]'
+                    : battle.callout.tone === 'cyan'
+                      ? 'border-[#5ccbc2] text-[#98f5eb]'
+                      : 'border-[#6d787f] text-[#e6dcc8]'
+              }`}
+            >
+              {battle.callout.text}
+            </div>
+          </div>
+        )}
+
+        {/* Enemy Status Plates — thick inked HP & Break bars anchored over right-stage enemy slots */}
+        <div className="mt-1 lg:mt-4 w-full lg:w-[64%] lg:self-end lg:mr-3 flex flex-wrap justify-center gap-2.5">
           {battle.enemies.map((enemy, idx) => {
             const isSelected = idx === battle.selectedTargetIndex && enemy.alive;
             const eHpPct = Math.max(0, Math.min(100, (enemy.hp / Math.max(1, enemy.maxHp)) * 100));
@@ -502,50 +542,72 @@ export const BattleHud: React.FC = () => {
                     selectBattleTarget(idx);
                   }
                 }}
-                className={`pointer-events-auto text-left px-2.5 py-1.5 border transition-all min-w-[180px] max-w-[260px] flex-1 ${
+                className={`pointer-events-auto bd-panel text-left px-3 py-2 border-2 transition-all min-w-[195px] max-w-[280px] flex-1 ${
                   !enemy.alive
-                    ? 'bg-[#090c0e]/50 border-[#23292d] opacity-40'
+                    ? 'opacity-40 border-[#252c30]'
                     : isSelected
-                      ? 'bg-[#121619]/95 border-[#e6c47c] ring-1 ring-[#e6c47c]/65 shadow-[0_0_14px_rgba(230,196,124,0.22)]'
-                      : 'bg-[#0b0e11]/90 border-[#343e44] hover:border-[#6a777e]'
+                      ? 'border-[#e6c47c] shadow-[0_0_16px_rgba(230,196,124,0.28)]'
+                      : 'border-[#38434a] hover:border-[#8a7654]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1.5 text-[11px]">
-                  <span className="font-serif font-bold text-[#ece3d0] truncate flex items-center gap-1">
-                    {isSelected && <Crosshair className="w-3 h-3 text-[#e6c47c] shrink-0" />}
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-serif font-bold text-[#f2e8d2] truncate flex items-center gap-1.5">
+                    {isSelected && <Crosshair className="w-3.5 h-3.5 text-[#e6c47c] shrink-0" />}
                     <span className="truncate">{enemy.name}</span>
                   </span>
-                  <span className="text-[10px] font-sans font-bold text-parchment/75 tabular-nums shrink-0">
+                  <span className="text-[11px] font-sans font-bold text-[#ece3d0] tabular-nums shrink-0">
                     {enemy.hp}/{enemy.maxHp}
                   </span>
                 </div>
 
-                {/* HP */}
-                <div className="h-1.5 w-full bg-[#06080a] border border-black mt-1 overflow-hidden">
+                {/* Thick Inked HP Bar (12px) */}
+                <div className="h-3 w-full bg-[#06080a] border border-black mt-1.5 overflow-hidden">
                   <div
                     className={`h-full transition-all duration-150 ${
-                      enemy.isBoss ? 'bg-[#b91c1c]' : 'bg-[#a33030]'
+                      enemy.isBoss
+                        ? 'bg-gradient-to-r from-[#7f1d1d] to-[#dc2626]'
+                        : 'bg-gradient-to-r from-[#6e2121] to-[#c94141]'
                     }`}
                     style={{ width: `${eHpPct}%` }}
                   />
                 </div>
-                {/* Break Gauge */}
-                <div className="h-1 w-full bg-[#06080a] border border-black mt-0.5 overflow-hidden">
+
+                {/* Thick Readable Break Gauge (10px) with inked quarter notches */}
+                <div className="relative h-2.5 w-full bg-[#06080a] border border-[#2d383e] mt-1 overflow-hidden">
                   <div
                     className={`h-full transition-all duration-150 ${
-                      enemy.broken ? 'bg-[#f2c86e]' : 'bg-[#5ccbc2]'
+                      enemy.broken
+                        ? 'bg-gradient-to-r from-[#c89b4b] to-[#f2d68d]'
+                        : 'bg-gradient-to-r from-[#2c8c86] to-[#5ccbc2]'
                     }`}
                     style={{ width: `${enemy.broken ? 100 : eBreakPct}%` }}
                   />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-black/65"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/65"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-black/65"
+                  />
                 </div>
 
-                <div className="mt-1 flex items-center justify-between gap-1 text-[9.5px] font-sans">
-                  <span className="text-parchment/65 truncate">
+                <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[10.5px] font-sans">
+                  <span className={enemy.broken ? 'text-[#f2d68d] font-bold truncate' : 'text-parchment/80 truncate'}>
                     {enemy.broken
                       ? 'BRISÉ (Tour passé)'
                       : `${enemy.intentName}${enemy.intentBeats > 1 ? ` ×${enemy.intentBeats}` : ''}`}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
+                    {!enemy.broken && (
+                      <span className="text-[10px] text-[#9ce3dc] tabular-nums font-semibold">
+                        {enemy.breakGauge}/{enemy.maxBreak}
+                      </span>
+                    )}
                     {enemy.shieldHp > 0 && (
                       <span className="px-1 bg-[#10262b] border border-[#5ccbc2]/60 text-[#7ef2ea]">
                         +{enemy.shieldHp}
@@ -569,25 +631,8 @@ export const BattleHud: React.FC = () => {
         </div>
       </div>
 
-      {/* CENTER DYNAMIC BAND: Callout + Attack QTE + Enemy Defense Telegraph + Victory/Defeat */}
+      {/* CENTER DYNAMIC BAND: Attack QTE + Enemy Defense Telegraph + Victory/Defeat (No overlapping callout banner) */}
       <div className="flex flex-col items-center justify-center gap-2 my-auto">
-        {calloutVisible && battle.callout && battle.phase !== 'VICTORY' && battle.phase !== 'DEFEAT' && (
-          <div
-            key={battle.callout.seq}
-            className={`px-5 py-1 border-y font-serif text-sm md:text-base font-extrabold uppercase tracking-[0.18em] bg-[#07090b]/85 ${
-              battle.callout.tone === 'gold'
-                ? 'border-[#e6c47c] text-[#f5d88f]'
-                : battle.callout.tone === 'crimson'
-                  ? 'border-[#e05252] text-[#fca5a5]'
-                  : battle.callout.tone === 'cyan'
-                    ? 'border-[#5ccbc2] text-[#98f5eb]'
-                    : 'border-[#5c676d] text-[#d6ccb8]'
-            }`}
-          >
-            {battle.callout.text}
-          </div>
-        )}
-
         {/* Attack QTE Timing Bar */}
         {battle.phase === 'PLAYER_QTE' && qte?.active && (
           <div className="pointer-events-auto bd-panel-parchment px-4 py-2.5 w-[320px] sm:w-[380px] space-y-1.5">
@@ -633,7 +678,7 @@ export const BattleHud: React.FC = () => {
               >
                 {tele.attackName} · {tele.beatIndex + 1}/{tele.totalBeats}
               </span>
-              <span className="text-[10px] text-parchment/75">
+              <span className="text-[10.5px] text-parchment/80">
                 {isCrimson
                   ? `[${isGamepad ? 'B' : 'Espace'}] Esquive !`
                   : `[${isGamepad ? 'RB' : 'E / Clic D'}] Parer · [${isGamepad ? 'B' : 'Espace'}] Esquive`}
@@ -723,26 +768,26 @@ export const BattleHud: React.FC = () => {
         )}
       </div>
 
-      {/* BOTTOM STRIP: Target hint above bar + Compact Hero Vitals + Flat Zero-Submenu Command Bar */}
+      {/* BOTTOM STRIP: Sharp Inked Target Hint + Hero Vitals + 2-Group Command Bar (Actions / Tactique) */}
       <div className="pointer-events-auto flex flex-col gap-1.5">
         {battle.enemies.filter((e) => e.alive).length > 1 && battle.phase === 'PLAYER_MENU' && (
           <div className="pointer-events-none flex justify-center">
-            <span className="bg-slate-950/75 border border-slate-700/60 px-2.5 py-0.5 rounded text-[10px] font-sans text-parchment/85 shadow-[0_2px_6px_rgba(0,0,0,0.65)]">
+            <span className="bd-panel px-3 py-0.5 border-[#c89b4b]/55 text-[11px] font-sans text-[#ece3d0]">
               {glyph('target_prev')} / {glyph('target_next')} Changer de cible
             </span>
           </div>
         )}
 
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-end gap-2">
-          {/* Hero Vitals Compact */}
-          <div className="bd-panel-parchment px-2.5 py-2 lg:w-[228px] shrink-0 space-y-1.5">
+        <div className="flex flex-col xl:flex-row items-stretch xl:items-end gap-2">
+          {/* Hero Vitals Compact (HP numbers cleanly above bar — zero overlap) */}
+          <div className="bd-panel-parchment px-3 py-2 xl:w-[238px] shrink-0 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="font-serif text-xs font-bold text-[#f0e6d2] truncate">
+                <div className="font-serif text-xs font-bold text-[#f2e8d2] truncate">
                   {cls.name}{' '}
-                  <span className="text-[#c89b4b] font-sans text-[10px]">R{rank}</span>
+                  <span className="text-[#c89b4b] font-sans text-[11px]">R{rank}</span>
                 </div>
-                <div className="text-[9.5px] font-sans text-parchment/60 truncate">
+                <div className="text-[10.5px] font-sans text-parchment/70 truncate">
                   {weaponTitle}
                   {weaponStats.atkMultiplierBonus > 0
                     ? ` (+${Math.round(weaponStats.atkMultiplierBonus * 100)}%)`
@@ -757,21 +802,24 @@ export const BattleHud: React.FC = () => {
               </div>
             </div>
 
-            {/* HP Bar */}
+            {/* HP Label + Clean Bar (no text overlapping red fill) */}
             <div className="space-y-0.5">
-              <div className="relative h-2.5 bg-[#07090b] border border-black overflow-hidden">
+              <div className="flex items-center justify-between text-[11px] font-sans font-bold leading-none">
+                <span className="text-parchment/70 uppercase tracking-wider text-[10px]">Santé</span>
+                <span className="text-[#f2e8d2] tabular-nums">
+                  {Math.round(hp)} / {maxHp} PV
+                </span>
+              </div>
+              <div className="h-3 bg-[#07090b] border border-black overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-[#7f1d1d] to-[#c94a4a] transition-all duration-150"
                   style={{ width: `${hpPct}%` }}
                 />
-                <span className="absolute inset-0 flex items-center justify-center text-[9.5px] font-sans font-bold text-white drop-shadow-[0_1px_1px_#000] tabular-nums">
-                  {Math.round(hp)} / {maxHp} PV
-                </span>
               </div>
             </div>
 
             {/* AP Pips + Shield + Afflictions */}
-            <div className="flex items-center justify-between gap-1 text-[9.5px] font-sans">
+            <div className="flex items-center justify-between gap-1 text-[10.5px] font-sans">
               <div className="flex items-center gap-1">
                 {Array.from({ length: battle.maxAp }).map((_, i) => (
                   <span
@@ -785,7 +833,7 @@ export const BattleHud: React.FC = () => {
               <div className="flex items-center gap-1">
                 {battle.shieldHp > 0 && (
                   <span className="px-1 bg-[#10262b] border border-[#5ccbc2]/60 text-[#7ef2ea] inline-flex items-center gap-0.5">
-                    <ShieldCheck className="w-2.5 h-2.5" />
+                    <ShieldCheck className="w-3 h-3" />
                     {battle.shieldHp}
                   </span>
                 )}
@@ -795,151 +843,191 @@ export const BattleHud: React.FC = () => {
                     className="px-1 bg-[#2f1214] border border-[#d95b5b]/60 text-[#fca5a5] inline-flex items-center gap-0.5"
                     title={AFFLICTIONS_CATALOG[af].name}
                   >
-                    <AlertTriangle className="w-2.5 h-2.5" />
+                    <AlertTriangle className="w-3 h-3" />
                   </span>
                 ))}
               </div>
             </div>
           </div>
 
-          {/* Flat Zero-Submenu Command Bar */}
-          <div className="bd-panel p-1.5 flex-1 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-[0.9fr_1.45fr_1.45fr_1.55fr_0.82fr_0.88fr_0.78fr_0.78fr_0.84fr] gap-1 items-stretch">
-            {/* [1] Basic Attack */}
-            <button
-              type="button"
-              disabled={battle.phase !== 'PLAYER_MENU'}
-              onClick={() => battleController.chooseBasicAttack()}
-              className="bd-button px-2 py-1.5 bg-[#1b150c] hover:bg-[#2a2010] border-[#c89b4b]/75 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px]"
-            >
-              <div className="flex items-center justify-between text-[9px] font-sans font-bold text-[#e6c47c]">
-                <span>[1]</span>
-                <span>+1 PA</span>
+          {/* 2 Clear Visual Command Groups: Actions [1–4] & Tactique [G/L/C/V/F] */}
+          <div className="flex-1 flex flex-col lg:flex-row gap-2 items-stretch">
+            {/* GROUP 1: ACTIONS */}
+            <div className="bd-panel p-1.5 flex-[1.25] flex flex-col gap-1">
+              <div className="px-1 text-[10px] font-sans font-bold uppercase tracking-[0.18em] text-[#e6c47c]/85">
+                Actions
               </div>
-              <div className="font-serif text-[10.5px] font-bold text-[#f2e8d2] leading-tight flex items-center gap-1 whitespace-nowrap">
-                <Swords className="w-3 h-3 text-[#c89b4b] shrink-0" />
-                <span>Attaque</span>
-              </div>
-            </button>
-
-            {/* [2] [3] [4] Direct Class Skills — generous width, crisp wrap, zero ellipsis */}
-            {cls.battleSkills.map((sk, idx) => {
-              const locked = rank < (sk.unlockRank ?? 1);
-              const noAp = battle.ap < sk.apCost;
-              const disabled = battle.phase !== 'PLAYER_MENU' || locked || noAp;
-              return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 flex-1">
+                {/* [1] Basic Attack */}
                 <button
-                  key={sk.id}
                   type="button"
-                  disabled={disabled}
-                  onClick={() => battleController.chooseSkill(sk.id)}
-                  title={sk.description}
-                  className={`bd-button px-2 py-1.5 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px] ${
-                    locked
-                      ? 'bg-[#0e1114] border-[#2d353a]'
-                      : 'bg-[#0d1f23] hover:bg-[#143036] border-[#5ccbc2]/65'
-                  }`}
+                  disabled={battle.phase !== 'PLAYER_MENU'}
+                  onClick={() => battleController.chooseBasicAttack()}
+                  className="bd-button px-2.5 py-1.5 bg-[#20180d] hover:bg-[#312412] border-[#c89b4b]/80 text-left disabled:bg-[#171819] disabled:border-[#3e4246] disabled:text-[#a8adb0] flex flex-col justify-between min-h-[54px]"
                 >
-                  <div className="flex items-center justify-between text-[9px] font-sans font-bold">
-                    <span className="text-[#9ce3dc]">[{idx + 2}]</span>
-                    <span className="text-[#f2c86e]">
-                      {locked ? `R${sk.unlockRank}` : `${sk.apCost} PA`}
-                    </span>
+                  <div className="flex items-center justify-between text-[11px] font-sans font-bold text-[#e6c47c]">
+                    <span>[1]</span>
+                    <span>+1 PA</span>
                   </div>
-                  <div className="font-serif text-[10px] font-bold text-[#e8f7f5] leading-tight whitespace-normal">
-                    {sk.name}
+                  <div className="font-serif text-[11.5px] font-bold text-[#f5ebd4] leading-tight flex items-center gap-1.5 whitespace-nowrap">
+                    <Swords className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
+                    <span>Attaque</span>
                   </div>
                 </button>
-              );
-            })}
 
-            {/* [G] Guard */}
-            <button
-              type="button"
-              disabled={battle.phase !== 'PLAYER_MENU'}
-              onClick={() => battleController.chooseGuardFocus()}
-              className="bd-button px-1.5 py-1.5 bg-[#12191e] hover:bg-[#1b262e] border-[#64748b]/70 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px]"
-            >
-              <div className="flex items-center justify-between text-[9px] font-sans font-bold text-[#94a3b8]">
-                <span>[G]</span>
-                <span className="text-[#7ef2ea]">+2 PA</span>
+                {/* [2] [3] [4] Direct Class Skills — legible disabled contrast */}
+                {cls.battleSkills.map((sk, idx) => {
+                  const locked = rank < (sk.unlockRank ?? 1);
+                  const noAp = battle.ap < sk.apCost;
+                  const disabled = battle.phase !== 'PLAYER_MENU' || locked || noAp;
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => battleController.chooseSkill(sk.id)}
+                      title={
+                        locked
+                          ? `Rang ${sk.unlockRank} requis — ${sk.description}`
+                          : noAp
+                            ? `${sk.apCost} PA requis — ${sk.description}`
+                            : sk.description
+                      }
+                      className={`bd-button px-2.5 py-1.5 text-left flex flex-col justify-between min-h-[54px] ${
+                        locked
+                          ? 'bg-[#171a1d] border-[#454d54] text-[#b8c0c7] cursor-not-allowed'
+                          : noAp
+                            ? 'bg-[#161a1d] border-[#4f585e] text-[#c2cbd1] cursor-not-allowed'
+                            : disabled
+                              ? 'bg-[#151c20] border-[#465c61] text-[#b9cdcc] cursor-not-allowed'
+                              : 'bg-[#0e2226] hover:bg-[#16343a] border-[#5ccbc2]/75 text-[#eefbf9]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-sans font-bold">
+                        <span className={disabled ? 'text-[#9cb1b5]' : 'text-[#9ce3dc]'}>
+                          [{idx + 2}]
+                        </span>
+                        <span
+                          className={`px-1 border text-[10.5px] leading-tight ${
+                            locked
+                              ? 'bg-[#2a2216] border-[#96743c] text-[#ebd198]'
+                              : noAp
+                                ? 'bg-[#2f1a1b] border-[#b05858] text-[#f5b4b4]'
+                                : 'bg-[#1c160c] border-[#c89b4b]/70 text-[#f2c86e]'
+                          }`}
+                        >
+                          {locked ? `R${sk.unlockRank}` : `${sk.apCost} PA`}
+                        </span>
+                      </div>
+                      <div
+                        className={`font-serif text-[11px] font-bold leading-tight whitespace-normal ${
+                          disabled ? 'text-[#d1d7db]' : 'text-[#eefbf9]'
+                        }`}
+                      >
+                        {sk.name}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-              <div className="font-serif text-[10.5px] font-bold text-[#e6dcc8] flex items-center gap-1 whitespace-nowrap">
-                <Shield className="w-3 h-3 text-[#94a3b8] shrink-0" />
-                <span>Garde</span>
-              </div>
-            </button>
+            </div>
 
-            {/* [L] Lantern */}
-            <button
-              type="button"
-              disabled={battle.phase !== 'PLAYER_MENU' || !canLantern}
-              onClick={() => battleController.chooseLanternHeal()}
-              className="bd-button px-1.5 py-1.5 bg-[#1e180c] hover:bg-[#2d2411] border-[#d9a23b]/70 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px]"
-            >
-              <div className="flex items-center justify-between text-[9px] font-sans font-bold text-[#f2c86e]">
-                <span>[L]</span>
-                <span>×{lanternCharges}</span>
+            {/* GROUP 2: TACTIQUE */}
+            <div className="bd-panel p-1.5 flex-[1.12] flex flex-col gap-1 min-w-0">
+              <div className="px-1 text-[10px] font-sans font-bold uppercase tracking-[0.18em] text-[#9ce3dc]/85">
+                Tactique
               </div>
-              <div className="font-serif text-[10.5px] font-bold text-[#f5ebd4] flex items-center gap-1 whitespace-nowrap">
-                <Flame className="w-3 h-3 text-[#f2a93b] shrink-0" />
-                <span>Lanterne</span>
-              </div>
-            </button>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 flex-1">
+                {/* [G] Guard */}
+                <button
+                  type="button"
+                  disabled={battle.phase !== 'PLAYER_MENU'}
+                  onClick={() => battleController.chooseGuardFocus()}
+                  className="bd-button px-1.5 py-1.5 bg-[#12191e] hover:bg-[#1c2831] border-[#64748b]/75 text-left disabled:bg-[#16191c] disabled:border-[#3e4449] disabled:text-[#a9b1b8] flex flex-col justify-between min-h-[54px] min-w-0"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-sans font-bold">
+                    <span className="text-[#cbd5e1]">[G]</span>
+                    <span className="text-[#7ef2ea]">+2 PA</span>
+                  </div>
+                  <div className="font-serif text-[11px] font-bold text-[#ece3d0] flex items-center gap-1 whitespace-nowrap">
+                    <Shield className="w-3 h-3 text-[#94a3b8] shrink-0" />
+                    <span>Garde</span>
+                  </div>
+                </button>
 
-            {/* [C] Cidre */}
-            <button
-              type="button"
-              disabled={battle.phase !== 'PLAYER_MENU' || cidreStock <= 0 || hp >= maxHp}
-              onClick={() => battleController.chooseConsumable('cidre_ker_ys')}
-              className="bd-button px-1.5 py-1.5 bg-[#18140d] hover:bg-[#261f14] border-[#b88b3d]/65 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px]"
-            >
-              <div className="flex items-center justify-between text-[9px] font-sans font-bold text-[#e6c47c]">
-                <span>[C]</span>
-                <span>×{cidreStock}</span>
-              </div>
-              <div className="font-serif text-[10.5px] font-bold text-[#efe6d2] flex items-center gap-1 whitespace-nowrap">
-                <FlaskConical className="w-3 h-3 text-[#e5a93c] shrink-0" />
-                <span>Cidre</span>
-              </div>
-            </button>
+                {/* [L] Lantern */}
+                <button
+                  type="button"
+                  disabled={battle.phase !== 'PLAYER_MENU' || !canLantern}
+                  onClick={() => battleController.chooseLanternHeal()}
+                  className="bd-button px-1.5 py-1.5 bg-[#20190c] hover:bg-[#312612] border-[#d9a23b]/75 text-left disabled:bg-[#171819] disabled:border-[#424340] disabled:text-[#b2afa8] flex flex-col justify-between min-h-[54px] min-w-0"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-sans font-bold text-[#f2c86e]">
+                    <span>[L]</span>
+                    <span>×{lanternCharges}</span>
+                  </div>
+                  <div className="font-serif text-[11px] font-bold text-[#f5ebd4] flex items-center gap-1 whitespace-nowrap">
+                    <Flame className="w-3 h-3 text-[#f2a93b] shrink-0" />
+                    <span>Lanterne</span>
+                  </div>
+                </button>
 
-            {/* [V] Alt Consumable */}
-            <button
-              type="button"
-              disabled={battle.phase !== 'PLAYER_MENU' || altStock <= 0}
-              onClick={() => battleController.chooseConsumable(altConsumableId)}
-              className="bd-button px-1.5 py-1.5 bg-[#11191d] hover:bg-[#19262c] border-[#5ccbc2]/55 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px]"
-            >
-              <div className="flex items-center justify-between text-[9px] font-sans font-bold text-[#9ce3dc]">
-                <span>[V]</span>
-                <span>×{altStock}</span>
-              </div>
-              <div className="font-serif text-[10.5px] font-bold text-[#e6dcc8] flex items-center gap-1 whitespace-nowrap">
-                <Wind className="w-3 h-3 text-[#7de0d8] shrink-0" />
-                <span>{altMeta.shortLabel}</span>
-              </div>
-            </button>
+                {/* [C] Cidre */}
+                <button
+                  type="button"
+                  disabled={battle.phase !== 'PLAYER_MENU' || cidreStock <= 0 || hp >= maxHp}
+                  onClick={() => battleController.chooseConsumable('cidre_ker_ys')}
+                  className="bd-button px-1.5 py-1.5 bg-[#1b150d] hover:bg-[#2a2114] border-[#b88b3d]/70 text-left disabled:bg-[#171819] disabled:border-[#424340] disabled:text-[#b2afa8] flex flex-col justify-between min-h-[54px] min-w-0"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-sans font-bold text-[#e6c47c]">
+                    <span>[C]</span>
+                    <span>×{cidreStock}</span>
+                  </div>
+                  <div className="font-serif text-[11px] font-bold text-[#f2e8d2] flex items-center gap-1 whitespace-nowrap">
+                    <FlaskConical className="w-3 h-3 text-[#e5a93c] shrink-0" />
+                    <span>Cidre</span>
+                  </div>
+                </button>
 
-            {/* [F] Retreat */}
-            <button
-              type="button"
-              disabled={battle.phase !== 'PLAYER_MENU'}
-              onClick={() => {
-                soundEngine.playUiClick();
-                retreatFromBattle();
-              }}
-              title="Fuir le combat (+20 Voile, -25% cargaison non banquée)"
-              className="bd-button px-1.5 py-1.5 bg-[#241113] hover:bg-[#38181b] border-[#b84646]/70 text-left disabled:opacity-40 flex flex-col justify-between min-h-[52px]"
-            >
-              <div className="flex items-center justify-between text-[9px] font-sans font-bold text-[#fca5a5]">
-                <span>[F]</span>
-                <span>+20V</span>
+                {/* [V] Alt Consumable */}
+                <button
+                  type="button"
+                  disabled={battle.phase !== 'PLAYER_MENU' || altStock <= 0}
+                  onClick={() => battleController.chooseConsumable(altConsumableId)}
+                  className="bd-button px-1.5 py-1.5 bg-[#11191d] hover:bg-[#1a282f] border-[#5ccbc2]/60 text-left disabled:bg-[#171a1c] disabled:border-[#41494d] disabled:text-[#aeb6ba] flex flex-col justify-between min-h-[54px] min-w-0"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-sans font-bold text-[#9ce3dc]">
+                    <span>[V]</span>
+                    <span>×{altStock}</span>
+                  </div>
+                  <div className="font-serif text-[11px] font-bold text-[#e6dcc8] flex items-center gap-1 whitespace-nowrap">
+                    <Wind className="w-3 h-3 text-[#7de0d8] shrink-0" />
+                    <span>{altMeta.shortLabel}</span>
+                  </div>
+                </button>
+
+                {/* [F] Retreat */}
+                <button
+                  type="button"
+                  disabled={battle.phase !== 'PLAYER_MENU'}
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    retreatFromBattle();
+                  }}
+                  title="Fuir le combat (Voile +20, -25% cargaison en cale)"
+                  className="bd-button px-1.5 py-1.5 bg-[#261114] hover:bg-[#3a191d] border-[#c44d4d]/75 text-left disabled:bg-[#191516] disabled:border-[#473b3c] disabled:text-[#b5a3a5] flex flex-col justify-between min-h-[54px] min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10.5px] font-sans font-bold text-[#fca5a5] whitespace-nowrap">
+                    <span>[F]</span>
+                    <span>Voile +20</span>
+                  </div>
+                  <div className="font-serif text-[11px] font-bold text-[#ffd6d6] flex items-center gap-1 whitespace-nowrap">
+                    <LogOut className="w-3 h-3 text-[#e05252] shrink-0" />
+                    <span>Retraite</span>
+                  </div>
+                </button>
               </div>
-              <div className="font-serif text-[10.5px] font-bold text-[#ffd6d6] flex items-center gap-1 whitespace-nowrap">
-                <LogOut className="w-3 h-3 text-[#e05252] shrink-0" />
-                <span>Retraite</span>
-              </div>
-            </button>
+            </div>
           </div>
         </div>
       </div>

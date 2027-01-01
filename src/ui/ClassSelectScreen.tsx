@@ -132,18 +132,18 @@ export const ClassSelectScreen: React.FC = () => {
           </div>
 
           <div className="flex items-baseline justify-between gap-2">
-            <h1 className="font-serif text-xl font-extrabold tracking-[0.05em] text-[#e6dcc8]">
+            <h1 className="font-serif text-xl font-extrabold tracking-[0.05em] text-[#ece2ce]">
               LIGNÉE DU VEILLEUR
             </h1>
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-sans uppercase tracking-[0.16em] text-[#c89b4b]">
+            <span className="inline-flex items-center gap-1 text-[10px] font-sans uppercase tracking-[0.18em] text-[#c89b4b]">
               <Compass className="w-3 h-3" />
-              V2 HD-2D
+              Finistère · XIVe
             </span>
           </div>
         </header>
 
-        {/* 2x2 Grid: 4 Playable Classes */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* 2x2 Grid: 4 Playable Classes with Expressive Inked Portraits */}
+        <div className="grid grid-cols-2 gap-2.5">
           {CLASS_LIST.map((cls) => {
             const isSelected = cls.id === effectiveSelectedId;
             return (
@@ -151,42 +151,43 @@ export const ClassSelectScreen: React.FC = () => {
                 key={cls.id}
                 type="button"
                 onClick={() => handleSelect(cls.id)}
-                className={`text-left p-2 border transition-all relative ${
+                className={`bd-button text-left p-2 transition-all relative flex flex-col gap-1.5 ${
                   isSelected
-                    ? 'bg-[#12181c]/95 border-[#c89b4b] ring-1 ring-[#c89b4b]/70 shadow-[0_0_16px_rgba(200,155,75,0.20)]'
-                    : 'bg-[#0b0e10]/85 border-[#2d3539] hover:border-[#6a7377]'
+                    ? 'bg-[#1a1610]/95 border-[#e6c47c] ring-1 ring-[#c89b4b]/80 shadow-[0_0_18px_rgba(200,155,75,0.24)]'
+                    : 'bg-[#0d1114]/90 border-[#2e363a] hover:border-[#786549]'
                 }`}
               >
-                <div className="flex items-center gap-2 mb-1">
-                  <div
-                    className="w-10 h-10 border border-[#4a5256] overflow-hidden shrink-0"
-                    style={{
-                      background:
-                        'radial-gradient(ellipse at 50% 42%, rgba(92, 130, 142, 0.35) 0%, rgba(26, 38, 44, 0.55) 55%, rgba(9, 12, 14, 0.92) 100%)',
-                    }}
-                  >
-                    <img
-                      src={getPortraitUrl(cls.id)}
-                      alt={cls.name}
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1">
-                      <ClassIcon id={cls.id} />
-                      <span className="text-[9.5px] font-sans uppercase text-parchment/70 truncate">
-                        {cls.subtitle}
-                      </span>
-                    </div>
-                    <div className="font-serif text-[12.5px] font-bold text-[#ebe2cf] leading-tight truncate">
-                      {cls.name}
-                    </div>
-                  </div>
+                <div
+                  className={`relative w-full h-24 border overflow-hidden flex items-center justify-center ${
+                    isSelected ? 'border-[#c89b4b]/75' : 'border-[#394246]'
+                  }`}
+                  style={{
+                    background: isSelected
+                      ? 'radial-gradient(ellipse at 50% 42%, rgba(200, 155, 75, 0.24) 0%, rgba(28, 38, 44, 0.62) 55%, rgba(9, 12, 14, 0.96) 100%)'
+                      : 'radial-gradient(ellipse at 50% 42%, rgba(92, 130, 142, 0.28) 0%, rgba(22, 32, 38, 0.56) 58%, rgba(9, 12, 14, 0.96) 100%)',
+                  }}
+                >
+                  <img
+                    src={getPortraitUrl(cls.id)}
+                    alt={cls.name}
+                    className="w-full h-full object-contain scale-[1.28] translate-y-[10%] drop-shadow-[0_6px_12px_rgba(0,0,0,0.9)]"
+                  />
+                  <span className="absolute top-1 left-1 p-1 bg-[#0b0f12]/90 border border-[#3d474c]">
+                    <ClassIcon id={cls.id} />
+                  </span>
                 </div>
 
-                <div className="text-[9.5px] font-sans text-[#9ce3dc] flex items-center gap-1 truncate">
-                  <Sword className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
-                  <span className="truncate">{cls.weaponLabel}</span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[10px] font-sans uppercase tracking-wider text-parchment/75 truncate">
+                    {cls.subtitle}
+                  </div>
+                  <div className="font-serif text-[13px] font-bold text-[#f2e8d2] leading-tight truncate">
+                    {cls.name}
+                  </div>
+                  <div className="text-[10px] font-sans text-[#9ce3dc] flex items-center gap-1 truncate pt-0.5">
+                    <Sword className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
+                    <span className="truncate">{cls.weaponLabel}</span>
+                  </div>
                 </div>
               </button>
             );
@@ -213,7 +214,7 @@ export const ClassSelectScreen: React.FC = () => {
                 className="px-2 py-1 bg-[#0a0e11] border border-[#3a4a4e]/75 flex items-center justify-between gap-2 text-[11px]"
               >
                 <span className="font-serif font-bold text-[#ece3d0] truncate">{sk.name}</span>
-                <span className="px-1.5 py-[1px] bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[9px]">
+                <span className="px-1.5 py-[1px] bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[9.5px]">
                   {sk.apCost} PA
                 </span>
               </div>
@@ -264,14 +265,14 @@ export const ClassSelectScreen: React.FC = () => {
       {/* Right BD Portrait Showcase */}
       <div className="pointer-events-none hidden md:flex flex-col justify-center items-center flex-1 p-8">
         <div
-          className="relative p-5 border-2 border-[#c89b4b]/70 shadow-[0_14px_44px_rgba(0,0,0,0.88)] flex flex-col items-center gap-3 overflow-hidden"
+          className="relative p-5 border-2 border-[#c89b4b]/75 shadow-[0_14px_44px_rgba(0,0,0,0.88)] flex flex-col items-center gap-3 overflow-hidden"
           style={{
             background:
               'radial-gradient(ellipse at 50% 40%, rgba(92, 134, 146, 0.34) 0%, rgba(28, 42, 48, 0.56) 52%, rgba(9, 12, 14, 0.90) 100%)',
           }}
         >
           <div
-            className="relative w-52 h-52 flex items-center justify-center rounded-sm"
+            className="relative w-52 h-52 flex items-center justify-center"
             style={{
               background:
                 'radial-gradient(circle at 50% 46%, rgba(110, 162, 174, 0.24) 0%, rgba(24, 36, 42, 0.14) 60%, rgba(9, 12, 14, 0) 100%)',

@@ -176,10 +176,6 @@ export const TitleScreen: React.FC = () => {
     });
   }, [activateMenuItem, focusedIndex, handleOpenOptions, menuOrder]);
 
-  const baseUrl = import.meta.env.BASE_URL || './';
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  const emblemArtUrl = `${normalizedBase}art/cove-boat.webp`;
-
   const saveDifficulty = saveInfo
     ? getDifficultyConfig(saveInfo.summary.difficulty)
     : null;
@@ -196,49 +192,38 @@ export const TitleScreen: React.FC = () => {
       />
       <div className="pointer-events-none fixed inset-x-0 bottom-0 h-28 -z-10 bg-gradient-to-t from-[#050709]/90 to-transparent" />
 
-      {/* TOP STRIP: Era & Version Crest */}
+      {/* TOP STRIP: Diegetic Era Crest */}
       <div className="flex items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#080b0d]/90 border border-[#c89b4b]/50 text-[10px] font-sans uppercase tracking-[0.22em] text-[#e6c47c] shadow-[0_4px_14px_rgba(0,0,0,0.8)]">
+        <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#0b0f12]/90 border border-[#c89b4b]/55 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#e6c47c] shadow-[0_4px_14px_rgba(0,0,0,0.82)]">
           <Compass className="w-3.5 h-3.5 text-[#c89b4b]" />
-          <span>Finistère, XIVe siècle · Le Finistère Vivant</span>
-        </div>
-
-        <div className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 bg-[#080b0d]/80 border border-[#3a4246]/80 text-[10px] font-sans uppercase tracking-[0.18em] text-[#d6ccb8]/70">
-          <span>V2 HD-2D · La Veille de Crozon</span>
-          <span className="text-[#c89b4b]">·</span>
-          <span>100% Hors-Ligne</span>
+          <span>Finistère, XIVe siècle · Presqu&apos;île de Crozon</span>
         </div>
       </div>
 
-      {/* CENTER-LEFT: Title Medallion & Menu Actions */}
-      <div className="pointer-events-auto w-full max-w-[490px] space-y-5 my-auto py-2">
-        {/* Title Block with Franco-Belgian WebP Emblem Accent */}
-        <header className="space-y-2.5">
-          <div className="flex items-center gap-3.5">
-            <div className="relative w-16 h-16 shrink-0 border-2 border-[#c89b4b]/75 bg-[#0a0e10] overflow-hidden shadow-[0_0_20px_rgba(200,155,75,0.25),3px_4px_12px_rgba(0,0,0,0.9)]">
-              <img
-                src={emblemArtUrl}
-                alt="Crique de Crozon"
-                className="w-full h-full object-cover object-center opacity-90"
-              />
-              <div className="pointer-events-none absolute inset-0 border border-black/80" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] font-sans uppercase tracking-[0.28em] text-[#5ccbc2] font-semibold">
-                Crique de Crozon
-              </div>
-              <h1 className="font-serif text-3xl sm:text-4xl font-extrabold tracking-[0.06em] text-[#f0e6d2] leading-none drop-shadow-[0_4px_0_rgba(5,7,9,0.95)] mt-0.5">
-                PENN-AR-BED
-              </h1>
-              <div className="font-serif text-lg sm:text-xl font-bold tracking-[0.16em] text-[#c89b4b] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] mt-0.5">
-                LE VOILE D&apos;YS
-              </div>
+      {/* CENTER-LEFT: Commanding Title Wordmark & Menu Actions */}
+      <div className="pointer-events-auto w-full max-w-[500px] space-y-6 my-auto py-2">
+        <header className="space-y-3">
+          <div className="flex items-center gap-2.5 text-[11px] font-sans uppercase tracking-[0.3em] text-[#d4b679] font-semibold">
+            <span className="h-[1px] w-7 bg-[#c89b4b]/80" aria-hidden="true" />
+            <span>Rade de Crozon · Chronique d&apos;Iroise</span>
+          </div>
+
+          <div className="space-y-1">
+            <h1 className="font-serif text-4xl sm:text-[52px] font-extrabold tracking-[0.07em] text-[#f5ebd6] leading-[0.95] drop-shadow-[0_4px_0_rgba(5,7,9,0.96)]">
+              PENN-AR-BED
+            </h1>
+            <div className="font-serif text-xl sm:text-2xl font-bold tracking-[0.22em] text-[#c89b4b] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] pt-0.5">
+              LE VOILE D&apos;YS
             </div>
           </div>
 
-          <div className="h-[1px] w-full bg-gradient-to-r from-[#c89b4b]/75 via-[#5ccbc2]/40 to-transparent" />
+          <div className="flex items-center gap-2.5" aria-hidden="true">
+            <span className="h-[1px] w-16 bg-gradient-to-r from-[#c89b4b] to-[#c89b4b]/40" />
+            <span className="w-2 h-2 rotate-45 bg-[#c89b4b] border border-[#07090b] shadow-[0_0_8px_rgba(200,155,75,0.55)]" />
+            <span className="h-[1px] flex-1 bg-gradient-to-r from-[#c89b4b]/75 via-[#5a4e3d]/45 to-transparent" />
+          </div>
 
-          <p className="font-body italic text-sm sm:text-[15px] text-[#ded5c3]/85 leading-snug max-w-[440px]">
+          <p className="font-body italic text-sm sm:text-[15.5px] text-[#e2d8c5]/90 leading-snug max-w-[445px]">
             Des landes battues par le suroît jusqu&apos;aux cimes de l&apos;Arrée, rallumez les
             amers de Crozon et répondez au glas englouti d&apos;Ys.
           </p>

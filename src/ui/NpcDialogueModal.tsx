@@ -135,6 +135,30 @@ const SERVICE_META: Record<NpcServiceId, { label: string; icon: React.ReactNode;
   rumors: { label: 'Potins', icon: <MessageSquareQuote className="w-3.5 h-3.5 text-[#a78bfa]" /> },
 };
 
+function getNpcCrowdLocation(npcId: string, fallbackZoneId: string, fallbackLabel: string): string {
+  switch (npcId) {
+    case 'yann':
+    case 'gwenola':
+      return 'Îlot de la Chapelle';
+    case 'gwenole':
+    case 'loic':
+      return "Taverne L'Ancre d'Ys";
+    case 'erwan':
+      return 'Forge de Ker-Ys';
+    case 'katell':
+      return 'Foyer de Ker-Ys';
+    case 'rozenn':
+    case 'corentin':
+    case 'soazig':
+      return 'Quai de Ker-Ys';
+    case 'malo':
+    case 'nolwenn':
+      return 'Camp de Pen-Hir';
+    default:
+      return fallbackLabel || (fallbackZoneId === 'pen_hir' ? 'Camp de Pen-Hir' : 'Quai de Ker-Ys');
+  }
+}
+
 function stripOuterQuotes(raw: string): string {
   return raw
     .trim()
@@ -424,91 +448,151 @@ export const NpcDialogueModal: React.FC = () => {
         ? profile.loseOutcome
         : null;
 
+  const crowdLocationLabel = getNpcCrowdLocation(
+    activeNpcId,
+    profile.zoneId,
+    profile.locationLabel
+  );
+  const actionServices = profile.services.filter((svcId) => svcId !== 'rumors');
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050709]/80 backdrop-blur-[2px] p-2.5 sm:p-4 select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06090d]/50 backdrop-blur-[2px] p-2.5 sm:p-4 select-none">
       <div className="absolute inset-0" onClick={handleClose} />
 
-      <div className="relative z-10 bd-panel-parchment w-full max-w-4xl max-h-[94vh] flex flex-col border-[#c89b4b]/65 overflow-hidden">
-        {/* Top NPC Header */}
-        <header className="px-4 py-3 border-b border-[#3a3328] bg-[#0c0f12]/95 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`relative w-14 h-14 sm:w-16 sm:h-16 rounded-sm overflow-hidden border-2 bg-[#090c0e] shrink-0 ${moodMeta.borderClass}`}
+      <div className="relative z-10 bd-panel-parchment w-full max-w-4xl max-h-[94vh] flex flex-col border-[#c89b4b]/70 overflow-hidden shadow-[0_18px_52px_rgba(0,0,0,0.9)]">
+        {/* Top NPC Stage: Expressive 168–176px Inked Bust + Metadata + BD Speech Bubble (Phylactère) */}
+        <header className="px-4 py-3 border-b border-[#463a2b] bg-gradient-to-r from-[#14100b] via-[#12100d] to-[#0d1013] flex flex-col sm:flex-row sm:items-center gap-3.5 shrink-0">
+          {/* Large Expressive Inked Bust Frame */}
+          <div
+            className={`relative w-32 h-32 sm:w-[168px] sm:h-[168px] overflow-hidden border-2 bg-[#0a0d10] shrink-0 mx-auto sm:mx-0 ${moodMeta.borderClass}`}
+          >
+            <img
+              src={portraitUrl}
+              alt={profile.name}
+              className="w-full h-full object-cover object-top"
+            />
+            <div className="pointer-events-none absolute inset-0 border border-black/75 shadow-[inset_0_-24px_30px_rgba(6,9,13,0.72)]" />
+            <span
+              className={`absolute bottom-1.5 left-1.5 px-1.5 py-0.5 border text-[9.5px] font-sans font-bold uppercase tracking-wider ${moodMeta.badgeClass}`}
             >
-              <img
-                src={portraitUrl}
-                alt={profile.name}
-                className="w-full h-full object-cover object-top"
-              />
-            </div>
-
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="px-1.5 py-0.5 bg-[#1b150c] border border-[#c89b4b]/60 text-[9.5px] font-sans font-bold uppercase tracking-wider text-[#e6c47c]">
-                  {tierLabel}
-                </span>
-                <span
-                  className={`px-1.5 py-0.5 border text-[9.5px] font-sans font-bold uppercase tracking-wider ${moodMeta.badgeClass}`}
-                >
-                  {moodMeta.label}
-                </span>
-                {priceModPct !== 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 border text-[9.5px] font-sans font-extrabold uppercase tracking-wider ${
-                      priceModPct < 0
-                        ? 'bg-[#0c261c] border-[#4ec9a0]/75 text-[#7ef2c8]'
-                        : 'bg-[#331215] border-[#e05252]/75 text-[#fca5a5]'
-                    }`}
-                  >
-                    {priceModPct < 0 ? `${priceModPct}%` : `+${priceModPct}%`} Tarif
-                  </span>
-                )}
-              </div>
-
-              <h2 className="font-serif text-lg sm:text-xl font-extrabold text-[#f2e8d2] leading-tight truncate">
-                {profile.name}
-              </h2>
-              <p className="text-xs font-body italic text-parchment/70 truncate">
-                {profile.epithet} · {profile.locationLabel}
-              </p>
-            </div>
+              {moodMeta.label}
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden sm:flex flex-col items-end text-[10.5px] font-sans text-parchment/70 mr-1">
-              <span>
-                Réputation :{' '}
-                <strong
-                  className={
-                    npcState.reputation >= 0 ? 'text-[#7ef2c8]' : 'text-[#fca5a5]'
-                  }
-                >
-                  {npcState.reputation >= 0 ? `+${npcState.reputation}` : npcState.reputation}
-                </strong>
-              </span>
-              <span className="tabular-nums text-[10px] text-parchment/55">
-                Joutes : {npcState.roastWins} V / {npcState.roastLosses} D
-              </span>
+          {/* Right Column: Name, Badges, Close + BD Speech Bubble */}
+          <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 bg-[#20180d] border border-[#c89b4b]/65 text-[10px] font-sans font-bold uppercase tracking-wider text-[#e6c47c]">
+                    {tierLabel}
+                  </span>
+                  {priceModPct !== 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 border text-[10px] font-sans font-extrabold uppercase tracking-wider ${
+                        priceModPct < 0
+                          ? 'bg-[#0f261e] border-[#4ec9a0]/75 text-[#86f2c7]'
+                          : 'bg-[#331215] border-[#e05252]/75 text-[#fca5a5]'
+                      }`}
+                    >
+                      {priceModPct < 0 ? `${priceModPct}%` : `+${priceModPct}%`} Tarif
+                    </span>
+                  )}
+                  <span className="text-[10.5px] font-sans text-parchment/80 ml-1">
+                    Rép.{' '}
+                    <strong
+                      className={
+                        npcState.reputation >= 0 ? 'text-[#86f2c7]' : 'text-[#fca5a5]'
+                      }
+                    >
+                      {npcState.reputation >= 0 ? `+${npcState.reputation}` : npcState.reputation}
+                    </strong>
+                    <span className="text-parchment/45 mx-1.5">·</span>
+                    <span className="tabular-nums text-parchment/75">
+                      {npcState.roastWins}V / {npcState.roastLosses}D
+                    </span>
+                  </span>
+                </div>
+
+                <h2 className="font-serif text-xl sm:text-2xl font-extrabold text-[#f5ebd4] leading-tight truncate">
+                  {profile.name}
+                </h2>
+                <p className="text-xs font-body italic text-[#d8c8ad]/85 truncate">
+                  {profile.epithet} · {crowdLocationLabel}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleClose}
+                className="bd-button p-1.5 bg-[#19140e] hover:bg-[#271f15] text-[#f2e8d2] shrink-0"
+                aria-label="Fermer le dialogue"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleClose}
-              className="bd-button p-1.5 bg-[#12171a] hover:bg-[#1e262b] text-parchment"
-              aria-label="Fermer le dialogue"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {/* Crisp BD Phylactère (Speech Bubble) with inked left tail pointing to NPC bust */}
+            <div className="relative bg-[#efe4cc] text-[#17130f] border-2 border-[#090705] shadow-[3px_4px_0_rgba(7,9,11,0.9)] px-3.5 py-2.5 sm:ml-2">
+              <span
+                aria-hidden="true"
+                className="hidden sm:block absolute -left-[10px] top-6 w-4 h-4 rotate-45 bg-[#efe4cc] border-l-2 border-b-2 border-[#090705]"
+              />
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                <span className="font-sans text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#6d4e1f]">
+                  {duelActiveForNpc && activeTab === 'duel'
+                    ? `${profile.shortName} lance`
+                    : profile.shortName}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {duelActiveForNpc && currentVolleyAngle && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 border text-[9.5px] font-sans font-bold uppercase ${ANGLE_META[currentVolleyAngle].colorClass}`}
+                    >
+                      {ANGLE_META[currentVolleyAngle].icon}
+                      {ANGLE_META[currentVolleyAngle].label}
+                    </span>
+                  )}
+                  {npcState.cachedAiTaunt && !duelActiveForNpc && (
+                    <span className="px-1.5 py-[1px] bg-[#1a1610] border border-[#8d745a] text-[9.5px] font-sans font-bold uppercase text-[#f0d8a8]">
+                      Réplique vive
+                    </span>
+                  )}
+                  {panacheReadyBonus && duelActiveForNpc && !roastDuel.result && (
+                    <span className="px-1.5 py-[1px] bg-[#261c0a] border border-[#c89b4b] text-[9.5px] font-sans font-extrabold uppercase text-[#ffd97d]">
+                      Panache +1
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p
+                className={`relative z-10 font-body italic text-[14.5px] sm:text-[15.5px] text-[#1a1510] font-semibold leading-snug ${
+                  duelActiveForNpc && activeTab === 'duel' && roastDuel.lastStamp
+                    ? 'pr-20'
+                    : 'pr-1'
+                }`}
+              >
+                &laquo; {stripOuterQuotes(duelActiveForNpc && activeTab === 'duel' ? roastDuel.lastNpcReply || currentVolleyText : currentVolleyText)} &raquo;
+              </p>
+
+              {duelActiveForNpc && activeTab === 'duel' && roastDuel.lastStamp && (
+                <div
+                  className={`pointer-events-none absolute -top-2.5 right-3 z-20 px-2.5 py-1 border-2 font-serif text-xs sm:text-sm font-extrabold uppercase tracking-wider ${STAMP_META[roastDuel.lastStamp].className}`}
+                >
+                  {STAMP_META[roastDuel.lastStamp].label}
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* Dynamic Services Bar */}
-        {profile.services.length > 0 && (
-          <div className="px-4 py-2 border-b border-parchment/15 bg-[#0f1316]/90 flex flex-wrap items-center gap-2 shrink-0">
-            <span className="text-[10px] font-sans uppercase tracking-widest text-parchment/55 mr-1">
+        {/* Dynamic Services Bar (redundant 'rumors' / Potins removed) */}
+        {actionServices.length > 0 && (
+          <div className="px-4 py-2 border-b border-parchment/15 bg-[#0f1316]/95 flex flex-wrap items-center gap-2 shrink-0">
+            <span className="text-[10px] font-sans uppercase tracking-widest text-parchment/70 mr-1">
               Services
             </span>
-            {profile.services.map((svcId) => {
+            {actionServices.map((svcId) => {
               const svc = SERVICE_META[svcId];
               const showPriceBadge = svc.priced && priceModPct !== 0;
               return (
@@ -516,16 +600,16 @@ export const NpcDialogueModal: React.FC = () => {
                   key={svcId}
                   type="button"
                   onClick={() => handleService(svcId)}
-                  className="bd-button px-2.5 py-1 bg-[#14191e] hover:bg-[#1f2830] border-[#3d474d] text-[#ece3d0] text-[11px] font-sans font-semibold inline-flex items-center gap-1.5"
+                  className="bd-button px-2.5 py-1 bg-[#161b20] hover:bg-[#222b33] border-[#454f56] text-[#f0e6d2] text-[11px] font-sans font-semibold inline-flex items-center gap-1.5"
                 >
                   {svc.icon}
                   <span>{svc.label}</span>
                   {showPriceBadge && (
                     <span
-                      className={`px-1 py-[1px] text-[9.5px] font-extrabold rounded-sm ${
+                      className={`px-1 py-[1px] text-[9.5px] font-extrabold border ${
                         priceModPct < 0
-                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/60'
-                          : 'bg-red-950 text-red-300 border border-red-500/60'
+                          ? 'bg-[#0f261e] text-[#86f2c7] border-[#4ec9a0]/65'
+                          : 'bg-[#331215] text-[#fca5a5] border-[#e05252]/65'
                       }`}
                     >
                       {priceModPct < 0 ? `${priceModPct}%` : `+${priceModPct}%`}
@@ -538,7 +622,7 @@ export const NpcDialogueModal: React.FC = () => {
         )}
 
         {/* Tab Bar: Joute Verbale / Entretien & Potins */}
-        <nav className="grid grid-cols-2 border-b border-[#343c40] bg-[#0a0e11]/95 shrink-0">
+        <nav className="grid grid-cols-2 border-b border-[#3d3428] bg-[#0c0e11] shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -547,14 +631,14 @@ export const NpcDialogueModal: React.FC = () => {
             }}
             className={`py-2 px-3 text-xs font-serif font-bold uppercase tracking-wider flex items-center justify-center gap-2 border-b-2 transition-colors ${
               activeTab === 'duel'
-                ? 'bg-[#1c150c] border-[#c89b4b] text-[#f2d68d]'
-                : 'bg-transparent border-transparent text-parchment/60 hover:text-parchment/90'
+                ? 'bg-[#1f170d] border-[#c89b4b] text-[#f2d68d]'
+                : 'bg-transparent border-transparent text-parchment/70 hover:text-parchment'
             }`}
           >
             <Swords className="w-3.5 h-3.5" />
             <span>Joute Verbale</span>
             {canDuelThisCycle && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[#e6c47c]" />
+              <span className="w-1.5 h-1.5 rotate-45 bg-[#e6c47c]" />
             )}
           </button>
           <button
@@ -565,8 +649,8 @@ export const NpcDialogueModal: React.FC = () => {
             }}
             className={`py-2 px-3 text-xs font-serif font-bold uppercase tracking-wider flex items-center justify-center gap-2 border-b-2 transition-colors ${
               activeTab === 'entretien'
-                ? 'bg-[#0e2024] border-[#5ccbc2] text-[#9ce3dc]'
-                : 'bg-transparent border-transparent text-parchment/60 hover:text-parchment/90'
+                ? 'bg-[#141a1d] border-[#c89b4b] text-[#f2e8d2]'
+                : 'bg-transparent border-transparent text-parchment/70 hover:text-parchment'
             }`}
           >
             <MessageSquareQuote className="w-3.5 h-3.5" />
@@ -585,36 +669,28 @@ export const NpcDialogueModal: React.FC = () => {
           {activeTab === 'duel' ? (
             !duelActiveForNpc ? (
               <div className="space-y-3">
-                <div className="p-3.5 bg-[#12100c]/95 border border-[#c89b4b]/45 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-[10.5px] font-sans uppercase tracking-[0.2em] text-[#c89b4b] font-bold flex items-center gap-1.5">
+                <div className="p-3.5 bg-[#14110c]/95 border border-[#c89b4b]/45 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-sans uppercase tracking-[0.18em] text-[#e6c47c] font-bold flex items-center gap-1.5">
                       <Swords className="w-3.5 h-3.5" />
                       <span>Duel de Gouaille Bretonne · 3 Manches</span>
                     </div>
-                    {npcState.cachedAiTaunt && (
-                      <span className="px-1.5 py-0.5 bg-[#0e2326] border border-[#5ccbc2]/55 text-[9.5px] font-sans font-bold uppercase text-[#9ce3dc]">
-                        IA Active
-                      </span>
-                    )}
                   </div>
-                  <p className="font-body italic text-sm text-[#e8dfcd] leading-snug">
-                    &laquo; {stripOuterQuotes(currentVolleyText)} &raquo;
-                  </p>
                   {npcState.cachedCrowdHint && (
-                    <p className="text-xs font-body text-amberLantern/85">
-                      Salle : {npcState.cachedCrowdHint}
+                    <p className="text-xs font-body text-[#e6c989]">
+                      {crowdLocationLabel} : &laquo; {stripOuterQuotes(npcState.cachedCrowdHint)} &raquo;
                     </p>
                   )}
                 </div>
 
                 {canDuelThisCycle ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#0e1316]/95 border border-[#3a4449]">
-                    <div className="text-xs font-body text-parchment/80 space-y-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#0e1316]/95 border border-[#3f484d]">
+                    <div className="text-xs font-body text-parchment/85 space-y-0.5">
                       <div>
                         <strong className="text-[#f2d68d]">Enjeu victoire :</strong>{' '}
                         {profile.winOutcome.summary}
                       </div>
-                      <div className="text-parchment/60">
+                      <div className="text-parchment/75">
                         <strong className="text-[#fca5a5]">Risque défaite :</strong>{' '}
                         {profile.loseOutcome.summary}
                       </div>
@@ -637,8 +713,8 @@ export const NpcDialogueModal: React.FC = () => {
                     <div className="font-serif text-sm font-bold text-[#e6c47c]">
                       Duel déjà livré sur cette marée
                     </div>
-                    <p className="text-xs font-body text-parchment/70">
-                      {profile.shortName} refuse une revanche avant votre prochaine sortie en rade (rentrez banquer ou terminez une expédition pour relancer le cycle).
+                    <p className="text-xs font-body text-parchment/80">
+                      {profile.shortName} refuse une revanche avant votre prochaine sortie en rade (regagnez le Havre ou terminez une expédition pour relancer le cycle).
                     </p>
                   </div>
                 )}
@@ -651,15 +727,15 @@ export const NpcDialogueModal: React.FC = () => {
                     <span className="font-bold uppercase tracking-wider text-[#f2d68d]">
                       Manche {roastDuel.round}/{roastDuel.maxRounds}
                     </span>
-                    <span className="text-parchment/70">
+                    <span className="text-parchment/80">
                       Face :{' '}
                       <strong
                         className={
                           roastDuel.face > 0
-                            ? 'text-[#7ef2c8]'
+                            ? 'text-[#86f2c7]'
                             : roastDuel.face < 0
                               ? 'text-[#fca5a5]'
-                              : 'text-[#e6dcc8]'
+                              : 'text-[#f2e8d2]'
                         }
                       >
                         {roastDuel.face > 0 ? `+${roastDuel.face}` : roastDuel.face}
@@ -698,55 +774,22 @@ export const NpcDialogueModal: React.FC = () => {
                       );
                     })}
                   </div>
-                  <div className="flex justify-between text-[9.5px] font-sans uppercase tracking-wider text-parchment/50">
+                  <div className="flex justify-between text-[10px] font-sans uppercase tracking-wider text-parchment/70">
                     <span>Risée</span>
                     <span>Égalité</span>
                     <span>Triomphe</span>
                   </div>
                 </div>
 
-                {/* NPC Volley + BD Stamp */}
-                <div className="relative p-3.5 bg-[#15120d]/95 border border-[#c89b4b]/55 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-serif text-xs font-bold uppercase tracking-wider text-[#e6c47c]">
-                        {profile.shortName} lance :
-                      </span>
-                      {currentVolleyAngle && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 border text-[9.5px] font-sans font-bold uppercase ${ANGLE_META[currentVolleyAngle].colorClass}`}
-                        >
-                          {ANGLE_META[currentVolleyAngle].icon}
-                          {ANGLE_META[currentVolleyAngle].label}
-                        </span>
-                      )}
-                    </div>
-
-                    {panacheReadyBonus && !roastDuel.result && (
-                      <span className="px-2 py-0.5 bg-[#261c0a] border border-[#f2c86e] text-[10px] font-sans font-extrabold uppercase text-[#ffd97d]">
-                        Panache +1 actif !
-                      </span>
-                    )}
+                {/* Actual Location Crowd Reaction (fixes 'Taverne :' bug) */}
+                {roastDuel.crowdLine && (
+                  <div className="px-3.5 py-2 bg-[#14110d]/95 border border-[#4a3d2b] text-xs font-body text-[#efe1c2]">
+                    <strong className="font-sans uppercase tracking-wider text-[10.5px] text-[#e6c47c] mr-1.5">
+                      {crowdLocationLabel} :
+                    </strong>
+                    &laquo; {stripOuterQuotes(roastDuel.crowdLine)} &raquo;
                   </div>
-
-                  <p className="font-body italic text-sm sm:text-[15px] text-[#f2e8d2] leading-snug pr-20">
-                    &laquo; {stripOuterQuotes(roastDuel.lastNpcReply || currentVolleyText)} &raquo;
-                  </p>
-
-                  {roastDuel.crowdLine && (
-                    <div className="text-xs font-body text-[#9ce3dc]/90 border-t border-parchment/10 pt-1.5">
-                      {profile.zoneId === 'pen_hir' ? 'Quai' : 'Taverne'} : &laquo; {stripOuterQuotes(roastDuel.crowdLine)} &raquo;
-                    </div>
-                  )}
-
-                  {roastDuel.lastStamp && (
-                    <div
-                      className={`pointer-events-none absolute -top-2 right-3 px-2.5 py-1 border-2 font-serif text-xs sm:text-sm font-extrabold uppercase tracking-wider ${STAMP_META[roastDuel.lastStamp].className}`}
-                    >
-                      {STAMP_META[roastDuel.lastStamp].label}
-                    </div>
-                  )}
-                </div>
+                )}
 
                 {/* Panache QTE check */}
                 {roastDuel.panachePending && (
@@ -754,7 +797,7 @@ export const NpcDialogueModal: React.FC = () => {
                     label={
                       profile.zoneId === 'pen_hir'
                         ? 'Soutenez son regard face aux rafales de Pen-Hir !'
-                        : "Soutenez son regard devant toute l'Ancre d'Ys !"
+                        : `Soutenez son regard devant : ${crowdLocationLabel} !`
                     }
                     intent="panache"
                     difficulty={profile.tier === 'master' ? 2 : 1}
@@ -768,15 +811,15 @@ export const NpcDialogueModal: React.FC = () => {
                   <div
                     className={`p-4 border space-y-2.5 ${
                       roastDuel.result === 'win'
-                        ? 'bg-[#0c2020]/95 border-[#4ec9a0]'
+                        ? 'bg-[#0e201d]/95 border-[#4ec9a0]'
                         : 'bg-[#281214]/95 border-[#dc5c5c]'
                     }`}
                   >
                     <div className="flex items-center gap-2 font-serif text-base font-extrabold uppercase tracking-wider">
                       {roastDuel.result === 'win' ? (
                         <>
-                          <Award className="w-5 h-5 text-[#7ef2c8]" />
-                          <span className="text-[#7ef2c8]">
+                          <Award className="w-5 h-5 text-[#86f2c7]" />
+                          <span className="text-[#86f2c7]">
                             Victoire ! Vous avez mouché {profile.shortName}
                           </span>
                         </>
@@ -834,10 +877,29 @@ export const NpcDialogueModal: React.FC = () => {
                 ) : (
                   !roastDuel.panachePending && (
                     <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10.5px] font-sans uppercase tracking-[0.18em] text-[#c89b4b] font-bold">
-                          Vos Cartes de Répartie ({equippedCards.length})
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10.5px] font-sans uppercase tracking-[0.16em] text-[#e6c47c] font-bold">
+                            Vos Cartes ({equippedCards.length})
+                          </span>
+                          {/* Crisp compact counter-triangle legend */}
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#12100d] border border-[#4a3d2b] text-[10px] font-sans font-semibold text-[#ece3d0]"
+                            title="Triangle de répartie : répondez sur le bon registre pour marquer un coup net"
+                          >
+                            <Waves className="w-3 h-3 text-[#7de0d8]" />
+                            <span className="text-[#9ce3dc]">Mer</span>
+                            <span className="text-[#c89b4b]">&gt;</span>
+                            <Crown className="w-3 h-3 text-[#f3d188]" />
+                            <span className="text-[#f3d188]">Orgueil</span>
+                            <span className="text-[#c89b4b]">&gt;</span>
+                            <Coins className="w-3 h-3 text-[#ecd47e]" />
+                            <span className="text-[#ecd47e]">Radinerie</span>
+                            <span className="text-[#c89b4b]">&gt;</span>
+                            <Waves className="w-3 h-3 text-[#7de0d8]" />
+                            <span className="text-[#9ce3dc]">Mer</span>
+                          </span>
+                        </div>
 
                         <button
                           type="button"
@@ -848,7 +910,7 @@ export const NpcDialogueModal: React.FC = () => {
                           }}
                           className={`bd-button px-2.5 py-1 text-[10.5px] font-sans font-bold uppercase tracking-wider inline-flex items-center gap-1.5 ${
                             roastDuel.panacheUsed
-                              ? 'bg-[#121619] text-parchment/40 border-[#2b3236] cursor-not-allowed'
+                              ? 'bg-[#121619] text-parchment/50 border-[#2f363a] cursor-not-allowed'
                               : 'bg-[#2a1f0a] hover:bg-[#3d2d0f] border-[#e6c47c] text-[#f5d88f]'
                           }`}
                         >
@@ -876,30 +938,30 @@ export const NpcDialogueModal: React.FC = () => {
                               onClick={() => handlePlayCard(card)}
                               className={`text-left p-2.5 border transition-all flex flex-col justify-between gap-1.5 ${
                                 matchesKnownWeak
-                                  ? 'bg-[#1e1809] border-[#f2c86e] ring-1 ring-[#f2c86e]/65 shadow-[0_0_16px_rgba(242,200,110,0.28)]'
+                                  ? 'bg-[#1e1809] border-[#f2c86e] shadow-[0_0_14px_rgba(242,200,110,0.22)]'
                                   : isFocused
-                                    ? 'bg-[#151c20] border-[#5ccbc2] ring-1 ring-[#5ccbc2]/50'
-                                    : 'bg-[#0e1215] border-[#323b40] hover:border-[#c89b4b]/75'
+                                    ? 'bg-[#181410] border-[#8c7046] hover:border-[#c89b4b]'
+                                    : 'bg-[#0f1114] border-[#343b40] hover:border-[#9e7d47]'
                               }`}
                             >
                               <div className="space-y-1">
                                 <div className="flex items-center justify-between gap-1.5">
-                                  <span className="font-serif text-xs sm:text-[13px] font-bold text-[#f0e6d2] truncate">
+                                  <span className="font-serif text-[13px] font-bold text-[#f2e8d2] truncate">
                                     <span className="text-[#c89b4b] mr-1">[{idx + 1}]</span>
                                     {card.title}
                                   </span>
                                   {matchesKnownWeak && (
-                                    <span className="px-1.5 py-[1px] bg-[#2e2007] border border-[#f2c86e] text-[9px] font-sans font-extrabold uppercase text-[#ffd97d] shrink-0">
+                                    <span className="px-1.5 py-[1px] bg-[#2e2007] border border-[#f2c86e] text-[9.5px] font-sans font-extrabold uppercase text-[#ffd97d] shrink-0">
                                       Faille !
                                     </span>
                                   )}
                                   {!matchesKnownWeak && isAiCard && (
-                                    <span className="px-1.5 py-[1px] bg-[#0e2326] border border-[#5ccbc2]/60 text-[9px] font-sans font-bold uppercase text-[#9ce3dc] shrink-0">
+                                    <span className="px-1.5 py-[1px] bg-[#1e1a14] border border-[#8d745a] text-[9.5px] font-sans font-bold uppercase text-[#e6d5b5] shrink-0">
                                       Impro
                                     </span>
                                   )}
                                 </div>
-                                <p className="text-[11.5px] font-body italic text-parchment/85 leading-snug">
+                                <p className="text-[12px] font-body italic text-[#e8dfcd] leading-snug">
                                   &laquo; {stripOuterQuotes(card.line)} &raquo;
                                 </p>
                               </div>
@@ -907,7 +969,7 @@ export const NpcDialogueModal: React.FC = () => {
                                 {card.angles.map((a) => (
                                   <span
                                     key={a}
-                                    className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9px] font-sans font-semibold uppercase ${ANGLE_META[a].colorClass}`}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9.5px] font-sans font-semibold uppercase ${ANGLE_META[a].colorClass}`}
                                   >
                                     {ANGLE_META[a].icon}
                                     {ANGLE_META[a].label}
@@ -927,18 +989,15 @@ export const NpcDialogueModal: React.FC = () => {
             /* Entretien / Potins Tab */
             <div className="space-y-3">
               <div className="p-3.5 bg-[#12100c]/95 border border-[#c89b4b]/45 space-y-2">
-                <p className="font-body italic text-[14.5px] text-[#f0e6d2] leading-snug">
-                  &laquo; {stripOuterQuotes(npcState.cachedAiTaunt || profile.openingLine)} &raquo;
-                </p>
-                <p className="text-xs font-body text-[#9ce3dc]/85 border-t border-parchment/10 pt-2">
-                  <strong className="text-[#5ccbc2]">Regard sur votre lignée :</strong>{' '}
+                <p className="text-xs font-body text-[#d9eef0]">
+                  <strong className="text-[#c89b4b]">Regard sur votre lignée :</strong>{' '}
                   {profile.classBiases[classId]}
                 </p>
               </div>
 
               {/* Known Weak-Spots & Clues */}
-              <div className="p-3 bg-[#0e1316]/95 border border-[#343f45] space-y-2">
-                <div className="text-[10.5px] font-sans uppercase tracking-[0.18em] text-[#c89b4b] font-bold flex items-center gap-1.5">
+              <div className="p-3 bg-[#0e1316]/95 border border-[#3a4348] space-y-2">
+                <div className="text-[10.5px] font-sans uppercase tracking-[0.18em] text-[#e6c47c] font-bold flex items-center gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5" />
                   <span>Failles &amp; Potins du Quai</span>
                 </div>
@@ -950,7 +1009,7 @@ export const NpcDialogueModal: React.FC = () => {
                       className={`p-2.5 border text-xs font-body ${
                         known
                           ? 'bg-[#1f180b] border-[#e6c47c]/70 text-[#f2e2be]'
-                          : 'bg-[#0a0e11] border-[#293136] text-parchment/60'
+                          : 'bg-[#0b0e11] border-[#2e363b] text-parchment/75'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-0.5">
@@ -958,7 +1017,7 @@ export const NpcDialogueModal: React.FC = () => {
                           {known ? ws.label : 'Faille inconnue'}
                         </span>
                         <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9px] font-sans uppercase ${ANGLE_META[ws.angle].colorClass}`}
+                          className={`inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9.5px] font-sans uppercase ${ANGLE_META[ws.angle].colorClass}`}
                         >
                           {ANGLE_META[ws.angle].icon}
                           {ANGLE_META[ws.angle].label}
@@ -992,8 +1051,8 @@ export const NpcDialogueModal: React.FC = () => {
           )}
         </div>
 
-        {/* Footer */}
-        <footer className="px-4 py-2 border-t border-parchment/15 bg-[#090c0e]/95 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-sans text-parchment/60 shrink-0">
+        {/* Footer with High Contrast */}
+        <footer className="px-4 py-2 border-t border-parchment/20 bg-[#0b0e10] flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans text-parchment/80 shrink-0">
           <span>
             {isGamepad
               ? 'D-Pad / A choisir · X Panache · LB/RB onglets · B fermer'
@@ -1001,7 +1060,7 @@ export const NpcDialogueModal: React.FC = () => {
           </span>
           <span>
             Appuyez sur{' '}
-            <kbd className="px-1.5 py-0.5 bg-[#07090b] border border-parchment/25 text-parchment/85">
+            <kbd className="px-1.5 py-0.5 bg-[#161a1e] border border-[#525d63] text-[#f2e8d2]">
               {glyph('cancel')}
             </kbd>{' '}
             pour refermer

@@ -20,7 +20,6 @@ import {
   Package,
   ScrollText,
   Settings,
-  Shield,
   Sparkles,
   SunDim,
   Sunrise,
@@ -46,6 +45,7 @@ import {
 } from '../config/worldContract';
 import { soundEngine } from '../engine/audio/soundEngine';
 import { useInputPrompts } from '../engine/input/inputManager';
+import { resolveAssetUrl } from '../engine/world/assetCache';
 import {
   type TutorialId,
   getHoldUsedSlots,
@@ -212,14 +212,15 @@ export const DiegeticHud: React.FC = () => {
   };
 
   const cls = CHARACTER_CLASSES[classId];
+  const heroTokenUrl = resolveAssetUrl(`characters/${classId}/token.webp`);
   const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
   const veilTier = getVeilTier(veilPressure);
   const veilBadgeMeta =
     veilTier === 'glas'
       ? { label: 'Glas', cls: 'bg-[#361114] border-[#e05252] text-[#fca5a5]' }
       : veilTier === 'grain'
-        ? { label: 'Grain', cls: 'bg-[#2a1f0b] border-[#d99a4e] text-[#f3d188]' }
-        : { label: 'Crachin', cls: 'bg-[#102428] border-[#5ccbc2]/70 text-[#9ce3dc]' };
+        ? { label: 'Brisants', cls: 'bg-[#2a1f0b] border-[#d99a4e] text-[#f3d188]' }
+        : { label: 'Écume', cls: 'bg-[#102428] border-[#5ccbc2]/70 text-[#9ce3dc]' };
 
   const maxHull = getMaxBoatHull(havreUpgrades);
   const holdUsed = getHoldUsedSlots(unbankedHold);
@@ -313,145 +314,172 @@ export const DiegeticHud: React.FC = () => {
       ? 'Retour à Pen-Hir'
       : 'Retour au Quai';
 
+  const isSceneInterior = mode === 'SCENE_25D' && Boolean(activePlateId);
+
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3.5 select-none">
-      {/* TOP BAR: Expedition Strip (Region, Clock/Weather, Veil, Lantern, Hold, Roast Buff) + Quick Icons */}
+      {/* TOP BAR: Compact Interior Header OR 2 Airy Exploration Micro-Clusters + Quick Action Icons */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        {/* Left: Dredge × Darkest Dungeon Expedition Strip */}
-        <div className="pointer-events-auto bd-panel-parchment px-2.5 py-1.5 flex flex-wrap items-center gap-2.5 max-w-[960px]">
-          {/* Region & Mode */}
-          <div className="flex items-center gap-1.5 pr-2 border-r border-parchment/15">
-            <Compass className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
-            <div className="leading-tight">
-              <div className="font-serif text-[11px] font-bold text-[#f2e8d2] whitespace-nowrap">
-                {mode === 'SCENE_25D' && activePlateId
-                  ? plateTitles[activePlateId]
-                  : regionLabel}
-              </div>
-              <div className="text-[9px] font-sans uppercase tracking-wider text-parchment/60 whitespace-nowrap">
-                {locationSublabel}
+        {isSceneInterior && activePlateId ? (
+          <div className="pointer-events-auto bd-panel-parchment px-2.5 py-1.5 flex items-center gap-2.5">
+            <div className="flex items-center gap-2 pr-2 border-r border-parchment/15">
+              <Compass className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
+              <div className="leading-tight">
+                <div className="font-serif text-xs font-bold text-[#f2e8d2] whitespace-nowrap">
+                  {plateTitles[activePlateId]}
+                </div>
+                <div className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/70 whitespace-nowrap">
+                  {plateSublabels[activePlateId]}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Clock & Weather Pill */}
-          <div
-            className="flex items-center gap-1.5 pr-2 border-r border-parchment/15"
-            title={`${PHASE_LABELS_FR[dayPhase]} · ${WEATHER_LABELS_FR[activeWeather]}`}
-          >
-            <PhaseIcon className={`w-3.5 h-3.5 shrink-0 ${phaseIconColor}`} />
-            <div className="leading-tight">
-              <div className="text-[10.5px] font-sans font-bold tabular-nums text-[#f2e8d2] whitespace-nowrap">
-                {clockLabel}
-              </div>
-              <div className="flex items-center gap-1 text-[9px] font-sans text-parchment/70 whitespace-nowrap">
-                <WeatherIcon className={`w-2.5 h-2.5 shrink-0 ${weatherIconColor}`} />
-                <span>{WEATHER_LABELS_FR[activeWeather]}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Veil Meter (0-100%) + Tier Badge */}
-          <div
-            className="flex items-center gap-1.5"
-            title="Palier du Voile (distinct de la météo)"
-          >
-            <div className="w-24 sm:w-28 space-y-0.5">
-              <div className="flex items-center justify-between gap-1 text-[9px] font-sans leading-none">
-                <span
-                  className={`px-1 py-[1px] border text-[8px] font-extrabold uppercase tracking-wider whitespace-nowrap ${veilBadgeMeta.cls}`}
-                  title="Palier du Voile (distinct de la météo)"
-                >
-                  Voile · {veilBadgeMeta.label}
-                </span>
-                <span className="tabular-nums font-bold text-parchment/80">{veilPressure}%</span>
-              </div>
-              <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    veilTier === 'glas'
-                      ? 'bg-[#e05252]'
-                      : veilTier === 'grain'
-                        ? 'bg-[#d99a4e]'
-                        : 'bg-[#5ccbc2]'
-                  }`}
-                  style={{ width: `${Math.max(0, Math.min(100, veilPressure))}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Lantern Oil Bar */}
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              toggleLantern();
-            }}
-            className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 hover:opacity-90"
-            title="Allumer / éteindre la lanterne [F]"
-          >
-            <Lamp
-              className={`w-3.5 h-3.5 ${
-                lanternOn && lanternOil > 0 ? 'text-[#f2a93b]' : 'text-parchment/40'
-              }`}
-            />
-            <div className="w-14 sm:w-16 space-y-0.5">
-              <div className="flex justify-between text-[9px] font-sans text-parchment/70 leading-none">
-                <span>Huile</span>
-                <span className="tabular-nums font-bold">{Math.round(lanternOil)}%</span>
-              </div>
-              <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-200 ${
-                    lanternOn ? 'bg-[#f2a93b]' : 'bg-[#555046]'
-                  }`}
-                  style={{ width: `${Math.max(0, Math.min(100, lanternOil))}%` }}
-                />
-              </div>
-            </div>
-          </button>
-
-          {/* Unbanked Hold Slots */}
-          <div
-            className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 text-[10.5px] font-sans"
-            title={`Cale non banquée : ${unbankedHold.essenceYs} Essence d'Ys · Banquée au Havre : ${essenceYs}`}
-          >
-            <Package
-              className={`w-3.5 h-3.5 ${
-                holdUsed >= holdMax ? 'text-[#e05252]' : 'text-[#c89b4b]'
-              }`}
-            />
-            <div className="leading-tight">
-              <div className="text-[9px] uppercase text-parchment/55">Cale</div>
-              <div
-                className={`font-bold tabular-nums ${
-                  holdUsed >= holdMax ? 'text-[#fca5a5]' : 'text-[#e6dcc8]'
-                }`}
-              >
-                {holdUsed}/{holdMax}
-              </div>
-            </div>
-          </div>
-
-          {/* Active Roast Buff Pill */}
-          {activeRoastBuff && (
-            <span
-              className={`px-2 py-0.5 border text-[9.5px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1 ${
-                activeRoastBuff === 'verbe_tranchant'
-                  ? 'bg-[#21190a] border-[#e6c47c] text-[#f5d88f]'
-                  : 'bg-[#2e1214] border-[#e05252] text-[#fca5a5]'
-              }`}
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                exitScenePlate();
+              }}
+              className="bd-button px-2.5 py-1 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] text-[10.5px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <MessageSquareQuote className="w-3 h-3" />
-              {activeRoastBuff === 'verbe_tranchant'
-                ? 'Verbe Tranchant'
-                : 'Risée du Port'}
-            </span>
-          )}
-        </div>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{exitButtonLabel}</span>
+            </button>
+          </div>
+        ) : (
+          /* Left Cluster: 2 Airy Micro-Clusters (Place/Clock/Weather + Veil/Lantern/Hold) */
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+            {/* Micro-cluster A: Compass/Region + Clock/Weather */}
+            <div className="bd-panel-parchment px-2.5 py-1.5 flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5 pr-2 border-r border-parchment/15">
+                <Compass className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
+                <div className="leading-tight">
+                  <div className="font-serif text-[11px] font-bold text-[#f2e8d2] whitespace-nowrap">
+                    {regionLabel}
+                  </div>
+                  <div className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/65 whitespace-nowrap">
+                    {locationSublabel}
+                  </div>
+                </div>
+              </div>
 
-        {/* Right: Quick Action Buttons (Map, Logbook, Audio, Settings) */}
+              <div
+                className="flex items-center gap-1.5"
+                title={`${PHASE_LABELS_FR[dayPhase]} · ${WEATHER_LABELS_FR[activeWeather]}`}
+              >
+                <PhaseIcon className={`w-3.5 h-3.5 shrink-0 ${phaseIconColor}`} />
+                <div className="leading-tight">
+                  <div className="text-[10.5px] font-sans font-bold tabular-nums text-[#f2e8d2] whitespace-nowrap">
+                    {clockLabel}
+                  </div>
+                  <div className="flex items-center gap-1 text-[9.5px] font-sans text-parchment/75 whitespace-nowrap">
+                    <WeatherIcon className={`w-2.5 h-2.5 shrink-0 ${weatherIconColor}`} />
+                    <span>{WEATHER_LABELS_FR[activeWeather]}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Micro-cluster B: Slim Veil Bar + Lantern Toggle + Hold + Roast Buff */}
+            <div className="bd-panel px-2.5 py-1.5 flex items-center gap-2.5">
+              <div
+                className="flex items-center gap-1.5"
+                title="Pression du Voile d'Ys : Écume · Brisants · Glas"
+              >
+                <div className="w-24 sm:w-28 space-y-0.5">
+                  <div className="flex items-center justify-between gap-1 text-[9px] font-sans leading-none">
+                    <span
+                      className={`px-1 py-[1px] border text-[8.5px] font-extrabold uppercase tracking-wider whitespace-nowrap ${veilBadgeMeta.cls}`}
+                    >
+                      Voile · {veilBadgeMeta.label}
+                    </span>
+                    <span className="tabular-nums font-bold text-parchment/85">{veilPressure}%</span>
+                  </div>
+                  <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        veilTier === 'glas'
+                          ? 'bg-[#e05252]'
+                          : veilTier === 'grain'
+                            ? 'bg-[#d99a4e]'
+                            : 'bg-[#5ccbc2]'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, veilPressure))}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  toggleLantern();
+                }}
+                className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 hover:opacity-90"
+                title="Allumer / éteindre la lanterne [F]"
+              >
+                <Lamp
+                  className={`w-3.5 h-3.5 ${
+                    lanternOn && lanternOil > 0 ? 'text-[#f2a93b]' : 'text-parchment/45'
+                  }`}
+                />
+                <div className="w-12 sm:w-14 space-y-0.5">
+                  <div className="flex justify-between text-[9px] font-sans text-parchment/75 leading-none">
+                    <span>Huile</span>
+                    <span className="tabular-nums font-bold">{Math.round(lanternOil)}%</span>
+                  </div>
+                  <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-200 ${
+                        lanternOn ? 'bg-[#f2a93b]' : 'bg-[#555046]'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, lanternOil))}%` }}
+                    />
+                  </div>
+                </div>
+              </button>
+
+              <div
+                className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 text-[10.5px] font-sans"
+                title={`Cargaison en cale : ${unbankedHold.essenceYs} Essence d'Ys · En réserve au Havre : ${essenceYs}`}
+              >
+                <Package
+                  className={`w-3.5 h-3.5 ${
+                    holdUsed >= holdMax ? 'text-[#e05252]' : 'text-[#c89b4b]'
+                  }`}
+                />
+                <div className="leading-tight">
+                  <div className="text-[9px] uppercase text-parchment/60">Cale</div>
+                  <div
+                    className={`font-bold tabular-nums ${
+                      holdUsed >= holdMax ? 'text-[#fca5a5]' : 'text-[#e6dcc8]'
+                    }`}
+                  >
+                    {holdUsed}/{holdMax}
+                  </div>
+                </div>
+              </div>
+
+              {activeRoastBuff && (
+                <span
+                  className={`px-2 py-0.5 border text-[9.5px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1 whitespace-nowrap ${
+                    activeRoastBuff === 'verbe_tranchant'
+                      ? 'bg-[#21190a] border-[#e6c47c] text-[#f5d88f]'
+                      : 'bg-[#2e1214] border-[#e05252] text-[#fca5a5]'
+                  }`}
+                >
+                  <MessageSquareQuote className="w-3 h-3" />
+                  {activeRoastBuff === 'verbe_tranchant'
+                    ? 'Verbe Tranchant'
+                    : 'Risée du Port'}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Right Cluster: Quick Action Icons (Map, Logbook, Audio, Settings) */}
         <div className="pointer-events-auto flex items-center gap-1">
           <button
             type="button"
@@ -459,7 +487,7 @@ export const DiegeticHud: React.FC = () => {
               soundEngine.playUiClick();
               toggleWorldMap();
             }}
-            className="bd-button px-2 py-1.5 bg-[#0c1013]/90 hover:bg-[#171f24] text-[#e6dcc8] text-[10px] font-sans font-semibold inline-flex items-center gap-1"
+            className="bd-button px-2 py-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1"
             title={`Portulan [${glyph('map')}]`}
           >
             <MapIcon className="w-3.5 h-3.5 text-[#c89b4b]" />
@@ -471,7 +499,7 @@ export const DiegeticHud: React.FC = () => {
               soundEngine.playUiClick();
               toggleLogbook();
             }}
-            className="bd-button px-2 py-1.5 bg-[#0c1013]/90 hover:bg-[#171f24] text-[#e6dcc8] text-[10px] font-sans font-semibold inline-flex items-center gap-1"
+            className="bd-button px-2 py-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1"
             title={`Carnet [${glyph('logbook')}]`}
           >
             <BookOpen className="w-3.5 h-3.5 text-[#5ccbc2]" />
@@ -483,7 +511,7 @@ export const DiegeticHud: React.FC = () => {
               soundEngine.playUiClick();
               toggleMusicMuted();
             }}
-            className="bd-button p-1.5 bg-[#0c1013]/90 hover:bg-[#171f24]"
+            className="bd-button p-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228]"
             title="Musique"
           >
             <Music className={`w-3.5 h-3.5 ${musicMuted ? 'text-red-400' : 'text-[#c89b4b]'}`} />
@@ -494,7 +522,7 @@ export const DiegeticHud: React.FC = () => {
               soundEngine.playUiClick();
               toggleAudioMuted();
             }}
-            className="bd-button p-1.5 bg-[#0c1013]/90 hover:bg-[#171f24]"
+            className="bd-button p-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228]"
             title="Effets sonores"
           >
             {audioMuted ? (
@@ -509,7 +537,7 @@ export const DiegeticHud: React.FC = () => {
               soundEngine.playUiClick();
               toggleSettings(true);
             }}
-            className="bd-button p-1.5 bg-[#0c1013]/90 hover:bg-[#171f24]"
+            className="bd-button p-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228]"
             title="Options"
           >
             <Settings className="w-3.5 h-3.5 text-[#e6dcc8]" />
@@ -556,7 +584,7 @@ export const DiegeticHud: React.FC = () => {
             <button
               type="button"
               onClick={dismissActiveTutorial}
-              className="text-parchment/50 hover:text-parchment"
+              className="text-parchment/55 hover:text-parchment"
               aria-label="Fermer"
             >
               <X className="w-3.5 h-3.5" />
@@ -589,84 +617,88 @@ export const DiegeticHud: React.FC = () => {
         </div>
       )}
 
-      {/* SCENE_25D HOTSPOT BAR (Tavern / Plate Navigation) */}
-      {mode === 'SCENE_25D' && activePlateId && (
-        <div className="pointer-events-auto mx-auto mb-2 bd-panel-parchment px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 max-w-3xl">
-          {plateHotspots.map((hs) => {
-            const isExit = hs.action.startsWith('exit:');
-            if (isExit) return null;
-            return (
-              <button
-                key={hs.id}
-                type="button"
-                onClick={() => handleHotspotClick(hs)}
-                className="bd-button px-2.5 py-1 bg-[#14191e] hover:bg-[#1f2830] border-[#c89b4b]/55 text-[#f0e6d2] text-[11px] font-sans font-semibold inline-flex items-center gap-1.5"
-              >
-                {hs.action.startsWith('npc:') ? (
-                  <MessageSquareQuote className="w-3.5 h-3.5 text-[#c89b4b]" />
-                ) : hs.action === 'service:contracts' ? (
-                  <ScrollText className="w-3.5 h-3.5 text-[#e6c47c]" />
-                ) : (
-                  <Flame className="w-3.5 h-3.5 text-[#5ccbc2]" />
-                )}
-                <span>{hs.label}</span>
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              exitScenePlate();
+      {/* BOTTOM BAR: Hero Vitals / Compact Single-Row Interior Ribbon OR Boat Gauge + Quick Spell/Cidre */}
+      <div
+        className={`flex items-end justify-between gap-2 ${
+          isSceneInterior ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap'
+        }`}
+      >
+        {/* Left: Hero Vitals with Inked token.webp Portrait */}
+        <div className="pointer-events-auto bd-panel px-2 py-1.5 flex items-center gap-2.5 min-w-[225px] shrink-0">
+          <div
+            className="w-12 h-12 border-2 border-[#07090b] ring-1 ring-[#c89b4b]/70 overflow-hidden shrink-0"
+            style={{
+              background:
+                'radial-gradient(ellipse at 50% 42%, rgba(200, 155, 75, 0.24) 0%, rgba(28, 38, 44, 0.65) 60%, rgba(9, 12, 14, 0.96) 100%)',
             }}
-            className="bd-button px-3 py-1 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] text-[11px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{exitButtonLabel}</span>
-          </button>
-        </div>
-      )}
-
-      {/* BOTTOM BAR: Hero Vitals / Boat Gauges + Contextual Interact & Spell Pill */}
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        {/* Left: Hero Vitals */}
-        <div className="pointer-events-auto bd-panel px-2.5 py-2 flex items-center gap-2.5 min-w-[230px]">
-          <div className="w-8 h-8 border border-[#c89b4b]/65 bg-[#12171a] flex items-center justify-center shrink-0">
-            <Shield className="w-4 h-4 text-[#c89b4b]" />
+            <img
+              src={heroTokenUrl}
+              alt={cls.name}
+              className="w-full h-full object-contain scale-[1.65] translate-y-[22%]"
+            />
           </div>
           <div className="flex-1 min-w-0 space-y-1">
-            <div className="flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-serif font-bold text-[#ece3d0] truncate">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-serif font-bold text-[#f2e8d2] truncate">
                 {cls.name}
               </span>
               <span className="text-[#c89b4b] font-sans font-bold tabular-nums shrink-0">
                 R{rank}/{MAX_RANK}
               </span>
             </div>
-            <div className="relative h-2 bg-[#07090b] border border-black overflow-hidden">
+            <div className="relative h-2.5 bg-[#07090b] border border-black overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-[#7f1d1d] to-[#c94a4a] transition-all duration-150"
                 style={{ width: `${hpPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-[9.5px] font-sans text-parchment/70 tabular-nums">
+            <div className="flex items-center justify-between text-[10px] font-sans text-parchment/80 tabular-nums">
               <span>
                 {Math.round(hp)}/{maxHp} PV
               </span>
-              <span className="text-[#7de0d8]">
+              <span className="text-[#9ce3dc]">
                 {essenceYs} Ess. · {Math.round(rankInfo.progressRatio * 100)}% XP
               </span>
             </div>
           </div>
         </div>
 
-        {/* Center: Contextual [E] Interact OR Boat Swell Cadence Gauge */}
-        {mode === 'EXPLORATION_BOAT' ? (
+        {/* Center: Compact Single-Row Interior Hotspot Ribbon OR Boat Gauge OR Foot Interact Prompt */}
+        {isSceneInterior && activePlateId ? (
+          <div className="pointer-events-auto bd-panel-parchment px-1.5 py-1 flex items-center gap-1 flex-nowrap overflow-x-auto min-w-0 max-w-full bg-[#0d1114]/85">
+            {plateHotspots
+              .filter((hs) => !hs.action.startsWith('exit:'))
+              .map((hs) => {
+                const isNpc = hs.action.startsWith('npc:');
+                const isContracts = hs.action === 'service:contracts';
+                const isChart = hs.action === 'service:chart';
+                return (
+                  <button
+                    key={hs.id}
+                    type="button"
+                    onClick={() => handleHotspotClick(hs)}
+                    className="bd-button px-2 py-1 bg-[#16191c]/90 hover:bg-[#23211a] border-[#c89b4b]/45 text-[#f0e6d2] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    {isNpc ? (
+                      <MessageSquareQuote className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
+                    ) : isContracts ? (
+                      <ScrollText className="w-3.5 h-3.5 text-[#e6c47c] shrink-0" />
+                    ) : isChart ? (
+                      <MapIcon className="w-3.5 h-3.5 text-[#5ccbc2] shrink-0" />
+                    ) : (
+                      <Flame className="w-3.5 h-3.5 text-[#f2a93b] shrink-0" />
+                    )}
+                    <span>{hs.label}</span>
+                  </button>
+                );
+              })}
+          </div>
+        ) : mode === 'EXPLORATION_BOAT' ? (
           <div className="pointer-events-auto bd-panel-parchment px-3 py-1.5 flex items-center gap-3">
             {/* Hull pips */}
             <div className="flex flex-col gap-0.5">
-              <span className="text-[9px] font-sans uppercase text-parchment/60">Coque</span>
+              <span className="text-[9.5px] font-sans uppercase text-parchment/70">Coque</span>
               <div className="flex items-center gap-1">
                 {Array.from({ length: maxHull }).map((_, i) => (
                   <span
@@ -680,7 +712,7 @@ export const DiegeticHud: React.FC = () => {
             </div>
 
             {/* Bilge */}
-            <div className="flex items-center gap-1 pl-2 border-l border-parchment/15 text-[10px] font-sans">
+            <div className="flex items-center gap-1 pl-2 border-l border-parchment/15 text-[10.5px] font-sans">
               <Droplets
                 className={`w-3.5 h-3.5 ${
                   boatBilge > 60 ? 'text-[#e05252]' : 'text-[#5ccbc2]'
@@ -695,7 +727,7 @@ export const DiegeticHud: React.FC = () => {
             <div className="flex items-center gap-2 pl-2 border-l border-parchment/15">
               <Waves className="w-3.5 h-3.5 text-[#7de0d8]" />
               <div className="w-24 space-y-0.5">
-                <div className="flex justify-between text-[9px] font-sans text-parchment/70 leading-none">
+                <div className="flex justify-between text-[9.5px] font-sans text-parchment/75 leading-none">
                   <span>Houle</span>
                   <span className="text-[#f2d68d] font-bold">
                     {boatSpeedKnots.toFixed(1)} nds
@@ -719,12 +751,12 @@ export const DiegeticHud: React.FC = () => {
                 </div>
               </div>
               <span
-                className={`px-1.5 py-0.5 border text-[10px] font-serif font-extrabold tabular-nums ${
+                className={`px-1.5 py-0.5 border text-[10.5px] font-serif font-extrabold tabular-nums ${
                   swellCombo >= 3
                     ? 'bg-[#2b200a] border-[#f2c86e] text-[#ffd97d]'
                     : swellCombo >= 2
                       ? 'bg-[#10262b] border-[#5ccbc2] text-[#98f5eb]'
-                      : 'bg-[#121619] border-[#384247] text-parchment/70'
+                      : 'bg-[#121619] border-[#384247] text-parchment/75'
                 }`}
               >
                 ×{Math.max(1, swellCombo)}
@@ -732,7 +764,7 @@ export const DiegeticHud: React.FC = () => {
             </div>
 
             {interactPrompt && (
-              <div className="px-2 py-0.5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10px] uppercase inline-flex items-center gap-1">
+              <div className="px-2 py-0.5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10.5px] uppercase inline-flex items-center gap-1">
                 <Anchor className="w-3 h-3" />
                 [{glyph('interact')}] {interactPrompt.label}
               </div>
@@ -742,7 +774,7 @@ export const DiegeticHud: React.FC = () => {
           interactPrompt &&
           mode === 'EXPLORATION_FOOT' && (
             <div className="pointer-events-auto bd-panel-parchment px-3.5 py-1.5 border-[#e6c47c]/80 flex items-center gap-2">
-              <span className="px-1.5 py-0.5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10px]">
+              <span className="px-1.5 py-0.5 bg-[#c89b4b] text-[#090c0e] font-sans font-extrabold text-[10.5px]">
                 {glyph('interact')}
               </span>
               <div className="leading-tight">
@@ -759,7 +791,7 @@ export const DiegeticHud: React.FC = () => {
           )
         )}
 
-        {/* Right: Quick Spell [R] + Cidre [C] Pills */}
+        {/* Right: Quick Spell [R] + Cidre [C] (hidden on boat where dead) */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           {mode === 'EXPLORATION_FOOT' && (
             <button
@@ -769,10 +801,10 @@ export const DiegeticHud: React.FC = () => {
                 soundEngine.playUiClick();
                 window.dispatchEvent(new CustomEvent('pab:cast-overworld-spell'));
               }}
-              className={`bd-button px-2.5 py-1.5 text-[10.5px] font-sans font-bold inline-flex items-center gap-1.5 ${
+              className={`bd-button px-2.5 py-1.5 text-[11px] font-sans font-bold inline-flex items-center gap-1.5 ${
                 spellReady
                   ? 'bg-[#0e2326]/95 border-[#5ccbc2]/70 text-[#9ce3dc]'
-                  : 'bg-[#101417]/80 border-[#2e363b] text-parchment/45'
+                  : 'bg-[#101417]/90 border-[#394248] text-parchment/55'
               }`}
               title={`${cls.magicName} [${glyph('spell')}]`}
             >
@@ -782,24 +814,26 @@ export const DiegeticHud: React.FC = () => {
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={!canUseCidre}
-            onClick={() => {
-              soundEngine.playUiClick();
-              useExplorationCidre();
-            }}
-            className={`bd-button px-2.5 py-1.5 text-[10.5px] font-sans font-bold inline-flex items-center gap-1.5 ${
-              canUseCidre
-                ? 'bg-[#21190c]/95 border-[#c89b4b]/75 text-[#f2d68d]'
-                : 'bg-[#101417]/80 border-[#2e363b] text-parchment/45'
-            }`}
-            title={`Cidre de Ker-Ys [${glyph('cidre')}]`}
-          >
-            <FlaskConical className="w-3.5 h-3.5" />
-            <span>[{glyph('cidre')}]</span>
-            <span className="tabular-nums">×{cidreCount}</span>
-          </button>
+          {mode !== 'EXPLORATION_BOAT' && (
+            <button
+              type="button"
+              disabled={!canUseCidre}
+              onClick={() => {
+                soundEngine.playUiClick();
+                useExplorationCidre();
+              }}
+              className={`bd-button px-2.5 py-1.5 text-[11px] font-sans font-bold inline-flex items-center gap-1.5 ${
+                canUseCidre
+                  ? 'bg-[#21190c]/95 border-[#c89b4b]/75 text-[#f2d68d]'
+                  : 'bg-[#101417]/90 border-[#394248] text-parchment/55'
+              }`}
+              title={`Cidre de Ker-Ys [${glyph('cidre')}]`}
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              <span>[{glyph('cidre')}]</span>
+              <span className="tabular-nums">×{cidreCount}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
