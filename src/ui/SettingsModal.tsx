@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
+  CloudDrizzle,
   Compass,
   Cpu,
   Gamepad2,
@@ -31,6 +33,14 @@ import {
   saveLlmConfig,
   testLlmConnection,
 } from '../ai/roastLlmEngine';
+import {
+  PHASE_LABELS_FR,
+  WEATHER_IDS,
+  WEATHER_LABELS_FR,
+  type WeatherId,
+  formatWorldClock,
+  getDayPhase,
+} from '../config/atmosphere';
 import { CHARACTER_CLASSES } from '../config/classes';
 import {
   DIFFICULTY_LIST,
@@ -93,6 +103,15 @@ export const SettingsModal: React.FC = () => {
 
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
+  const worldTimeHours = useGameStore((s) => s.worldTimeHours);
+  const weatherId = useGameStore((s) => s.weatherId);
+  const targetWeatherId = useGameStore((s) => s.targetWeatherId);
+  const weatherBlend = useGameStore((s) => s.weatherBlend);
+  const weatherOverride = useGameStore((s) => s.weatherOverride);
+  const timeScale = useGameStore((s) => s.timeScale);
+  const setWorldTimeHours = useGameStore((s) => s.setWorldTimeHours);
+  const setWeatherOverride = useGameStore((s) => s.setWeatherOverride);
+  const setTimeScale = useGameStore((s) => s.setTimeScale);
 
   const { isGamepad, gamepadConnected, layout } = useInputPrompts();
 
@@ -344,6 +363,142 @@ export const SettingsModal: React.FC = () => {
               ))}
             </div>
           </section>
+
+          {/* Atmosphere & Weather Preview */}
+          {(() => {
+            const activeW: WeatherId =
+              weatherOverride !== 'auto'
+                ? weatherOverride
+                : weatherBlend >= 0.5
+                  ? targetWeatherId
+                  : weatherId;
+            const currentPhase = getDayPhase(worldTimeHours);
+            const speedOptions: Array<{ value: 0 | 1 | 4; label: string }> = [
+              { value: 0, label: 'Pause' },
+              { value: 1, label: '×1' },
+              { value: 4, label: '×4' },
+            ];
+            const timePresets: Array<{ label: string; hours: number }> = [
+              { label: 'Aube (06h30)', hours: 6.5 },
+              { label: 'Jour (10h00)', hours: 10.0 },
+              { label: 'Crépuscule (19h30)', hours: 19.5 },
+              { label: 'Nuit (23h00)', hours: 23.0 },
+            ];
+            return (
+              <section className="pt-3 border-t border-parchment/15 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
+                  <span className="uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
+                    <CloudDrizzle className="w-4 h-4" />
+                    Ambiance &amp; Météo (Aperçu)
+                  </span>
+                  <span className="text-[11px] text-[#9ce3dc] tabular-nums flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    {formatWorldClock(worldTimeHours)} · {PHASE_LABELS_FR[currentPhase]} · {WEATHER_LABELS_FR[activeW]}
+                    {weatherOverride !== 'auto' ? ' (fixe)' : ''}
+                  </span>
+                </div>
+                <div className="bg-[#0a0d0f]/80 border border-parchment/15 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] uppercase text-parchment/65 font-sans">
+                      Vitesse du cycle
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {speedOptions.map((opt) => {
+                        const isActive = timeScale === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => {
+                              soundEngine.playUiClick();
+                              setTimeScale(opt.value);
+                            }}
+                            style={{ borderColor: isActive ? '#f0d388' : '#323a3e' }}
+                            className={`bd-button px-2.5 py-1 text-[10.5px] font-sans font-bold uppercase ${
+                              isActive
+                                ? 'bg-[#c89b4b] text-[#090c0e]'
+                                : 'bg-[#0c1013] text-[#d6ccb8]/85'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] uppercase text-parchment/65 font-sans">
+                      Saut horaire
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {timePresets.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            setWorldTimeHours(preset.hours);
+                          }}
+                          style={{ borderColor: '#39454c' }}
+                          className="bd-button py-1.5 px-2 text-[10.5px] font-sans font-semibold bg-[#10161b] hover:bg-[#19232b] text-[#ece3d0]"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] uppercase text-parchment/65 font-sans">
+                      Météo
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={weatherOverride === 'auto'}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setWeatherOverride('auto');
+                        }}
+                        style={{
+                          borderColor: weatherOverride === 'auto' ? '#9ce3dc' : '#323a3e',
+                        }}
+                        className={`bd-button py-1.5 px-2 text-[10.5px] font-sans font-bold uppercase ${
+                          weatherOverride === 'auto'
+                            ? 'bg-[#5ccbc2] text-[#090c0e]'
+                            : 'bg-[#0c1013] text-[#d6ccb8]/85'
+                        }`}
+                      >
+                        Auto
+                      </button>
+                      {WEATHER_IDS.map((wId) => {
+                        const isActive = weatherOverride === wId;
+                        return (
+                          <button
+                            key={wId}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => {
+                              soundEngine.playUiClick();
+                              setWeatherOverride(wId);
+                            }}
+                            style={{ borderColor: isActive ? '#f0d388' : '#323a3e' }}
+                            className={`bd-button py-1.5 px-2 text-[10.5px] font-sans font-bold uppercase ${
+                              isActive
+                                ? 'bg-[#c89b4b] text-[#090c0e]'
+                                : 'bg-[#0c1013] text-[#d6ccb8]/85'
+                            }`}
+                          >
+                            {WEATHER_LABELS_FR[wId]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Audio */}
           <section className="pt-3 border-t border-parchment/15 space-y-2">

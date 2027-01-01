@@ -4,7 +4,7 @@ import { assetCache } from './assetCache';
 
 // ============================================================================
 // PENN-AR-BED V2 — TILED `.tmj` MAP PARSER, COLLISION GRID & CLIFF BUILDER
-// Parses 40x40 tiles x 4m = 160x160m maps with 6 layers:
+// Parses tiled maps (40x40x4m legacy or 80x80x2m = 160x160m) with 6 layers:
 //   ground, elevation, decals, props, lights_fx, gameplay
 // Uses top-left UV coordinates (`flipY = false` on textures).
 // ============================================================================
@@ -45,6 +45,11 @@ export interface PropAtlasEntry {
   pivotY: number;
   sway: number;
   castShadow: boolean;
+  occluder?: boolean;
+  hasChimney?: boolean;
+  hasWindows?: boolean;
+  isSeaProp?: boolean;
+  solidRadius?: number;
 }
 
 export interface PropsAtlasJson {
@@ -166,18 +171,57 @@ interface PropCollider {
   radius: number;
 }
 
-const SOLID_PROP_RADII: Readonly<Record<string, number>> = {
-  tavern: 2.3,
-  cottage: 1.9,
+export const SOLID_PROP_RADII: Readonly<Record<string, number>> = {
+  tavern: 2.1,
+  longere_slate: 2.0,
+  cottage: 1.65,
+  cottage_gable: 1.65,
+  fisherman_house_tall: 1.55,
+  boathouse_shed: 1.6,
+  wreck_hull_shelter: 1.5,
+  forge_awning: 1.4,
   chapel: 2.1,
   fanal: 1.6,
+  ruined_watchtower: 1.8,
   menhir: 1.25,
   dolmen: 1.85,
-  sea_stack: 2.0,
+  calvaire_breton: 0.7,
+  stone_well: 0.9,
+  village_cart: 0.8,
+  beached_skiff: 0.9,
+  fish_stall: 0.8,
+  woodpile_shed: 0.7,
+  cliff_crag: 1.4,
   boulder: 1.2,
   forge_anvil: 0.9,
   hearth_fire: 0.95,
+  sea_stack: 2.0,
+  sea_arch: 2.4,
+  sea_needle: 1.6,
+  shipwreck_ribs: 1.8,
+  cardinal_beacon: 0.9,
+  reef_cluster: 1.5,
 };
+
+export const SEA_PROP_IDS: ReadonlySet<string> = new Set([
+  'sea_buoy',
+  'salvage_chest',
+  'sea_stack',
+  'sea_arch',
+  'sea_needle',
+  'shipwreck_ribs',
+  'cardinal_beacon',
+  'reef_cluster',
+  'kelp_bed',
+]);
+
+const GID_STONE_STAIRS_NS = 19;
+const GID_STONE_STAIRS_EW = 20;
+const GID_QUAY_GRANITE = 21;
+const GID_SLIPWAY_COBBLE = 22;
+const GID_CLIFF_STRATA = 29;
+const GID_CLIFF_WET_KELP = 30;
+const GID_TIMBER_DECK = 31;
 
 /** Maps TMJ forage names to canonical `foraging.ts` IDs. */
 const TMJ_FORAGE_ID_MAP: Readonly<Record<string, string>> = {
@@ -254,6 +298,7 @@ export class ParsedMapData {
   public readonly propColliders: PropCollider[];
   public readonly shoreDistanceField: Float32Array;
   public readonly waterMaskTexture: THREE.DataTexture;
+  public readonly groundDataTexture: THREE.DataTexture;
 
   constructor(
     zoneId: ZoneId,
@@ -293,6 +338,7 @@ export class ParsedMapData {
 
     this.shoreDistanceField = this.buildShoreDistanceField();
     this.waterMaskTexture = this.buildWaterMaskTexture();
+    this.groundDataTexture = this.buildGroundDataTexture();
   }
 
   private tileIndex(tx: number, tz: number): number {
@@ -330,7 +376,94 @@ export class ParsedMapData {
     return getElevationHeightM(this.getTileElevation(x, z));
   }
 
-  /** Smoothed height across walkable `|Δelev| <= 1` edges for gentle token stepping without cliff clipping. */
+  /**
+   * Returns [yNW, yNE, ySE, ySW, sloped] for a land tile.
+   * For carved stone stairs (`19` N/S, `20` E/W) and slipways (`22` N/S or E/W),
+   * tilts smoothly toward orthogonal `|Δelev| === 1` neighbors (and into sea level
+   * for slipways touching water), meeting consecutive slope tiles at their midpoint.
+   */
+  public getSlopeCornerHeights(
+    tx: number,
+    tz: number
+  ): [number, number, number, number, boolean] {
+    const elev = this.getElevationAtTile(tx, tz);
+    const baseY = getElevationHeightM(elev);
+    if (elev === 0) return [SEA_LEVEL_Y, SEA_LEVEL_Y, SEA_LEVEL_Y, SEA_LEVEL_Y, false];
+
+    const gid = this.getGroundGidAtTile(tx, tz);
+    if (gid !== GID_STONE_STAIRS_NS && gid !== GID_STONE_STAIRS_EW && gid !== GID_SLIPWAY_COBBLE) {
+      return [baseY, baseY, baseY, baseY, false];
+    }
+
+    const isSlipway = gid === GID_SLIPWAY_COBBLE;
+    const isSlopeOnAxis = (nGid: number, axis: 'ns' | 'ew'): boolean => {
+      if (nGid === GID_SLIPWAY_COBBLE) return true;
+      return axis === 'ns' ? nGid === GID_STONE_STAIRS_NS : nGid === GID_STONE_STAIRS_EW;
+    };
+
+    const resolveAxis = (
+      axis: 'ns' | 'ew',
+      nxNeg: number,
+      nzNeg: number,
+      nxPos: number,
+      nzPos: number
+    ): { yNeg: number; yPos: number; sloped: boolean; delta: number; touchesWater: boolean } => {
+      const eNeg = this.getElevationAtTile(nxNeg, nzNeg);
+      const ePos = this.getElevationAtTile(nxPos, nzPos);
+      const gNeg = this.getGroundGidAtTile(nxNeg, nzNeg);
+      const gPos = this.getGroundGidAtTile(nxPos, nzPos);
+
+      let yNeg = baseY;
+      let yPos = baseY;
+      let touchesWater = false;
+
+      if (eNeg >= 1 && Math.abs(eNeg - elev) === 1) {
+        const ny = getElevationHeightM(eNeg);
+        yNeg = isSlopeOnAxis(gNeg, axis) ? 0.5 * (baseY + ny) : ny;
+      } else if (isSlipway && eNeg === 0 && elev === 1) {
+        yNeg = -0.14;
+        touchesWater = true;
+      }
+
+      if (ePos >= 1 && Math.abs(ePos - elev) === 1) {
+        const ny = getElevationHeightM(ePos);
+        yPos = isSlopeOnAxis(gPos, axis) ? 0.5 * (baseY + ny) : ny;
+      } else if (isSlipway && ePos === 0 && elev === 1) {
+        yPos = -0.14;
+        touchesWater = true;
+      }
+
+      const delta = Math.abs(yPos - yNeg) + Math.abs(yNeg - baseY) + Math.abs(yPos - baseY);
+      return { yNeg, yPos, sloped: delta > 0.01, delta, touchesWater };
+    };
+
+    if (gid === GID_STONE_STAIRS_NS) {
+      const ns = resolveAxis('ns', tx, tz - 1, tx, tz + 1);
+      if (ns.sloped) return [ns.yNeg, ns.yNeg, ns.yPos, ns.yPos, true];
+      return [baseY, baseY, baseY, baseY, false];
+    }
+
+    if (gid === GID_STONE_STAIRS_EW) {
+      const ew = resolveAxis('ew', tx - 1, tz, tx + 1, tz);
+      if (ew.sloped) return [ew.yNeg, ew.yPos, ew.yPos, ew.yNeg, true];
+      return [baseY, baseY, baseY, baseY, false];
+    }
+
+    // Slipway cobble (22): check both axes; prefer water-bound axis, else larger delta.
+    const ns = resolveAxis('ns', tx, tz - 1, tx, tz + 1);
+    const ew = resolveAxis('ew', tx - 1, tz, tx + 1, tz);
+    if (ns.sloped && ew.sloped) {
+      const useEw = (ew.touchesWater && !ns.touchesWater) || (ew.touchesWater === ns.touchesWater && ew.delta > ns.delta);
+      return useEw
+        ? [ew.yNeg, ew.yPos, ew.yPos, ew.yNeg, true]
+        : [ns.yNeg, ns.yNeg, ns.yPos, ns.yPos, true];
+    }
+    if (ew.sloped) return [ew.yNeg, ew.yPos, ew.yPos, ew.yNeg, true];
+    if (ns.sloped) return [ns.yNeg, ns.yNeg, ns.yPos, ns.yPos, true];
+    return [baseY, baseY, baseY, baseY, false];
+  }
+
+  /** Smoothed height across walkable `|Δelev| <= 1` edges and exact linear slope on stairs/slipways. */
   public getSampledHeightM(x: number, z: number): number {
     const fx = x / this.tileSize;
     const fz = z / this.tileSize;
@@ -340,15 +473,42 @@ export class ParsedMapData {
     const baseH = getElevationHeightM(elev);
     if (elev === 0) return SEA_LEVEL_Y;
 
-    const lx = fx - tx;
-    const lz = fz - tz;
+    const lx = Math.max(0, Math.min(1, fx - tx));
+    const lz = Math.max(0, Math.min(1, fz - tz));
+
+    const [yNW, yNE, ySE, ySW, sloped] = this.getSlopeCornerHeights(tx, tz);
+    if (sloped) {
+      const yN = yNW + (yNE - yNW) * lx;
+      const yS = ySW + (ySE - ySW) * lx;
+      return yN + (yS - yN) * lz;
+    }
+
     const edgeBand = 0.36;
     let sum = baseH;
     let weight = 1.0;
     let minUpLift = baseH;
 
-    const blendNeighbor = (nElev: number, edgeDist: number) => {
+    const blendNeighbor = (
+      nx: number,
+      nz: number,
+      edgeDist: number,
+      side: 'w' | 'e' | 'n' | 's'
+    ) => {
+      const nElev = this.getElevationAtTile(nx, nz);
       if (nElev < 1 || Math.abs(nElev - elev) !== 1) return;
+      const [nyNW, nyNE, nySE, nySW, nSloped] = this.getSlopeCornerHeights(nx, nz);
+      // Skip artificial step blending when neighboring stairs/slipway already meet this tile edge flush
+      if (nSloped) {
+        const edgeAvg =
+          side === 'w'
+            ? 0.5 * (nyNE + nySE)
+            : side === 'e'
+              ? 0.5 * (nyNW + nySW)
+              : side === 'n'
+                ? 0.5 * (nySW + nySE)
+                : 0.5 * (nyNW + nyNE);
+        if (Math.abs(edgeAvg - baseH) < 0.08) return;
+      }
       const t = Math.max(0, Math.min(1, 1 - edgeDist / edgeBand));
       const smooth = t * t * (3 - 2 * t);
       const nh = getElevationHeightM(nElev);
@@ -361,10 +521,10 @@ export class ParsedMapData {
       }
     };
 
-    if (lx < edgeBand) blendNeighbor(this.getElevationAtTile(tx - 1, tz), lx);
-    else if (lx > 1 - edgeBand) blendNeighbor(this.getElevationAtTile(tx + 1, tz), 1 - lx);
-    if (lz < edgeBand) blendNeighbor(this.getElevationAtTile(tx, tz - 1), lz);
-    else if (lz > 1 - edgeBand) blendNeighbor(this.getElevationAtTile(tx, tz + 1), 1 - lz);
+    if (lx < edgeBand) blendNeighbor(tx - 1, tz, lx, 'w');
+    else if (lx > 1 - edgeBand) blendNeighbor(tx + 1, tz, 1 - lx, 'e');
+    if (lz < edgeBand) blendNeighbor(tx, tz - 1, lz, 'n');
+    else if (lz > 1 - edgeBand) blendNeighbor(tx, tz + 1, 1 - lz, 's');
 
     return Math.max(sum / weight, minUpLift);
   }
@@ -494,8 +654,31 @@ export class ParsedMapData {
     return tex;
   }
 
+  private buildGroundDataTexture(): THREE.DataTexture {
+    const w = this.widthTiles;
+    const h = this.heightTiles;
+    const data = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4 + 0] = Math.max(0, Math.min(255, this.groundData[i]));
+      data[i * 4 + 1] = Math.max(0, Math.min(255, this.decalsData[i]));
+      data[i * 4 + 2] = Math.max(0, Math.min(255, this.elevationData[i]));
+      data[i * 4 + 3] = 255;
+    }
+    const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+    tex.flipY = false;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   public dispose(): void {
     this.waterMaskTexture.dispose();
+    this.groundDataTexture.dispose();
   }
 }
 
@@ -558,7 +741,7 @@ export async function loadTiledMap(
       const tz = Math.max(0, Math.min(h - 1, Math.floor(o.y / tileSize)));
       const elev = elevationData[tz * w + tx];
       const propId = String(p.propId ?? o.name ?? 'boulder');
-      const isSeaProp = propId === 'sea_buoy' || propId === 'salvage_chest' || propId === 'sea_stack';
+      const isSeaProp = SEA_PROP_IDS.has(propId);
       const y = isSeaProp && elev === 0 ? SEA_LEVEL_Y : getElevationHeightM(elev);
       props.push({
         id: String(o.id ?? `prop_${i}`),
@@ -686,8 +869,11 @@ function pushQuad(
 
 export interface TerrainBuildResult {
   group: THREE.Group;
+  setRainWetness: (w: number) => void;
   dispose: () => void;
 }
+
+const CRISP_MASONRY_GIDS = new Set([7, 15, 19, 20, 21, 22, 31]);
 
 export function buildMapTerrainGroup(
   map: ParsedMapData,
@@ -701,6 +887,7 @@ export function buildMapTerrainGroup(
   const norm: number[] = [];
   const uv: number[] = [];
   const col: number[] = [];
+  const tCoord: number[] = [];
   const idx: number[] = [];
 
   const dPos: number[] = [];
@@ -709,12 +896,15 @@ export function buildMapTerrainGroup(
   const dCol: number[] = [];
   const dIdx: number[] = [];
 
-  const cliffA = map.tileMetaByGid.get(3); // granite_cliff_face
-  const cliffB = map.tileMetaByGid.get(13); // cliff_lichen_var
-  const plankGid = map.tileMetaByGid.get(7); // pier_planks
+  const cliffFaceMeta = map.tileMetaByGid.get(3); // granite_cliff_face
+  const cliffLichenMeta = map.tileMetaByGid.get(13); // cliff_lichen_var
+  const cliffStrataMeta = map.tileMetaByGid.get(GID_CLIFF_STRATA); // cliff_strata (29)
+  const cliffKelpMeta = map.tileMetaByGid.get(GID_CLIFF_WET_KELP); // cliff_wet_kelp (30)
+  const quayMeta = map.tileMetaByGid.get(GID_QUAY_GRANITE); // quay_granite (21)
+  const plankMeta = map.tileMetaByGid.get(7); // pier_planks
 
-  // Inset tile UVs by half a texel so linear filtering never bleeds neighbor cells
-  const uvInset = 0.0018;
+  // Inset tile UVs by ~0.5 texel so linear filtering never bleeds neighbor cells
+  const uvInset = 0.0024;
   const ts = map.tileSize;
   const w = map.widthTiles;
   const h = map.heightTiles;
@@ -733,16 +923,36 @@ export function buildMapTerrainGroup(
       const x1 = x0 + ts;
       const z0 = tz * ts;
       const z1 = z0 + ts;
-      const yTop = getElevationHeightM(elev);
+      const [yNW, yNE, ySE, ySW, sloped] = map.getSlopeCornerHeights(tx, tz);
+
+      // Compute exact surface normal for top quad (NW, NE, SE, SW)
+      let nx = 0;
+      let ny = 1;
+      let nz = 0;
+      if (sloped) {
+        const ax = 0;
+        const ay = ySW - yNW;
+        const az = ts;
+        const bx = ts;
+        const by = yNE - yNW;
+        const bz = 0;
+        const rx = ay * bz - az * by;
+        const ry = az * bx - ax * bz;
+        const rz = ax * by - ay * bx;
+        const len = Math.hypot(rx, ry, rz) || 1;
+        nx = rx / len;
+        ny = ry / len;
+        nz = rz / len;
+      }
 
       // Continuous world-space tonal wash shared across tile corners (zero checkerboard seams!)
-      const elevTint = 0.92 + elev * 0.025;
+      const elevTint = 0.94 + elev * 0.022;
       const cornerShade = (wx: number, wz: number): [number, number, number] => {
-        const w =
-          Math.sin(wx * 0.19 + wz * 0.13) * 0.025 +
-          Math.cos(wx * 0.09 - wz * 0.17) * 0.02;
-        const c = Math.max(0.84, Math.min(1.04, elevTint + w));
-        return [c, c * 0.99, c * 0.97];
+        const wave =
+          Math.sin(wx * 0.19 + wz * 0.13) * 0.022 +
+          Math.cos(wx * 0.09 - wz * 0.17) * 0.018;
+        const c = Math.max(0.88, Math.min(1.06, elevTint + wave));
+        return [c, c * 0.995, c * 0.985];
       };
       const cNW = cornerShade(x0, z0);
       const cNE = cornerShade(x1, z0);
@@ -754,15 +964,18 @@ export function buildMapTerrainGroup(
       const u1 = meta.uv[0] + meta.uv[2] - uvInset;
       const v1 = meta.uv[1] + meta.uv[3] - uvInset;
 
-      // Top face (normal +Y): p0=NW, p1=NE, p2=SE, p3=SW -> CCW seen from above
+      // Top face (normal +Y or ramp normal): p0=NW, p1=NE, p2=SE, p3=SW -> CCW seen from above
       const topBase = pos.length / 3;
       pos.push(
-        x0, yTop, z0,
-        x1, yTop, z0,
-        x1, yTop, z1,
-        x0, yTop, z1
+        x0, yNW, z0,
+        x1, yNE, z0,
+        x1, ySE, z1,
+        x0, ySW, z1
       );
-      for (let k = 0; k < 4; k++) norm.push(0, 1, 0);
+      for (let k = 0; k < 4; k++) {
+        norm.push(nx, ny, nz);
+        tCoord.push(tx, tz);
+      }
       uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
       col.push(
         cNW[0], cNW[1], cNW[2],
@@ -772,16 +985,16 @@ export function buildMapTerrainGroup(
       );
       idx.push(topBase, topBase + 3, topBase + 2, topBase, topBase + 2, topBase + 1);
 
-      // Optional decals layer overlay (polygonOffset, subtle gouache variation)
+      // Optional decals layer overlay (skip crisp masonry / sloped stair tiles)
       const decGid = map.decalsData[i];
-      if (decGid > 0) {
+      if (decGid > 0 && !sloped && !CRISP_MASONRY_GIDS.has(gid)) {
         const dMeta = map.tileMetaByGid.get(decGid);
         if (dMeta) {
           const du0 = dMeta.uv[0] + uvInset;
           const dv0 = dMeta.uv[1] + uvInset;
           const du1 = dMeta.uv[0] + dMeta.uv[2] - uvInset;
           const dv1 = dMeta.uv[1] + dMeta.uv[3] - uvInset;
-          const dy = yTop + 0.025;
+          const dy = yNW + 0.025;
           pushQuad(
             dPos, dNorm, dUv, dCol, dIdx,
             [x0, dy, z0],
@@ -790,60 +1003,153 @@ export function buildMapTerrainGroup(
             [x0, dy, z1],
             [0, 1, 0],
             du0, dv0, du1, dv1,
-            [0.92, 0.94, 0.92],
-            [0.92, 0.94, 0.92]
+            [0.94, 0.95, 0.94],
+            [0.94, 0.95, 0.94]
           );
         }
       }
 
-      // Auto-extruded stepped cliff skirts wherever a neighbor is lower
-      const isPier = gid === 7 || gid === 15;
-      const pickSkirtMeta = (salt: number): TileMetaEntry => {
-        if (isPier && plankGid) return plankGid;
-        return deterministicHash(tx, tz, salt) > 0.55 && cliffB ? cliffB : (cliffA ?? meta);
+      // Auto-extruded stepped cliff/quay/pier skirts wherever a neighbor edge sits lower
+      const isPier = gid === 7 || gid === 15 || gid === GID_TIMBER_DECK;
+      const isQuay = (gid === GID_QUAY_GRANITE || gid === 4 || gid === GID_SLIPWAY_COBBLE) && elev <= 2;
+
+      const pickUpperCliffMeta = (salt: number): TileMetaEntry => {
+        const r = deterministicHash(tx, tz, salt);
+        if (cliffStrataMeta && r < 0.44) return cliffStrataMeta;
+        if (cliffLichenMeta && r > 0.78) return cliffLichenMeta;
+        return cliffFaceMeta ?? cliffStrataMeta ?? meta;
       };
 
-      const addSkirt = (
-        neighborElev: number,
+      const pushSkirtBand = (
+        sm: TileMetaEntry,
         pTopL: [number, number, number],
         pTopR: [number, number, number],
+        yBotL: number,
+        yBotR: number,
         n: [number, number, number],
-        shade: number,
-        salt: number
+        topTint: [number, number, number],
+        botTint: [number, number, number]
       ) => {
-        if (neighborElev >= elev) return;
-        const yBot = neighborElev === 0 ? -1.8 : getElevationHeightM(neighborElev) - 0.1;
-        const sm = pickSkirtMeta(salt);
         const su0 = sm.uv[0] + uvInset;
         const sv0 = sm.uv[1] + uvInset;
         const su1 = sm.uv[0] + sm.uv[2] - uvInset;
         const sv1 = sm.uv[1] + sm.uv[3] - uvInset;
-        const topTint: [number, number, number] = isPier
-          ? [0.68 * shade, 0.62 * shade, 0.54 * shade]
-          : [0.84 * shade, 0.87 * shade, 0.90 * shade];
-        const botTint: [number, number, number] = isPier
-          ? [0.34 * shade, 0.31 * shade, 0.28 * shade]
-          : [0.42 * shade, 0.46 * shade, 0.52 * shade];
         pushQuad(
           pos, norm, uv, col, idx,
           pTopL,
           pTopR,
-          [pTopR[0], yBot, pTopR[2]],
-          [pTopL[0], yBot, pTopL[2]],
+          [pTopR[0], yBotR, pTopR[2]],
+          [pTopL[0], yBotL, pTopL[2]],
           n,
           su0, sv0, su1, sv1,
           topTint, botTint
         );
+        for (let k = 0; k < 4; k++) tCoord.push(tx, tz);
+      };
+
+      const addSkirt = (
+        nTx: number,
+        nTz: number,
+        pTopL: [number, number, number],
+        pTopR: [number, number, number],
+        n: [number, number, number],
+        shade: number,
+        salt: number,
+        neighborEdgeY: (ny: [number, number, number, number, boolean]) => [number, number]
+      ) => {
+        const neighborElev = map.getElevationAtTile(nTx, nTz);
+        let nLowMin: number;
+        if (neighborElev === 0) {
+          nLowMin = -1.8;
+        } else {
+          const [nL, nR] = neighborEdgeY(map.getSlopeCornerHeights(nTx, nTz));
+          nLowMin = Math.min(nL, nR);
+        }
+        const maxTop = Math.max(pTopL[1], pTopR[1]);
+        if (neighborElev >= elev && maxTop <= nLowMin + 0.03) return;
+        const yBot = neighborElev === 0 ? -1.8 : nLowMin - 0.1;
+        if (maxTop <= yBot + 0.02) return;
+
+        const botL = Math.min(yBot, pTopL[1]);
+        const botR = Math.min(yBot, pTopR[1]);
+
+        if (isPier && plankMeta) {
+          pushSkirtBand(
+            plankMeta, pTopL, pTopR, botL, botR, n,
+            [0.72 * shade, 0.65 * shade, 0.56 * shade],
+            [0.36 * shade, 0.32 * shade, 0.28 * shade]
+          );
+          return;
+        }
+        if (isQuay && quayMeta) {
+          pushSkirtBand(
+            quayMeta, pTopL, pTopR, botL, botR, n,
+            [0.88 * shade, 0.89 * shade, 0.90 * shade],
+            [0.44 * shade, 0.47 * shade, 0.50 * shade]
+          );
+          return;
+        }
+
+        if (neighborElev === 0 && cliffKelpMeta) {
+          const kelpTop = 0.72;
+          if (Math.min(pTopL[1], pTopR[1]) > kelpTop + 0.35) {
+            // Two-tier coastal cliff face: wet barnacle/kelp waterline + stratified granite above
+            const upperMeta = pickUpperCliffMeta(salt);
+            pushSkirtBand(
+              upperMeta, pTopL, pTopR, kelpTop, kelpTop, n,
+              [0.88 * shade, 0.90 * shade, 0.92 * shade],
+              [0.64 * shade, 0.68 * shade, 0.72 * shade]
+            );
+            pushSkirtBand(
+              cliffKelpMeta,
+              [pTopL[0], kelpTop, pTopL[2]],
+              [pTopR[0], kelpTop, pTopR[2]],
+              botL, botR, n,
+              [0.74 * shade, 0.80 * shade, 0.76 * shade],
+              [0.32 * shade, 0.38 * shade, 0.36 * shade]
+            );
+          } else {
+            pushSkirtBand(
+              cliffKelpMeta, pTopL, pTopR, botL, botR, n,
+              [0.78 * shade, 0.82 * shade, 0.79 * shade],
+              [0.34 * shade, 0.40 * shade, 0.38 * shade]
+            );
+          }
+          return;
+        }
+
+        const upperMeta = pickUpperCliffMeta(salt);
+        pushSkirtBand(
+          upperMeta, pTopL, pTopR, botL, botR, n,
+          [0.86 * shade, 0.89 * shade, 0.92 * shade],
+          [0.45 * shade, 0.49 * shade, 0.55 * shade]
+        );
       };
 
       // South face (+Z, facing the oblique camera most strongly!)
-      addSkirt(map.getElevationAtTile(tx, tz + 1), [x0, yTop, z1], [x1, yTop, z1], [0, 0, 1], 1.0, 3);
+      addSkirt(
+        tx, tz + 1,
+        [x0, ySW, z1], [x1, ySE, z1], [0, 0, 1], 1.0, 3,
+        ([nyNW, nyNE]) => [nyNW, nyNE]
+      );
       // East face (+X)
-      addSkirt(map.getElevationAtTile(tx + 1, tz), [x1, yTop, z1], [x1, yTop, z0], [1, 0, 0], 0.86, 5);
+      addSkirt(
+        tx + 1, tz,
+        [x1, ySE, z1], [x1, yNE, z0], [1, 0, 0], 0.86, 5,
+        ([nyNW, , , nySW]) => [nySW, nyNW]
+      );
       // West face (-X)
-      addSkirt(map.getElevationAtTile(tx - 1, tz), [x0, yTop, z0], [x0, yTop, z1], [-1, 0, 0], 0.78, 7);
+      addSkirt(
+        tx - 1, tz,
+        [x0, yNW, z0], [x0, ySW, z1], [-1, 0, 0], 0.78, 7,
+        ([, nyNE, nySE]) => [nyNE, nySE]
+      );
       // North face (-Z)
-      addSkirt(map.getElevationAtTile(tx, tz - 1), [x1, yTop, z0], [x0, yTop, z0], [0, 0, -1], 0.72, 11);
+      addSkirt(
+        tx, tz - 1,
+        [x1, yNE, z0], [x0, yNW, z0], [0, 0, -1], 0.72, 11,
+        ([, , nySE, nySW]) => [nySE, nySW]
+      );
     }
   }
 
@@ -852,6 +1158,7 @@ export function buildMapTerrainGroup(
   terrainGeom.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
   terrainGeom.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   terrainGeom.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  terrainGeom.setAttribute('aTileCoord', new THREE.Float32BufferAttribute(tCoord, 2));
   terrainGeom.setIndex(idx);
 
   const terrainMat = new THREE.MeshStandardMaterial({
@@ -862,6 +1169,232 @@ export function buildMapTerrainGroup(
     roughness: 0.9,
     metalness: 0.04,
   });
+
+  const wetnessUniform = { value: 0.0 };
+  const mapTilesVec = new THREE.Vector2(w, h);
+
+  terrainMat.customProgramCacheKey = () => 'hd2d-terrain-splat-v4';
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGroundTex = { value: map.groundDataTexture };
+    shader.uniforms.uMapTiles = { value: mapTilesVec };
+    shader.uniforms.uTileSize = { value: ts };
+    shader.uniforms.uRainWetness = wetnessUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec2 aTileCoord;
+varying vec3 vTerrainWorldPos;
+varying vec3 vTerrainWorldNormal;
+varying vec2 vTerrainTileCoord;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 _terrainWp = modelMatrix * vec4(transformed, 1.0);
+vTerrainWorldPos = _terrainWp.xyz;
+vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+vTerrainTileCoord = aTileCoord;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uGroundTex;
+uniform vec2 uMapTiles;
+uniform float uTileSize;
+uniform float uRainWetness;
+varying vec3 vTerrainWorldPos;
+varying vec3 vTerrainWorldNormal;
+varying vec2 vTerrainTileCoord;
+
+float _tHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float _tNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(_tHash21(i), _tHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(_tHash21(i + vec2(0.0, 1.0)), _tHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+float _tFbm2(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  v += a * _tNoise2(p);
+  p = p * 2.03 + vec2(17.1, 31.7);
+  a *= 0.5;
+  v += a * _tNoise2(p);
+  p = p * 2.01 + vec2(5.9, 13.3);
+  a *= 0.5;
+  v += a * _tNoise2(p);
+  return v;
+}
+
+bool _isCrispTile(float g) {
+  return (
+    abs(g - 7.0) < 0.5 ||
+    abs(g - 15.0) < 0.5 ||
+    abs(g - 19.0) < 0.5 ||
+    abs(g - 20.0) < 0.5 ||
+    abs(g - 21.0) < 0.5 ||
+    abs(g - 22.0) < 0.5 ||
+    abs(g - 31.0) < 0.5
+  );
+}
+
+bool _isSlopeTile(float g) {
+  return abs(g - 19.0) < 0.5 || abs(g - 20.0) < 0.5 || abs(g - 22.0) < 0.5;
+}
+
+bool _isHardWetTile(float g) {
+  return (
+    abs(g - 2.0) < 0.5 || abs(g - 4.0) < 0.5 || abs(g - 7.0) < 0.5 ||
+    abs(g - 8.0) < 0.5 || abs(g - 10.0) < 0.5 || abs(g - 12.0) < 0.5 ||
+    abs(g - 14.0) < 0.5 || abs(g - 15.0) < 0.5 || abs(g - 16.0) < 0.5 ||
+    abs(g - 17.0) < 0.5 || abs(g - 18.0) < 0.5 || abs(g - 19.0) < 0.5 ||
+    abs(g - 20.0) < 0.5 || abs(g - 21.0) < 0.5 || abs(g - 22.0) < 0.5 ||
+    abs(g - 23.0) < 0.5 || abs(g - 24.0) < 0.5 || abs(g - 31.0) < 0.5 ||
+    abs(g - 32.0) < 0.5
+  );
+}
+
+vec4 _sampleGroundData(vec2 tileCoord) {
+  vec2 clamped = clamp(tileCoord, vec2(0.0), uMapTiles - vec2(1.0));
+  return texture2D(uGroundTex, (clamped + 0.5) / uMapTiles);
+}
+
+vec4 _sampleAtlasTile(sampler2D atlasTex, float gid, vec2 localUv, vec2 ddx, vec2 ddy) {
+  float idx = clamp(gid - 1.0, 0.0, 63.0);
+  float col = mod(idx, 8.0);
+  float row = floor(idx / 8.0);
+  float inset = 0.004;
+  float span = 0.125 - 2.0 * inset;
+  vec2 cellUv = vec2(col, row) * 0.125 + vec2(inset) + clamp(localUv, 0.0, 1.0) * span;
+#if __VERSION__ >= 300
+  return textureGrad(atlasTex, cellUv, ddx, ddy);
+#else
+  return texture2D(atlasTex, cellUv);
+#endif
+}`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `float _terrainWetAmt = 0.0;
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+  vec2 wp = vTerrainWorldPos.xz / uTileSize;
+  float spanScale = 0.125 - 0.008;
+  vec2 gradX = dFdx(wp) * spanScale;
+  vec2 gradY = dFdy(wp) * spanScale;
+  if (vTerrainWorldNormal.y > 0.5) {
+    vec2 baseTile = floor(vTerrainTileCoord + 0.5);
+    vec2 localUv = clamp(wp - baseTile, 0.0, 1.0);
+    vec4 baseData = _sampleGroundData(baseTile);
+    float baseGid = floor(baseData.r * 255.0 + 0.5);
+    float baseElev = floor(baseData.b * 255.0 + 0.5);
+
+    if (baseGid >= 1.0 && !_isCrispTile(baseGid)) {
+      float n1 = _tFbm2(vTerrainWorldPos.xz * 0.42) - 0.5;
+      float n2 = _tFbm2(vTerrainWorldPos.xz * 0.42 + vec2(19.7, 7.3)) - 0.5;
+      vec2 shifted = wp + vec2(n1, n2) * 0.30 - 0.5;
+      vec2 t0 = floor(shifted);
+      vec2 f = smoothstep(0.16, 0.84, fract(shifted));
+
+      vec4 d00 = _sampleGroundData(t0);
+      vec4 d10 = _sampleGroundData(t0 + vec2(1.0, 0.0));
+      vec4 d01 = _sampleGroundData(t0 + vec2(0.0, 1.0));
+      vec4 d11 = _sampleGroundData(t0 + vec2(1.0, 1.0));
+
+      float g00 = floor(d00.r * 255.0 + 0.5);
+      float g10 = floor(d10.r * 255.0 + 0.5);
+      float g01 = floor(d01.r * 255.0 + 0.5);
+      float g11 = floor(d11.r * 255.0 + 0.5);
+
+      float e00 = floor(d00.b * 255.0 + 0.5);
+      float e10 = floor(d10.b * 255.0 + 0.5);
+      float e01 = floor(d01.b * 255.0 + 0.5);
+      float e11 = floor(d11.b * 255.0 + 0.5);
+
+      if (abs(e00 - baseElev) > 0.5 || _isCrispTile(g00) || g00 < 1.0) g00 = baseGid;
+      if (abs(e10 - baseElev) > 0.5 || _isCrispTile(g10) || g10 < 1.0) g10 = baseGid;
+      if (abs(e01 - baseElev) > 0.5 || _isCrispTile(g01) || g01 < 1.0) g01 = baseGid;
+      if (abs(e11 - baseElev) > 0.5 || _isCrispTile(g11) || g11 < 1.0) g11 = baseGid;
+
+      vec4 c00 = _sampleAtlasTile(map, g00, localUv, gradX, gradY);
+      vec4 c10 = (abs(g10 - g00) < 0.5) ? c00 : _sampleAtlasTile(map, g10, localUv, gradX, gradY);
+      vec4 c01 = (abs(g01 - g00) < 0.5) ? c00 : ((abs(g01 - g10) < 0.5) ? c10 : _sampleAtlasTile(map, g01, localUv, gradX, gradY));
+      vec4 c11 = (abs(g11 - g00) < 0.5) ? c00 : ((abs(g11 - g10) < 0.5) ? c10 : ((abs(g11 - g01) < 0.5) ? c01 : _sampleAtlasTile(map, g11, localUv, gradX, gradY)));
+
+      sampledDiffuseColor = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    } else if (baseGid >= 1.0) {
+      sampledDiffuseColor = _sampleAtlasTile(map, baseGid, localUv, gradX, gradY);
+    }
+
+    // Subtle macro gouache tonal variation so broad lawns/cobbles feel hand-painted
+    float macro = _tFbm2(vTerrainWorldPos.xz * 0.085);
+    sampledDiffuseColor.rgb *= mix(vec3(0.93, 0.94, 0.96), vec3(1.06, 1.04, 1.01), macro);
+
+    // Soft step-edge ambient occlusion next to elevation jumps (softened near stairs/slipways)
+    if (baseElev >= 1.0) {
+      vec4 dW = _sampleGroundData(baseTile + vec2(-1.0, 0.0));
+      vec4 dE = _sampleGroundData(baseTile + vec2(1.0, 0.0));
+      vec4 dN = _sampleGroundData(baseTile + vec2(0.0, -1.0));
+      vec4 dS = _sampleGroundData(baseTile + vec2(0.0, 1.0));
+      float eW = floor(dW.b * 255.0 + 0.5);
+      float eE = floor(dE.b * 255.0 + 0.5);
+      float eN = floor(dN.b * 255.0 + 0.5);
+      float eS = floor(dS.b * 255.0 + 0.5);
+      float gW = floor(dW.r * 255.0 + 0.5);
+      float gE = floor(dE.r * 255.0 + 0.5);
+      float gN = floor(dN.r * 255.0 + 0.5);
+      float gS = floor(dS.r * 255.0 + 0.5);
+
+      float edgeAo = 1.0;
+      if (eW > baseElev && !_isSlopeTile(gW)) edgeAo *= mix(0.68, 1.0, smoothstep(0.0, 0.36, localUv.x));
+      else if (eW < baseElev && !_isSlopeTile(gW) && !_isSlopeTile(baseGid)) edgeAo *= mix(0.88, 1.0, smoothstep(0.0, 0.16, localUv.x));
+
+      if (eE > baseElev && !_isSlopeTile(gE)) edgeAo *= mix(0.68, 1.0, smoothstep(0.0, 0.36, 1.0 - localUv.x));
+      else if (eE < baseElev && !_isSlopeTile(gE) && !_isSlopeTile(baseGid)) edgeAo *= mix(0.88, 1.0, smoothstep(0.0, 0.16, 1.0 - localUv.x));
+
+      if (eN > baseElev && !_isSlopeTile(gN)) edgeAo *= mix(0.68, 1.0, smoothstep(0.0, 0.36, localUv.y));
+      else if (eN < baseElev && !_isSlopeTile(gN) && !_isSlopeTile(baseGid)) edgeAo *= mix(0.88, 1.0, smoothstep(0.0, 0.16, localUv.y));
+
+      if (eS > baseElev && !_isSlopeTile(gS)) edgeAo *= mix(0.68, 1.0, smoothstep(0.0, 0.36, 1.0 - localUv.y));
+      else if (eS < baseElev && !_isSlopeTile(gS) && !_isSlopeTile(baseGid)) edgeAo *= mix(0.88, 1.0, smoothstep(0.0, 0.16, 1.0 - localUv.y));
+
+      sampledDiffuseColor.rgb *= edgeAo;
+    }
+
+    // Rain-slicked puddle modulation (stronger on cobbles/quays/sand/wood)
+    float puddleNoise = _tFbm2(vTerrainWorldPos.xz * 0.34 + vec2(7.1, 2.9));
+    float puddleMask = smoothstep(0.32, 0.74, puddleNoise);
+    float hardSurface = _isHardWetTile(baseGid) ? 1.0 : 0.45;
+    float innateWet = (abs(baseGid - 24.0) < 0.5 || abs(baseGid - 14.0) < 0.5) ? 0.55 * puddleMask : 0.0;
+    _terrainWetAmt = clamp(max(innateWet, uRainWetness * (0.45 + 0.55 * puddleMask) * hardSurface), 0.0, 1.0);
+    sampledDiffuseColor.rgb *= mix(1.0, 0.78, _terrainWetAmt * 0.75);
+  } else {
+    _terrainWetAmt = uRainWetness * 0.35;
+    sampledDiffuseColor.rgb *= mix(1.0, 0.80, _terrainWetAmt);
+  }
+  diffuseColor *= sampledDiffuseColor;
+#endif`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.24, _terrainWetAmt * 0.88);`
+      );
+  };
 
   const terrainMesh = new THREE.Mesh(terrainGeom, terrainMat);
   terrainMesh.receiveShadow = true;
@@ -887,7 +1420,7 @@ export function buildMapTerrainGroup(
       roughness: 0.92,
       metalness: 0.02,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.32,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -902,6 +1435,9 @@ export function buildMapTerrainGroup(
 
   return {
     group,
+    setRainWetness: (wetness: number) => {
+      wetnessUniform.value = Math.max(0, Math.min(1, Number.isFinite(wetness) ? wetness : 0));
+    },
     dispose: () => {
       terrainGeom.dispose();
       terrainMat.dispose();

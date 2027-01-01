@@ -4,6 +4,10 @@ import {
   ArrowLeft,
   Award,
   BookOpen,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudSun,
   Compass,
   Droplets,
   Flame,
@@ -11,17 +15,27 @@ import {
   Lamp,
   Map as MapIcon,
   MessageSquareQuote,
+  Moon,
   Music,
   Package,
   ScrollText,
   Settings,
   Shield,
   Sparkles,
+  SunDim,
+  Sunrise,
+  Sunset,
   Volume2,
   VolumeX,
   Waves,
   X,
 } from 'lucide-react';
+import {
+  PHASE_LABELS_FR,
+  WEATHER_LABELS_FR,
+  formatWorldClock,
+  getDayPhase,
+} from '../config/atmosphere';
 import { CHARACTER_CLASSES } from '../config/classes';
 import { getRankProgress, MAX_RANK } from '../config/progression';
 import {
@@ -101,6 +115,11 @@ export const DiegeticHud: React.FC = () => {
   const activeRankUpBanner = useGameStore((s) => s.activeRankUpBanner);
   const musicMuted = useGameStore((s) => s.musicMuted);
   const audioMuted = useGameStore((s) => s.audioMuted);
+  const worldTimeHours = useGameStore((s) => s.worldTimeHours);
+  const weatherId = useGameStore((s) => s.weatherId);
+  const targetWeatherId = useGameStore((s) => s.targetWeatherId);
+  const weatherBlend = useGameStore((s) => s.weatherBlend);
+  const weatherOverride = useGameStore((s) => s.weatherOverride);
 
   const toggleLantern = useGameStore((s) => s.toggleLantern);
   const useExplorationCidre = useGameStore((s) => s.useExplorationCidre);
@@ -213,6 +232,49 @@ export const DiegeticHud: React.FC = () => {
   const rankInfo = getRankProgress(xp);
   const spellReady = spellReadyRatio >= 0.99;
 
+  const activeWeather =
+    weatherOverride !== 'auto'
+      ? weatherOverride
+      : weatherBlend >= 0.5
+        ? targetWeatherId
+        : weatherId;
+  const dayPhase = getDayPhase(worldTimeHours);
+  const clockLabel = formatWorldClock(worldTimeHours);
+  const PhaseIcon =
+    dayPhase === 'aube'
+      ? Sunrise
+      : dayPhase === 'crepuscule'
+        ? Sunset
+        : dayPhase === 'nuit'
+          ? Moon
+          : CloudSun;
+  const phaseIconColor =
+    dayPhase === 'aube'
+      ? 'text-[#efc4a4]'
+      : dayPhase === 'apres_midi'
+        ? 'text-[#e2c09a]'
+        : dayPhase === 'crepuscule'
+          ? 'text-[#e69564]'
+          : dayPhase === 'nuit'
+            ? 'text-[#9eb8d8]'
+            : 'text-[#d9e7ee]';
+  const WeatherIcon =
+    activeWeather === 'eclaircie'
+      ? SunDim
+      : activeWeather === 'brume'
+        ? CloudFog
+        : activeWeather === 'grain'
+          ? CloudLightning
+          : CloudDrizzle;
+  const weatherIconColor =
+    activeWeather === 'eclaircie'
+      ? 'text-[#f0dca8]'
+      : activeWeather === 'brume'
+        ? 'text-[#a8bcc6]'
+        : activeWeather === 'grain'
+          ? 'text-[#f2c86e]'
+          : 'text-[#7ec3d6]';
+
   const plateTitles: Record<PlateId, string> = {
     yann_tavern: "Taverne de L'Ancre d'Ys",
     cove_boat: 'Îlot de la Chapelle',
@@ -253,10 +315,10 @@ export const DiegeticHud: React.FC = () => {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3.5 select-none">
-      {/* TOP BAR: Expedition Strip (Veil, Lantern, Hold, Roast Buff) + Quick Icons */}
+      {/* TOP BAR: Expedition Strip (Region, Clock/Weather, Veil, Lantern, Hold, Roast Buff) + Quick Icons */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         {/* Left: Dredge × Darkest Dungeon Expedition Strip */}
-        <div className="pointer-events-auto bd-panel-parchment px-2.5 py-1.5 flex flex-wrap items-center gap-2.5 max-w-[820px]">
+        <div className="pointer-events-auto bd-panel-parchment px-2.5 py-1.5 flex flex-wrap items-center gap-2.5 max-w-[960px]">
           {/* Region & Mode */}
           <div className="flex items-center gap-1.5 pr-2 border-r border-parchment/15">
             <Compass className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
@@ -272,17 +334,37 @@ export const DiegeticHud: React.FC = () => {
             </div>
           </div>
 
+          {/* Clock & Weather Pill */}
+          <div
+            className="flex items-center gap-1.5 pr-2 border-r border-parchment/15"
+            title={`${PHASE_LABELS_FR[dayPhase]} · ${WEATHER_LABELS_FR[activeWeather]}`}
+          >
+            <PhaseIcon className={`w-3.5 h-3.5 shrink-0 ${phaseIconColor}`} />
+            <div className="leading-tight">
+              <div className="text-[10.5px] font-sans font-bold tabular-nums text-[#f2e8d2] whitespace-nowrap">
+                {clockLabel}
+              </div>
+              <div className="flex items-center gap-1 text-[9px] font-sans text-parchment/70 whitespace-nowrap">
+                <WeatherIcon className={`w-2.5 h-2.5 shrink-0 ${weatherIconColor}`} />
+                <span>{WEATHER_LABELS_FR[activeWeather]}</span>
+              </div>
+            </div>
+          </div>
+
           {/* Veil Meter (0-100%) + Tier Badge */}
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`px-1.5 py-0.5 border text-[9px] font-sans font-extrabold uppercase tracking-wider ${veilBadgeMeta.cls}`}
-            >
-              {veilBadgeMeta.label}
-            </span>
-            <div className="w-16 sm:w-20 space-y-0.5">
-              <div className="flex justify-between text-[9px] font-sans text-parchment/70 leading-none">
-                <span>Voile</span>
-                <span className="tabular-nums font-bold">{veilPressure}%</span>
+          <div
+            className="flex items-center gap-1.5"
+            title="Palier du Voile (distinct de la météo)"
+          >
+            <div className="w-24 sm:w-28 space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[9px] font-sans leading-none">
+                <span
+                  className={`px-1 py-[1px] border text-[8px] font-extrabold uppercase tracking-wider whitespace-nowrap ${veilBadgeMeta.cls}`}
+                  title="Palier du Voile (distinct de la météo)"
+                >
+                  Voile · {veilBadgeMeta.label}
+                </span>
+                <span className="tabular-nums font-bold text-parchment/80">{veilPressure}%</span>
               </div>
               <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
                 <div

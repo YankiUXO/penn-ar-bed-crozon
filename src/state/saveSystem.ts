@@ -1,3 +1,9 @@
+import {
+  DEFAULT_START_HOUR,
+  type WeatherId,
+  isWeatherId,
+  normalizeHours,
+} from '../config/atmosphere';
 import { BOUNTY_LIST, type BountyId, countFinistereSeals } from '../config/bounties';
 import { CHARACTER_CLASSES, type ClassId } from '../config/classes';
 import {
@@ -137,6 +143,8 @@ export interface SaveDataV20 {
   braspartsBellRung: boolean;
   trueEndingArmed: boolean;
   storyWeatherStage: StoryWeatherStage;
+  worldTimeHours: number;
+  weatherId: WeatherId;
   inventory: string[];
   relics: RelicId[];
   readSteles: LoreSteleId[];
@@ -470,6 +478,16 @@ export function saveExpeditionToStorage(
     braspartsBellRung: Boolean(store.braspartsBellRung),
     trueEndingArmed: Boolean(store.trueEndingArmed),
     storyWeatherStage: store.storyWeatherStage,
+    worldTimeHours: normalizeHours(
+      isFiniteNumber(runtime.atmosphere?.worldTimeHours)
+        ? runtime.atmosphere.worldTimeHours
+        : store.worldTimeHours
+    ),
+    weatherId: isWeatherId(runtime.atmosphere?.targetWeatherId)
+      ? runtime.atmosphere.targetWeatherId
+      : isWeatherId(store.weatherId)
+        ? store.weatherId
+        : 'crachin',
     inventory: filterUniqueStrings(store.inventory, 64),
     relics: filterUniqueEnum<RelicId>(store.relics, VALID_RELIC_IDS),
     readSteles: filterUniqueEnum<LoreSteleId>(store.readSteles, VALID_STELE_IDS),
@@ -633,6 +651,10 @@ export function loadSavedExpedition(): SaveDataV20 | null {
         typeof raw.storyWeatherStage === 'string' && VALID_WEATHER_STAGES.has(raw.storyWeatherStage)
           ? (raw.storyWeatherStage as StoryWeatherStage)
           : 'drizzle',
+      worldTimeHours: isFiniteNumber(raw.worldTimeHours)
+        ? normalizeHours(raw.worldTimeHours)
+        : DEFAULT_START_HOUR,
+      weatherId: isWeatherId(raw.weatherId) ? raw.weatherId : 'crachin',
       inventory: filterUniqueStrings(raw.inventory, 64),
       relics,
       readSteles: filterUniqueEnum<LoreSteleId>(raw.readSteles, VALID_STELE_IDS),

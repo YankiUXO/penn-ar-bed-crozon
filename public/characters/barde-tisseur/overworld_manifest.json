@@ -1,0 +1,22 @@
+{
+  "id": "barde-tisseur",
+  "uvOrigin": "top-left",
+  "cols": 4,
+  "rows": 3,
+  "sizeM": [
+    1.85,
+    2.55
+  ],
+  "directions": {
+    "side": 0,
+    "front": 1,
+    "back": 2
+  },
+  "idleCol": 0,
+  "walkSequence": [
+    1,
+    2,
+    3,
+    2
+  ]
+}

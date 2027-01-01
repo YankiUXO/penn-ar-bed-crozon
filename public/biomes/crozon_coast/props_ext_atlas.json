@@ -1,0 +1,723 @@
+{
+  "uvOrigin": "top-left",
+  "longere_slate": {
+    "uv": [
+      0.00391,
+      0.3667,
+      0.19531,
+      0.15576
+    ],
+    "sizeM": [
+      10.8,
+      6.2
+    ],
+    "pivotY": 0.987,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": true,
+    "hasWindows": true,
+    "isSeaProp": false,
+    "solidRadius": 2.0
+  },
+  "fisherman_house_tall": {
+    "uv": [
+      0.00391,
+      0.00391,
+      0.1377,
+      0.18555
+    ],
+    "sizeM": [
+      6.4,
+      8.6
+    ],
+    "pivotY": 0.992,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": true,
+    "hasWindows": true,
+    "isSeaProp": false,
+    "solidRadius": 1.55
+  },
+  "cottage_gable": {
+    "uv": [
+      0.64453,
+      0.00391,
+      0.16064,
+      0.17578
+    ],
+    "sizeM": [
+      7.2,
+      6.4
+    ],
+    "pivotY": 0.989,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": true,
+    "hasWindows": true,
+    "isSeaProp": false,
+    "solidRadius": 1.65
+  },
+  "boathouse_shed": {
+    "uv": [
+      0.00391,
+      0.19336,
+      0.17578,
+      0.16943
+    ],
+    "sizeM": [
+      8.0,
+      6.0
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": true,
+    "isSeaProp": false,
+    "solidRadius": 1.6
+  },
+  "wreck_hull_shelter": {
+    "uv": [
+      0.00391,
+      0.52637,
+      0.1709,
+      0.12744
+    ],
+    "sizeM": [
+      7.4,
+      5.2
+    ],
+    "pivotY": 0.989,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 1.5
+  },
+  "forge_awning": {
+    "uv": [
+      0.62988,
+      0.19336,
+      0.17578,
+      0.15869
+    ],
+    "sizeM": [
+      6.8,
+      6.8
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": true,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 1.4
+  },
+  "ruined_watchtower": {
+    "uv": [
+      0.14551,
+      0.00391,
+      0.16797,
+      0.18066
+    ],
+    "sizeM": [
+      6.6,
+      8.8
+    ],
+    "pivotY": 0.989,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 1.8
+  },
+  "calvaire_breton": {
+    "uv": [
+      0.20312,
+      0.3667,
+      0.09863,
+      0.15137
+    ],
+    "sizeM": [
+      3.2,
+      6.6
+    ],
+    "pivotY": 0.994,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.7
+  },
+  "stone_well": {
+    "uv": [
+      0.74219,
+      0.3667,
+      0.10498,
+      0.13184
+    ],
+    "sizeM": [
+      3.2,
+      3.8
+    ],
+    "pivotY": 0.993,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.9
+  },
+  "stone_wall_h": {
+    "uv": [
+      0.39648,
+      0.77344,
+      0.12695,
+      0.04932
+    ],
+    "sizeM": [
+      4.8,
+      2.0
+    ],
+    "pivotY": 0.98,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "stone_wall_v": {
+    "uv": [
+      0.26562,
+      0.65771,
+      0.12695,
+      0.104
+    ],
+    "sizeM": [
+      3.6,
+      3.2
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "village_cart": {
+    "uv": [
+      0.00391,
+      0.65771,
+      0.13184,
+      0.11182
+    ],
+    "sizeM": [
+      4.2,
+      2.8
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.8
+  },
+  "street_lantern": {
+    "uv": [
+      0.33887,
+      0.52637,
+      0.04834,
+      0.12695
+    ],
+    "sizeM": [
+      1.8,
+      4.4
+    ],
+    "pivotY": 0.992,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "clothesline_post": {
+    "uv": [
+      0.60449,
+      0.3667,
+      0.13379,
+      0.13672
+    ],
+    "sizeM": [
+      4.4,
+      3.2
+    ],
+    "pivotY": 0.989,
+    "sway": 0.45,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "barrels_crates": {
+    "uv": [
+      0.39648,
+      0.65771,
+      0.11719,
+      0.10107
+    ],
+    "sizeM": [
+      3.0,
+      2.4
+    ],
+    "pivotY": 0.99,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "signpost_wood": {
+    "uv": [
+      0.83252,
+      0.52637,
+      0.07959,
+      0.1123
+    ],
+    "sizeM": [
+      1.8,
+      3.2
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "beached_skiff": {
+    "uv": [
+      0.51758,
+      0.65771,
+      0.14648,
+      0.09375
+    ],
+    "sizeM": [
+      5.4,
+      3.0
+    ],
+    "pivotY": 0.99,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.9
+  },
+  "fishing_nets_rack": {
+    "uv": [
+      0.46094,
+      0.3667,
+      0.13965,
+      0.14648
+    ],
+    "sizeM": [
+      4.6,
+      3.6
+    ],
+    "pivotY": 0.99,
+    "sway": 0.15,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "lobster_traps": {
+    "uv": [
+      0.13965,
+      0.65771,
+      0.12207,
+      0.10547
+    ],
+    "sizeM": [
+      3.2,
+      2.4
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "fish_stall": {
+    "uv": [
+      0.30566,
+      0.3667,
+      0.15137,
+      0.14795
+    ],
+    "sizeM": [
+      4.8,
+      4.4
+    ],
+    "pivotY": 0.99,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.8
+  },
+  "maritime_pine": {
+    "uv": [
+      0.31738,
+      0.00391,
+      0.17188,
+      0.18066
+    ],
+    "sizeM": [
+      6.8,
+      7.6
+    ],
+    "pivotY": 0.992,
+    "sway": 0.35,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "gnarled_apple_tree": {
+    "uv": [
+      0.3877,
+      0.19336,
+      0.1709,
+      0.1626
+    ],
+    "sizeM": [
+      6.4,
+      5.8
+    ],
+    "pivotY": 0.988,
+    "sway": 0.35,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "windswept_cypress": {
+    "uv": [
+      0.80908,
+      0.00391,
+      0.125,
+      0.17578
+    ],
+    "sizeM": [
+      5.2,
+      7.8
+    ],
+    "pivotY": 0.992,
+    "sway": 0.35,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "woodpile_shed": {
+    "uv": [
+      0.85107,
+      0.3667,
+      0.12451,
+      0.13184
+    ],
+    "sizeM": [
+      4.2,
+      3.6
+    ],
+    "pivotY": 0.989,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.7
+  },
+  "gorse_bush": {
+    "uv": [
+      0.00391,
+      0.77344,
+      0.1123,
+      0.08545
+    ],
+    "sizeM": [
+      2.8,
+      2.2
+    ],
+    "pivotY": 0.989,
+    "sway": 0.5,
+    "castShadow": false,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "coastal_ferns": {
+    "uv": [
+      0.66797,
+      0.65771,
+      0.1123,
+      0.09229
+    ],
+    "sizeM": [
+      2.6,
+      2.2
+    ],
+    "pivotY": 0.989,
+    "sway": 0.5,
+    "castShadow": false,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "cliff_crag": {
+    "uv": [
+      0.17871,
+      0.52637,
+      0.15625,
+      0.12744
+    ],
+    "sizeM": [
+      6.4,
+      5.4
+    ],
+    "pivotY": 0.989,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 1.4
+  },
+  "driftwood_log": {
+    "uv": [
+      0.78418,
+      0.65771,
+      0.12207,
+      0.08838
+    ],
+    "sizeM": [
+      3.8,
+      2.2
+    ],
+    "pivotY": 0.989,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "sea_arch": {
+    "uv": [
+      0.18359,
+      0.19336,
+      0.2002,
+      0.16895
+    ],
+    "sizeM": [
+      11.5,
+      8.8
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": true,
+    "solidRadius": 2.4
+  },
+  "sea_needle": {
+    "uv": [
+      0.49316,
+      0.00391,
+      0.14746,
+      0.18066
+    ],
+    "sizeM": [
+      6.2,
+      10.2
+    ],
+    "pivotY": 0.992,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": true,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": true,
+    "solidRadius": 1.6
+  },
+  "shipwreck_ribs": {
+    "uv": [
+      0.39111,
+      0.52637,
+      0.16602,
+      0.12256
+    ],
+    "sizeM": [
+      8.2,
+      5.2
+    ],
+    "pivotY": 0.988,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": true,
+    "solidRadius": 1.8
+  },
+  "cardinal_beacon": {
+    "uv": [
+      0.5625,
+      0.19336,
+      0.06348,
+      0.16113
+    ],
+    "sizeM": [
+      3.6,
+      8.4
+    ],
+    "pivotY": 0.994,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": true,
+    "solidRadius": 0.9
+  },
+  "reef_cluster": {
+    "uv": [
+      0.12012,
+      0.77344,
+      0.1416,
+      0.08008
+    ],
+    "sizeM": [
+      6.2,
+      3.6
+    ],
+    "pivotY": 0.982,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": true,
+    "solidRadius": 1.5
+  },
+  "kelp_bed": {
+    "uv": [
+      0.26562,
+      0.77344,
+      0.12695,
+      0.07178
+    ],
+    "sizeM": [
+      4.8,
+      2.8
+    ],
+    "pivotY": 0.986,
+    "sway": 0.3,
+    "castShadow": false,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": true,
+    "solidRadius": 0.0
+  },
+  "parish_gravestones": {
+    "uv": [
+      0.56104,
+      0.52637,
+      0.13184,
+      0.11475
+    ],
+    "sizeM": [
+      3.8,
+      3.4
+    ],
+    "pivotY": 0.987,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  },
+  "stone_bench_fence": {
+    "uv": [
+      0.69678,
+      0.52637,
+      0.13184,
+      0.11475
+    ],
+    "sizeM": [
+      4.2,
+      2.8
+    ],
+    "pivotY": 0.991,
+    "sway": 0.0,
+    "castShadow": true,
+    "occluder": false,
+    "hasChimney": false,
+    "hasWindows": false,
+    "isSeaProp": false,
+    "solidRadius": 0.0
+  }
+}

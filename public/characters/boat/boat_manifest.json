@@ -1,0 +1,22 @@
+{
+  "id": "boat",
+  "uvOrigin": "top-left",
+  "cols": 4,
+  "rows": 2,
+  "sizeM": [
+    4.4,
+    3.1
+  ],
+  "sideRow": 0,
+  "sideFrames": 4,
+  "bowRow": 1,
+  "bowCols": [
+    0,
+    1
+  ],
+  "sternRow": 1,
+  "sternCols": [
+    2,
+    3
+  ]
+}

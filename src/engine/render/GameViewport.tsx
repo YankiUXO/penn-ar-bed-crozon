@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type * as THREE from 'three';
+import { getDayPhase } from '../../config/atmosphere';
 import { ZONES, getPlateAmbience, type PlateId, type ZoneId } from '../../config/worldContract';
 import { runtimeState, useGameStore, type GraphicsQuality } from '../../state/gameStore';
 import { soundEngine } from '../audio/soundEngine';
@@ -43,6 +44,12 @@ interface PabDebugState {
   vramBytes: number;
   vramCount: number;
   renderedScene: 'world' | 'plate';
+  worldTimeHours: number;
+  dayPhase: string;
+  weatherId: string;
+  heroAnimRow: number;
+  heroAnimCol: number;
+  boatAnimRow: number;
 }
 
 declare global {
@@ -346,6 +353,12 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           vramBytes: assetCache.getStats().bytes,
           vramCount: assetCache.getStats().count,
           renderedScene: 'world',
+          worldTimeHours: runtimeState.atmosphere.worldTimeHours,
+          dayPhase: getDayPhase(runtimeState.atmosphere.worldTimeHours),
+          weatherId: runtimeState.atmosphere.weatherId,
+          heroAnimRow: 1,
+          heroAnimCol: 0,
+          boatAnimRow: 0,
         };
 
         progressRef.current?.(100, 'Prêt.');
@@ -486,6 +499,15 @@ export const GameViewport: React.FC<GameViewportProps> = ({
             activeView === 'plate' && runtimeState.battle.impactFrameTimer > 0
               ? Math.min(1, runtimeState.battle.impactFrameTimer / 0.09)
               : 0;
+          const atmo = worldScene.getLastAtmosphereSample();
+          const dayTint: [number, number, number] =
+            activeView === 'world'
+              ? [
+                  1.0 + (atmo.plateTintRgb[0] - 1.0) * 0.42,
+                  1.0 + (atmo.plateTintRgb[1] - 1.0) * 0.42,
+                  1.0 + (atmo.plateTintRgb[2] - 1.0) * 0.42,
+                ]
+              : [1.0, 1.0, 1.0];
 
           postPass.render(
             renderer,
@@ -496,6 +518,8 @@ export const GameViewport: React.FC<GameViewportProps> = ({
               plateTransition: transitionMask,
               impactFlash,
               bloomStrength,
+              exposure: activeView === 'world' ? atmo.exposure : 1.08,
+              dayTint,
               timeSec: elapsedSec,
             }
           );
@@ -504,6 +528,8 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           if (debugSyncAcc >= 0.2 && window.__PAB_DEBUG_STATE) {
             debugSyncAcc = 0;
             const stats = assetCache.getStats();
+            const telem = worldScene.getTelemetry();
+            const rtAtmo = runtimeState.atmosphere;
             const d = window.__PAB_DEBUG_STATE;
             d.mode = store.mode;
             d.zoneId = loadedZoneId;
@@ -522,6 +548,17 @@ export const GameViewport: React.FC<GameViewportProps> = ({
             d.vramBytes = stats.bytes;
             d.vramCount = stats.count;
             d.renderedScene = activeView;
+            d.worldTimeHours = Math.round(rtAtmo.worldTimeHours * 100) / 100;
+            d.dayPhase = getDayPhase(rtAtmo.worldTimeHours);
+            d.weatherId =
+              rtAtmo.weatherOverride !== 'auto'
+                ? rtAtmo.weatherOverride
+                : rtAtmo.weatherBlend >= 0.5
+                  ? rtAtmo.targetWeatherId
+                  : rtAtmo.weatherId;
+            d.heroAnimRow = telem.heroAnimRow;
+            d.heroAnimCol = telem.heroAnimCol;
+            d.boatAnimRow = telem.boatAnimRow;
           }
         };
 

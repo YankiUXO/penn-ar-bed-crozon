@@ -1,37 +1,28 @@
 #!/usr/bin/env python3
 """
-Generate the compact HD-2D Tiled map public/maps/pen_hir.tmj (40x40 tiles x 4m = 160x160m).
+Generate the living-world HD-2D Tiled map public/maps/pen_hir.tmj (80x80 tiles x 2m = 160x160m).
 
 Layers (exact 6, matching crozon_rade.tmj & Tiled 1.10):
-  1. ground     (tilelayer)    - GIDs 1..16 matching biomes/crozon_coast/tiles_meta.json
+  1. ground     (tilelayer)    - GIDs 1..32 matching biomes/crozon_coast/tiles_meta.json
   2. elevation  (tilelayer)    - integer values 0..4 (0=sea, 1=shore/pier, 2=landing/ridge, 3=slope, 4=summit)
-  3. decals     (tilelayer)    - 0=empty, organic overlays/variants (GIDs 9..16)
-  4. props      (objectgroup)  - oblique BD props referencing biomes/crozon_coast/props_atlas.json propId
+  3. decals     (tilelayer)    - 0=empty, subtle overlays/variants
+  4. props      (objectgroup)  - oblique BD props (18 base + 36 extended = 54 allowed propIds)
   5. lights_fx  (objectgroup)  - lantern, hearth, rune, whirlpool, fog_bank, reef
-  6. gameplay   (objectgroup)  - world coordinates where 1 px == 1 world meter (tilewidth=4)
+  6. gameplay   (objectgroup)  - world coordinates where 1 px == 1 world meter (tilewidth=2)
 
-Layout:
-  - East Sheltered Landing (elev 1-2, x in [106..152], z in [92..148]):
-    spawn_pen_hir, pier_pen_hir, boat_start_pen_hir, sea_lane_crozon,
-    shipwreck camp cottages/hearth, NPCs malo & nolwenn, forage_pen_hir_salt.
-  - East Coastal Isthmus (elev 1-2, x >= 112): connects sheltered landing to promontory flank.
-  - West Exposed Tas de Pois Channel (elev 0 water, x in [6..96], z in [64..152]):
-    jagged sea stacks, 2 whirlpools, 1 fog bank concealing salvage_pen_hir_abyss,
-    reef hazards, and pen_hir_sea_ambush (sea_battle).
-  - North-Central & NW Sheer Promontory (elev 1->2->3->4 stepped ramp, x in [16..104], z in [12..68]):
-    pier_tas_pois, forage_pen_hir_heather, forage_pen_hir_peat, cairn_pen_hir,
-    spectral_cache_pen_hir, stele_pen_hir_gale, pen_hir_vista, pen_hir_wayside_1,
-    and summit climax pen_hir_seal.
-
-Reproducible: fixed seed, programmatic assertions for:
-  - BFS orthogonal walkability (|de| <= 1) across ALL piers -> cliffside ramp -> summit seal
-  - ZERO NPC / forage / secret / stele / vista / encounter sitting below an adjacent higher cliff skirt (higher=[])
-  - Exact boat berth water clearance and prop Atlas ID validity
+Reproducible fixed seed with strict programmatic assertions:
+  - Every ground GID in 1..32, decal GID in 0..32
+  - Every propId in exact 18+36 allowed set
+  - Solid-prop-aware BFS walkability (|de| <= 1, elev >= 1) matching runtime SOLID_PROP_RADII
+  - Zero gameplay anchors inside solid prop colliders
+  - Zero land anchors sitting below an adjacent higher cliff skirt (except flush stair tiles)
+  - Every water anchor sits on elev == 0 with navigable clearance to piers
 """
 
 from __future__ import annotations
 
 import json
+import math
 import random
 from collections import deque
 from pathlib import Path
@@ -39,13 +30,12 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT_PATH = REPO_ROOT / "public" / "maps" / "pen_hir.tmj"
-PROPS_ATLAS_JSON = REPO_ROOT / "public" / "biomes" / "crozon_coast" / "props_atlas.json"
 
-W = 40
-H = 40
-TILE_PX = 4  # 1 world meter == 1 Tiled pixel -> world x,z in [0, 160]
+W = 80
+H = 80
+TILE_PX = 2  # 1 world meter == 1 Tiled pixel -> world x,z in [0, 160]
 
-# Tile GIDs (1-based Tiled convention matching tiles_meta.json)
+# Tile GIDs (1-based Tiled convention matching tiles_meta.json, 8x8 atlas)
 GID_OCEAN = 1
 GID_WET_SAND = 2
 GID_CLIFF = 3
@@ -63,6 +53,81 @@ GID_CLIFF_LICHEN = 13
 GID_PEAT_PUDDLE = 14
 GID_PIER_ROPE = 15
 GID_RUBBLE_RUNE = 16
+
+GID_COBBLE_ALLEY = 17
+GID_COBBLE_PLAZA = 18
+GID_STAIRS_NS = 19
+GID_STAIRS_EW = 20
+GID_QUAY_GRANITE = 21
+GID_SLIPWAY_COBBLE = 22
+GID_SHINGLE_PEBBLES = 23
+GID_TIDAL_POOLS = 24
+GID_COASTAL_GRASS = 25
+GID_GORSE_MOOR = 26
+GID_GARDEN_SOIL = 27
+GID_PACKED_LANE = 28
+GID_CLIFF_STRATA = 29
+GID_CLIFF_WET_KELP = 30
+GID_TIMBER_DECK = 31
+GID_ANCIENT_PAVING = 32
+
+ALLOWED_PROP_IDS = {
+    # Existing 18
+    "cottage", "tavern", "chapel", "fanal", "menhir", "dolmen", "oak",
+    "sea_stack", "boulder", "pier_bollard", "cairn_intact", "cairn_rubble",
+    "spectral_cache", "heather_tuft", "salvage_chest", "forge_anvil",
+    "sea_buoy", "hearth_fire",
+    # Extended 36
+    "longere_slate", "fisherman_house_tall", "cottage_gable", "boathouse_shed",
+    "wreck_hull_shelter", "forge_awning", "ruined_watchtower", "calvaire_breton",
+    "stone_well", "stone_wall_h", "stone_wall_v", "village_cart",
+    "street_lantern", "clothesline_post", "barrels_crates", "signpost_wood",
+    "beached_skiff", "fishing_nets_rack", "lobster_traps", "fish_stall",
+    "maritime_pine", "gnarled_apple_tree", "windswept_cypress", "woodpile_shed",
+    "gorse_bush", "coastal_ferns", "cliff_crag", "driftwood_log",
+    "sea_arch", "sea_needle", "shipwreck_ribs", "cardinal_beacon",
+    "reef_cluster", "kelp_bed", "parish_gravestones", "stone_bench_fence",
+}
+
+# Must mirror SOLID_PROP_RADII in src/engine/world/tiledLoader.ts identically
+SOLID_PROP_RADII: dict[str, float] = {
+    "tavern": 2.1,
+    "longere_slate": 2.0,
+    "cottage": 1.65,
+    "cottage_gable": 1.65,
+    "fisherman_house_tall": 1.55,
+    "boathouse_shed": 1.6,
+    "wreck_hull_shelter": 1.5,
+    "forge_awning": 1.4,
+    "chapel": 2.1,
+    "fanal": 1.6,
+    "ruined_watchtower": 1.8,
+    "menhir": 1.25,
+    "dolmen": 1.85,
+    "calvaire_breton": 0.7,
+    "stone_well": 0.9,
+    "village_cart": 0.8,
+    "beached_skiff": 0.9,
+    "fish_stall": 0.8,
+    "woodpile_shed": 0.7,
+    "cliff_crag": 1.4,
+    "boulder": 1.2,
+    "forge_anvil": 0.9,
+    "hearth_fire": 0.95,
+    "sea_stack": 2.0,
+    "sea_arch": 2.4,
+    "sea_needle": 1.6,
+    "shipwreck_ribs": 1.8,
+    "cardinal_beacon": 0.9,
+    "reef_cluster": 1.5,
+}
+
+SEA_PROP_IDS = {
+    "sea_buoy", "salvage_chest", "sea_stack", "sea_arch", "sea_needle",
+    "shipwreck_ribs", "cardinal_beacon", "reef_cluster", "kelp_bed",
+}
+
+SLOPE_GIDS = {GID_STAIRS_NS, GID_STAIRS_EW, GID_SLIPWAY_COBBLE}
 
 
 def prop(name: str, prop_id: str, x: float, y: float, scale: float = 1.0, flip_x: bool = False) -> dict[str, Any]:
@@ -156,35 +221,126 @@ def set_tile(ground: list[int], elev: list[int], decals: list[int], tx: int, ty:
         decals[i] = d
 
 
-def verify_walkable(elev: list[int], start: tuple[int, int], targets: list[tuple[str, tuple[int, int]]]) -> None:
-    """Assert orthogonal BFS connectivity where every step changes elevation by at most 1 and stays on land/pier (>0)."""
-    seen = {start}
-    q = deque([start])
-    while q:
-        cx, cy = q.popleft()
-        ce = elev[idx(cx, cy)]
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nx, ny = cx + dx, cy + dy
-            if 0 <= nx < W and 0 <= ny < H and (nx, ny) not in seen:
-                ne = elev[idx(nx, ny)]
-                if ne >= 1 and abs(ne - ce) <= 1:
-                    seen.add((nx, ny))
-                    q.append((nx, ny))
-    for label, tgt in targets:
-        if tgt not in seen:
-            raise AssertionError(f"Unreachable anchor '{label}' at tile {tgt} (elev={elev[idx(*tgt)]}) from {start}")
+def set_rect(
+    ground: list[int], elev: list[int], decals: list[int],
+    x0: int, y0: int, x1: int, y1: int, g: int, e: int, d: int = 0,
+) -> None:
+    for ty in range(y0, y1 + 1):
+        for tx in range(x0, x1 + 1):
+            set_tile(ground, elev, decals, tx, ty, g, e, d)
 
 
-def verify_no_higher_cliff_neighbor(elev: list[int], gameplay_objects: list[dict[str, Any]]) -> None:
-    """Assert ZERO NPC/forage/secret/stele/vista/encounter/spawn sits below any adjacent higher cliff skirt (8-neighborhood)."""
-    checked_types = {"npc", "forage", "secret", "stele", "vista", "encounter", "spawn"}
-    marine_names = {"pen_hir_sea_ambush"}
+def coastal_lobe(tx: float, ty: float, cx: float, cy: float, rx: float, ry: float, phase: float, a1: float = 0.13, a2: float = 0.08, a3: float = 0.04) -> float:
+    dx = (tx - cx) / rx
+    dy = (ty - cy) / ry
+    ang = math.atan2(dy, dx)
+    wobble = 1.0 + a1 * math.sin(ang * 3.0 + phase) + a2 * math.cos(ang * 5.0 - phase * 1.3) + a3 * math.sin(ang * 7.0 + phase * 0.6)
+    return (dx * dx + dy * dy) / (wobble * wobble)
+
+
+def build_colliders(elev: list[int], props_objects: list[dict[str, Any]]) -> list[tuple[float, float, float, str]]:
+    colliders: list[tuple[float, float, float, str]] = []
+    for p in props_objects:
+        pid = next(pr["value"] for pr in p["properties"] if pr["name"] == "propId")
+        scale = float(next(pr["value"] for pr in p["properties"] if pr["name"] == "scale"))
+        base_r = SOLID_PROP_RADII.get(pid)
+        if base_r is None:
+            continue
+        tx, ty = tile_of(p["x"], p["y"])
+        if 0 <= tx < W and 0 <= ty < H and elev[idx(tx, ty)] >= 1:
+            r = base_r * max(0.75, scale * 0.9)
+            colliders.append((p["x"], p["y"], r, p["name"]))
+    return colliders
+
+
+def is_tile_blocked(tx: int, ty: int, colliders: list[tuple[float, float, float, str]]) -> bool:
+    cx = tx * TILE_PX + TILE_PX * 0.5
+    cz = ty * TILE_PX + TILE_PX * 0.5
+    for px, pz, r, _ in colliders:
+        if (cx - px) ** 2 + (cz - pz) ** 2 < r * r:
+            return True
+    return False
+
+
+def verify_all(
+    ground: list[int],
+    elev: list[int],
+    decals: list[int],
+    props_objects: list[dict[str, Any]],
+    gameplay_objects: list[dict[str, Any]],
+    groups: list[tuple[str, tuple[int, int], list[str]]],
+    water_anchor_names: set[str],
+    pier_water_starts: list[tuple[str, tuple[int, int]]],
+) -> dict[str, Any]:
+    for i in range(W * H):
+        assert 1 <= ground[i] <= 32, f"Invalid ground GID {ground[i]} at idx {i}"
+        assert 0 <= decals[i] <= 32, f"Invalid decal GID {decals[i]} at idx {i}"
+        assert 0 <= elev[i] <= 4, f"Invalid elev {elev[i]} at idx {i}"
+
+    prop_names = set()
+    for p in props_objects:
+        assert p["name"] not in prop_names, f"Duplicate prop name {p['name']}"
+        prop_names.add(p["name"])
+        pid = next(pr["value"] for pr in p["properties"] if pr["name"] == "propId")
+        assert pid in ALLOWED_PROP_IDS, f"Unknown propId '{pid}' on '{p['name']}'"
+        tx, ty = tile_of(p["x"], p["y"])
+        assert 0 <= tx < W and 0 <= ty < H, f"Prop '{p['name']}' out of bounds"
+        if pid not in SEA_PROP_IDS:
+            assert elev[idx(tx, ty)] >= 1, f"Land prop '{p['name']}' ({pid}) sits in water at ({p['x']},{p['y']}) tile ({tx},{ty})"
+            assert ground[idx(tx, ty)] not in SLOPE_GIDS, f"Prop '{p['name']}' ({pid}) sits on sloped stair/slipway tile ({tx},{ty})"
+
+    colliders = build_colliders(elev, props_objects)
+    gp_by_name = {o["name"]: o for o in gameplay_objects}
+
     for obj in gameplay_objects:
-        if obj["type"] not in checked_types or obj["name"] in marine_names:
+        if obj["name"] in water_anchor_names:
+            continue
+        ox, oz = obj["x"], obj["y"]
+        tx, ty = tile_of(ox, oz)
+        assert elev[idx(tx, ty)] >= 1, f"Land anchor '{obj['name']}' in water at ({ox},{oz}) tile ({tx},{ty})"
+        for px, pz, r, pname in colliders:
+            dist = math.hypot(ox - px, oz - pz)
+            assert dist >= r + 0.35, (
+                f"Anchor '{obj['name']}' ({ox},{oz}) too close to solid prop '{pname}' ({px},{pz}) r={r:.2f} (dist={dist:.2f})"
+            )
+
+    blocked_tiles = sum(
+        1 for ty in range(H) for tx in range(W)
+        if elev[idx(tx, ty)] >= 1 and is_tile_blocked(tx, ty, colliders)
+    )
+
+    bfs_results = {}
+    for group_name, start, target_names in groups:
+        assert elev[idx(*start)] >= 1, f"BFS start {group_name} {start} is in water"
+        assert not is_tile_blocked(start[0], start[1], colliders), f"BFS start {group_name} {start} is blocked by prop"
+        seen = {start}
+        q = deque([start])
+        while q:
+            cx, cy = q.popleft()
+            ce = elev[idx(cx, cy)]
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < W and 0 <= ny < H and (nx, ny) not in seen:
+                    ne = elev[idx(nx, ny)]
+                    if ne >= 1 and abs(ne - ce) <= 1 and not is_tile_blocked(nx, ny, colliders):
+                        seen.add((nx, ny))
+                        q.append((nx, ny))
+        for tname in target_names:
+            tgt = gp_by_name[tname]
+            tt = tile_of(tgt["x"], tgt["y"])
+            if tt not in seen:
+                raise AssertionError(
+                    f"[{group_name}] Unreachable anchor '{tname}' ({tgt['x']},{tgt['y']}) tile {tt} "
+                    f"elev={elev[idx(*tt)]} blocked={is_tile_blocked(tt[0], tt[1], colliders)} from {start}"
+                )
+        bfs_results[group_name] = len(seen)
+
+    checked_types = {"npc", "forage", "secret", "stele", "vista", "encounter", "spawn", "service", "exit", "plate"}
+    for obj in gameplay_objects:
+        if obj["type"] not in checked_types or obj["name"] in water_anchor_names:
             continue
         tx, ty = tile_of(obj["x"], obj["y"])
         ce = elev[idx(tx, ty)]
-        assert ce >= 1, f"Land anchor '{obj['name']}' sits in water (tile {(tx, ty)}, elev={ce})"
         higher = []
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
@@ -193,233 +349,319 @@ def verify_no_higher_cliff_neighbor(elev: list[int], gameplay_objects: list[dict
                 nx, ny = tx + dx, ty + dy
                 if 0 <= nx < W and 0 <= ny < H:
                     ne = elev[idx(nx, ny)]
-                    if ne > ce:
-                        higher.append((nx, ny, ne))
+                    if ne > ce and ground[idx(nx, ny)] not in SLOPE_GIDS:
+                        higher.append((nx, ny, ne, ground[idx(nx, ny)]))
         if higher:
             raise AssertionError(
                 f"Anchor '{obj['name']}' ({obj['type']}) at ({obj['x']},{obj['y']}) tile {(tx, ty)} elev={ce} "
-                f"sits below higher cliff skirt neighbors: {higher}"
+                f"sits below higher cliff neighbors: {higher}"
             )
 
+    water_seen_by_pier: dict[str, set[tuple[int, int]]] = {}
+    for pname, wstart in pier_water_starts:
+        assert elev[idx(*wstart)] == 0, f"Pier dock {pname} {wstart} not in water"
+        seen = {wstart}
+        q = deque([wstart])
+        while q:
+            cx, cy = q.popleft()
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < W and 0 <= ny < H and (nx, ny) not in seen and elev[idx(nx, ny)] == 0:
+                    seen.add((nx, ny))
+                    q.append((nx, ny))
+        water_seen_by_pier[pname] = seen
 
-def verify_water_anchors(elev: list[int], gameplay_objects: list[dict[str, Any]]) -> None:
-    water_types = {"boat_spawn", "exit_zone", "hazard", "fog_bank", "salvage"}
-    water_names = {"pen_hir_sea_ambush"}
+    ref_pier = pier_water_starts[0][0]
     for obj in gameplay_objects:
-        if obj["type"] in water_types or obj["name"] in water_names:
-            tx, ty = tile_of(obj["x"], obj["y"])
-            e = elev[idx(tx, ty)]
-            assert e == 0, f"Water anchor '{obj['name']}' at ({obj['x']},{obj['y']}) tile {(tx, ty)} is on land (elev={e})"
+        if obj["name"] in water_anchor_names:
+            tt = tile_of(obj["x"], obj["y"])
+            assert elev[idx(*tt)] == 0, f"Water anchor '{obj['name']}' sits on land tile {tt}"
+            assert tt in water_seen_by_pier[ref_pier], f"Water anchor '{obj['name']}' {tt} unreachable by boat from {ref_pier}"
+    for pname, wstart in pier_water_starts[1:]:
+        assert wstart in water_seen_by_pier[ref_pier], f"Dock '{pname}' {wstart} disconnected by sea from {ref_pier}"
+
+    building_ids = {
+        "tavern", "longere_slate", "fisherman_house_tall", "cottage_gable",
+        "cottage", "boathouse_shed", "wreck_hull_shelter", "forge_awning",
+        "chapel", "fanal", "ruined_watchtower",
+    }
+    bprops = [
+        (p["name"], p["x"], p["y"], next(pr["value"] for pr in p["properties"] if pr["name"] == "propId"))
+        for p in props_objects
+        if next(pr["value"] for pr in p["properties"] if pr["name"] == "propId") in building_ids
+    ]
+    for i in range(len(bprops)):
+        for j in range(i + 1, len(bprops)):
+            n1, x1, y1, _ = bprops[i]
+            n2, x2, y2, _ = bprops[j]
+            d = math.hypot(x1 - x2, y1 - y2)
+            assert d >= 4.2, f"Buildings '{n1}' and '{n2}' too close ({d:.2f}m)"
+
+    return {
+        "solid_colliders": len(colliders),
+        "blocked_tiles": blocked_tiles,
+        "bfs_reachable": bfs_results,
+        "sea_reachable_from_main_dock": len(water_seen_by_pier[ref_pier]),
+        "buildings": len(bprops),
+    }
 
 
-def verify_props_atlas(props_objects: list[dict[str, Any]]) -> None:
-    atlas = json.loads(PROPS_ATLAS_JSON.read_text(encoding="utf-8"))
-    valid_ids = {k for k in atlas.keys() if k != "uvOrigin"}
-    for obj in props_objects:
-        pid = next(p["value"] for p in obj["properties"] if p["name"] == "propId")
-        assert pid in valid_ids, f"Unknown propId '{pid}' on prop '{obj['name']}'"
-
-
-def build_map() -> dict[str, Any]:
-    rng = random.Random(13470914)  # Stormy Breton Pointe de Pen-Hir seed
+def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
+    rng = random.Random(13470914)
 
     ground = [GID_OCEAN] * (W * H)
     elev = [0] * (W * H)
     decals = [0] * (W * H)
 
-    # Organic sea-foam pattern across the Atlantic / Tas de Pois channel
+    # Stormy Atlantic sea-foam variation across the Tas de Pois channel
     for ty in range(H):
         for tx in range(W):
             r = rng.random()
-            if r < 0.28:
+            if r < 0.26:
                 ground[idx(tx, ty)] = GID_OCEAN_FOAM
-            elif r < 0.37:
+            elif r < 0.34:
                 decals[idx(tx, ty)] = GID_OCEAN_FOAM
 
     # =========================================================================
     # 1. NORTH-CENTRAL & NW SHEER PROMONTORY (elev 1 -> 2 -> 3 -> 4)
-    #    World x in [12..108], z in [8..68] -> tx in [3..27], ty in [2..17]
+    #    World x in [10..112], z in [6..66] -> tx in [5..56], ty in [3..33]
     # =========================================================================
-    # Base rocky coastal shelf (elev 1) — clean sea border at ty>=3 so no stray north teeth protrude
-    for ty in range(3, 17):
-        for tx in range(3, 28):
-            dx = (tx - 15.0) / 11.8
-            dy = (ty - 9.0) / 7.2
-            if dx * dx + dy * dy <= 1.02:
-                g = GID_WET_SAND if ty >= 14 else GID_CLIFF
-                d = GID_SAND_SHELLS if (g == GID_WET_SAND and rng.random() < 0.32) else (GID_CLIFF_LICHEN if rng.random() < 0.34 else 0)
-                set_tile(ground, elev, decals, tx, ty, g, 1, d)
+    for ty in range(4, 34):
+        for tx in range(5, 56):
+            d = coastal_lobe(tx, ty, 30.0, 17.5, 24.5, 14.5, phase=0.9, a1=0.11, a2=0.07, a3=0.04)
+            if d <= 1.0:
+                if ty >= 26:
+                    g = GID_SHINGLE_PEBBLES if rng.random() < 0.6 else GID_TIDAL_POOLS
+                    dec = GID_SAND_SHELLS if rng.random() < 0.25 else 0
+                else:
+                    g = GID_CLIFF_WET_KELP if d > 0.85 else GID_CLIFF_STRATA
+                    dec = GID_CLIFF_LICHEN if (g == GID_CLIFF_STRATA and rng.random() < 0.32) else 0
+                set_tile(ground, elev, decals, tx, ty, g, 1, dec)
 
     # Lower headland bench (elev 2)
-    for ty in range(3, 15):
-        for tx in range(4, 27):
-            dx = (tx - 14.8) / 10.6
-            dy = (ty - 8.2) / 5.9
-            if dx * dx + dy * dy <= 0.98:
-                g = GID_HEATHER if rng.random() < 0.56 else GID_RUBBLE
-                d = GID_HEATHER_BLOOM if (g == GID_HEATHER and rng.random() < 0.24) else 0
-                set_tile(ground, elev, decals, tx, ty, g, 2, d)
+    for ty in range(4, 29):
+        for tx in range(7, 53):
+            d = coastal_lobe(tx, ty, 29.6, 16.0, 21.8, 12.2, phase=0.9, a1=0.09, a2=0.06, a3=0.04)
+            if d <= 0.98:
+                r = rng.random()
+                g = GID_GORSE_MOOR if r < 0.44 else (GID_HEATHER if r < 0.72 else GID_RUBBLE)
+                dec = GID_HEATHER_BLOOM if (g == GID_HEATHER and rng.random() < 0.2) else 0
+                set_tile(ground, elev, decals, tx, ty, g, 2, dec)
 
     # Mid cliff slope ring (elev 3)
-    for ty in range(3, 12):
-        for tx in range(5, 25):
-            dx = (tx - 14.6) / 9.5
-            dy = (ty - 6.8) / 4.8
-            if dx * dx + dy * dy <= 0.98:
-                g = GID_CLIFF if rng.random() < 0.44 else GID_RUBBLE
-                d = GID_CLIFF_LICHEN if (g == GID_CLIFF and rng.random() < 0.28) else 0
-                set_tile(ground, elev, decals, tx, ty, g, 3, d)
+    for ty in range(4, 24):
+        for tx in range(9, 50):
+            d = coastal_lobe(tx, ty, 29.2, 13.5, 19.2, 9.8, phase=1.1, a1=0.08, a2=0.05, a3=0.03)
+            if d <= 0.98:
+                r = rng.random()
+                g = GID_CLIFF_STRATA if r < 0.38 else (GID_GORSE_MOOR if r < 0.72 else GID_RUBBLE)
+                dec = GID_CLIFF_LICHEN if (g == GID_CLIFF_STRATA and rng.random() < 0.25) else 0
+                set_tile(ground, elev, decals, tx, ty, g, 3, dec)
 
-    # Summit plateau (elev 4) — broad flat granite/heather promontory overlooking Tas de Pois
-    for ty in range(3, 9):
-        for tx in range(6, 23):
-            if (tx, ty) in ((6, 3), (6, 8), (22, 8), (22, 3)):
+    # Summit plateau (elev 4) — broad windswept headland overlooking Tas de Pois
+    for ty in range(4, 18):
+        for tx in range(11, 47):
+            if (tx, ty) in ((11, 4), (11, 17), (12, 17), (46, 4), (46, 17)):
                 continue
-            g = GID_HEATHER_BLOOM if rng.random() < 0.42 else GID_HEATHER
-            d = GID_HEATHER_BLOOM if (g == GID_HEATHER and rng.random() < 0.18) else 0
-            set_tile(ground, elev, decals, tx, ty, g, 4, d)
+            r = rng.random()
+            g = GID_GORSE_MOOR if r < 0.40 else (GID_HEATHER_BLOOM if r < 0.68 else GID_HEATHER)
+            dec = GID_HEATHER_BLOOM if (g == GID_HEATHER and rng.random() < 0.16) else 0
+            set_tile(ground, elev, decals, tx, ty, g, 4, dec)
 
-    # Ancient rune-etched granite trails & summit seal circle (elev 4)
-    summit_stones = [
-        (7, 4), (7, 5), (7, 6), (7, 7),
-        (8, 5), (9, 5), (10, 5), (11, 5), (12, 5), (13, 5), (14, 5), (15, 6),
-        (10, 4), (11, 4), (12, 4), (10, 6), (11, 6), (12, 6),
-        (14, 3), (14, 4), (16, 6), (17, 6), (18, 6), (19, 6), (19, 7), (18, 7),
-        (20, 4), (20, 5), (20, 6), (20, 3), (21, 6), (22, 6),
-    ]
-    for tx, ty in summit_stones:
-        rune = (tx, ty) in ((11, 5), (11, 4), (15, 6), (20, 3), (19, 7))
-        set_tile(ground, elev, decals, tx, ty, GID_RUBBLE_RUNE if rune else GID_RUBBLE, 4, 0)
-
-    # Stepped cliffside stair ramp from pier_tas_pois (18..19, 14..16) -> elev 1 -> 2 -> 3 -> 4
-    ramp_tiles = [
-        # pier_tas_pois extending south into Tas de Pois channel (elev 1)
-        (18, 16, GID_PIER_ROPE, 1),
-        (19, 16, GID_PIER, 1),
-        (18, 15, GID_PIER, 1),
-        (19, 15, GID_PIER_ROPE, 1),
-        (18, 14, GID_COBBLE, 1),
-        (19, 14, GID_COBBLE, 1),
-        (20, 14, GID_WET_SAND, 1),
-        (17, 14, GID_WET_SAND, 1),
-        # beach landing step 1 -> 2
-        (18, 13, GID_COBBLE_MOSS, 1),
-        (19, 13, GID_COBBLE, 1),
-        (18, 12, GID_RUBBLE, 2),
-        (19, 12, GID_PEAT, 2),
-        (20, 12, GID_PEAT, 2),
-        (21, 12, GID_PEAT, 2),
-        # switchback 2 -> 3
-        (21, 11, GID_RUBBLE, 3),
-        (20, 11, GID_RUBBLE, 3),
-        (19, 11, GID_PEAT, 3),
-        (19, 10, GID_RUBBLE, 3),
-        (20, 10, GID_PEAT, 3),
-        # climb 3 -> 4 opening straight into wayside_1 (19, 7)
-        (19, 9, GID_RUBBLE, 3),
-        (19, 8, GID_RUBBLE_RUNE, 4),
-        (18, 8, GID_RUBBLE, 4),
-        (20, 8, GID_PEAT, 4),
-        # second west switchback edge so ramp silhouette reads wide & natural
-        (17, 10, GID_RUBBLE, 3),
-        (17, 11, GID_CLIFF, 2),
-    ]
-    for tx, ty, g, e in ramp_tiles:
-        set_tile(ground, elev, decals, tx, ty, g, e, 0)
-
-    # Clear boat approach south of pier_tas_pois
-    for tx in (16, 17, 18, 19, 20, 21):
-        for ty in (17, 18, 19, 20):
-            set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, GID_OCEAN_FOAM if ty == 17 else 0)
-
-    # =========================================================================
-    # 2. EAST SHELTERED LANDING (elev 1-2, world x in [106..152], z in [92..148])
-    #    Tile coords: tx in [26..38], ty in [23..37]
-    # =========================================================================
-    for ty in range(23, 38):
-        for tx in range(26, 39):
-            dx = (tx - 32.5) / 6.3
-            dy = (ty - 30.2) / 7.2
-            dist = dx * dx + dy * dy
-            if dist <= 1.02:
-                e = 1
-                g = GID_WET_SAND if rng.random() < 0.72 else GID_SAND_SHELLS
-                d = GID_SAND_SHELLS if (g == GID_WET_SAND and rng.random() < 0.25) else 0
-                set_tile(ground, elev, decals, tx, ty, g, e, d)
-
-    # Elevated village terrace (elev 2) — clipped at ty <= 33 so south sand spit (ty=35) has higher=[]!
-    for ty in range(24, 34):
-        for tx in range(27, 38):
-            dx = (tx - 32.6) / 5.2
-            dy = (ty - 28.8) / 4.8
-            if dx * dx + dy * dy <= 0.98:
-                g = GID_HEATHER if rng.random() < 0.68 else GID_HEATHER_BLOOM
-                d = GID_HEATHER_BLOOM if (g == GID_HEATHER and rng.random() < 0.24) else 0
-                set_tile(ground, elev, decals, tx, ty, g, 2, d)
-
-    # Ensure Malo's shipwreck camp corner (28,31), Nolwenn (35,26), and fanal_nolwenn (36,25) sit squarely on elev 2
-    for ty in (25, 26, 27, 28, 29, 30, 31, 32):
-        for tx in (28, 29, 30, 31, 32, 33, 34, 35, 36):
-            if (tx, ty) in ((28, 25), (36, 32)):
+    # Guarantee flat elev=4 plateau covering ALL summit anchors (sculpted corners, no boxy rectangle!)
+    for ty in range(6, 17):
+        for tx in range(13, 47):
+            # Sculpt organic Atlantic headland corners well clear of anchors:
+            # cairn(15,9), vista(15,15), seal(23,11), peat(29,7), stele(31,13), cache(41,7), wayside(39,15), heather(45,13)
+            if (tx, ty) in (
+                (13, 6), (14, 6), (15, 6), (13, 7), (14, 7), (13, 8),
+                (13, 12), (13, 13), (13, 11),
+                (46, 6), (45, 6), (46, 7), (46, 8), (46, 9), (46, 16), (45, 16), (44, 16),
+                (43, 16), (34, 16), (35, 16), (25, 16), (26, 16), (18, 16), (19, 16),
+            ):
                 continue
-            g = GID_COBBLE if (29 <= tx <= 34 and 27 <= ty <= 31) else (GID_HEATHER if rng.random() < 0.6 else GID_PEAT)
-            d = GID_COBBLE_MOSS if (g == GID_COBBLE and rng.random() < 0.22) else 0
-            set_tile(ground, elev, decals, tx, ty, g, 2, d)
-
-    # South salt-harvesting sand spit (elev 1, completely buffered from elev 2!)
-    for tx in (30, 31, 32):
-        for ty in (34, 35, 36):
-            set_tile(ground, elev, decals, tx, ty, GID_WET_SAND, 1, GID_SAND_SHELLS if (tx + ty) % 2 == 0 else 0)
-    # Guarantee (31, 35) has zero elev 2 neighbors (ty=34 is elev 1)
-    for tx in (29, 30, 31, 32, 33):
-        if elev[idx(tx, 34)] > 1:
-            set_tile(ground, elev, decals, tx, 34, GID_WET_SAND, 1, 0)
-
-    # Harbor cobblestone path linking spawn -> pier_pen_hir -> malo -> nolwenn -> south salt spit
+            set_tile(ground, elev, decals, tx, ty, GID_GORSE_MOOR, 4, 0)
+    # Ancient megalithic paving trails & seal sanctuary atop summit (elev 4)
+    set_rect(ground, elev, decals, 20, 8, 26, 13, GID_ANCIENT_PAVING, 4, 0)
+    set_rect(ground, elev, decals, 38, 6, 42, 8, GID_ANCIENT_PAVING, 4, 0)
     for tx, ty in [
-        (28, 28), (28, 29), (28, 30), (28, 31),
-        (29, 29), (30, 29), (31, 29), (32, 28), (33, 27), (34, 26), (35, 26),
-        (31, 30), (31, 31), (31, 32), (31, 33),
+        (14, 9), (15, 9), (16, 9), (17, 9), (18, 9), (19, 9),
+        (15, 10), (15, 11), (15, 12), (15, 13), (15, 14), (15, 15),
+        (26, 11), (27, 11), (28, 11), (29, 11), (30, 11), (31, 11), (32, 11),
+        (33, 12), (34, 13), (35, 14), (36, 14), (37, 14), (38, 14), (39, 14), (40, 14),
+        (31, 12), (31, 13), (39, 13), (39, 12), (39, 11), (39, 10), (39, 9),
+        (28, 7), (29, 7), (30, 7), (31, 7),
+        (41, 13), (42, 13), (43, 13), (44, 13), (45, 13),
     ]:
-        set_tile(ground, elev, decals, tx, ty, GID_COBBLE if ty <= 32 else GID_PEAT, 2, 0)
-    set_tile(ground, elev, decals, 31, 34, GID_WET_SAND, 1, 0)
+        rune = (tx, ty) in ((23, 10), (23, 8), (31, 13), (41, 7), (39, 14))
+        set_tile(ground, elev, decals, tx, ty, GID_RUBBLE_RUNE if rune else GID_ANCIENT_PAVING, 4, 0)
 
-    # East-to-West pier_pen_hir jetty extending straight west into sheltered channel (elev 1)
-    for tx in (24, 25, 26, 27):
-        for ty in (28, 29):
-            g = GID_PIER_ROPE if (tx in (24, 26) and ty == 28) else GID_PIER
+    # Peat patch around forage_pen_hir_peat (58,14)=(29,7)
+    set_rect(ground, elev, decals, 27, 6, 31, 8, GID_PEAT, 4, 0)
+    set_tile(ground, elev, decals, 29, 7, GID_PEAT_PUDDLE, 4, 0)
+    # Ruined watchtower headland overlook (elev=4, around (96, 18)=(48, 9))
+    set_rect(ground, elev, decals, 44, 8, 49, 14, GID_COBBLE_MOSS, 4, 0)
+
+    # Carved stone switchback staircase from pier_tas_pois (74,66)=(37,33) -> elev 1->2->3->4!
+    # pier_tas_pois (elev 1)
+    set_rect(ground, elev, decals, 35, 30, 38, 34, GID_PIER, 1, 0)
+    set_tile(ground, elev, decals, 35, 34, GID_PIER_ROPE, 1, 0)
+    set_tile(ground, elev, decals, 38, 31, GID_PIER_ROPE, 1, 0)
+    set_tile(ground, elev, decals, 36, 32, GID_TIMBER_DECK, 1, 0)
+    set_tile(ground, elev, decals, 37, 33, GID_TIMBER_DECK, 1, 0)
+    # Beach quay landing (elev 1)
+    set_rect(ground, elev, decals, 34, 27, 39, 29, GID_QUAY_GRANITE, 1, 0)
+    set_tile(ground, elev, decals, 33, 28, GID_SHINGLE_PEBBLES, 1, 0)
+    set_tile(ground, elev, decals, 40, 28, GID_SHINGLE_PEBBLES, 1, 0)
+    # Flight 1 (elev 1 -> 2, stone_stairs_ns going North along tx=36..37)
+    for tx in (36, 37):
+        set_tile(ground, elev, decals, tx, 26, GID_STAIRS_NS, 1, 0)
+        set_tile(ground, elev, decals, tx, 25, GID_STAIRS_NS, 2, 0)
+    # Lower switchback bench (elev 2) — east side connects cleanly to coastal isthmus!
+    set_rect(ground, elev, decals, 36, 22, 44, 24, GID_PACKED_LANE, 2, 0)
+    # Flight 2 (elev 2 -> 3, stone_stairs_ns going North along tx=40..41)
+    for tx in (40, 41):
+        set_tile(ground, elev, decals, tx, 21, GID_STAIRS_NS, 2, 0)
+        set_tile(ground, elev, decals, tx, 20, GID_STAIRS_NS, 3, 0)
+    # Mid switchback bench (elev 3)
+    set_rect(ground, elev, decals, 37, 18, 42, 19, GID_PACKED_LANE, 3, 0)
+    # Flight 3 (elev 3 -> 4, stone_stairs_ns going North along tx=38..39)
+    for tx in (38, 39):
+        set_tile(ground, elev, decals, tx, 17, GID_STAIRS_NS, 3, 0)
+        set_tile(ground, elev, decals, tx, 16, GID_STAIRS_NS, 4, 0)
+
+    # Clear boat approach south of pier_tas_pois (74,66)=(37,33) and dock (74,74)=(37,37)
+    for tx in range(32, 43):
+        for ty in range(35, 42):
+            set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, GID_OCEAN_FOAM if ty == 35 else 0)
+
+    # =========================================================================
+    # 2. EAST SHELTERED LANDING — Shipwreck Salvage Camp (elev 1..2)
+    #    World x in [104..154], z in [92..148] -> tx in [52..77], ty in [46..74]
+    # =========================================================================
+    for ty in range(44, 76):
+        for tx in range(51, 78):
+            d = coastal_lobe(tx, ty, 65.0, 60.0, 12.6, 14.5, phase=2.2, a1=0.12, a2=0.07, a3=0.04)
+            if d <= 1.0:
+                if d > 0.84:
+                    g = GID_SHINGLE_PEBBLES if rng.random() < 0.6 else GID_TIDAL_POOLS
+                    dec = GID_SAND_SHELLS if rng.random() < 0.25 else 0
+                else:
+                    g = GID_WET_SAND if rng.random() < 0.55 else GID_SHINGLE_PEBBLES
+                    dec = GID_SAND_SHELLS if rng.random() < 0.25 else 0
+                set_tile(ground, elev, decals, tx, ty, g, 1, dec)
+
+    # Elevated salvage camp terrace (elev 2) — clipped at ty<=67 so south salt spit (ty=71) has higher=[]!
+    for ty in range(47, 68):
+        for tx in range(54, 76):
+            d = coastal_lobe(tx, ty, 65.2, 57.5, 10.6, 9.8, phase=2.2, a1=0.10, a2=0.06, a3=0.03)
+            if d <= 0.98:
+                r = rng.random()
+                g = GID_COASTAL_GRASS if r < 0.42 else (GID_HEATHER if r < 0.72 else GID_GORSE_MOOR)
+                dec = GID_HEATHER_BLOOM if (g == GID_HEATHER and rng.random() < 0.2) else 0
+                set_tile(ground, elev, decals, tx, ty, g, 2, dec)
+
+    # Guarantee flat elev=2 footprint under shipwreck camp, malo (114,126)=(57,63), nolwenn (142,106)=(71,53)
+    set_rect(ground, elev, decals, 55, 49, 74, 65, GID_COASTAL_GRASS, 2, 0)
+    # Trim far south corners to keep rounded camp edge above salt spit
+    set_tile(ground, elev, decals, 55, 65, GID_SHINGLE_PEBBLES, 1, 0)
+    set_tile(ground, elev, decals, 74, 65, GID_SHINGLE_PEBBLES, 1, 0)
+
+    # Camp plaza, cobble alleys & packed lanes
+    set_rect(ground, elev, decals, 58, 56, 68, 62, GID_COBBLE_PLAZA, 2, 0)
+    set_rect(ground, elev, decals, 55, 57, 60, 61, GID_COBBLE_ALLEY, 2, 0)
+    set_rect(ground, elev, decals, 56, 61, 59, 64, GID_COBBLE_ALLEY, 2, 0)
+    set_rect(ground, elev, decals, 67, 51, 73, 55, GID_COBBLE_ALLEY, 2, 0)
+    for tx, ty in [
+        (63, 55), (64, 54), (65, 53), (66, 53), (67, 53),
+        (61, 63), (61, 64), (62, 64), (62, 65),
+    ]:
+        set_tile(ground, elev, decals, tx, ty, GID_PACKED_LANE, 2, 0)
+    # Ensure path down to salt spit (tx=61..63, ty=66..68) uses smooth stone stairs (2 -> 1)!
+    for tx in (62, 63):
+        set_tile(ground, elev, decals, tx, 66, GID_STAIRS_NS, 2, 0)
+        set_tile(ground, elev, decals, tx, 67, GID_STAIRS_NS, 1, 0)
+    # South salt-harvesting sand spit (elev 1, buffered from elev=2 at ty=68..73!)
+    for tx in range(59, 67):
+        for ty in range(68, 74):
+            g = GID_TIDAL_POOLS if (ty >= 72 and tx % 2 == 0) else GID_WET_SAND
+            set_tile(ground, elev, decals, tx, ty, g, 1, GID_SAND_SHELLS if (tx + ty) % 3 == 0 else 0)
+    # Guarantee (63,71) forage_pen_hir_salt has zero elev=2 neighbor
+    for tx in range(58, 69):
+        if elev[idx(tx, 68)] > 1:
+            set_tile(ground, elev, decals, tx, 68, GID_SHINGLE_PEBBLES, 1, 0)
+        if elev[idx(tx, 69)] > 1:
+            set_tile(ground, elev, decals, tx, 69, GID_WET_SAND, 1, 0)
+
+    # Quay & stone stairs descending west to pier_pen_hir (102,118)=(51,59)
+    for ty in range(55, 63):
+        set_tile(ground, elev, decals, 55, ty, GID_QUAY_GRANITE, 2, 0)
+    for ty in (58, 59, 60):
+        set_tile(ground, elev, decals, 55, ty, GID_STAIRS_EW, 2, 0)
+        set_tile(ground, elev, decals, 54, ty, GID_STAIRS_EW, 1, 0)
+    # Slipway cobble just south of pier_pen_hir (ty=61..62)
+    for ty in (61, 62):
+        set_tile(ground, elev, decals, 54, ty, GID_SLIPWAY_COBBLE, 1, 0)
+        set_tile(ground, elev, decals, 53, ty, GID_SLIPWAY_COBBLE, 1, 0)
+        set_tile(ground, elev, decals, 52, ty, GID_SLIPWAY_COBBLE, 1, 0)
+    # Main pier_pen_hir jetty extending west (elev 1)
+    for tx in range(48, 54):
+        for ty in (58, 59, 60):
+            if ty == 60 and tx < 50:
+                continue
+            g = GID_PIER_ROPE if (tx in (48, 51) and ty == 58) else (GID_PIER if tx % 2 == 0 else GID_TIMBER_DECK)
             set_tile(ground, elev, decals, tx, ty, g, 1, 0)
-    # Guarantee open water berth & approach to sea_lane_crozon (x=92, z=138 -> tx=23, ty=34)
-    for tx in (21, 22, 23):
-        for ty in (27, 28, 29, 30, 31, 32, 33, 34, 35, 36):
-            set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, GID_OCEAN_FOAM if tx == 23 else 0)
-    for tx in (24, 25):
-        for ty in (30, 31, 32, 33, 34, 35):
-            set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, GID_OCEAN_FOAM if ty == 30 else 0)
+    # Ensure open water berth & approach to sea_lane_crozon (92,138)=(46,69)
+    for tx in range(42, 48):
+        for ty in range(55, 74):
+            set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, GID_OCEAN_FOAM if tx == 47 else 0)
+    for tx in range(48, 52):
+        for ty in range(61, 72):
+            if elev[idx(tx, ty)] > 0 and ground[idx(tx, ty)] == GID_SLIPWAY_COBBLE:
+                continue
+            if tx <= 50 and ty >= 62:
+                set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, 0)
 
     # =========================================================================
     # 3. EAST COASTAL ISTHMUS (connects East Landing -> Promontory East Flank)
-    #    Keeps x >= 104 (tx >= 26) so West Tas de Pois channel remains wide open!
+    #    Keeps x >= 104 (tx >= 52) so West Tas de Pois channel remains wide open!
     # =========================================================================
     isthmus_spine = [
-        (33, 24), (33, 23), (33, 22), (33, 21), (32, 20), (32, 19), (32, 18),
-        (31, 17), (31, 16), (30, 15), (29, 14), (28, 13), (27, 13), (26, 12),
-        (25, 12), (24, 12), (23, 12), (22, 12),
+        (65, 48), (65, 46), (65, 44), (65, 42), (64, 40), (64, 38), (63, 36),
+        (62, 34), (61, 32), (59, 30), (57, 28), (55, 26), (52, 25), (49, 24),
+        (46, 23), (44, 23),
     ]
-    for tx, ty in isthmus_spine:
-        # Outer rocky shore apron (elev 1) so cliffs step gracefully to sea
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nx, ny = tx + dx, ty + dy
-            if 0 <= nx < W and 0 <= ny < H and elev[idx(nx, ny)] == 0:
-                set_tile(ground, elev, decals, nx, ny, GID_CLIFF, 1, GID_CLIFF_LICHEN if rng.random() < 0.3 else 0)
-    for tx, ty in isthmus_spine:
-        set_tile(ground, elev, decals, tx, ty, GID_PEAT if rng.random() < 0.65 else GID_RUBBLE, 2, 0)
+    # Interpolate dense 3-tile-wide spine + rocky cliff apron (elev 1)
+    spine_pts: list[tuple[int, int]] = []
+    for k in range(len(isthmus_spine) - 1):
+        x0, y0 = isthmus_spine[k]
+        x1, y1 = isthmus_spine[k + 1]
+        steps = max(abs(x1 - x0), abs(y1 - y0))
+        for s in range(steps + 1):
+            t = s / max(1, steps)
+            spine_pts.append((round(x0 + (x1 - x0) * t), round(y0 + (y1 - y0) * t)))
 
-    # Double-check east cliff ramp doesn't create harsh |de|>1 next to pier_tas_pois
-    # Note: (26,12)-(22,12) feeds directly into (21,12) elev 2 ramp!
+    for tx, ty in spine_pts:
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                nx, ny = tx + dx, ty + dy
+                if 0 <= nx < W and 0 <= ny < H and elev[idx(nx, ny)] == 0:
+                    g = GID_CLIFF_WET_KELP if (abs(dx) == 2 or abs(dy) == 2) else GID_CLIFF_STRATA
+                    set_tile(ground, elev, decals, nx, ny, g, 1, GID_CLIFF_LICHEN if rng.random() < 0.25 else 0)
+    for tx, ty in spine_pts:
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if abs(dx) + abs(dy) <= 1:
+                    nx, ny = tx + dx, ty + dy
+                    if 0 <= nx < W and 0 <= ny < H and elev[idx(nx, ny)] <= 2:
+                        g = GID_PACKED_LANE if (dx == 0 and dy == 0) else (GID_GORSE_MOOR if rng.random() < 0.5 else GID_RUBBLE)
+                        set_tile(ground, elev, decals, nx, ny, g, 2, 0)
+
+    # Guarantee forage_pen_hir_heather (90,26)=(45,13) is cleanly on elev=4 with zero higher neighbor
+    set_rect(ground, elev, decals, 43, 12, 47, 15, GID_HEATHER_BLOOM, 4, 0)
 
     # =========================================================================
-    # 4. GAMEPLAY LAYER (world meters: 1 px == 1 m)
+    # 4. GAMEPLAY LAYER (all existing anchor names & coordinates preserved!)
     # =========================================================================
     gameplay_objects: list[dict[str, Any]] = [
         # --- East Sheltered Landing ---
@@ -499,95 +741,150 @@ def build_map() -> dict[str, Any]:
         }),
     ]
 
-    # Strict programmatic assertions!
-    land_targets = [
-        ("spawn_pen_hir", tile_of(122.0, 118.0)),
-        ("malo", tile_of(114.0, 126.0)),
-        ("nolwenn", tile_of(142.0, 106.0)),
-        ("forage_pen_hir_salt", tile_of(126.0, 142.0)),
-        ("pier_tas_pois", tile_of(74.0, 66.0)),
-        ("forage_pen_hir_peat", tile_of(58.0, 14.0)),
-        ("forage_pen_hir_heather", tile_of(90.0, 26.0)),
-        ("cairn_pen_hir", tile_of(30.0, 18.0)),
-        ("spectral_cache_pen_hir", tile_of(82.0, 14.0)),
-        ("stele_pen_hir_gale", tile_of(62.0, 26.0)),
-        ("pen_hir_vista", tile_of(30.0, 30.0)),
-        ("pen_hir_wayside_1", tile_of(78.0, 30.0)),
-        ("pen_hir_seal", tile_of(46.0, 22.0)),
-    ]
-    verify_walkable(elev, start=tile_of(102.0, 118.0), targets=land_targets)
-    verify_walkable(elev, start=tile_of(74.0, 66.0), targets=land_targets)
-    verify_no_higher_cliff_neighbor(elev, gameplay_objects)
-    verify_water_anchors(elev, gameplay_objects)
-
     # =========================================================================
-    # 5. PROPS LAYER (world pixel coords: x,z in [0..160])
+    # 5. PROPS LAYER (~115 richly composed Atlantic cliff & salvage camp props)
     # =========================================================================
     props_objects: list[dict[str, Any]] = [
-        # East Sheltered Landing — shipwreck camp, cottages, lookout fanal
-        prop("cottage_camp_n", "cottage", 130.0, 110.0, 0.94),
-        prop("cottage_camp_s", "cottage", 138.0, 128.0, 0.90, True),
+        # --- East Sheltered Landing: Dense Shipwreck Salvage Camp ---
+        prop("wreck_shelter_n", "wreck_hull_shelter", 125.0, 111.0, 0.96),
+        prop("wreck_shelter_s", "wreck_hull_shelter", 136.0, 126.5, 0.94, True),
+        prop("cottage_gable_camp", "cottage_gable", 133.5, 112.0, 0.92),
+        prop("boathouse_camp", "boathouse_shed", 114.5, 112.5, 0.90, True),
+        prop("forge_awning_camp", "forge_awning", 119.5, 129.0, 0.92),
+        prop("fanal_nolwenn", "fanal", 145.5, 102.0, 1.12),
         prop("hearth_camp", "hearth_fire", 128.0, 122.0, 1.0),
-        prop("anvil_wreck", "forge_anvil", 118.0, 130.0, 0.95),
-        prop("fanal_nolwenn", "fanal", 146.0, 102.0, 1.15),
-        prop("oak_landing_e", "oak", 144.0, 118.0, 0.95, True),
-        prop("boulder_wreck_w", "boulder", 114.0, 130.0, 0.9),
-        prop("heather_landing_1", "heather_tuft", 136.0, 116.0, 0.95),
-        prop("heather_landing_2", "heather_tuft", 122.0, 134.0, 0.9, True),
-        prop("bollard_pen_hir_1", "pier_bollard", 98.0, 113.0, 0.92),
-        prop("bollard_pen_hir_2", "pier_bollard", 107.0, 119.0, 0.9),
-        prop("bollard_pen_hir_3", "pier_bollard", 98.0, 119.0, 0.88),
-        prop("cairn_rubble_isthmus", "cairn_rubble", 130.0, 74.0, 0.92),
-        prop("heather_isthmus_1", "heather_tuft", 118.0, 58.0, 0.95),
+        prop("anvil_wreck", "forge_anvil", 122.5, 127.8, 0.95),
+        prop("woodpile_camp", "woodpile_shed", 139.0, 118.5, 0.90),
+        prop("signpost_camp", "signpost_wood", 117.5, 118.2, 0.92),
+        prop("bench_camp", "stone_bench_fence", 130.5, 116.8, 0.92),
+        prop("barrels_camp_1", "barrels_crates", 120.5, 113.5, 0.92),
+        prop("barrels_camp_2", "barrels_crates", 131.0, 124.2, 0.90, True),
+        prop("barrels_camp_3", "barrels_crates", 111.8, 122.2, 0.92),
+        prop("nets_rack_camp_1", "fishing_nets_rack", 116.0, 122.0, 0.95),
+        prop("nets_rack_camp_2", "fishing_nets_rack", 131.5, 129.5, 0.92, True),
+        prop("traps_camp_1", "lobster_traps", 111.5, 114.5, 0.92),
+        prop("traps_camp_2", "lobster_traps", 135.5, 122.5, 0.92, True),
+        prop("clothesline_camp", "clothesline_post", 138.0, 115.0, 0.90),
+        prop("skiff_camp_1", "beached_skiff", 110.5, 108.5, 0.92),
+        prop("skiff_camp_2", "beached_skiff", 119.0, 138.5, 0.94, True),
+        prop("driftwood_spit_1", "driftwood_log", 133.5, 141.0, 0.95),
+        prop("driftwood_spit_2", "driftwood_log", 114.5, 140.5, 0.90, True),
+        prop("lantern_pier_ph", "street_lantern", 108.5, 114.8, 0.95),
+        prop("lantern_camp_mid", "street_lantern", 125.0, 116.5, 0.95),
+        prop("lantern_camp_s", "street_lantern", 124.5, 124.5, 0.92),
+        prop("lantern_nolwenn", "street_lantern", 139.0, 105.0, 0.95),
+        prop("bollard_pen_hir_1", "pier_bollard", 98.5, 116.5, 0.90),
+        prop("bollard_pen_hir_2", "pier_bollard", 103.5, 120.5, 0.90),
+        prop("bollard_pen_hir_3", "pier_bollard", 100.6, 120.5, 0.88),
+        # Low dry-stone windbreak walls around the salvage camp
+        prop("wall_camp_h1", "stone_wall_h", 137.0, 130.5, 0.95),
+        prop("wall_camp_h2", "stone_wall_h", 140.2, 130.5, 0.95),
+        prop("wall_camp_v1", "stone_wall_v", 142.5, 124.0, 0.95),
+        prop("wall_camp_v2", "stone_wall_v", 142.5, 127.5, 0.95),
+        prop("wall_camp_h3", "stone_wall_h", 128.0, 106.5, 0.92),
+        prop("pine_camp_e", "maritime_pine", 144.5, 116.5, 1.0),
+        prop("oak_landing_e", "oak", 144.0, 124.5, 0.94, True),
+        prop("pine_camp_n", "maritime_pine", 135.5, 98.0, 0.96, True),
+        prop("gorse_camp_1", "gorse_bush", 139.5, 112.0, 0.92),
+        prop("gorse_camp_2", "gorse_bush", 128.0, 133.5, 0.95, True),
+        prop("ferns_camp_1", "coastal_ferns", 141.5, 121.0, 0.92),
+        prop("ferns_camp_2", "coastal_ferns", 118.5, 106.0, 0.90, True),
+        prop("heather_landing_1", "heather_tuft", 136.5, 116.5, 0.92),
+        prop("heather_landing_2", "heather_tuft", 122.0, 134.0, 0.90, True),
+        prop("boulder_wreck_w", "boulder", 111.5, 131.5, 0.90),
 
-        # West Exposed Tas de Pois Channel — dramatic sea-stack chain + ambush buoy + fog chest
+        # --- East Coastal Isthmus (rugged moor path linking camp -> headland) ---
+        prop("cairn_rubble_isthmus", "cairn_rubble", 131.0, 74.0, 0.95),
+        prop("crag_isthmus_1", "cliff_crag", 134.0, 82.0, 0.92),
+        prop("crag_isthmus_2", "cliff_crag", 124.0, 62.0, 0.90, True),
+        prop("pine_isthmus", "maritime_pine", 126.0, 86.0, 0.96),
+        prop("gorse_isthmus_1", "gorse_bush", 127.0, 70.0, 0.95),
+        prop("gorse_isthmus_2", "gorse_bush", 119.0, 56.0, 0.92, True),
+        prop("ferns_isthmus", "coastal_ferns", 122.0, 64.0, 0.90),
+        prop("heather_isthmus_1", "heather_tuft", 116.0, 54.0, 0.95),
+        prop("boulder_isthmus", "boulder", 112.0, 50.0, 0.90, True),
+
+        # --- West Exposed Tas de Pois Channel (exact dramatic sea-rock chain!) ---
+        # sea_arch (1), sea_needle (3), sea_stack (5), shipwreck_ribs (1), reef_cluster (3), kelp_bed (4), cardinal_beacon (1)
         prop("sea_ambush_buoy", "sea_buoy", 42.0, 86.0, 1.15),
         prop("salvage_abyss_chest", "salvage_chest", 66.0, 136.0, 1.0),
-        prop("sea_stack_tp_1", "sea_stack", 18.0, 84.0, 1.35),
-        prop("sea_stack_tp_1b", "sea_stack", 13.0, 88.0, 0.85, True),
-        prop("sea_stack_tp_2", "sea_stack", 22.0, 102.0, 1.2),
-        prop("sea_stack_tp_3", "sea_stack", 42.0, 122.0, 1.15, True),
+        prop("sea_arch_tp", "sea_arch", 32.0, 108.0, 1.25),
+        prop("sea_needle_tp_1", "sea_needle", 14.0, 92.0, 1.28),
+        prop("sea_needle_tp_2", "sea_needle", 26.0, 118.0, 1.16, True),
+        prop("sea_needle_tp_3", "sea_needle", 12.0, 132.0, 1.22),
+        prop("sea_stack_tp_1", "sea_stack", 18.0, 84.0, 1.32),
+        prop("sea_stack_tp_2", "sea_stack", 22.0, 102.0, 1.18),
+        prop("sea_stack_tp_3", "sea_stack", 42.0, 122.0, 1.14, True),
         prop("sea_stack_tp_4", "sea_stack", 76.0, 96.0, 1.05),
-        prop("sea_stack_far_w", "sea_stack", 8.0, 118.0, 1.28, True),
-        prop("sea_stack_far_sw", "sea_stack", 14.0, 146.0, 1.1),
-        prop("sea_stack_far_s", "sea_stack", 48.0, 148.0, 0.95, True),
+        prop("sea_stack_tp_5", "sea_stack", 16.0, 148.0, 1.22, True),
+        prop("shipwreck_ribs_tp", "shipwreck_ribs", 52.0, 144.0, 1.15),
+        prop("cardinal_beacon_tp", "cardinal_beacon", 84.0, 126.0, 1.08),
+        prop("reef_cluster_tp_1", "reef_cluster", 20.0, 76.0, 1.1),
+        prop("reef_cluster_tp_2", "reef_cluster", 38.0, 116.0, 1.0, True),
+        prop("reef_cluster_tp_3", "reef_cluster", 74.0, 100.0, 1.05),
+        prop("kelp_bed_tp_1", "kelp_bed", 28.0, 94.0, 1.15),
+        prop("kelp_bed_tp_2", "kelp_bed", 52.0, 82.0, 1.1, True),
+        prop("kelp_bed_tp_3", "kelp_bed", 70.0, 116.0, 1.12),
+        prop("kelp_bed_tp_4", "kelp_bed", 34.0, 142.0, 1.15, True),
 
-        # North-Central & NW Promontory — Tas de Pois pier, wayside stones, summit seal
-        prop("bollard_tas_pois_1", "pier_bollard", 73.0, 62.0, 0.9),
-        prop("bollard_tas_pois_2", "pier_bollard", 79.0, 66.0, 0.9),
+        # --- North-Central & NW Sheer Promontory (ruined watchtower + summit seal!) ---
+        prop("watchtower_pen_hir", "ruined_watchtower", 94.0, 18.0, 1.08),
+        prop("calvaire_promontory", "calvaire_breton", 68.0, 26.5, 0.96),
+        prop("dolmen_seal_arch", "dolmen", 46.0, 17.0, 1.20),
+        prop("menhir_seal_w", "menhir", 38.0, 23.0, 1.16),
+        prop("menhir_seal_e", "menhir", 53.0, 23.0, 1.12, True),
+        prop("stele_menhir_gale", "menhir", 62.0, 22.0, 1.05, True),
         prop("cairn_pen_hir_prop", "cairn_intact", 30.0, 18.0, 1.05),
         prop("spectral_cache_ph_prop", "spectral_cache", 82.0, 14.0, 0.98),
-        prop("stele_menhir_gale", "menhir", 62.0, 22.0, 1.05, True),
-        prop("dolmen_seal_arch", "dolmen", 46.0, 17.0, 1.22),
-        prop("menhir_seal_w", "menhir", 38.0, 23.0, 1.18),
-        prop("menhir_seal_e", "menhir", 53.0, 23.0, 1.12, True),
-        prop("cairn_rubble_wayside", "cairn_rubble", 76.0, 26.0, 1.0),
-        prop("oak_promontory_w", "oak", 70.0, 18.0, 0.95),
-        prop("boulder_promontory_s", "boulder", 54.0, 38.0, 1.02),
-        prop("boulder_promontory_e", "boulder", 94.0, 34.0, 0.92, True),
-        prop("heather_summit_1", "heather_tuft", 38.0, 34.0, 1.0),
-        prop("heather_summit_2", "heather_tuft", 74.0, 14.0, 0.95, True),
-        prop("heather_summit_3", "heather_tuft", 86.0, 30.0, 1.0),
+        prop("cairn_rubble_wayside", "cairn_rubble", 75.5, 25.5, 1.0),
+        prop("wall_tower_h", "stone_wall_h", 92.0, 23.0, 0.95),
+        prop("pine_promontory_1", "maritime_pine", 70.0, 16.5, 1.0),
+        prop("pine_promontory_2", "maritime_pine", 36.0, 12.5, 0.96, True),
+        prop("cypress_promontory", "windswept_cypress", 98.5, 22.0, 0.95),
+        prop("oak_promontory_e", "oak", 102.0, 32.0, 0.92),
+        prop("crag_promontory_w", "cliff_crag", 22.0, 24.0, 1.05),
+        prop("crag_promontory_s", "cliff_crag", 56.0, 42.0, 0.98, True),
+        prop("crag_promontory_n", "cliff_crag", 44.0, 11.5, 0.95),
+        prop("boulder_promontory_s", "boulder", 54.0, 36.5, 0.96),
+        prop("boulder_promontory_e", "boulder", 95.5, 34.0, 0.92, True),
+        prop("gorse_summit_1", "gorse_bush", 38.0, 34.0, 0.95),
+        prop("gorse_summit_2", "gorse_bush", 66.0, 12.5, 0.92, True),
+        prop("gorse_summit_3", "gorse_bush", 84.0, 34.5, 0.95),
+        prop("ferns_summit_1", "coastal_ferns", 26.0, 26.0, 0.92),
+        prop("ferns_summit_2", "coastal_ferns", 72.0, 32.0, 0.92, True),
+        prop("heather_summit_1", "heather_tuft", 42.0, 32.0, 0.95),
+        prop("heather_summit_2", "heather_tuft", 74.0, 13.5, 0.92, True),
+        prop("heather_summit_3", "heather_tuft", 86.0, 29.0, 0.95),
+        prop("lantern_tas_pois_pier", "street_lantern", 70.5, 57.5, 0.95),
+        prop("lantern_watchtower", "street_lantern", 90.0, 19.5, 0.92),
+        prop("bollard_tas_pois_1", "pier_bollard", 71.5, 62.5, 0.90),
+        prop("bollard_tas_pois_2", "pier_bollard", 77.2, 66.5, 0.90),
+        prop("driftwood_tp_cove", "driftwood_log", 67.5, 56.5, 0.90),
     ]
-    verify_props_atlas(props_objects)
 
     # =========================================================================
     # 6. LIGHTS_FX LAYER
     # =========================================================================
     lights_fx_objects: list[dict[str, Any]] = [
-        # Warm amber camp, jetty, fanal & buoy beacons
-        fx_obj("camp_hearth_light", "hearth", 128.0, 122.0, 14.0, "#ff9138", 1.35, 0.35),
-        fx_obj("pier_pen_hir_lantern", "lantern", 102.0, 116.0, 11.0, "#f2ad4f", 1.0, 0.22),
-        fx_obj("fanal_nolwenn_fire", "hearth", 146.0, 102.0, 20.0, "#ffa63f", 1.65, 0.34),
-        fx_obj("sea_lane_buoy_glow", "lantern", 92.0, 138.0, 12.0, "#f6b24d", 1.05, 0.24),
-        fx_obj("sea_ambush_lantern", "lantern", 42.0, 86.0, 11.0, "#f0a94c", 1.15, 0.28),
-        fx_obj("pier_tas_pois_lantern", "lantern", 74.0, 66.0, 10.0, "#e9ab56", 0.92, 0.22),
+        # Warm amber camp, jetty, fanal, watchtower & buoy beacons
+        fx_obj("camp_hearth_light", "hearth", 128.0, 122.0, 14.5, "#ff9138", 1.38, 0.35),
+        fx_obj("camp_forge_glow", "hearth", 122.5, 127.8, 9.0, "#ff7c2c", 0.95, 0.32),
+        fx_obj("pier_pen_hir_lantern", "lantern", 108.5, 114.8, 11.5, "#f2ad4f", 1.05, 0.22),
+        fx_obj("camp_mid_lantern", "lantern", 125.0, 116.5, 11.0, "#f4b256", 1.05, 0.20),
+        fx_obj("camp_south_lantern", "lantern", 124.5, 124.5, 10.0, "#f0a94c", 0.95, 0.20),
+        fx_obj("nolwenn_lantern", "lantern", 139.0, 105.0, 10.5, "#f2ad4f", 1.0, 0.20),
+        fx_obj("fanal_nolwenn_fire", "hearth", 145.5, 102.0, 22.0, "#ffa63f", 1.70, 0.34),
+        fx_obj("watchtower_lantern", "lantern", 90.0, 19.5, 11.0, "#f2ad4f", 1.0, 0.22),
+        fx_obj("sea_lane_buoy_glow", "lantern", 92.0, 138.0, 12.0, "#f6b24d", 1.08, 0.24),
+        fx_obj("cardinal_tp_beacon", "lantern", 84.0, 126.0, 9.5, "#f5be5b", 0.90, 0.25),
+        fx_obj("sea_ambush_lantern", "lantern", 42.0, 86.0, 11.5, "#f0a94c", 1.15, 0.28),
+        fx_obj("pier_tas_pois_lantern", "lantern", 70.5, 57.5, 10.5, "#e9ab56", 0.95, 0.22),
 
         # Cyan arcane runes across summit & spectral cache
         fx_obj("seal_dolmen_rune", "rune", 46.0, 19.0, 14.0, "#56e3dc", 1.35, 0.24),
         fx_obj("seal_menhir_w_rune", "rune", 38.0, 23.0, 10.0, "#4ed5d6", 1.1, 0.26),
         fx_obj("stele_gale_rune", "rune", 62.0, 24.0, 10.0, "#5ef4ed", 1.15, 0.22),
-        fx_obj("spectral_cache_ph_rune", "rune", 82.0, 14.0, 9.0, "#66efe8", 1.18, 0.30),
+        fx_obj("spectral_cache_ph_rune", "rune", 82.0, 14.0, 9.5, "#66efe8", 1.18, 0.30),
         fx_obj("wayside_rune_glow", "rune", 78.0, 29.0, 10.0, "#42cad6", 1.0, 0.25),
 
         # Tas de Pois marine hazards & drifting fog bank
@@ -600,80 +897,41 @@ def build_map() -> dict[str, Any]:
         fx_obj("reef_tas_pois_4", "reef", 76.0, 96.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
     ]
 
-    return {
+    land_targets = [
+        "spawn_pen_hir", "malo", "nolwenn", "forage_pen_hir_salt",
+        "pier_tas_pois", "forage_pen_hir_peat", "forage_pen_hir_heather",
+        "cairn_pen_hir", "spectral_cache_pen_hir", "stele_pen_hir_gale",
+        "pen_hir_vista", "pen_hir_wayside_1", "pen_hir_seal",
+    ]
+    report = verify_all(
+        ground, elev, decals, props_objects, gameplay_objects,
+        groups=[
+            ("from_pier_pen_hir", tile_of(102.0, 118.0), land_targets),
+            ("from_pier_tas_pois", tile_of(74.0, 66.0), land_targets),
+        ],
+        water_anchor_names={
+            "boat_start_pen_hir", "sea_lane_crozon", "whirlpool_tas_pois_1",
+            "whirlpool_tas_pois_2", "fog_bank_pen_hir", "salvage_pen_hir_abyss",
+            "reef_tas_pois_1", "reef_tas_pois_2", "reef_tas_pois_3", "reef_tas_pois_4",
+            "pen_hir_sea_ambush",
+        },
+        pier_water_starts=[
+            ("pier_pen_hir", tile_of(92.0, 118.0)),
+            ("pier_tas_pois", tile_of(74.0, 74.0)),
+        ],
+    )
+
+    tmj = {
         "compressionlevel": -1,
         "height": H,
         "infinite": False,
         "layers": [
-            {
-                "id": 1,
-                "name": "ground",
-                "type": "tilelayer",
-                "width": W,
-                "height": H,
-                "x": 0,
-                "y": 0,
-                "opacity": 1,
-                "visible": True,
-                "data": ground,
-            },
-            {
-                "id": 2,
-                "name": "elevation",
-                "type": "tilelayer",
-                "width": W,
-                "height": H,
-                "x": 0,
-                "y": 0,
-                "opacity": 1,
-                "visible": True,
-                "data": elev,
-            },
-            {
-                "id": 3,
-                "name": "decals",
-                "type": "tilelayer",
-                "width": W,
-                "height": H,
-                "x": 0,
-                "y": 0,
-                "opacity": 1,
-                "visible": True,
-                "data": decals,
-            },
-            {
-                "id": 4,
-                "name": "props",
-                "type": "objectgroup",
-                "draworder": "topdown",
-                "x": 0,
-                "y": 0,
-                "opacity": 1,
-                "visible": True,
-                "objects": props_objects,
-            },
-            {
-                "id": 5,
-                "name": "lights_fx",
-                "type": "objectgroup",
-                "draworder": "topdown",
-                "x": 0,
-                "y": 0,
-                "opacity": 1,
-                "visible": True,
-                "objects": lights_fx_objects,
-            },
-            {
-                "id": 6,
-                "name": "gameplay",
-                "type": "objectgroup",
-                "draworder": "topdown",
-                "x": 0,
-                "y": 0,
-                "opacity": 1,
-                "visible": True,
-                "objects": gameplay_objects,
-            },
+            {"id": 1, "name": "ground", "type": "tilelayer", "width": W, "height": H, "x": 0, "y": 0, "opacity": 1, "visible": True, "data": ground},
+            {"id": 2, "name": "elevation", "type": "tilelayer", "width": W, "height": H, "x": 0, "y": 0, "opacity": 1, "visible": True, "data": elev},
+            {"id": 3, "name": "decals", "type": "tilelayer", "width": W, "height": H, "x": 0, "y": 0, "opacity": 1, "visible": True, "data": decals},
+            {"id": 4, "name": "props", "type": "objectgroup", "draworder": "topdown", "x": 0, "y": 0, "opacity": 1, "visible": True, "objects": props_objects},
+            {"id": 5, "name": "lights_fx", "type": "objectgroup", "draworder": "topdown", "x": 0, "y": 0, "opacity": 1, "visible": True, "objects": lights_fx_objects},
+            {"id": 6, "name": "gameplay", "type": "objectgroup", "draworder": "topdown", "x": 0, "y": 0, "opacity": 1, "visible": True, "objects": gameplay_objects},
         ],
         "nextlayerid": 7,
         "nextobjectid": len(props_objects) + len(lights_fx_objects) + len(gameplay_objects) + 1,
@@ -701,24 +959,24 @@ def build_map() -> dict[str, Any]:
         "version": "1.10",
         "width": W,
     }
+    return tmj, report
 
 
 def main() -> None:
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmj = build_map()
+    tmj, report = build_map()
     OUT_PATH.write_text(json.dumps(tmj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     size = OUT_PATH.stat().st_size
+    ground_used = sorted(set(tmj["layers"][0]["data"]))
+    props_used = sorted({next(p["value"] for p in o["properties"] if p["name"] == "propId") for o in tmj["layers"][3]["objects"]})
     print(
-        f"Wrote {OUT_PATH} ({size:,} bytes) — {len(tmj['layers'])} layers, "
-        f"{len(tmj['layers'][3]['objects'])} props, "
+        f"Wrote {OUT_PATH} ({size:,} bytes) — {W}x{H}x{TILE_PX}m, {len(tmj['layers'])} layers, "
+        f"{len(tmj['layers'][3]['objects'])} props ({len(props_used)} distinct), "
         f"{len(tmj['layers'][4]['objects'])} lights_fx, "
         f"{len(tmj['layers'][5]['objects'])} gameplay anchors"
     )
-    print("BFS walkability (|de|<=1), higher=[], water anchors, and props atlas checks ALL PASSED!")
-    for obj in tmj["layers"][5]["objects"]:
-        tx, ty = tile_of(obj["x"], obj["y"])
-        e = tmj["layers"][1]["data"][idx(tx, ty)]
-        print(f"  [{obj['type']:10s}] {obj['name']:24s} -> ({obj['x']:5.1f}, {obj['y']:5.1f})  tile=({tx:2d},{ty:2d}) elev={e}")
+    print(f"Ground GIDs used ({len(ground_used)}): {ground_used}")
+    print(f"Assertions PASSED: {json.dumps(report)}")
 
 
 if __name__ == "__main__":

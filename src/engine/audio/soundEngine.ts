@@ -45,6 +45,14 @@ class SoundEngine {
   };
   private insideShelter = false;
   private hearthLevel = 0.58;
+  private weatherRainIntensity = 0.48;
+  private weatherWindStrength = 0.5;
+  private nightFactor = 0.0;
+  private seagullActivity = 0.85;
+  private gale1GainNode: GainNode | null = null;
+  private gale2GainNode: GainNode | null = null;
+  private gale1AmpDepthNode: GainNode | null = null;
+  private gale2AmpDepthNode: GainNode | null = null;
   private muted = false;
   private volume = 0.75;
   private inBattle = false;
@@ -370,6 +378,7 @@ class SoundEngine {
 
     const gale1Gain = this.ctx.createGain();
     gale1Gain.gain.value = 0.048;
+    this.gale1GainNode = gale1Gain;
 
     const gale1FreqLfo = this.ctx.createOscillator();
     gale1FreqLfo.type = 'sine';
@@ -384,6 +393,7 @@ class SoundEngine {
     gale1AmpLfo.frequency.value = 0.062;
     const gale1AmpDepth = this.ctx.createGain();
     gale1AmpDepth.gain.value = 0.032;
+    this.gale1AmpDepthNode = gale1AmpDepth;
     gale1AmpLfo.connect(gale1AmpDepth);
     gale1AmpDepth.connect(gale1Gain.gain);
 
@@ -406,6 +416,7 @@ class SoundEngine {
 
     const gale2Gain = this.ctx.createGain();
     gale2Gain.gain.value = 0.022;
+    this.gale2GainNode = gale2Gain;
 
     const gale2FreqLfo = this.ctx.createOscillator();
     gale2FreqLfo.type = 'sine';
@@ -420,6 +431,7 @@ class SoundEngine {
     gale2AmpLfo.frequency.value = 0.095;
     const gale2AmpDepth = this.ctx.createGain();
     gale2AmpDepth.gain.value = 0.018;
+    this.gale2AmpDepthNode = gale2AmpDepth;
     gale2AmpLfo.connect(gale2AmpDepth);
     gale2AmpDepth.connect(gale2Gain.gain);
 
@@ -690,24 +702,92 @@ class SoundEngine {
     this.insideShelter = insideShelter;
     this.hearthLevel = targetHearth;
 
-    const outdoorRainFreq = targetBog > 0.01 ? 12000 - targetBog * 5600 : 12000;
-    const outdoorRainGain = targetBog > 0.01 ? 1.0 - targetBog * 0.18 : 1.0;
-    const targetRainFreq = insideShelter ? 480 : outdoorRainFreq;
-    const targetRainGain = insideShelter ? 0.28 : outdoorRainGain;
-
     if (!this.ctx || !this.hearthGain || !this.creekGain || !this.coastalGain) return;
     const now = this.ctx.currentTime;
 
     this.hearthGain.gain.setTargetAtTime(targetHearth, now, 0.32);
     this.creekGain.gain.setTargetAtTime(targetCreek, now, 0.35);
-    this.coastalGain.gain.setTargetAtTime(targetCoast, now, 0.35);
     if (this.bogGain) {
       this.bogGain.gain.setTargetAtTime(targetBog, now, 0.45);
     }
+    this.applyRainAndWindLevels(insideShelter);
+  }
+
+  private applyRainAndWindLevels(insideShelter: boolean): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const rainAmt = clamp01(this.weatherRainIntensity);
+    const windAmt = clamp01(this.weatherWindStrength);
+    const targetBog = this.lastAmbience.bog;
+
+    const outdoorFreq = Math.max(
+      1200,
+      Math.min(12000, 2400 + rainAmt * 9600 - targetBog * 4800)
+    );
+    const outdoorGain =
+      (rainAmt < 0.01 ? 0.0 : Math.max(0.02, rainAmt * 1.32)) *
+      (targetBog > 0.01 ? 1.0 - targetBog * 0.18 : 1.0);
+
+    const targetRainFreq = insideShelter ? 440 : outdoorFreq;
+    const targetRainGain = insideShelter ? rainAmt * 0.24 : outdoorGain;
+
     if (this.rainFilter && this.rainBusGain) {
-      this.rainFilter.frequency.setTargetAtTime(targetRainFreq, now, 0.28);
-      this.rainBusGain.gain.setTargetAtTime(targetRainGain, now, 0.28);
+      this.rainFilter.frequency.setTargetAtTime(targetRainFreq, now, 0.32);
+      this.rainBusGain.gain.setTargetAtTime(targetRainGain, now, 0.32);
     }
+
+    const windShelterMult = insideShelter ? 0.42 : 1.0;
+    if (this.gale1GainNode) {
+      this.gale1GainNode.gain.setTargetAtTime(
+        (0.012 + windAmt * 0.072) * windShelterMult,
+        now,
+        0.4
+      );
+    }
+    if (this.gale1AmpDepthNode) {
+      this.gale1AmpDepthNode.gain.setTargetAtTime(
+        (0.006 + windAmt * 0.044) * windShelterMult,
+        now,
+        0.4
+      );
+    }
+    if (this.gale2GainNode) {
+      this.gale2GainNode.gain.setTargetAtTime(
+        (0.005 + windAmt * 0.040) * windShelterMult,
+        now,
+        0.4
+      );
+    }
+    if (this.gale2AmpDepthNode) {
+      this.gale2AmpDepthNode.gain.setTargetAtTime(
+        (0.003 + windAmt * 0.026) * windShelterMult,
+        now,
+        0.4
+      );
+    }
+    if (this.coastalGain) {
+      const coastTarget = this.lastAmbience.coast * (0.76 + windAmt * 0.44);
+      this.coastalGain.gain.setTargetAtTime(coastTarget, now, 0.38);
+    }
+  }
+
+  /**
+   * Modulates live rain intensity, coastal wind howl, indoor muffling,
+   * and day/night seagull activity from evaluateAtmosphere().
+   */
+  public setAtmosphereAudio(params: {
+    rainIntensity: number;
+    windStrength: number;
+    nightFactor: number;
+    seagullActivity: number;
+    insideShelter: boolean;
+  }): void {
+    this.weatherRainIntensity = clamp01(params.rainIntensity);
+    this.weatherWindStrength = clamp01(params.windStrength);
+    this.nightFactor = clamp01(params.nightFactor);
+    this.seagullActivity = clamp01(params.seagullActivity);
+    this.insideShelter = Boolean(params.insideShelter);
+    this.applyRainAndWindLevels(this.insideShelter);
   }
 
   /**
@@ -736,6 +816,7 @@ class SoundEngine {
     const now = this.ctx.currentTime;
 
     if (coastProx < 0.5) {
+      if (this.nightFactor > 0.78 && Math.random() < 0.78) return;
       // Distant misty 2-pulse Breton crow caw (780 -> 540 Hz raspy bandpass sweep, vol 0.028)
       const pulses = Math.random() < 0.25 ? 1 : 2;
       for (let i = 0; i < pulses; i++) {
@@ -781,7 +862,12 @@ class SoundEngine {
         osc.stop(t + dur + 0.04);
       }
     } else {
-      // Distant Atlantic seagull cry (1420 -> 1780 -> 1120 Hz, vol 0.026)
+      // Quiet seagulls at night and during heavy squalls; active during bright days
+      if (this.nightFactor > 0.72 || this.seagullActivity < 0.08) return;
+      if (Math.random() > this.seagullActivity) return;
+      const callGain = 0.026 * (0.52 + 0.48 * this.seagullActivity);
+
+      // Distant Atlantic seagull cry (1420 -> 1780 -> 1120 Hz)
       const dur = 0.56 + Math.random() * 0.16;
       const osc = this.ctx.createOscillator();
       osc.type = 'triangle';
@@ -803,8 +889,8 @@ class SoundEngine {
 
       const env = this.ctx.createGain();
       env.gain.setValueAtTime(0.0004, now);
-      env.gain.linearRampToValueAtTime(0.026, now + 0.065);
-      env.gain.exponentialRampToValueAtTime(0.015, now + dur * 0.55);
+      env.gain.linearRampToValueAtTime(callGain, now + 0.065);
+      env.gain.exponentialRampToValueAtTime(callGain * 0.58, now + dur * 0.55);
       env.gain.exponentialRampToValueAtTime(0.0004, now + dur);
 
       osc.connect(bp);
@@ -871,7 +957,7 @@ class SoundEngine {
   }
 
   /**
-   * Rare distant low rolling North Atlantic storm thunder every ~22-35 seconds.
+   * Rare distant low rolling North Atlantic storm thunder every ~22-35 seconds during storms.
    */
   private scheduleDistantThunder(): void {
     if (typeof window === 'undefined') return;
@@ -881,23 +967,50 @@ class SoundEngine {
 
     const delayMs = 22000 + Math.random() * 13000;
     this.thunderTimer = window.setTimeout(() => {
-      this.playDistantThunder();
+      if (this.weatherRainIntensity >= 0.72) {
+        this.playDistantThunder();
+      }
       this.scheduleDistantThunder();
     }, delayMs);
   }
 
-  private playDistantThunder(): void {
-    if (!this.ctx || !this.ambientGain || !this.pinkNoiseBuffer) return;
-    if (this.ctx.state !== 'running' || this.muted) return;
+  public playDistantThunder(): void {
+    if (!this.initialized || !this.ctx || !this.ambientGain || !this.pinkNoiseBuffer) return;
+    if (this.ctx.state !== 'running' || this.muted || this.volume <= 0.001) return;
 
     const now = this.ctx.currentTime;
     const totalDur = 4.8 + Math.random() * 2.0;
+    const shelterMult = this.insideShelter ? 0.48 : 1.0;
+
+    // Subtle crisp distant lightning crack when outdoors
+    if (!this.insideShelter && this.noiseBuffer && this.sfxGain) {
+      const crackDur = 0.24;
+      const crackSrc = this.ctx.createBufferSource();
+      crackSrc.buffer = this.noiseBuffer;
+
+      const crackBp = this.ctx.createBiquadFilter();
+      crackBp.type = 'bandpass';
+      crackBp.frequency.setValueAtTime(1650, now);
+      crackBp.frequency.exponentialRampToValueAtTime(340, now + crackDur);
+      crackBp.Q.value = 1.2;
+
+      const crackGain = this.ctx.createGain();
+      crackGain.gain.setValueAtTime(0.0002, now);
+      crackGain.gain.linearRampToValueAtTime(0.075, now + 0.015);
+      crackGain.gain.exponentialRampToValueAtTime(0.0002, now + crackDur);
+
+      crackSrc.connect(crackBp);
+      crackBp.connect(crackGain);
+      crackGain.connect(this.ambientGain);
+      crackSrc.start(now, Math.random() * 1.5);
+      crackSrc.stop(now + crackDur + 0.04);
+    }
 
     // Distant muffled initial rumble + 2 secondary rolling cloud echoes
     const rolls = [
-      { offset: 0, peak: 0.24, cut: 195, dur: totalDur * 0.72 },
-      { offset: 0.65 + Math.random() * 0.35, peak: 0.19, cut: 135, dur: totalDur * 0.75 },
-      { offset: 1.55 + Math.random() * 0.45, peak: 0.13, cut: 95, dur: totalDur * 0.65 },
+      { offset: 0.04, peak: 0.28 * shelterMult, cut: 195, dur: totalDur * 0.72 },
+      { offset: 0.68 + Math.random() * 0.35, peak: 0.21 * shelterMult, cut: 135, dur: totalDur * 0.75 },
+      { offset: 1.58 + Math.random() * 0.45, peak: 0.14 * shelterMult, cut: 95, dur: totalDur * 0.65 },
     ];
 
     rolls.forEach(({ offset, peak, cut, dur }) => {
