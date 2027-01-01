@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { evaluateAtmosphere } from '../../config/atmosphere';
 import type { PlateId } from '../../config/worldContract';
 import { runtimeState, useGameStore } from '../../state/gameStore';
 import { soundEngine } from '../audio/soundEngine';
@@ -79,6 +80,8 @@ const PLATE_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uVeil;
   uniform float uWeatherKind; // 0=rain_glass, 1=storm_sea, 2=coastal_mist, 3=veil_surge, 4=dolmen_mist
+  uniform vec3 uDayTint;
+  uniform float uRainIntensity;
   uniform vec2 uHoverCenter;
   uniform float uHoverActive;
   uniform vec3 uLightCol0;
@@ -123,7 +126,8 @@ const PLATE_FRAGMENT = /* glsl */ `
     swayUv.x += sin(uTime * 1.9 + vUv.y * 10.0) * 0.003 * max(0.0, mask.b * 0.35 + swayMask * 0.65);
     swayUv = clamp(swayUv, vec2(0.002), vec2(0.998));
 
-    vec3 baseCol = texture2D(tBase, swayUv).rgb;
+    // Apply atmospheric day/night tint to painted base before self-lit runes & hearths
+    vec3 baseCol = texture2D(tBase, swayUv).rgb * uDayTint;
 
     // Animated fx_mask channels: R=cyan runes, G=amber hearth/lantern, B=water/rain shimmer
     float runePulse = 0.65 + 0.35 * sin(uTime * 2.6 + vUv.x * 5.0 + vUv.y * 3.0);
@@ -132,7 +136,7 @@ const PLATE_FRAGMENT = /* glsl */ `
 
     baseCol += vec3(0.24, 0.94, 0.90) * mask.r * runePulse * (1.35 + uVeil * 0.45);
     baseCol += vec3(1.05, 0.58, 0.18) * mask.g * hearthFlick * 0.52;
-    baseCol += vec3(0.20, 0.44, 0.52) * mask.b * waterShimmer * 0.24;
+    baseCol += vec3(0.20, 0.44, 0.52) * mask.b * waterShimmer * 0.24 * max(0.55, uDayTint.b);
 
     // Local scene.json light pools
     float f0 = 0.84 + 0.16 * sin(uTime * 6.2);
@@ -144,19 +148,21 @@ const PLATE_FRAGMENT = /* glsl */ `
     baseCol += uLightCol2 * lightGlow(vUv, uLightPos2, f2) * 0.12;
     baseCol += uLightCol3 * lightGlow(vUv, uLightPos3, f3) * 0.12;
 
-    // Weather overlays matching scene.json weather field
+    float rainGain = clamp(uRainIntensity, 0.0, 1.0);
+
+    // Weather overlays matching scene.json weather field, modulated by live weather
     if (uWeatherKind < 0.5) {
-      // rain_glass: subtle streaking rain droplets on windowpanes
+      // rain_glass: streaking rain droplets on windowpanes modulated by rain intensity
       vec2 rUv = vUv * vec2(32.0, 6.0);
-      rUv.y -= uTime * 1.45;
+      rUv.y -= uTime * (1.1 + rainGain * 0.85);
       float streak = smoothstep(0.92, 0.99, vnoise(rUv)) * (1.0 - mask.g * 0.7);
-      baseCol += vec3(0.32, 0.46, 0.54) * streak * 0.14;
+      baseCol += vec3(0.32, 0.46, 0.54) * streak * (0.04 + rainGain * 0.22);
     } else if (uWeatherKind < 1.5) {
       // storm_sea: driving slanted squall streaks & sea mist
       vec2 sUv = vec2(vUv.x * 28.0 + vUv.y * 8.0 + uTime * 4.5, vUv.y * 10.0 - uTime * 3.8);
       float squall = smoothstep(0.93, 0.995, vnoise(sUv));
       float spray = vnoise(vUv * vec2(4.0, 2.5) + vec2(uTime * 0.18, 0.0)) * smoothstep(0.55, 1.0, vUv.y);
-      baseCol += vec3(0.45, 0.62, 0.68) * (squall * 0.22 + spray * 0.10);
+      baseCol += vec3(0.45, 0.62, 0.68) * (squall * (0.02 + rainGain * 0.30) + spray * 0.10);
     } else {
       // coastal_mist / veil_surge / dolmen_mist
       float mist = vnoise(vUv * vec2(3.6, 2.2) + vec2(uTime * 0.12, -uTime * 0.04));
@@ -164,7 +170,12 @@ const PLATE_FRAGMENT = /* glsl */ `
       vec3 mistCol = uWeatherKind > 2.5 && uWeatherKind < 3.5
         ? vec3(0.18, 0.56, 0.58)
         : vec3(0.36, 0.46, 0.50);
-      baseCol = mix(baseCol, mistCol, mist * lowerBand * (0.18 + uVeil * 0.16));
+      baseCol = mix(baseCol, mistCol * max(vec3(0.55), uDayTint), mist * lowerBand * (0.14 + uVeil * 0.16));
+      if (rainGain > 0.08) {
+        vec2 rUv = vec2(vUv.x * 30.0 + vUv.y * 5.0 + uTime * 2.2, vUv.y * 9.0 - uTime * 3.2);
+        float drop = smoothstep(0.945, 0.995, vnoise(rUv));
+        baseCol += vec3(0.42, 0.56, 0.64) * drop * rainGain * 0.14;
+      }
     }
 
     // Subtle hotspot hover illumination
@@ -302,6 +313,8 @@ export class Plate25dScene {
         uTime: { value: 0 },
         uVeil: { value: 0 },
         uWeatherKind: { value: 0 },
+        uDayTint: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
+        uRainIntensity: { value: 0.48 },
         uHoverCenter: { value: new THREE.Vector2(0.5, 0.5) },
         uHoverActive: { value: 0 },
         uLightCol0: { value: new THREE.Color('#000000') },
@@ -698,6 +711,29 @@ export class Plate25dScene {
 
     this.plateMat.uniforms.uTime.value = elapsedSec;
     this.plateMat.uniforms.uVeil.value = Math.max(0, Math.min(1, store.veilPressure / 100));
+
+    // Sync subtle atmospheric tint & rain intensity on 2.5D vistas/interiors/combat plates
+    const atm = runtimeState.atmosphere;
+    const wOverride = atm.weatherOverride !== 'auto' ? atm.weatherOverride : null;
+    const sample = evaluateAtmosphere({
+      timeHours: atm.worldTimeHours,
+      weatherFrom: wOverride ?? atm.weatherId,
+      weatherTo: wOverride ?? atm.targetWeatherId,
+      weatherBlend: wOverride ? 1 : atm.weatherBlend,
+      veilPressure: store.veilPressure,
+      zoneId: store.zoneId,
+      lightningFlash: atm.lightningFlash,
+    });
+    // Interiors (e.g. yann_tavern) stay warm and cozy even at night
+    const tintStrength = this.currentDef?.kind === 'interior' ? 0.22 : 0.72;
+    const dayTintU = this.plateMat.uniforms.uDayTint.value as THREE.Vector3;
+    dayTintU.set(
+      1.0 + (sample.plateTintRgb[0] - 1.0) * tintStrength,
+      1.0 + (sample.plateTintRgb[1] - 1.0) * tintStrength,
+      1.0 + (sample.plateTintRgb[2] - 1.0) * tintStrength
+    );
+    this.plateMat.uniforms.uRainIntensity.value = sample.rainIntensity;
+
     this.combatGroup.visible = isBattle;
 
     // Subtle mouse parallax (±1.5% drift) + combat zoom pulse

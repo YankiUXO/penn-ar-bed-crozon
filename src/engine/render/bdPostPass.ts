@@ -18,6 +18,7 @@ export interface BdPostPassParams {
   impactFlash: number; // 0..1
   bloomStrength: number; // 0..1
   exposure?: number;
+  dayTint?: [number, number, number];
   timeSec: number;
 }
 
@@ -34,6 +35,7 @@ const BD_POST_FRAGMENT = /* glsl */ `
   uniform vec2 uResolution;
   uniform float uTime;
   uniform float uExposure;
+  uniform vec3 uDayTint;
   uniform float uBloomStrength;
   uniform float uVeil;
   uniform float uTransition;
@@ -113,7 +115,7 @@ const BD_POST_FRAGMENT = /* glsl */ `
       hdr += bloom * uBloomStrength;
     }
 
-    vec3 srgb = linearToSrgb(acesFilmic(hdr));
+    vec3 srgb = linearToSrgb(acesFilmic(hdr * uDayTint));
     float lum = dot(srgb, vec3(0.299, 0.587, 0.114));
 
     // 2. Protect warm amber hearths/lanterns and spectral cyan Ys runes
@@ -205,6 +207,7 @@ export class BdPostPass {
         uResolution: { value: new THREE.Vector2(Math.max(2, width), Math.max(2, height)) },
         uTime: { value: 0 },
         uExposure: { value: 1.08 },
+        uDayTint: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
         uBloomStrength: { value: 0.34 },
         uVeil: { value: 0 },
         uTransition: { value: 0 },
@@ -244,6 +247,12 @@ export class BdPostPass {
     this.postMat.uniforms.uBloomStrength.value = params.bloomStrength;
     if (params.exposure !== undefined) {
       this.postMat.uniforms.uExposure.value = params.exposure;
+    }
+    const dayTintU = this.postMat.uniforms.uDayTint.value as THREE.Vector3;
+    if (params.dayTint) {
+      dayTintU.set(params.dayTint[0], params.dayTint[1], params.dayTint[2]);
+    } else {
+      dayTintU.set(1.0, 1.0, 1.0);
     }
 
     renderer.setRenderTarget(this.renderTarget);

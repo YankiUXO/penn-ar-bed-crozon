@@ -1,5 +1,12 @@
 import { create } from 'zustand';
 import {
+  DAY_CYCLE_REAL_SECONDS,
+  DEFAULT_START_HOUR,
+  type WeatherId,
+  normalizeHours,
+  pickNextWeather,
+} from '../config/atmosphere';
+import {
   BOUNTIES_CATALOG,
   BOUNTY_LIST,
   type BountyId,
@@ -832,6 +839,17 @@ export const runtimeState = {
   seaFogDensity: 0,
   seaWhirlpoolStrength: 0,
   lastSavedPlayerPos: { x: spawnAnchor.x, z: spawnAnchor.z },
+  atmosphere: {
+    worldTimeHours: DEFAULT_START_HOUR,
+    weatherId: 'crachin' as WeatherId,
+    targetWeatherId: 'crachin' as WeatherId,
+    weatherBlend: 1,
+    weatherTimer: 90,
+    weatherOverride: 'auto' as WeatherId | 'auto',
+    timeScale: 1 as 0 | 1 | 4,
+    lightningFlash: 0,
+    lightningCooldown: 14,
+  },
 };
 
 // ============================================================================
@@ -904,6 +922,14 @@ export interface GameStore {
   braspartsBellRung: boolean;
   trueEndingArmed: boolean;
   storyWeatherStage: StoryWeatherStage;
+  worldTimeHours: number;
+  weatherId: WeatherId;
+  targetWeatherId: WeatherId;
+  weatherBlend: number;
+  weatherTimer: number;
+  weatherOverride: WeatherId | 'auto';
+  timeScale: 0 | 1 | 4;
+  lightningFlash: number;
   beaconCutsceneActive: boolean;
   braspartsBellCutsceneActive: boolean;
   inventory: string[];
@@ -1063,6 +1089,11 @@ export interface GameStore {
   toggleMusicMuted: () => void;
   setGraphicsQuality: (q: GraphicsQuality) => void;
   setStoryWeatherStage: (stage: StoryWeatherStage) => void;
+  tickAtmosphere: (dt: number, zoneId: ZoneId) => { thunderJustTriggered: boolean };
+  setWorldTimeHours: (h: number) => void;
+  advanceTimeToPhase: (phase: 'aube' | 'crepuscule') => void;
+  setWeatherOverride: (w: WeatherId | 'auto') => void;
+  setTimeScale: (s: 0 | 1 | 4) => void;
   setPointerLocked: (locked: boolean) => void;
   setInteractPrompt: (prompt: InteractPrompt | null) => void;
   addLogbookEntry: (entry: Omit<LogbookEntry, 'timestamp'>) => void;
@@ -1090,10 +1121,32 @@ let toastSeq = 0;
 let regionBannerSeq = 0;
 let rankUpBannerSeq = 0;
 let veilPressureAccum = 0;
+let lastAtmosphereSyncMs = 0;
+let lastSyncedMinute = Math.floor(DEFAULT_START_HOUR * 60);
 
 function formatLogTimestamp(): string {
   const now = new Date();
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+function resetRuntimeAtmosphere(
+  hours = DEFAULT_START_HOUR,
+  weather: WeatherId = 'crachin',
+  keepOverride = false
+): void {
+  const h = normalizeHours(hours);
+  runtimeState.atmosphere.worldTimeHours = h;
+  runtimeState.atmosphere.weatherId = weather;
+  runtimeState.atmosphere.targetWeatherId = weather;
+  runtimeState.atmosphere.weatherBlend = 1;
+  runtimeState.atmosphere.weatherTimer = 90;
+  if (!keepOverride) {
+    runtimeState.atmosphere.weatherOverride = 'auto';
+  }
+  runtimeState.atmosphere.lightningFlash = 0;
+  runtimeState.atmosphere.lightningCooldown = 14;
+  lastSyncedMinute = Math.floor(h * 60);
+  lastAtmosphereSyncMs = 0;
 }
 
 function getInitialFreshState(classId: ClassId = 'passeur-ecume', difficulty: DifficultyId = 'veilleur') {
@@ -1156,6 +1209,14 @@ function getInitialFreshState(classId: ClassId = 'passeur-ecume', difficulty: Di
     braspartsBellRung: false,
     trueEndingArmed: false,
     storyWeatherStage: 'drizzle' as StoryWeatherStage,
+    worldTimeHours: DEFAULT_START_HOUR,
+    weatherId: 'crachin' as WeatherId,
+    targetWeatherId: 'crachin' as WeatherId,
+    weatherBlend: 1,
+    weatherTimer: 90,
+    weatherOverride: 'auto' as WeatherId | 'auto',
+    timeScale: 1 as 0 | 1 | 4,
+    lightningFlash: 0,
     beaconCutsceneActive: false,
     braspartsBellCutsceneActive: false,
     inventory: [] as string[],
@@ -1241,6 +1302,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const difficulty = get().difficulty;
     clearSavedExpedition();
     resetRuntimePositionsToSpawn();
+    resetRuntimeAtmosphere(DEFAULT_START_HOUR, 'crachin', false);
     const fresh = getInitialFreshState(classId, difficulty);
     set({
       ...fresh,
@@ -2638,6 +2700,140 @@ export const useGameStore = create<GameStore>((set, get) => ({
   toggleMusicMuted: () => set((s) => ({ musicMuted: !s.musicMuted })),
   setGraphicsQuality: (q) => set({ graphicsQuality: q }),
   setStoryWeatherStage: (stage) => set({ storyWeatherStage: stage }),
+  tickAtmosphere: (dt, zoneId) => {
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0;
+    const rt = runtimeState.atmosphere;
+    let thunderJustTriggered = false;
+
+    if (safeDt > 0) {
+      // Advance world clock (DAY_CYCLE_REAL_SECONDS real seconds = 24 in-game hours)
+      if (rt.timeScale > 0) {
+        rt.worldTimeHours = normalizeHours(
+          rt.worldTimeHours + (safeDt * rt.timeScale * 24) / DAY_CYCLE_REAL_SECONDS
+        );
+      }
+
+      // Advance weather transitions when in Auto mode
+      if (rt.weatherOverride === 'auto') {
+        if (rt.weatherBlend < 1) {
+          rt.weatherBlend = Math.min(1, rt.weatherBlend + safeDt / 14);
+          if (rt.weatherBlend >= 1) {
+            rt.weatherId = rt.targetWeatherId;
+          }
+        } else if (rt.timeScale > 0) {
+          const timerRate = rt.timeScale === 4 ? 2.0 : 1.0;
+          rt.weatherTimer -= safeDt * timerRate;
+          if (rt.weatherTimer <= 0) {
+            const nextWeather = pickNextWeather(
+              zoneId,
+              get().veilPressure,
+              rt.targetWeatherId
+            );
+            rt.weatherId = rt.targetWeatherId;
+            rt.targetWeatherId = nextWeather;
+            rt.weatherBlend = 0;
+            rt.weatherTimer = 65 + Math.random() * 55;
+          }
+        }
+      } else if (rt.targetWeatherId !== rt.weatherOverride || rt.weatherBlend < 1) {
+        rt.weatherId = rt.weatherOverride;
+        rt.targetWeatherId = rt.weatherOverride;
+        rt.weatherBlend = 1;
+      }
+
+      // Decay lightning flash rapidly for crisp storm silhouettes
+      if (rt.lightningFlash > 0) {
+        const decaySpeed = rt.lightningFlash > 0.5 ? 4.2 : 2.6;
+        rt.lightningFlash = Math.max(0, rt.lightningFlash - safeDt * decaySpeed);
+      }
+
+      // Trigger occasional lightning bolts during grain storms (every 10-22s)
+      const activeWeather: WeatherId =
+        rt.weatherOverride !== 'auto'
+          ? rt.weatherOverride
+          : rt.weatherBlend >= 0.5
+            ? rt.targetWeatherId
+            : rt.weatherId;
+      if (activeWeather === 'grain' && rt.timeScale > 0) {
+        rt.lightningCooldown -= safeDt;
+        if (rt.lightningCooldown <= 0) {
+          rt.lightningFlash = 1.0;
+          rt.lightningCooldown = 10 + Math.random() * 12;
+          thunderJustTriggered = true;
+        }
+      } else {
+        rt.lightningCooldown = Math.max(rt.lightningCooldown, 4);
+      }
+    }
+
+    // Throttled Zustand sync (~2 Hz or integer minute rollover) to prevent 60fps React re-renders
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const currentMinute = Math.floor(rt.worldTimeHours * 60 + 1e-6);
+    const st = get();
+    const weatherChanged =
+      st.weatherId !== rt.weatherId ||
+      st.targetWeatherId !== rt.targetWeatherId ||
+      st.weatherOverride !== rt.weatherOverride;
+    if (weatherChanged || currentMinute !== lastSyncedMinute || nowMs - lastAtmosphereSyncMs >= 500) {
+      if (
+        weatherChanged ||
+        currentMinute !== lastSyncedMinute ||
+        Math.abs(st.weatherBlend - rt.weatherBlend) >= 0.05 ||
+        Math.abs(st.worldTimeHours - rt.worldTimeHours) >= 1 / 60
+      ) {
+        lastSyncedMinute = currentMinute;
+        lastAtmosphereSyncMs = nowMs;
+        set({
+          worldTimeHours: rt.worldTimeHours,
+          weatherId: rt.weatherId,
+          targetWeatherId: rt.targetWeatherId,
+          weatherBlend: rt.weatherBlend,
+          weatherTimer: rt.weatherTimer,
+          weatherOverride: rt.weatherOverride,
+          lightningFlash: rt.lightningFlash,
+        });
+      }
+    }
+
+    return { thunderJustTriggered };
+  },
+  setWorldTimeHours: (h) => {
+    const norm = normalizeHours(h);
+    runtimeState.atmosphere.worldTimeHours = norm;
+    lastSyncedMinute = Math.floor(norm * 60 + 1e-6);
+    lastAtmosphereSyncMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    set({ worldTimeHours: norm });
+  },
+  advanceTimeToPhase: (phase) => {
+    const targetHours = phase === 'aube' ? 6.5 : 19.25;
+    get().setWorldTimeHours(targetHours);
+  },
+  setWeatherOverride: (w) => {
+    const rt = runtimeState.atmosphere;
+    rt.weatherOverride = w;
+    if (w !== 'auto') {
+      rt.weatherId = w;
+      rt.targetWeatherId = w;
+      rt.weatherBlend = 1;
+      rt.lightningFlash = 0;
+      rt.lightningCooldown = w === 'grain' ? 6 + Math.random() * 6 : 12;
+      set({
+        weatherOverride: w,
+        weatherId: w,
+        targetWeatherId: w,
+        weatherBlend: 1,
+        lightningFlash: 0,
+      });
+    } else {
+      rt.weatherTimer = Math.min(rt.weatherTimer, 45);
+      set({ weatherOverride: 'auto' });
+    }
+    lastAtmosphereSyncMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  },
+  setTimeScale: (s) => {
+    runtimeState.atmosphere.timeScale = s;
+    set({ timeScale: s });
+  },
   setPointerLocked: (locked) => set({ pointerLocked: locked }),
   setInteractPrompt: (prompt) => set({ interactPrompt: prompt }),
 
@@ -2693,12 +2889,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.boat.facing = data.boat.facing;
     runtimeState.boat.yaw = data.boat.facing;
     runtimeState.boat.waterLevel = data.boat.waterLevel;
+    resetRuntimeAtmosphere(data.worldTimeHours, data.weatherId, false);
 
     set({
       ...data,
       screenPhase: 'playing',
       activePlateId: null,
       activeNpcId: null,
+      targetWeatherId: data.weatherId,
+      weatherBlend: 1,
+      weatherTimer: 90,
+      weatherOverride: 'auto',
+      timeScale: runtimeState.atmosphere.timeScale,
+      lightningFlash: 0,
       roastDuel: createInitialRoastDuel(),
       battle: createInitialBattleState(),
       unbankedHold: createEmptyUnbankedHold(getMaxHoldSlots(data.havreUpgrades)),
@@ -2711,11 +2914,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
   clearSaveAndReset: () => {
     clearSavedExpedition();
     resetRuntimePositionsToSpawn();
+    resetRuntimeAtmosphere(DEFAULT_START_HOUR, 'crachin', false);
+    runtimeState.atmosphere.timeScale = 1;
     set({ ...getInitialFreshState(), lastSavedAt: null });
   },
 
   resetSlice: () => {
     resetRuntimePositionsToSpawn();
+    resetRuntimeAtmosphere(DEFAULT_START_HOUR, 'crachin', false);
+    runtimeState.atmosphere.timeScale = 1;
     set(getInitialFreshState(get().classId, get().difficulty));
   },
 }));

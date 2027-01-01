@@ -7,6 +7,8 @@ import {
   Hammer,
   Heart,
   Sparkles,
+  Sunrise,
+  Sunset,
   Swords,
   X,
 } from 'lucide-react';
@@ -71,6 +73,8 @@ export function SanctuaryCraftModal() {
   const sanctuaryCraftSource = useGameStore((s) => s.sanctuaryCraftSource);
   const closeSanctuaryCraft = useGameStore((s) => s.closeSanctuaryCraft);
   const restAtSanctuary = useGameStore((s) => s.restAtSanctuary);
+  const advanceTimeToPhase = useGameStore((s) => s.advanceTimeToPhase);
+  const pushToast = useGameStore((s) => s.pushToast);
   const brewConsumable = useGameStore((s) => s.brewConsumable);
   const forgeWeaponUpgrade = useGameStore((s) => s.forgeWeaponUpgrade);
   const purchaseHavreUpgrade = useGameStore((s) => s.purchaseHavreUpgrade);
@@ -249,7 +253,7 @@ export function SanctuaryCraftModal() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -264,6 +268,38 @@ export function SanctuaryCraftModal() {
                 ({Math.round(hp)}/{maxHp} PV)
               </span>
             </button>
+            {(source === 'katell' || source === 'tavern') && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    restAtSanctuary(source);
+                    advanceTimeToPhase('aube');
+                    pushToast("Vous veillez jusqu’à l’aube (06h30).", 'amber');
+                  }}
+                  className="bd-button px-2.5 py-1.5 bg-[#1b1a16] hover:bg-[#2b261b] border-[#efc4a4]/60 text-[#f3d8be] text-[10.5px] font-sans font-semibold flex items-center gap-1"
+                  title="Se reposer et avancer à l'aube (06h30)"
+                >
+                  <Sunrise className="w-3.5 h-3.5 text-[#efc4a4]" />
+                  <span>Attendre l&apos;aube</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    restAtSanctuary(source);
+                    advanceTimeToPhase('crepuscule');
+                    pushToast('Vous attendez le crépuscule (19h15).', 'amber');
+                  }}
+                  className="bd-button px-2.5 py-1.5 bg-[#19151c] hover:bg-[#281e2c] border-[#d99164]/60 text-[#f0c09f] text-[10.5px] font-sans font-semibold flex items-center gap-1"
+                  title="Se reposer et avancer au crépuscule (19h15)"
+                >
+                  <Sunset className="w-3.5 h-3.5 text-[#d99164]" />
+                  <span>Attendre le crépuscule</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {
