@@ -232,6 +232,230 @@
         0.125,
         0.125
       ]
+    },
+    {
+      "gid": 17,
+      "id": "cobble_alley",
+      "group": "cobble",
+      "walkable": true,
+      "col": 0,
+      "row": 2,
+      "uv": [
+        0.0,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 18,
+      "id": "cobble_plaza_flagstone",
+      "group": "cobble",
+      "walkable": true,
+      "col": 1,
+      "row": 2,
+      "uv": [
+        0.125,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 19,
+      "id": "stone_stairs_ns",
+      "group": "cobble",
+      "walkable": true,
+      "col": 2,
+      "row": 2,
+      "uv": [
+        0.25,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 20,
+      "id": "stone_stairs_ew",
+      "group": "cobble",
+      "walkable": true,
+      "col": 3,
+      "row": 2,
+      "uv": [
+        0.375,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 21,
+      "id": "quay_granite",
+      "group": "cobble",
+      "walkable": true,
+      "col": 4,
+      "row": 2,
+      "uv": [
+        0.5,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 22,
+      "id": "slipway_cobble",
+      "group": "cobble",
+      "walkable": true,
+      "col": 5,
+      "row": 2,
+      "uv": [
+        0.625,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 23,
+      "id": "shingle_pebbles",
+      "group": "sand",
+      "walkable": true,
+      "col": 6,
+      "row": 2,
+      "uv": [
+        0.75,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 24,
+      "id": "tidal_pools",
+      "group": "sand",
+      "walkable": true,
+      "col": 7,
+      "row": 2,
+      "uv": [
+        0.875,
+        0.25,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 25,
+      "id": "coastal_grass",
+      "group": "turf",
+      "walkable": true,
+      "col": 0,
+      "row": 3,
+      "uv": [
+        0.0,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 26,
+      "id": "gorse_moor",
+      "group": "turf",
+      "walkable": true,
+      "col": 1,
+      "row": 3,
+      "uv": [
+        0.125,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 27,
+      "id": "garden_soil",
+      "group": "dirt",
+      "walkable": true,
+      "col": 2,
+      "row": 3,
+      "uv": [
+        0.25,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 28,
+      "id": "packed_lane",
+      "group": "dirt",
+      "walkable": true,
+      "col": 3,
+      "row": 3,
+      "uv": [
+        0.375,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 29,
+      "id": "cliff_strata",
+      "group": "rock",
+      "walkable": true,
+      "col": 4,
+      "row": 3,
+      "uv": [
+        0.5,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 30,
+      "id": "cliff_wet_kelp",
+      "group": "rock",
+      "walkable": true,
+      "col": 5,
+      "row": 3,
+      "uv": [
+        0.625,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 31,
+      "id": "timber_deck",
+      "group": "wood",
+      "walkable": true,
+      "col": 6,
+      "row": 3,
+      "uv": [
+        0.75,
+        0.375,
+        0.125,
+        0.125
+      ]
+    },
+    {
+      "gid": 32,
+      "id": "ancient_paving",
+      "group": "rubble",
+      "walkable": true,
+      "col": 7,
+      "row": 3,
+      "uv": [
+        0.875,
+        0.375,
+        0.125,
+        0.125
+      ]
     }
   ]
 }
