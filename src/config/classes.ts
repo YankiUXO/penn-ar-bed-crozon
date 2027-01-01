@@ -242,9 +242,9 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
     epithet: 'Tisserand des chants anciens et des illusions',
     weaponLabel: 'Bâton Gravé & Dague',
     weaponType: 'staff',
-    magicName: 'Accord de Dissonance',
+    magicName: "Accord d'Apaisement",
     magicDescription:
-      'Libère une onde sonore argentée qui étourdit les entités du Voile et apaise les tensions.',
+      'Onde harmonique argentée qui brise les cairns fissurés, révèle les caches spectrales et apaise le Voile de -12 (zéro soin gratuit hors combat).',
     perkLabel: 'Jauge de Sang-Froid très stable en négociation et bluff face aux PNJ',
     lore: 'Dépositaire des gwerzioù interdits depuis la submersion d’Ys. Sa voix calme les tempêtes intérieures et délie les langues les plus méfiantes.',
     artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
@@ -405,4 +405,8 @@ export const CLASS_LIST: CharacterClassConfig[] = [
 export const VERTICAL_SLICE_CLASS_IDS: ReadonlyArray<ClassId> = [
   'garde-menhir',
   'passeur-ecume',
+  'barde-tisseur',
+  'ombrier-yeun',
 ];
+
+export const PLAYABLE_CLASS_IDS: ReadonlyArray<ClassId> = VERTICAL_SLICE_CLASS_IDS;

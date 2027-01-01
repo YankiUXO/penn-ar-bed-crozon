@@ -370,13 +370,23 @@ export function saveExpeditionToStorage(
 
   const zoneId: ZoneId = VALID_ZONE_IDS.has(store.zoneId) ? store.zoneId : 'crozon_rade';
   const bounds = ZONES[zoneId].bounds;
+  const defaultSpawn =
+    ZONES[zoneId].anchors[zoneId === 'pen_hir' ? 'spawn_pen_hir' : 'spawn_ker_ys'] ?? {
+      x: 34,
+      z: 122,
+    };
+  const defaultBoat =
+    ZONES[zoneId].anchors[zoneId === 'pen_hir' ? 'boat_start_pen_hir' : 'boat_start'] ?? {
+      x: 70,
+      z: 116,
+    };
   const mode: 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT' =
     store.mode === 'EXPLORATION_BOAT' ? 'EXPLORATION_BOAT' : 'EXPLORATION_FOOT';
 
-  const px = clamp(isFiniteNumber(runtime.player.x) ? runtime.player.x : 32, bounds.minX, bounds.maxX);
-  const pz = clamp(isFiniteNumber(runtime.player.z) ? runtime.player.z : 126, bounds.minZ, bounds.maxZ);
-  const bx = clamp(isFiniteNumber(runtime.boat.x) ? runtime.boat.x : 58, bounds.minX, bounds.maxX);
-  const bz = clamp(isFiniteNumber(runtime.boat.z) ? runtime.boat.z : 102, bounds.minZ, bounds.maxZ);
+  const px = clamp(isFiniteNumber(runtime.player.x) ? runtime.player.x : defaultSpawn.x, bounds.minX, bounds.maxX);
+  const pz = clamp(isFiniteNumber(runtime.player.z) ? runtime.player.z : defaultSpawn.z, bounds.minZ, bounds.maxZ);
+  const bx = clamp(isFiniteNumber(runtime.boat.x) ? runtime.boat.x : defaultBoat.x, bounds.minX, bounds.maxX);
+  const bz = clamp(isFiniteNumber(runtime.boat.z) ? runtime.boat.z : defaultBoat.z, bounds.minZ, bounds.maxZ);
 
   const xp = isFiniteNumber(store.xp) && store.xp > 0 ? Math.floor(store.xp) : 0;
   const rank = computeRankFromXp(xp);
@@ -487,11 +497,22 @@ export function loadSavedExpedition(): SaveDataV20 | null {
     if (!isFiniteNumber(raw.savedAt) || raw.savedAt <= 0) return null;
 
     const classId = raw.classId as ClassId;
-    const zoneId: ZoneId =
+    const rawZoneId: ZoneId =
       typeof raw.zoneId === 'string' && VALID_ZONE_IDS.has(raw.zoneId)
         ? (raw.zoneId as ZoneId)
         : 'crozon_rade';
+    const zoneId: ZoneId = ZONES[rawZoneId]?.playable ? rawZoneId : 'crozon_rade';
     const bounds = ZONES[zoneId].bounds;
+    const defaultSpawn =
+      ZONES[zoneId].anchors[zoneId === 'pen_hir' ? 'spawn_pen_hir' : 'spawn_ker_ys'] ?? {
+        x: 34,
+        z: 122,
+      };
+    const defaultBoat =
+      ZONES[zoneId].anchors[zoneId === 'pen_hir' ? 'boat_start_pen_hir' : 'boat_start'] ?? {
+        x: 70,
+        z: 116,
+      };
 
     const rawPlayer = (raw.player ?? {}) as Record<string, unknown>;
     const rawBoat = (raw.boat ?? {}) as Record<string, unknown>;
@@ -542,13 +563,13 @@ export function loadSavedExpedition(): SaveDataV20 | null {
       zoneId,
       mode: raw.mode === 'EXPLORATION_BOAT' ? 'EXPLORATION_BOAT' : 'EXPLORATION_FOOT',
       player: {
-        x: clamp(isFiniteNumber(rawPlayer.x) ? rawPlayer.x : 32, bounds.minX, bounds.maxX),
-        z: clamp(isFiniteNumber(rawPlayer.z) ? rawPlayer.z : 126, bounds.minZ, bounds.maxZ),
+        x: clamp(isFiniteNumber(rawPlayer.x) ? rawPlayer.x : defaultSpawn.x, bounds.minX, bounds.maxX),
+        z: clamp(isFiniteNumber(rawPlayer.z) ? rawPlayer.z : defaultSpawn.z, bounds.minZ, bounds.maxZ),
         facing: isFiniteNumber(rawPlayer.facing) ? rawPlayer.facing : 0,
       },
       boat: {
-        x: clamp(isFiniteNumber(rawBoat.x) ? rawBoat.x : 58, bounds.minX, bounds.maxX),
-        z: clamp(isFiniteNumber(rawBoat.z) ? rawBoat.z : 102, bounds.minZ, bounds.maxZ),
+        x: clamp(isFiniteNumber(rawBoat.x) ? rawBoat.x : defaultBoat.x, bounds.minX, bounds.maxX),
+        z: clamp(isFiniteNumber(rawBoat.z) ? rawBoat.z : defaultBoat.z, bounds.minZ, bounds.maxZ),
         facing: isFiniteNumber(rawBoat.facing) ? rawBoat.facing : 0,
         waterLevel: clamp(isFiniteNumber(rawBoat.waterLevel) ? rawBoat.waterLevel : 0, 0, 100),
       },

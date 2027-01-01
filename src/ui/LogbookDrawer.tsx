@@ -52,6 +52,14 @@ const CATEGORY_LABELS: Record<LogbookEntry['category'], string> = {
   combat: 'Annwn',
 };
 
+function stripOuterQuotes(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[«"'“\s]+/, '')
+    .replace(/[»"'”\s]+$/, '')
+    .trim();
+}
+
 export const LogbookDrawer: React.FC = () => {
   const logbookOpen = useGameStore((s) => s.logbookOpen);
   const toggleLogbook = useGameStore((s) => s.toggleLogbook);
@@ -101,7 +109,9 @@ export const LogbookDrawer: React.FC = () => {
   const weaponStats = getWeaponUpgradeStats(weaponUpgradeTier);
   const mastery = CLASS_MASTERIES[classId];
   const canDrinkCidre =
-    mode === 'EXPLORATION_FOOT' && hp < maxHp && (consumables.cidre_ker_ys ?? 0) > 0;
+    (mode === 'EXPLORATION_FOOT' || mode === 'SCENE_25D') &&
+    hp < maxHp &&
+    (consumables.cidre_ker_ys ?? 0) > 0;
   const masterIds = SLICE_NPC_IDS.filter((id) => NPC_PROFILES[id].tier === 'master');
   const mastersBeaten = masterIds.filter((id) => (npcs[id]?.roastWins ?? 0) > 0);
   const knownWeakCount = SLICE_NPC_IDS.reduce(
@@ -268,12 +278,13 @@ export const LogbookDrawer: React.FC = () => {
 
               <section className="space-y-1.5">
                 <div className="text-xs font-sans uppercase tracking-wider text-[#c89b4b] font-bold">
-                  Fil Principal · Rade de Crozon
+                  Fil Principal · Crozon &amp; Pen-Hir
                 </div>
                 {[
                   { done: menhirActivated, label: 'Éveiller le Grand Menhir du promontoire' },
                   { done: bossDefeated, label: "Bannir le Sonneur Englouti d'Ys" },
                   { done: unlockedSeaLanes.includes('pen_hir'), label: 'Rentrer banquer pour ouvrir Pen-Hir' },
+                  { done: penHirCleared, label: 'Briser le Sceau de Pen-Hir (Tas de Pois)' },
                 ].map((step) => (
                   <div
                     key={step.label}
@@ -292,18 +303,32 @@ export const LogbookDrawer: React.FC = () => {
                   </div>
                 ))}
                 <div className="text-[10.5px] font-sans text-parchment/60 pt-1">
-                  Épreuves purifiées : {purifiedWaysides.length}/{ENCOUNTER_SITES.filter((s) => s.playableInSlice).length} · Sceaux post-slice : {sealsCount}/3
+                  Épreuves purifiées : {purifiedWaysides.length}/{ENCOUNTER_SITES.filter((s) => s.playableInSlice).length} · Sceaux : {sealsCount}/3
                 </div>
                 {BOUNTY_LIST.slice(0, 3).map((b) => {
                   const st = getBountyStatus(b.id, bountyProgress);
+                  const statusLabel =
+                    st === 'completed'
+                      ? 'Purifié'
+                      : b.playableInSlice
+                        ? 'Actif'
+                        : 'Post-Slice';
                   return (
                     <div
                       key={b.id}
                       className="px-2.5 py-1.5 bg-[#0a0d0f] border border-[#2a3236] flex items-center justify-between text-[11px] font-sans"
                     >
                       <span className="text-parchment/80 truncate">{b.title}</span>
-                      <span className="text-parchment/50 uppercase text-[9.5px]">
-                        {st === 'completed' ? 'Purifié' : 'Post-Slice'}
+                      <span
+                        className={`uppercase text-[9.5px] ${
+                          st === 'completed'
+                            ? 'text-[#7ef2c8]'
+                            : b.playableInSlice
+                              ? 'text-[#e6c47c]'
+                              : 'text-parchment/50'
+                        }`}
+                      >
+                        {statusLabel}
                       </span>
                     </div>
                   );
@@ -373,7 +398,7 @@ export const LogbookDrawer: React.FC = () => {
                   })}
                   {knownWeakCount === 0 && (
                     <p className="text-xs font-body italic text-parchment/60">
-                      Lisez les stèles bretonnes ou interrogez Rozenn et Corentin pour découvrir les failles des habitants.
+                      Lisez les stèles bretonnes ou interrogez Rozenn, Corentin et Malo pour découvrir les failles des habitants.
                     </p>
                   )}
                 </div>
@@ -384,7 +409,7 @@ export const LogbookDrawer: React.FC = () => {
                 <div className="flex items-center justify-between text-xs font-sans">
                   <span className="font-bold uppercase tracking-wider text-[#e6c47c] flex items-center gap-1.5">
                     <MessageSquareQuote className="w-4 h-4" />
-                    <span>Cartes de Répartie</span>
+                    <span>Carnet de Gouaille</span>
                   </span>
                   <span className="tabular-nums text-[#9ce3dc]">
                     {collectedComebackIds.length}/{COMEBACK_DECK.length}
@@ -405,7 +430,7 @@ export const LogbookDrawer: React.FC = () => {
                           </span>
                         </div>
                         <p className="text-[11px] font-body italic text-parchment/80">
-                          &laquo; {card.line} &raquo;
+                          &laquo; {stripOuterQuotes(card.line)} &raquo;
                         </p>
                       </div>
                     );

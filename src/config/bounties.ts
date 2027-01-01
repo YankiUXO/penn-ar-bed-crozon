@@ -38,7 +38,7 @@ function anchorCoords(zoneId: ZoneId, anchorId: AnchorId): { x: number; z: numbe
   return a ? { x: a.x, z: a.z } : { x: 80, z: 80 };
 }
 
-const penHirPos = anchorCoords('pen_hir', 'pen_hir_encounter');
+const penHirPos = anchorCoords('pen_hir', 'pen_hir_seal');
 const yeunPos = anchorCoords('yeun_elez', 'yeun_elez_encounter');
 const rochRuzPos = anchorCoords('roch_ruz', 'roch_ruz_encounter');
 const braspartsPos = anchorCoords('brasparts', 'brasparts_chapel');
@@ -50,15 +50,15 @@ export const BOUNTIES_CATALOG: Record<BountyId, BountyDef> = {
     subtitle: "Pointe de Pen-Hir · Sceau de l'Iroise",
     zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    anchorId: 'pen_hir_encounter',
+    anchorId: 'pen_hir_seal',
     targetX: penHirPos.x,
     targetZ: penHirPos.z,
     rewardRelicId: 'ecaille_pen_hir',
     posterText:
-      "Avis aux vigies de Cornouaille : sur les falaises de Pen-Hir face aux Tas de Pois, des silhouettes de sel et de grès bloquent les feux côtiers. Ouvrez d'abord la passe en brisant le Sonneur Englouti dans la Rade de Crozon.",
+      "Avis aux vigies de Cornouaille : sur les falaises de Pen-Hir face aux Tas de Pois, trois sentinelles de sel, de grès et de brume verrouillent le premier sceau du Finistère. Brisez le Sonneur Englouti dans la Rade de Crozon puis ralliez Malo et Nolwenn sur la cale abritée.",
     waxColor: '#7a2222',
     isMainCall: false,
-    playableInSlice: false,
+    playableInSlice: true,
   },
   bounty_yeun_elez: {
     id: 'bounty_yeun_elez',

@@ -123,7 +123,7 @@ export const DiegeticHud: React.FC = () => {
   const [rankBannerVisible, setRankBannerVisible] = useState(false);
   const [plateHotspots, setPlateHotspots] = useState<SceneHotspotItem[]>([]);
 
-  // Poll region label gently (~2 Hz, zero React spam)
+  // Poll region label gently (~2 Hz, zero React spam) and sync on zone switch
   useEffect(() => {
     const updateRegion = () => {
       const st = useGameStore.getState();
@@ -135,7 +135,7 @@ export const DiegeticHud: React.FC = () => {
     updateRegion();
     const id = window.setInterval(updateRegion, 500);
     return () => window.clearInterval(id);
-  }, []);
+  }, [zoneId]);
 
   // Load hotspots from public/scenes/<plateId>/scene.json when inside SCENE_25D
   useEffect(() => {
@@ -220,6 +220,8 @@ export const DiegeticHud: React.FC = () => {
     ritual_menhir: 'Grand Menhir Runique',
     dolmen_combat: 'Dolmen Fendu',
     sea_battle: 'Rade de Crozon',
+    pen_hir_cliffs: 'Panorama des Tas de Pois',
+    pen_hir_combat: 'Falaises de Pen-Hir',
   };
 
   const plateSublabels: Record<PlateId, string> = {
@@ -229,7 +231,25 @@ export const DiegeticHud: React.FC = () => {
     ritual_menhir: 'Rituel',
     dolmen_combat: 'Combat',
     sea_battle: 'Combat',
+    pen_hir_cliffs: 'Panorama',
+    pen_hir_combat: 'Combat',
   };
+
+  const zoneTitle = ZONES[zoneId]?.title ?? 'Rade de Crozon';
+  const modeWord = mode === 'EXPLORATION_BOAT' ? 'En Mer' : 'À Pied';
+  const locationSublabel =
+    mode === 'SCENE_25D' && activePlateId
+      ? plateSublabels[activePlateId]
+      : regionLabel === zoneTitle
+        ? modeWord
+        : `${zoneTitle} · ${modeWord}`;
+  const exitHotspot = plateHotspots.find((hs) => hs.action.startsWith('exit:'));
+  const exitButtonLabel =
+    exitHotspot?.action === 'exit:pen_hir' ||
+    activePlateId === 'pen_hir_cliffs' ||
+    zoneId === 'pen_hir'
+      ? 'Retour à Pen-Hir'
+      : 'Retour au Quai';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3.5 select-none">
@@ -246,12 +266,8 @@ export const DiegeticHud: React.FC = () => {
                   ? plateTitles[activePlateId]
                   : regionLabel}
               </div>
-              <div className="text-[9px] font-sans uppercase tracking-wider text-parchment/60">
-                {mode === 'EXPLORATION_BOAT'
-                  ? 'En Mer'
-                  : mode === 'SCENE_25D' && activePlateId
-                    ? plateSublabels[activePlateId]
-                    : 'À Pied'}
+              <div className="text-[9px] font-sans uppercase tracking-wider text-parchment/60 whitespace-nowrap">
+                {locationSublabel}
               </div>
             </div>
           </div>
@@ -525,7 +541,7 @@ export const DiegeticHud: React.FC = () => {
             className="bd-button px-3 py-1 bg-[#c89b4b] hover:bg-[#d8ac5e] text-[#090c0e] text-[11px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Retour au Quai</span>
+            <span>{exitButtonLabel}</span>
           </button>
         </div>
       )}

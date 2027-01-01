@@ -7,7 +7,7 @@ import type {
 } from './npcProfiles';
 
 // ============================================================================
-// BRETON COMEBACK DECK — 45 CURATED CARDS (8 Starter + 37 Unlockable)
+// BRETON COMEBACK DECK — 51 CURATED CARDS (8 Starter + 43 Unlockable)
 // Tone: gouaille salée de taverne bretonne (Kaamelott × Monkey Island × DE)
 // Zero Three.js dependencies.
 // ============================================================================
@@ -506,6 +506,75 @@ export const COMEBACK_DECK: ReadonlyArray<ComebackCardDef> = [
     crowdCheer: '« Tranchant comme un grain de novembre ! »',
     crowdGroan: '« Pas assez de ressac derrière ! »',
     unlockHint: 'Vaincre la Bouée-Cloche.',
+  },
+  // ==========================================================================
+  // 6 PEN-HIR EXPANSION CARDS (Malo, Nolwenn, Tas de Pois, Barde & Ombrier)
+  // ==========================================================================
+  {
+    id: 'gaffe_du_naufrageur',
+    title: 'Gaffe de Pilleur',
+    line: "T'as la main plus leste sur les barriques noyées que sur un bout de filin par vent de suroît !",
+    angles: ['radinerie', 'mer'],
+    weakSpotTags: ['pilleur_de_gris'],
+    classBonus: 'passeur-ecume',
+    crowdCheer: '« Et bim, la gaffe lui est retombée sur les orteils ! »',
+    crowdGroan: '« Doucement, parle pas trop fort près des douaniers… »',
+    unlockHint: 'Gagner la joute contre Malo le Naufrageur.',
+  },
+  {
+    id: 'longue_vue_iroise',
+    title: 'Longue-Vue Fêlée',
+    line: "Ta longue-vue est si brouillée que t'appelles les secours dès qu'un dauphin bâille devant Camaret !",
+    angles: ['orgueil', 'courage'],
+    weakSpotTags: ['fanion_brise'],
+    classBonus: 'barde-tisseur',
+    crowdCheer: '« Tout le promontoire s’étouffe de rire dans le vent ! »',
+    crowdGroan: '« Chut, personne n’ose moquer la vigie de si près… »',
+    unlockHint: "Gagner la joute contre Nolwenn la Vigie de l'Iroise.",
+  },
+  {
+    id: 'baleine_de_camaret',
+    title: 'Alerte à la Baleine',
+    line: "On hisse déjà le fanion rouge ? Rassure-moi, c'est pas une simple baleine morte qui te glace le sang !",
+    angles: ['orgueil', 'superstition'],
+    weakSpotTags: ['fanion_brise'],
+    classBonus: 'barde-tisseur',
+    crowdCheer: '« Oh la gwerz ! Même les goélands en rient ! »',
+    crowdGroan: '« Un peu salée pour un jour de crachin… »',
+    unlockHint: 'Lire le Bornage de Pen-Hir ou jouter contre Malo.',
+  },
+  {
+    id: 'barrique_de_brume',
+    title: 'Barrique de Brume',
+    line: "Les morts du gris réclament leur part — à force d'éventrer leurs caisses, tu vas finir par leur payer la tournée !",
+    angles: ['radinerie', 'superstition'],
+    weakSpotTags: ['pilleur_de_gris'],
+    classBonus: 'ombrier-yeun',
+    crowdCheer: '« Un frisson vert a couru sur toute la cale ! »',
+    crowdGroan: '« Hum… laisse les morts de la houle tranquilles. »',
+    unlockHint: "Explorer l'Épave des Abysses de Pen-Hir.",
+  },
+  {
+    id: 'ecueil_tas_de_pois',
+    title: 'Lame des Tas de Pois',
+    line: "L'ombre des Tas de Pois a avalé plus de fiers guetteurs que ton menton n'a encaissé d'embruns !",
+    angles: ['mer', 'courage'],
+    weakSpotTags: ['fanion_brise', 'tanguy_peur_large'],
+    classBonus: 'ombrier-yeun',
+    crowdCheer: '« Glaçant et sec comme une aiguille de grès ! »',
+    crowdGroan: '« Elle s’est brisée sur le ressac… »',
+    unlockHint: 'Révéler la Cache Spectrale de la Vigie.',
+  },
+  {
+    id: 'sel_des_falaises',
+    title: 'Givre de Pen-Hir',
+    line: "Tu grattes du sel et des ragots pendant que les vraies lames s'abattent sur la crête des falaises !",
+    angles: ['courage', 'orgueil'],
+    weakSpotTags: ['pilleur_de_gris', 'faux_loup_de_mer'],
+    classBonus: 'garde-menhir',
+    crowdCheer: '« Un coup de granit en plein travers de la figure ! »',
+    crowdGroan: '« Ça manque de nerf pour retourner la foule. »',
+    unlockHint: 'Briser le Sceau de Pen-Hir.',
   },
 ];
 

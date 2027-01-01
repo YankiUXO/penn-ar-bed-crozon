@@ -68,6 +68,7 @@ import {
   getSeaSalvageById,
 } from '../config/seaEvents';
 import {
+  type AnchorId,
   type EncounterSiteId,
   type EnemyArchetypeId,
   FAST_TRAVEL_POINTS,
@@ -272,7 +273,7 @@ export interface BattleState {
   encounterKind: BattleEncounterKind;
   waysideSiteId: EncounterSiteId | null;
   encounterTier: 'wayside' | 'shrine' | 'boss';
-  plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle'>;
+  plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'>;
   bossPhase: 1 | 2;
   phase: BattlePhase;
   turnNumber: number;
@@ -794,7 +795,7 @@ export const runtimeState = {
   }>,
   battle: {
     // V2 2.5D semantic stage state
-    plateId: 'dolmen_combat' as Extract<PlateId, 'dolmen_combat' | 'sea_battle'>,
+    plateId: 'dolmen_combat' as Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'>,
     heroPose: 'idle' as string,
     enemyPoses: ['idle', 'idle', 'idle'] as [string, string, string],
     impactFrameTimer: 0,
@@ -1034,6 +1035,7 @@ export interface GameStore {
   boardBoat: () => void;
   dockBoat: (pier: PierId) => void;
   completeMenhirRitual: (perfectCount: number) => void;
+  completePenHirSeal: () => void;
   grantRelic: (id: RelicId) => void;
   grantXp: (amount: number, sourceLabel?: string) => { rankedUp: boolean; prevRank: number; nextRank: number };
   useExplorationCidre: () => boolean;
@@ -1041,6 +1043,7 @@ export interface GameStore {
   markSteleRead: (id: LoreSteleId) => void;
   discoverRegion: (id: WorldRegionId) => void;
   discoverFastTravel: (id: FastTravelId) => void;
+  travelToZone: (targetZoneId: ZoneId, anchorId?: AnchorId) => boolean;
   fastTravelTo: (id: FastTravelId) => void;
   restAtSanctuary: (source: 'katell' | 'tavern' | 'ronan') => void;
   acceptBounty: (id: BountyId) => void;
@@ -1086,6 +1089,7 @@ export interface GameStore {
 let toastSeq = 0;
 let regionBannerSeq = 0;
 let rankUpBannerSeq = 0;
+let veilPressureAccum = 0;
 
 function formatLogTimestamp(): string {
   const now = new Date();
@@ -1205,6 +1209,7 @@ function getInitialFreshState(classId: ClassId = 'passeur-ecume', difficulty: Di
 }
 
 function resetRuntimePositionsToSpawn(): void {
+  veilPressureAccum = 0;
   const sp = getAnchor('crozon_rade', 'spawn_ker_ys') ?? { x: 32, z: 126, facing: 0.45 };
   const bt = getAnchor('crozon_rade', 'boat_start') ?? { x: 58, z: 102, facing: -0.7 };
   runtimeState.zoneId = 'crozon_rade';
@@ -1333,7 +1338,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (s.activeRoastBuff === 'verbe_tranchant') adjusted *= 0.9;
       if (s.activeRoastBuff === 'risee_du_port') adjusted *= 1.1;
     }
-    const next = Math.max(0, Math.min(100, Math.round(s.veilPressure + adjusted)));
+    const rawTotal = s.veilPressure + veilPressureAccum + adjusted;
+    const clampedTotal = Math.max(0, Math.min(100, rawTotal));
+    const next = Math.round(clampedTotal);
+    veilPressureAccum = next === 0 || next === 100 ? 0 : clampedTotal - next;
     const prevTier = getVeilTier(s.veilPressure);
     const nextTier = getVeilTier(next);
     const tierOrder: Record<VeilTier, number> = { crachin: 0, grain: 1, glas: 2 };
@@ -1341,7 +1349,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       tierOrder[nextTier] > tierOrder[s.maxVeilTierThisCycle]
         ? nextTier
         : s.maxVeilTierThisCycle;
-    set({ veilPressure: next, maxVeilTierThisCycle: maxTier });
+    if (next !== s.veilPressure || maxTier !== s.maxVeilTierThisCycle) {
+      set({ veilPressure: next, maxVeilTierThisCycle: maxTier });
+    }
     if (nextTier !== prevTier) {
       eventBus.emit('VEIL_TIER_CHANGED', { tier: nextTier });
       if (nextTier === 'glas') {
@@ -1500,6 +1510,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       ? addConsumable(restockConsumablesToBase(s.consumables).next, 'cidre_ker_ys', 1)
       : restockConsumablesToBase(s.consumables).next;
 
+    veilPressureAccum = 0;
     runtimeState.boat.waterLevel = 0;
     set({
       essenceYs: nextEssence,
@@ -1571,6 +1582,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     resetRuntimePositionsToSpawn();
     const maxHull = getMaxBoatHull(s.havreUpgrades);
     set({
+      zoneId: 'crozon_rade',
       mode: 'EXPLORATION_FOOT',
       activePlateId: null,
       essenceYs: addEssence(s.essenceYs, essenceKept),
@@ -1664,6 +1676,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
       : baseVolley;
     const startingFace = s.classId === 'barde-tisseur' ? 1 : 0;
 
+    const fallbackCrowdLine =
+      profile.ambientCrowdLine ||
+      (profile.insidePlateId === 'yann_tavern'
+        ? 'La salle retient son souffle autour du comptoir…'
+        : profile.zoneId === 'pen_hir'
+          ? 'Les embruns fouettent le grès tandis que le quai guette votre répartie…'
+          : 'Le port retient son souffle sous le crachin…');
+
     set({
       activeNpcId: npcId,
       roastDuel: {
@@ -1675,7 +1695,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         panacheUsed: false,
         panachePending: false,
         currentVolley: volley,
-        crowdLine: npcState?.cachedCrowdHint || 'La salle retient son souffle autour du comptoir…',
+        crowdLine: npcState?.cachedCrowdHint || fallbackCrowdLine,
         lastNpcReply: '',
         lastStamp: null,
         result: null,
@@ -1834,8 +1854,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     let nextSecrets = [...s.revealedPortolanSecrets];
-    if (outcome.revealSecretPin && !nextSecrets.includes(outcome.revealSecretPin)) {
-      nextSecrets.push(outcome.revealSecretPin);
+    let nextRevealedWorldSecrets = [...s.revealedSecretIds];
+    const pinsToReveal: string[] = [];
+    if (outcome.revealSecretPin) pinsToReveal.push(outcome.revealSecretPin);
+    if (outcome.revealSecretPins) pinsToReveal.push(...outcome.revealSecretPins);
+    for (const pin of pinsToReveal) {
+      if (!nextSecrets.includes(pin)) {
+        nextSecrets.push(pin);
+      }
+      if (getWorldSecretById(pin) && !nextRevealedWorldSecrets.includes(pin)) {
+        nextRevealedWorldSecrets.push(pin);
+      }
     }
 
     let nextConsumables = s.consumables;
@@ -1860,6 +1889,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       npcs: nextNpcs,
       collectedComebackIds: nextCards,
       revealedPortolanSecrets: nextSecrets,
+      revealedSecretIds: nextRevealedWorldSecrets,
       consumables: nextConsumables,
       forageMaterials: nextMaterials,
       boatHull: nextHull,
@@ -1920,10 +1950,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       typeof arg === 'boolean' ? (arg ? 'boss' : 'skirmish_dolmen') : arg;
     const site = waysideSiteId ? getEncounterSiteById(waysideSiteId) : getEncounterSiteById(kind);
     const isBoss = kind === 'boss' || site?.tier === 'boss';
-    const plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle'> =
+    const plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'> =
       kind === 'sea_guardian' || site?.plateId === 'sea_battle'
         ? 'sea_battle'
-        : 'dolmen_combat';
+        : site?.plateId === 'pen_hir_combat'
+          ? 'pen_hir_combat'
+          : 'dolmen_combat';
 
     const archetypes: ReadonlyArray<EnemyArchetypeId> = isBoss
       ? ['boss_sonneur_ys']
@@ -1969,7 +2001,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       battle: {
         ...createInitialBattleState(),
         active: true,
-        isStoryEncounter: isBoss || kind === 'skirmish_dolmen' || kind === 'sea_guardian',
+        isStoryEncounter:
+          isBoss ||
+          kind === 'skirmish_dolmen' ||
+          kind === 'sea_guardian' ||
+          kind === 'pen_hir' ||
+          site?.tier === 'shrine',
         isBossEncounter: isBoss,
         encounterKind: kind,
         waysideSiteId: site?.id ?? null,
@@ -2035,6 +2072,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       },
     });
     get().adjustVeilPressure(b.isBossEncounter ? 15 : 8);
+    if (b.waysideSiteId === 'pen_hir_seal') {
+      get().completePenHirSeal();
+    }
     if (b.isBossEncounter && !s.bossDefeated) {
       get().grantRelic('eclat_menhir');
       get().pushToast('Le Sonneur Englouti tombe ! Rentrez banquer au Havre pour ouvrir Pen-Hir !', 'amber');
@@ -2195,6 +2235,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
             ? 'brume'
             : 'chant';
     set({ lastOverworldSpellAt: now });
+    if (s.classId === 'barde-tisseur') {
+      get().adjustVeilPressure(-12);
+      get().pushToast("Accord d'Apaisement : le Voile reflue (-12).", 'cyan');
+    }
     eventBus.emit('SPELL_CAST', {
       classId: s.classId,
       x: runtimeState.player.x,
@@ -2250,16 +2294,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   boardBoat: () => {
+    const z = get().zoneId;
     set({ mode: 'EXPLORATION_BOAT', activeNpcId: null, interactPrompt: null });
     eventBus.emit('BOAT_BOARDED', undefined);
-    get().pushToast('Barque à flot — cap sur la Rade de Crozon.', 'cyan');
+    get().pushToast(
+      `Barque à flot — cap sur ${ZONES[z]?.title ?? 'la rade'}.`,
+      'cyan'
+    );
   },
 
   dockBoat: (pier) => {
-    const targetAnchor = getAnchor('crozon_rade', pier as never) ?? getAnchor('crozon_rade', 'pier_ker_ys');
+    const z = get().zoneId;
+    const fallbackPier: AnchorId = z === 'pen_hir' ? 'pier_pen_hir' : 'pier_ker_ys';
+    const targetAnchor = getAnchor(z, pier as AnchorId) ?? getAnchor(z, fallbackPier);
     if (targetAnchor) {
       runtimeState.player.x = targetAnchor.x;
       runtimeState.player.z = targetAnchor.z;
+      runtimeState.player.vx = 0;
+      runtimeState.player.vz = 0;
+      runtimeState.lastSavedPlayerPos = { x: targetAnchor.x, z: targetAnchor.z };
     }
     set({ mode: 'EXPLORATION_FOOT', arrivedByBoat: true, interactPrompt: null });
     eventBus.emit('BOAT_DOCKED', { pier });
@@ -2269,6 +2322,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   completeMenhirRitual: (perfectCount) => {
+    veilPressureAccum = 0;
     const prevTier = getVeilTier(get().veilPressure);
     const nextVeil = Math.max(75, get().veilPressure);
     set({
@@ -2284,6 +2338,48 @@ export const useGameStore = create<GameStore>((set, get) => ({
     get().grantXp(40 + perfectCount * 15, 'Rituel du Menhir');
     get().exitScenePlate();
     get().pushToast('Le Grand Menhir s’éveille — le Glas englouti déchire la rade !', 'danger');
+  },
+
+  completePenHirSeal: () => {
+    const s = get();
+    const wasCleared = s.penHirCleared;
+    const nextClaimed = s.xpClaimedBounties.includes('bounty_pen_hir')
+      ? s.xpClaimedBounties
+      : [...s.xpClaimedBounties, 'bounty_pen_hir' as BountyId];
+    const nextLanes = s.unlockedSeaLanes.includes('yeun_elez')
+      ? s.unlockedSeaLanes
+      : [...s.unlockedSeaLanes, 'yeun_elez' as ZoneId];
+
+    set({
+      penHirCleared: true,
+      xpClaimedBounties: nextClaimed,
+      unlockedSeaLanes: nextLanes,
+    });
+
+    if (!s.relics.includes('ecaille_pen_hir')) {
+      get().grantRelic('ecaille_pen_hir');
+    }
+    if (!s.xpClaimedBounties.includes('bounty_pen_hir')) {
+      get().grantXp(XP_REWARDS.shrinePenHir, BOUNTIES_CATALOG.bounty_pen_hir.title);
+    }
+    if (!wasCleared) {
+      get().addLogbookEntry({
+        id: 'seal_pen_hir_cleared',
+        title: 'Sceau de Pen-Hir brisé',
+        summary:
+          "Les sentinelles des Tas de Pois sont tombées. L'Écaille de Pen-Hir rejoint vos reliques et la route du Marais du Yeun Elez apparaît sur le portulan (zone post-slice).",
+        category: 'combat',
+      });
+      eventBus.emit('WAYSIDE_PURIFIED', {
+        siteId: 'pen_hir_seal',
+        name: "Sceau de l'Iroise · Pen-Hir",
+      });
+      get().pushToast(
+        "Sceau de Pen-Hir brisé ! Écaille de Pen-Hir obtenue · Yeun Elez inscrit sur le portulan.",
+        'amber'
+      );
+    }
+    get().saveExpedition(false);
   },
 
   grantRelic: (id) => {
@@ -2389,11 +2485,100 @@ export const useGameStore = create<GameStore>((set, get) => ({
         : { discoveredFastTravel: [...s.discoveredFastTravel, id] }
     ),
 
+  travelToZone: (targetZoneId, anchorId) => {
+    const s = get();
+    const zone = ZONES[targetZoneId];
+    if (!zone || !zone.playable) {
+      get().pushToast('Passe maritime post-slice encore verrouillée.', 'amber');
+      return false;
+    }
+    const seaLaneOpen =
+      targetZoneId === 'crozon_rade' || s.unlockedSeaLanes.includes(targetZoneId);
+    if (!seaLaneOpen) {
+      get().pushToast(
+        `Brisez le Sonneur Englouti d'Ys et rentrez banquer au Havre pour ouvrir ${zone.title}.`,
+        'amber'
+      );
+      return false;
+    }
+
+    const hold = s.unbankedHold;
+    const hasUnbankedCargo =
+      hold.essenceYs > 0 ||
+      hold.trophies.length > 0 ||
+      FORAGE_MATERIAL_IDS.some((id) => (hold.materials[id] ?? 0) > 0);
+    if (targetZoneId === 'crozon_rade' && hasUnbankedCargo) {
+      get().bankExpeditionHaul();
+    }
+
+    const defaultPlayerAnchorId: AnchorId =
+      targetZoneId === 'pen_hir' ? 'spawn_pen_hir' : 'spawn_ker_ys';
+    const defaultBoatAnchorId: AnchorId =
+      targetZoneId === 'pen_hir' ? 'boat_start_pen_hir' : 'boat_start';
+    const resolvedPlayerAnchor =
+      (anchorId ? getAnchor(targetZoneId, anchorId) : undefined) ??
+      getAnchor(targetZoneId, defaultPlayerAnchorId) ??
+      (targetZoneId === 'pen_hir'
+        ? { id: 'spawn_pen_hir' as AnchorId, x: 122, z: 122, facing: -0.65 }
+        : { id: 'spawn_ker_ys' as AnchorId, x: 34, z: 122, facing: 0.45 });
+    const resolvedBoatAnchor =
+      getAnchor(targetZoneId, defaultBoatAnchorId) ??
+      (targetZoneId === 'pen_hir'
+        ? { id: 'boat_start_pen_hir' as AnchorId, x: 102, z: 120, facing: -1.6 }
+        : { id: 'boat_start' as AnchorId, x: 70, z: 116, facing: -0.7 });
+
+    const arriveInBoat =
+      anchorId === 'boat_start_pen_hir' || anchorId === 'boat_start';
+
+    runtimeState.zoneId = targetZoneId;
+    runtimeState.activePlateId = null;
+    runtimeState.player.x = resolvedPlayerAnchor.x;
+    runtimeState.player.z = resolvedPlayerAnchor.z;
+    runtimeState.player.y = 0;
+    runtimeState.player.vx = 0;
+    runtimeState.player.vz = 0;
+    runtimeState.player.facing = resolvedPlayerAnchor.facing ?? 0;
+    runtimeState.player.yaw = resolvedPlayerAnchor.facing ?? 0;
+    runtimeState.boat.x = resolvedBoatAnchor.x;
+    runtimeState.boat.z = resolvedBoatAnchor.z;
+    runtimeState.boat.vx = 0;
+    runtimeState.boat.vz = 0;
+    runtimeState.boat.facing = resolvedBoatAnchor.facing ?? 0;
+    runtimeState.boat.yaw = resolvedBoatAnchor.facing ?? 0;
+    runtimeState.lastSavedPlayerPos = {
+      x: resolvedPlayerAnchor.x,
+      z: resolvedPlayerAnchor.z,
+    };
+
+    set({
+      zoneId: targetZoneId,
+      mode: arriveInBoat ? 'EXPLORATION_BOAT' : 'EXPLORATION_FOOT',
+      activePlateId: null,
+      activeNpcId: null,
+      interactPrompt: null,
+      worldMapOpen: false,
+    });
+
+    if (targetZoneId === 'pen_hir') {
+      get().discoverRegion('pen_hir');
+      get().discoverFastTravel('pen_hir_landing');
+    } else if (targetZoneId === 'crozon_rade') {
+      get().discoverRegion('hamlet');
+    }
+    get().pushToast(`Traversée vers ${zone.title}.`, 'cyan');
+    get().saveExpedition(false);
+    return true;
+  },
+
   fastTravelTo: (id) => {
     const pt = FAST_TRAVEL_POINTS.find((p) => p.id === id);
     if (!pt || !pt.playableInSlice) {
       get().pushToast('Passe maritime post-slice encore verrouillée.', 'amber');
       return;
+    }
+    if (pt.zoneId !== get().zoneId) {
+      const ok = get().travelToZone(pt.zoneId);
+      if (!ok) return;
     }
     runtimeState.player.x = pt.x;
     runtimeState.player.z = pt.z;
@@ -2401,7 +2586,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtimeState.player.vz = 0;
     runtimeState.zoneId = pt.zoneId;
     runtimeState.activePlateId = null;
+    runtimeState.lastSavedPlayerPos = { x: pt.x, z: pt.z };
     set({
+      zoneId: pt.zoneId,
       mode: 'EXPLORATION_FOOT',
       activePlateId: null,
       activeNpcId: null,
@@ -2409,6 +2596,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       worldMapOpen: false,
     });
     eventBus.emit('FAST_TRAVEL', { id, title: pt.title });
+    get().saveExpedition(false);
   },
 
   restAtSanctuary: (source) => {
@@ -2492,6 +2680,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   resumeSavedExpedition: () => {
     const data = loadSavedExpedition();
     if (!data) return false;
+    veilPressureAccum = 0;
     setInputKeyboardLayout(data.keyboardLayout);
     runtimeState.zoneId = data.zoneId;
     runtimeState.activePlateId = null;

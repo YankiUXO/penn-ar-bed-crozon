@@ -1,0 +1,65 @@
+{
+  "id": "pen_hir_combat",
+  "uvOrigin": "top-left",
+  "kind": "combat",
+  "palette": [
+    "#131b20",
+    "#2f434a",
+    "#66746c",
+    "#5ef4ed",
+    "#ffb84d"
+  ],
+  "weather": "storm_sea",
+  "base": "base.webp",
+  "fxMask": "fx_mask.webp",
+  "lights": [
+    {
+      "x": 0.16,
+      "y": 0.401,
+      "color": "#5ef4ed",
+      "radius": 0.16,
+      "flicker": 0.25
+    },
+    {
+      "x": 0.655,
+      "y": 0.32,
+      "color": "#52e4dc",
+      "radius": 0.21,
+      "flicker": 0.28
+    },
+    {
+      "x": 0.83,
+      "y": 0.45,
+      "color": "#5ef4ed",
+      "radius": 0.14,
+      "flicker": 0.24
+    },
+    {
+      "x": 0.926,
+      "y": 0.509,
+      "color": "#ffb84d",
+      "radius": 0.16,
+      "flicker": 0.32
+    }
+  ],
+  "combatSlots": {
+    "hero": [
+      0.24,
+      0.79
+    ],
+    "enemies": [
+      [
+        0.62,
+        0.73
+      ],
+      [
+        0.49,
+        0.68
+      ],
+      [
+        0.73,
+        0.76
+      ]
+    ]
+  }
+}

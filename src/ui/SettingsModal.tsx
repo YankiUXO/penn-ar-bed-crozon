@@ -23,6 +23,7 @@ import {
 import {
   ALLOWED_LLM_PROVIDERS,
   DEFAULT_PROVIDER_MODELS,
+  DEFAULT_ROAST_PROXY_URL,
   type LlmConfig,
   type LlmProvider,
   clearLlmConfig,
@@ -59,7 +60,7 @@ const QUALITY_OPTIONS: Array<{ id: GraphicsQuality; label: string; desc: string 
 
 const PROVIDER_LABELS: Record<LlmProvider, string> = {
   offline: 'Hors-ligne (Curé)',
-  proxy: 'Proxy Cloudflare',
+  proxy: 'Proxy (Cloudflare Worker)',
   gemini: 'Google Gemini (BYOK)',
   openai_compatible: 'OpenAI / OpenRouter',
   anthropic: 'Anthropic Claude',
@@ -416,6 +417,42 @@ export const SettingsModal: React.FC = () => {
             </div>
 
             <div className="bg-[#0a0d0f]/85 border border-parchment/15 p-3 space-y-2.5 text-xs font-sans">
+              {DEFAULT_ROAST_PROXY_URL && (
+                <div className="p-2 bg-[#0d1f23] border border-[#5ccbc2]/50 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 text-[10.5px] leading-snug text-[#bceee9]">
+                    <div className="font-bold uppercase tracking-wide text-[#7de0d8]">
+                      Proxy Cloudflare hébergé disponible
+                    </div>
+                    <div className="truncate text-parchment/75">{DEFAULT_ROAST_PROXY_URL}</div>
+                  </div>
+                  {llmDraft.provider !== 'proxy' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        const next: LlmConfig = {
+                          ...llmDraft,
+                          provider: 'proxy',
+                          proxyUrl: llmDraft.proxyUrl || DEFAULT_ROAST_PROXY_URL,
+                          model: DEFAULT_PROVIDER_MODELS.proxy,
+                        };
+                        setLlmDraft(next);
+                        saveLlmConfig(next);
+                        setLlmTestNote(null);
+                        pushToast('Roast IA : Proxy (Cloudflare Worker) activé.', 'cyan');
+                      }}
+                      className="bd-button px-2.5 py-1 bg-[#5ccbc2] hover:bg-[#77dcd4] text-[#090c0e] font-bold text-[10px] uppercase shrink-0"
+                    >
+                      Utiliser Proxy (Cloudflare Worker)
+                    </button>
+                  ) : (
+                    <span className="px-2 py-0.5 bg-[#0a2b2e] border border-[#5ccbc2]/70 text-[#9ce3dc] text-[10px] font-bold uppercase shrink-0">
+                      Actif
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-[10px] uppercase text-parchment/65">Fournisseur</span>
@@ -426,6 +463,10 @@ export const SettingsModal: React.FC = () => {
                       setLlmDraft((prev) => ({
                         ...prev,
                         provider: nextProvider,
+                        proxyUrl:
+                          nextProvider === 'proxy'
+                            ? prev.proxyUrl || DEFAULT_ROAST_PROXY_URL
+                            : prev.proxyUrl,
                         model: DEFAULT_PROVIDER_MODELS[nextProvider] || prev.model,
                       }));
                       setLlmTestNote(null);
@@ -460,7 +501,7 @@ export const SettingsModal: React.FC = () => {
                 llmDraft.provider === 'ollama') && (
                 <label className="block space-y-1">
                   <span className="text-[10px] uppercase text-parchment/65">
-                    {llmDraft.provider === 'proxy' ? 'URL du Proxy Cloudflare' : 'URL de base (Optionnelle)'}
+                    {llmDraft.provider === 'proxy' ? 'URL du Proxy (Cloudflare Worker)' : 'URL de base (Optionnelle)'}
                   </span>
                   <input
                     type="url"
@@ -470,7 +511,7 @@ export const SettingsModal: React.FC = () => {
                     }
                     placeholder={
                       llmDraft.provider === 'proxy'
-                        ? 'https://penn-ar-bed-roast-proxy.workers.dev'
+                        ? DEFAULT_ROAST_PROXY_URL || 'https://penn-ar-bed-roast-proxy.workers.dev'
                         : llmDraft.provider === 'ollama'
                           ? 'http://localhost:11434'
                           : 'https://api.openai.com/v1'
@@ -499,7 +540,9 @@ export const SettingsModal: React.FC = () => {
               )}
 
               <p className="text-[10.5px] font-body text-parchment/65">
-                En mode hors-ligne, aucune requête réseau n&apos;est envoyée : toutes les joutes utilisent le paquet breton intégré.
+                {llmDraft.provider === 'offline'
+                  ? 'Mode par défaut hors-ligne : aucune requête réseau n\u2019est envoyée, toutes les joutes utilisent le paquet breton intégré.'
+                  : 'Mode connecté actif : les répliques sont filtrées avant affichage et retombent automatiquement sur le paquet intégré en cas d\u2019erreur.'}
               </p>
 
               {llmTestNote && (

@@ -52,6 +52,7 @@ export interface NpcOutcomeDef {
   grantCardIds?: ReadonlyArray<string>;
   revealWeakSpots?: ReadonlyArray<{ npcId: NpcId; weakSpotId: string }>;
   revealSecretPin?: string;
+  revealSecretPins?: ReadonlyArray<string>;
   grantConsumableId?: 'cidre_ker_ys' | 'baume_tourbe' | 'huile_lanterne' | 'sel_iroise';
   grantGlobalBuff?: 'verbe_tranchant' | 'risee_du_port';
   bonusSalvagePct?: number;
@@ -81,6 +82,7 @@ export interface NpcProfile {
   weakSpots: ReadonlyArray<NpcWeakSpotDef>;
   classBiases: Record<ClassId, string>;
   openingLine: string;
+  ambientCrowdLine?: string;
   volleys: ReadonlyArray<NpcVolleyDef>;
   winReply: string;
   loseReply: string;
@@ -762,6 +764,162 @@ export const NPC_PROFILES: Record<NpcId, NpcProfile> = {
     },
   },
 
+  malo: {
+    id: 'malo',
+    name: 'Malo le Naufrageur',
+    shortName: 'Malo',
+    epithet: 'Pilleur d’épaves de la cale de Pen-Hir',
+    tier: 'port',
+    locationLabel: 'Cale de Pen-Hir',
+    zoneId: 'pen_hir',
+    anchorId: 'npc_malo',
+    playableInSlice: true,
+    portraitPath: 'npcs/malo/portrait.webp',
+    tokenPath: 'npcs/malo/token.webp',
+    accentColor: '#5c8f99',
+    voice:
+      'Gueule salée et gouailleuse de vieux naufrageur de Pen-Hir, traîne sa gaffe entre les caisses échouées, soupèse tout au poids du cuivre et du suif.',
+    services: ['rumors', 'repair'],
+    preferredAngles: ['mer', 'radinerie'],
+    weakSpots: [
+      {
+        id: 'pilleur_de_gris',
+        label: 'Le pilleur de brume grise',
+        clueText:
+          "Malo jure devant les gardes-côtes ne ramasser que du bois mort, mais sa cabane regorge de barriques d'Iroise éventrées avant la marée basse.",
+        angle: 'radinerie',
+        sourceHint: 'Sa gaffe poissée de sel près de la cale de Pen-Hir ou les confidences de Nolwenn.',
+      },
+    ],
+    classBiases: {
+      'garde-menhir': 'Jauge ton armure comme un bloc de granit bon à couler un cotre.',
+      'passeur-ecume': 'Flatte ton pied marin tout en louchant sur le contenu de ta cale.',
+      'barde-tisseur': 'Ricane devant tes chants : seuls le cuivre et l’étoupe font vivre un homme.',
+      'ombrier-yeun': 'Recule d’un pas dès que ton falot verdit et serre son crochet de fer.',
+    },
+    openingLine:
+      "T'as réussi à passer le suroît sans y laisser ta quille ? Approche, la mer de Pen-Hir laisse toujours traîner ce qu'elle casse.",
+    ambientCrowdLine:
+      'Le vent claque les cordages de la cale tandis que deux pilleurs écoutent…',
+    volleys: [
+      {
+        id: 'malo_v1',
+        text: "Tes bordages sentent la réparation d'auberge — ici les Tas de Pois mangent les barques au petit déjeuner !",
+        angle: 'mer',
+        weakSpotId: 'pilleur_de_gris',
+      },
+      {
+        id: 'malo_v2',
+        text: "Si tu cherches du cuivre gratis, va donc le repêcher toi-même dans le gris — moi je fais pas la charité aux mouettes !",
+        angle: 'radinerie',
+        weakSpotId: 'pilleur_de_gris',
+      },
+      {
+        id: 'malo_v3',
+        text: "Encore un fier-à-bras de la rade qui confond l'écume blanche avec un drap repassé.",
+        angle: 'courage',
+      },
+    ],
+    winReply:
+      "Oh, ferme-la sur les barriques de la brume grise ! Tiens, prends ma gaffe, ma réparation gratos et le point exact de l'épave des Tas de Pois — et Nolwenn a hissé le fanion pour une baleine échouée !",
+    loseReply:
+      "Ha ! T'as la langue aussi molle qu'un filet pourri ! Le brai et les clous viennent de prendre vingt pour cent !",
+    winOutcome: {
+      summary:
+        "Révèle « Épave des Abysses de Pen-Hir », la faille de Nolwenn, répare la coque gratos (-25 % ensuite) et offre « Gaffe de Pilleur ».",
+      priceModDelta: -0.25,
+      freeHullRepair: true,
+      grantCardIds: ['gaffe_du_naufrageur'],
+      revealSecretPin: 'salvage_pen_hir_abyss',
+      revealWeakSpots: [{ npcId: 'nolwenn', weakSpotId: 'fanion_brise' }],
+      grantGlobalBuff: 'verbe_tranchant',
+    },
+    loseOutcome: {
+      summary: '+20 % sur les réparations de coque à Pen-Hir et « Risée du Port ».',
+      priceModDelta: 0.2,
+      grantGlobalBuff: 'risee_du_port',
+    },
+  },
+
+  nolwenn: {
+    id: 'nolwenn',
+    name: "Nolwenn la Vigie de l'Iroise",
+    shortName: 'Nolwenn',
+    epithet: 'Guetteuse des Tas de Pois et garde du chenal',
+    tier: 'master',
+    locationLabel: 'Vigie de Pen-Hir',
+    zoneId: 'pen_hir',
+    anchorId: 'npc_nolwenn',
+    insidePlateId: 'pen_hir_cliffs',
+    playableInSlice: true,
+    portraitPath: 'npcs/nolwenn/portrait.webp',
+    tokenPath: 'npcs/nolwenn/token.webp',
+    accentColor: '#d6a45b',
+    voice:
+      'Voix sèche et tranchante comme le grésil d’Iroise, parole rare de vieille guetteuse qui connaît chaque aiguille de grès et ne supporte pas les vantards.',
+    services: ['chart', 'contracts'],
+    preferredAngles: ['courage', 'superstition'],
+    weakSpots: [
+      {
+        id: 'fanion_brise',
+        label: 'Le fanion brisé',
+        clueText:
+          "Un soir de grain sur les Tas de Pois, Nolwenn a hissé le fanion de détresse pour une simple baleine échouée — tout Camaret lui rappelle son œil de verre.",
+        angle: 'orgueil',
+        sourceHint: 'Bornage de Pen-Hir ou joute gagnée contre Malo le Naufrageur.',
+      },
+    ],
+    classBiases: {
+      'garde-menhir': 'Approuve le poids de ton bras mais prévient que la falaise glisse sous le fer.',
+      'passeur-ecume': 'Respecte un vrai barreur, à condition qu’il lise les aiguilles avant le ressac.',
+      'barde-tisseur': 'Te tolère si ton chant apaise le vent au lieu de couvrir le bruit du grain.',
+      'ombrier-yeun': 'Salue ton flair pour la brume pâle — reconnaît celles et ceux qui marchent près du seuil.',
+    },
+    openingLine:
+      "Le vent d'ouest coupe la voix ici. Montre-moi si t'as les yeux d'un guetteur ou le cœur d'un fuyard de quai.",
+    ambientCrowdLine:
+      'La rafale hurle contre le fanal de la vigie — les Tas de Pois résonnent en contrebas…',
+    volleys: [
+      {
+        id: 'nolwenn_v1',
+        text: "J'ai vu dix capitaines blêmir devant les Tas de Pois avant même que la brume ne touche leurs bottes.",
+        angle: 'courage',
+        weakSpotId: 'fanion_brise',
+      },
+      {
+        id: 'nolwenn_v2',
+        text: "Quand les aiguilles sifflent dans le noir, ce sont les vieilles peurs qui remontent le sentier — et pas ton courage.",
+        angle: 'superstition',
+        weakSpotId: 'fanion_brise',
+      },
+      {
+        id: 'nolwenn_v3',
+        text: "Ma longue-vue voit plus loin par brouillard épais que ton orgueil en plein midi.",
+        angle: 'orgueil',
+      },
+    ],
+    winReply:
+      "Assez... cette baleine ne devait jamais quitter Camaret. Prends mes relevés : le Sceau de Pen-Hir attend tout en haut du promontoire, et une cache luit sous les fougères.",
+    loseReply:
+      "Rentre te chauffer chez Malo. Ici la falaise garde ses secrets, et le grain vient de serrer la gorge du chenal.",
+    winOutcome: {
+      summary:
+        "Révèle le Sceau de Pen-Hir et la Cache Spectrale de la Vigie, +12 % de Brisure et offre « Longue-Vue Fêlée ».",
+      priceModDelta: -0.2,
+      bonusBreakPct: 12,
+      grantCardIds: ['longue_vue_iroise'],
+      revealSecretPin: 'pen_hir_seal_clue',
+      revealSecretPins: ['pen_hir_seal_clue', 'spectral_cache_pen_hir'],
+      grantGlobalBuff: 'verbe_tranchant',
+    },
+    loseOutcome: {
+      summary: '+20 % sur les relevés de vigie, +10 % de pression du Voile et « Risée du Port ».',
+      priceModDelta: 0.2,
+      veilNotePct: 10,
+      grantGlobalBuff: 'risee_du_port',
+    },
+  },
+
   // Post-Slice Expansion NPC
   ronan: {
     id: 'ronan',
@@ -830,6 +988,8 @@ export const SLICE_NPC_IDS: ReadonlyArray<NpcId> = [
   'rozenn',
   'corentin',
   'gwenola',
+  'malo',
+  'nolwenn',
 ];
 
 export const ALL_NPC_IDS: ReadonlyArray<NpcId> = [...SLICE_NPC_IDS, 'ronan'];
@@ -837,8 +997,8 @@ export const ALL_NPC_IDS: ReadonlyArray<NpcId> = [...SLICE_NPC_IDS, 'ronan'];
 export function createInitialNpcRuntimeState(id: NpcId): NpcRuntimeState {
   return {
     id,
-    reputation: id === 'katell' ? 12 : id === 'yann' ? -6 : 0,
-    mood: id === 'katell' ? 'amused' : id === 'yann' ? 'wary' : 'smug',
+    reputation: id === 'katell' ? 12 : id === 'yann' ? -6 : id === 'nolwenn' ? -4 : 0,
+    mood: id === 'katell' ? 'amused' : id === 'yann' || id === 'nolwenn' ? 'wary' : 'smug',
     roastWins: 0,
     roastLosses: 0,
     lastDuelCycle: -1,
@@ -859,6 +1019,8 @@ export function createInitialNpcsMap(): Record<NpcId, NpcRuntimeState> {
     rozenn: createInitialNpcRuntimeState('rozenn'),
     corentin: createInitialNpcRuntimeState('corentin'),
     gwenola: createInitialNpcRuntimeState('gwenola'),
+    malo: createInitialNpcRuntimeState('malo'),
+    nolwenn: createInitialNpcRuntimeState('nolwenn'),
     ronan: createInitialNpcRuntimeState('ronan'),
   };
 }

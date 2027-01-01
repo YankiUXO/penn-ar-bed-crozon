@@ -25,7 +25,7 @@ import {
 } from '../config/consumables';
 import { getDifficultyConfig } from '../config/difficulty';
 import { getClassWeaponTitle, getWeaponUpgradeStats } from '../config/forging';
-import { AFFLICTIONS_CATALOG } from '../config/relics';
+import { AFFLICTIONS_CATALOG, RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
 import {
   battleController,
@@ -46,6 +46,7 @@ export const BattleHud: React.FC = () => {
   const rank = useGameStore((s) => s.rank);
   const weaponUpgradeTier = useGameStore((s) => s.weaponUpgradeTier);
   const consumables = useGameStore((s) => s.consumables);
+  const relics = useGameStore((s) => s.relics);
   const battle = useGameStore((s) => s.battle);
   const activeRoastBuff = useGameStore((s) => s.activeRoastBuff);
   const musicMuted = useGameStore((s) => s.musicMuted);
@@ -412,7 +413,11 @@ export const BattleHud: React.FC = () => {
               </span>
               <span className="text-parchment/40">·</span>
               <span className="text-[#9ce3dc] uppercase text-[10px]">
-                {battle.plateId === 'sea_battle' ? 'Rade de Crozon' : 'Dolmen'}
+                {battle.plateId === 'sea_battle'
+                  ? 'En mer'
+                  : battle.plateId === 'pen_hir_combat'
+                    ? 'Pen-Hir'
+                    : 'Dolmen'}
               </span>
               <span className="px-1.5 py-[1px] bg-[#0b0e10] border border-[#3a4348] text-[9.5px] text-parchment/75">
                 {diffCfg.label}
@@ -695,6 +700,13 @@ export const BattleHud: React.FC = () => {
                     +{battle.lastVictoryRewards.essenceYsGained} Essence en cale
                   </span>
                 )}
+                {(battle.waysideSiteId === 'pen_hir_seal' ||
+                  (battle.encounterKind === 'pen_hir' && !battle.waysideSiteId)) &&
+                  !relics.includes('ecaille_pen_hir') && (
+                    <span className="px-2 py-0.5 bg-[#21190c] border border-[#e6c47c]/75 text-[#ffd97d] font-bold">
+                      Relique : {RELICS_CATALOG.ecaille_pen_hir.name}
+                    </span>
+                  )}
               </div>
             )}
             <button

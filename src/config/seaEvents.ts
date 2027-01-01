@@ -12,7 +12,8 @@ export type SeaSalvageId =
   | 'salvage_fog_chest'
   | 'salvage_cove_drift'
   | 'wreck_iroise'
-  | 'salvage_east_approach';
+  | 'salvage_east_approach'
+  | 'salvage_pen_hir_abyss';
 
 export interface SeaSalvageNodeDef {
   id: SeaSalvageId;
@@ -197,6 +198,24 @@ export const SEA_SALVAGE_NODES: ReadonlyArray<SeaSalvageNodeDef> = [
       "Un fût poissé au goudron dérivant entre la passe centrale et le débarcadère de la Chapelle.",
     seed: 725,
   },
+  {
+    id: 'salvage_pen_hir_abyss',
+    title: 'Épave des Abysses de Pen-Hir',
+    subtitle: 'Carcasse éventrée · Chenal des Tas de Pois',
+    zoneId: 'pen_hir',
+    regionId: 'open_sea',
+    x: 66,
+    z: 136,
+    interactRadius: 8.5,
+    essenceYs: 3,
+    xpReward: 65,
+    materialRewards: { sel_iroise: 3, tourbe_noire: 2 },
+    consumableReward: 'huile_lanterne',
+    loreTitle: 'La Cale Engloutie des Tas de Pois',
+    loreExcerpt:
+      "Signalée par Malo le Naufrageur, cette épave coincée entre deux aiguilles de grès renferme une cargaison intacte d'huile et d'Essence d'Ys.",
+    seed: 733,
+  },
 ];
 
 export const SEA_HAZARDS: ReadonlyArray<SeaHazardDef> = [
@@ -228,6 +247,48 @@ export const SEA_HAZARDS: ReadonlyArray<SeaHazardDef> = [
     currentDriftX: 0.95,
     currentDriftZ: -0.45,
     rowingPenalty: 0.18,
+  },
+  {
+    id: 'whirlpool_tas_pois_1',
+    kind: 'whirlpool',
+    title: 'Tourbillon du Tas de Pois Nord',
+    zoneId: 'pen_hir',
+    x: 58,
+    z: 102,
+    radius: 15,
+    pullStrength: 3.8,
+    swirlStrength: 2.6,
+    staminaDrainPerSec: 7.5,
+    spinDir: 1,
+  },
+  {
+    id: 'whirlpool_tas_pois_2',
+    kind: 'whirlpool',
+    title: 'Gouffre des Aiguilles',
+    zoneId: 'pen_hir',
+    x: 28,
+    z: 126,
+    radius: 14,
+    pullStrength: 3.6,
+    swirlStrength: 2.4,
+    staminaDrainPerSec: 7.0,
+    spinDir: -1,
+  },
+  {
+    id: 'fog_bank_pen_hir',
+    kind: 'fog_bank',
+    title: 'Brume des Tas de Pois',
+    zoneId: 'pen_hir',
+    x: 64,
+    z: 134,
+    radius: 18,
+    driftAmplitude: 5,
+    driftSpeed: 0.16,
+    phase: 1.2,
+    visibilityFactor: 0.28,
+    currentDriftX: -1.1,
+    currentDriftZ: 0.65,
+    rowingPenalty: 0.22,
   },
 ];
 
@@ -325,7 +386,8 @@ export function evaluateSeaHazardsAt(
   x: number,
   z: number,
   timeSec: number,
-  out?: SeaHazardSample
+  out?: SeaHazardSample,
+  zoneId?: ZoneId
 ): SeaHazardSample {
   const res: SeaHazardSample = out ?? {
     forceX: 0,
@@ -348,9 +410,11 @@ export function evaluateSeaHazardsAt(
   res.activeHazardKind = null;
 
   let strongestWeight = 0;
+  const activeZone: ZoneId = zoneId ?? 'crozon_rade';
 
   for (let i = 0; i < SEA_HAZARDS.length; i++) {
     const h = SEA_HAZARDS[i];
+    if (h.zoneId !== activeZone) continue;
     if (h.kind === 'whirlpool') {
       const dx = h.x - x;
       const dz = h.z - z;

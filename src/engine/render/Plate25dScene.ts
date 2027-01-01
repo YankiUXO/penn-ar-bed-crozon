@@ -478,6 +478,8 @@ export class Plate25dScene {
       this.combatGroup.remove(this.heroUnit.shadow);
       this.heroUnit.geom.dispose();
       this.heroUnit.material.dispose();
+      this.heroUnit.shadow.geometry.dispose();
+      (this.heroUnit.shadow.material as THREE.Material).dispose();
       this.heroUnit = null;
     }
     for (const e of this.enemyUnits) {
@@ -485,10 +487,14 @@ export class Plate25dScene {
       this.combatGroup.remove(e.shadow);
       e.geom.dispose();
       e.material.dispose();
+      e.shadow.geometry.dispose();
+      (e.shadow.material as THREE.Material).dispose();
     }
     this.enemyUnits = [];
     this.loadedEnemyKey = '';
     this.loadedHeroClass = '';
+    this.parryRing.visible = false;
+    this.slashMesh.visible = false;
   }
 
   private applyPoseUv(unit: CombatCutoutUnit, poseName: string): void {
@@ -570,7 +576,7 @@ export class Plate25dScene {
   private async syncCombatActors(force = false): Promise<void> {
     if (!this.currentDef || this.currentDef.kind !== 'combat' || !this.currentDef.combatSlots) return;
     const store = useGameStore.getState();
-    const heroClass = store.classId === 'garde-menhir' ? 'garde-menhir' : 'passeur-ecume';
+    const heroClass = store.classId;
     const enemies = store.battle.enemies;
     const enemyKey = enemies.map((e) => e.archetypeId ?? 'garde_cairn').join('|');
 

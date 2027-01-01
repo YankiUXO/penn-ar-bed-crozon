@@ -92,6 +92,8 @@ export interface ParsedLightFx {
 export type GameplayObjectType =
   | 'spawn'
   | 'exit'
+  | 'exit_zone'
+  | 'stele'
   | 'npc'
   | 'service'
   | 'forage'
@@ -183,6 +185,9 @@ const TMJ_FORAGE_ID_MAP: Readonly<Record<string, string>> = {
   forage_apples_ker_ys: 'fg_ker_ys_apples',
   forage_salt_menhir: 'fg_menhir_salt',
   forage_peat_menhir: 'fg_menhir_peat',
+  forage_pen_hir_salt: 'forage_pen_hir_salt',
+  forage_pen_hir_heather: 'forage_pen_hir_heather',
+  forage_pen_hir_peat: 'forage_pen_hir_peat',
 };
 
 /** Maps TMJ secret names/secretIds to canonical `worldSecrets.ts` IDs. */
@@ -191,6 +196,15 @@ const TMJ_SECRET_ID_MAP: Readonly<Record<string, string>> = {
   fractured_cairn: 'cairn_menhir',
   spectral_cache_chapel: 'spectral_cache_chapel',
   spectral_cache: 'spectral_cache_chapel',
+  cairn_pen_hir: 'cairn_pen_hir',
+  spectral_cache_pen_hir: 'spectral_cache_pen_hir',
+};
+
+/** Maps TMJ salvage names to canonical `seaEvents.ts` IDs. */
+const TMJ_SALVAGE_ID_MAP: Readonly<Record<string, string>> = {
+  salvage_fog_chest: 'salvage_fog_chest',
+  salvage_pen_hir_abyss: 'salvage_pen_hir_abyss',
+  salvage_abyss_chest: 'salvage_pen_hir_abyss',
 };
 
 function readProps(props?: TmjProperty[]): Record<string, string | number | boolean> {
@@ -214,6 +228,13 @@ export function resolveCanonicalForageId(name: string): string {
 
 export function resolveCanonicalSecretId(name: string, secretProp?: string): string {
   return TMJ_SECRET_ID_MAP[name] ?? (secretProp ? TMJ_SECRET_ID_MAP[secretProp] ?? secretProp : name);
+}
+
+export function resolveCanonicalSalvageId(name: string, salvageProp?: string): string {
+  return (
+    TMJ_SALVAGE_ID_MAP[name] ??
+    (salvageProp ? TMJ_SALVAGE_ID_MAP[salvageProp] ?? salvageProp : name)
+  );
 }
 
 export class ParsedMapData {

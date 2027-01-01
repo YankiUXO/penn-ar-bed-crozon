@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type * as THREE from 'three';
-import { getPlateAmbience, type PlateId } from '../../config/worldContract';
+import { ZONES, getPlateAmbience, type PlateId, type ZoneId } from '../../config/worldContract';
 import { runtimeState, useGameStore, type GraphicsQuality } from '../../state/gameStore';
 import { soundEngine } from '../audio/soundEngine';
 import { assetCache } from '../world/assetCache';
 import { Hd2dController } from '../world/hd2dController';
-import { loadTiledMap } from '../world/tiledLoader';
+import { loadTiledMap, type ParsedMapData } from '../world/tiledLoader';
 import { BdPostPass } from './bdPostPass';
 import { Hd2dWorldScene } from './Hd2dWorldScene';
 import { Plate25dScene, type ActiveHotspotHover } from './Plate25dScene';
@@ -89,13 +89,23 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     let postPass: BdPostPass | null = null;
     let controller: Hd2dController | null = null;
 
-    // Scene transition state (250ms ink-wash wipe)
+    // Scene & zone transition state (250ms ink-wash wipe)
     let activeView: 'world' | 'plate' = 'world';
     let loadedPlateId: PlateId | null = null;
+    const storeZoneAtMount = useGameStore.getState().zoneId;
+    let loadedZoneId: ZoneId = ZONES[storeZoneAtMount]?.playable ? storeZoneAtMount : 'crozon_rade';
     let transitionTimer = 0;
     let transitionSwapped = false;
     let pendingTargetView: 'world' | 'plate' = 'world';
     let pendingPlateId: PlateId | null = null;
+    let pendingZoneId: ZoneId | null = null;
+    let zoneSwapInProgress = false;
+    let zoneSwapFailedId: ZoneId | null = null;
+    let zoneSwapReady: {
+      zoneId: ZoneId;
+      map: ParsedMapData;
+      worldScene: Hd2dWorldScene;
+    } | null = null;
 
     // Zero-alloc loop state
     let lastTimeMs = performance.now();
@@ -137,7 +147,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!controller || !plateScene) return;
+      if (!controller || !plateScene || zoneSwapInProgress) return;
       const { x, y, localX, localY } = pointerToNdc(e.clientX, e.clientY);
       if (activeView === 'plate') {
         const hov = plateScene.handlePointerMove(x, y);
@@ -169,7 +179,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0 || !controller || !plateScene) return;
+      if (e.button !== 0 || !controller || !plateScene || zoneSwapInProgress) return;
       const { x, y } = pointerToNdc(e.clientX, e.clientY);
       if (activeView === 'plate') {
         plateScene.handlePointerClick(x, y);
@@ -197,6 +207,60 @@ export const GameViewport: React.FC<GameViewportProps> = ({
         handleResize();
       }
     });
+
+    const startZoneSwap = (
+      nextZoneId: ZoneId,
+      targetView: 'world' | 'plate',
+      targetPlateId: PlateId | null
+    ) => {
+      const zoneDef = ZONES[nextZoneId];
+      if (!zoneDef) return;
+      zoneSwapInProgress = true;
+      pendingZoneId = nextZoneId;
+      pendingTargetView = targetView;
+      pendingPlateId = targetPlateId;
+      transitionTimer = TRANSITION_DURATION_SEC;
+      transitionSwapped = false;
+      setHoveredWorldLabel(null);
+      lastWorldHoverId = null;
+      setHoveredHotspot(null);
+      lastHoverId = null;
+      canvas.style.cursor = 'default';
+
+      assetCache.cancelPrefetch();
+      if (targetPlateId && plateScene) {
+        void plateScene.loadPlate(targetPlateId);
+      }
+
+      void (async () => {
+        try {
+          const nextMap = await loadTiledMap(
+            nextZoneId,
+            zoneDef.mapFile,
+            'biomes/crozon_coast/tiles_meta.json'
+          );
+          if (cancelled) {
+            nextMap.dispose();
+            return;
+          }
+          const nextWorld = await Hd2dWorldScene.create(nextMap, currentQuality);
+          if (cancelled) {
+            nextWorld.dispose();
+            return;
+          }
+          const { w: cw, h: ch } = getCanvasSize();
+          nextWorld.camera.aspect = cw / ch;
+          nextWorld.camera.updateProjectionMatrix();
+          zoneSwapReady = { zoneId: nextZoneId, map: nextMap, worldScene: nextWorld };
+        } catch (err) {
+          console.error(`[GameViewport] Failed to switch to zone ${nextZoneId}:`, err);
+          zoneSwapFailedId = nextZoneId;
+          zoneSwapInProgress = false;
+          pendingZoneId = null;
+          transitionSwapped = true;
+        }
+      })();
+    };
 
     const boot = async () => {
       try {
@@ -231,10 +295,11 @@ export const GameViewport: React.FC<GameViewportProps> = ({
         canvas.addEventListener('webglcontextrestored', onContextRestored, false);
         window.addEventListener('resize', handleResize);
 
-        progressRef.current?.(28, 'Lecture de la carte de Crozon…');
+        const initialZoneDef = ZONES[loadedZoneId] ?? ZONES.crozon_rade;
+        progressRef.current?.(28, `Lecture de la carte de ${initialZoneDef.title}…`);
         const map = await loadTiledMap(
-          'crozon_rade',
-          'maps/crozon_rade.tmj',
+          loadedZoneId,
+          initialZoneDef.mapFile,
           'biomes/crozon_coast/tiles_meta.json'
         );
         if (cancelled) {
@@ -257,15 +322,15 @@ export const GameViewport: React.FC<GameViewportProps> = ({
         postPass = new BdPostPass(renderer, Math.floor(w * dpr), Math.floor(h * dpr));
         controller = new Hd2dController(map, worldScene);
 
-        // Kick off idle prefetch of all 6 plates + combat sprite sheets
-        assetCache.prefetchZoneAssets('crozon_rade');
+        // Kick off strictly zone-aware idle prefetch
+        assetCache.prefetchZoneAssets(loadedZoneId);
 
         // Read-only QA telemetry handle (zero debug buttons!)
         window.__PAB_DEBUG_READY = true;
         window.__PAB_DEBUG_STATE = {
           ready: true,
           mode: useGameStore.getState().mode,
-          zoneId: useGameStore.getState().zoneId,
+          zoneId: loadedZoneId,
           activePlateId: useGameStore.getState().activePlateId,
           playerX: runtimeState.player.x,
           playerY: runtimeState.player.y,
@@ -306,6 +371,11 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           }
 
           const store = useGameStore.getState();
+          const wantZoneId: ZoneId = ZONES[store.zoneId]?.playable ? store.zoneId : 'crozon_rade';
+          if (wantZoneId === loadedZoneId) {
+            zoneSwapFailedId = null;
+          }
+
           const wantPlate = store.mode === 'SCENE_25D' || store.mode === 'BATTLE_25D';
           const wantView: 'world' | 'plate' = wantPlate ? 'plate' : 'world';
           const wantPlateId: PlateId | null = wantPlate
@@ -314,8 +384,15 @@ export const GameViewport: React.FC<GameViewportProps> = ({
               : store.activePlateId ?? 'yann_tavern'
             : null;
 
-          // Initiate 250ms ink-wash transition whenever view or plate changes
+          // Initiate 250ms ink-wash transition for zone swap first, then view/plate swaps
           if (
+            !zoneSwapInProgress &&
+            wantZoneId !== loadedZoneId &&
+            zoneSwapFailedId !== wantZoneId
+          ) {
+            startZoneSwap(wantZoneId, wantView, wantPlateId);
+          } else if (
+            !zoneSwapInProgress &&
             transitionTimer <= 0 &&
             (wantView !== activeView || (wantView === 'plate' && wantPlateId !== loadedPlateId))
           ) {
@@ -331,11 +408,48 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           let transitionMask = 0;
           if (transitionTimer > 0) {
             transitionTimer = Math.max(0, transitionTimer - dt);
-            const prog = 1.0 - transitionTimer / TRANSITION_DURATION_SEC; // 0 -> 1
-            // Triangle peak 0 -> 1 -> 0 across 250ms
-            transitionMask = prog < 0.5 ? prog * 2.0 : (1.0 - prog) * 2.0;
+            let prog = 1.0 - transitionTimer / TRANSITION_DURATION_SEC; // 0 -> 1
 
-            if (!transitionSwapped && prog >= 0.5) {
+            // At peak wipe during a zone swap, hold opaque until the new map & scene are built
+            if (pendingZoneId !== null && !transitionSwapped && prog >= 0.5) {
+              if (zoneSwapReady && zoneSwapReady.zoneId === pendingZoneId) {
+                transitionSwapped = true;
+                const ready = zoneSwapReady;
+                zoneSwapReady = null;
+
+                // Cleanly dispose previous controller, scene, and map (worldScene.dispose disposes its map)
+                controller.dispose();
+                worldScene.dispose();
+
+                worldScene = ready.worldScene;
+                controller = new Hd2dController(ready.map, worldScene);
+                loadedZoneId = ready.zoneId;
+                pendingZoneId = null;
+                zoneSwapInProgress = false;
+
+                activeView = pendingTargetView;
+                if (activeView === 'plate' && pendingPlateId) {
+                  loadedPlateId = pendingPlateId;
+                  void plateScene.loadPlate(pendingPlateId);
+                  soundEngine.setAmbienceMix(getPlateAmbience(pendingPlateId));
+                } else {
+                  loadedPlateId = null;
+                }
+
+                setHoveredWorldLabel(null);
+                lastWorldHoverId = null;
+                setHoveredHotspot(null);
+                lastHoverId = null;
+                canvas.style.cursor = 'default';
+
+                // Kick off zone-aware prefetch for the newly mounted zone
+                assetCache.prefetchZoneAssets(loadedZoneId);
+              } else {
+                // Hold peak wipe cleanly until async map + scene finish
+                transitionTimer = TRANSITION_DURATION_SEC * 0.5;
+                prog = 0.5;
+              }
+            } else if (pendingZoneId === null && !transitionSwapped && prog >= 0.5) {
               transitionSwapped = true;
               activeView = pendingTargetView;
               if (activeView === 'plate' && pendingPlateId) {
@@ -350,13 +464,20 @@ export const GameViewport: React.FC<GameViewportProps> = ({
                 lastHoverId = null;
               }
             }
+
+            // Triangle peak 0 -> 1 -> 0 across 250ms
+            transitionMask = prog < 0.5 ? prog * 2.0 : (1.0 - prog) * 2.0;
           }
 
-          if (activeView === 'world') {
-            controller.update(dt, elapsedSec);
-            worldScene.update(dt, elapsedSec, controller.getActivePromptTargetId());
-          } else {
-            plateScene.update(dt, elapsedSec);
+          // Freeze old world controller while waiting at peak wipe for new zone swap
+          const freezeOldWorld = pendingZoneId !== null && !transitionSwapped;
+          if (!freezeOldWorld) {
+            if (activeView === 'world') {
+              controller.update(dt, elapsedSec);
+              worldScene.update(dt, elapsedSec, controller.getActivePromptTargetId());
+            } else {
+              plateScene.update(dt, elapsedSec);
+            }
           }
 
           const bloomStrength =
@@ -385,7 +506,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
             const stats = assetCache.getStats();
             const d = window.__PAB_DEBUG_STATE;
             d.mode = store.mode;
-            d.zoneId = store.zoneId;
+            d.zoneId = loadedZoneId;
             d.activePlateId = store.activePlateId;
             d.playerX = Math.round(runtimeState.player.x * 100) / 100;
             d.playerY = Math.round(runtimeState.player.y * 100) / 100;
@@ -423,6 +544,10 @@ export const GameViewport: React.FC<GameViewportProps> = ({
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('resize', handleResize);
       assetCache.cancelPrefetch();
+      if (zoneSwapReady) {
+        zoneSwapReady.worldScene.dispose();
+        zoneSwapReady = null;
+      }
       controller?.dispose();
       worldScene?.dispose();
       plateScene?.dispose();

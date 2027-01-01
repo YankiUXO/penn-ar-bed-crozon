@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import type { ClassId } from '../../config/classes';
 import type { PlateId, ZoneId } from '../../config/worldContract';
+import { useGameStore } from '../../state/gameStore';
 
 // ============================================================================
 // PENN-AR-BED V2 — ASYNC WEBP ASSET CACHE (<= 128 MB LRU VRAM BUDGET)
@@ -51,7 +53,14 @@ export interface AssetCacheStats {
 
 export const VRAM_BUDGET_BYTES = 128 * 1024 * 1024; // 128 MB estimated RGBA cap
 
-export const VERTICAL_SLICE_PLATES: ReadonlyArray<PlateId> = [
+export const ALL_HERO_CLASS_IDS: ReadonlyArray<ClassId> = [
+  'garde-menhir',
+  'passeur-ecume',
+  'barde-tisseur',
+  'ombrier-yeun',
+];
+
+export const CROZON_PLATES: ReadonlyArray<PlateId> = [
   'yann_tavern',
   'cove_boat',
   'cliff_menhir',
@@ -60,13 +69,33 @@ export const VERTICAL_SLICE_PLATES: ReadonlyArray<PlateId> = [
   'sea_battle',
 ];
 
-export const VERTICAL_SLICE_CHARACTERS: ReadonlyArray<string> = [
-  'garde-menhir',
-  'passeur-ecume',
+export const PEN_HIR_PLATES: ReadonlyArray<PlateId> = [
+  'pen_hir_cliffs',
+  'pen_hir_combat',
+  'sea_battle',
+];
+
+export const CROZON_ENEMIES: ReadonlyArray<string> = [
   'garde_cairn',
   'hurleur_voile',
   'lame_brume',
   'boss_sonneur_ys',
+];
+
+export const PEN_HIR_ENEMIES: ReadonlyArray<string> = [
+  'garde_cairn',
+  'hurleur_voile',
+  'lame_brume',
+];
+
+export const PEN_HIR_NPCS: ReadonlyArray<string> = ['malo', 'nolwenn'];
+
+export const VERTICAL_SLICE_PLATES: ReadonlyArray<PlateId> = CROZON_PLATES;
+
+export const VERTICAL_SLICE_CHARACTERS: ReadonlyArray<string> = [
+  'garde-menhir',
+  'passeur-ecume',
+  ...CROZON_ENEMIES,
 ];
 
 export function resolveAssetUrl(relPath: string): string {
@@ -120,6 +149,7 @@ export class AssetCache {
   private hits = 0;
   private misses = 0;
   private idleHandle: number | null = null;
+  private prefetchGeneration = 0;
   private disposed = false;
 
   constructor(maxBytes = VRAM_BUDGET_BYTES) {
@@ -298,14 +328,43 @@ export class AssetCache {
   }
 
   public prefetchZoneAssets(
-    _zoneId: ZoneId,
-    plateIds: ReadonlyArray<PlateId> = VERTICAL_SLICE_PLATES,
-    characterIds: ReadonlyArray<string> = VERTICAL_SLICE_CHARACTERS
+    zoneId: ZoneId,
+    plateIds?: ReadonlyArray<PlateId>,
+    characterIds?: ReadonlyArray<string>,
+    npcIds?: ReadonlyArray<string>
   ): void {
     if (typeof window === 'undefined' || this.disposed) return;
 
+    // Cancel any previous zone prefetch queue before starting the new zone
+    this.cancelPrefetch();
+    const gen = this.prefetchGeneration;
+    const activeHeroClass = useGameStore.getState().classId;
+
+    const resolvedPlates: ReadonlyArray<PlateId> =
+      plateIds ??
+      (zoneId === 'crozon_rade'
+        ? CROZON_PLATES
+        : zoneId === 'pen_hir'
+          ? PEN_HIR_PLATES
+          : ['sea_battle']);
+
+    const resolvedCharacters: ReadonlyArray<string> =
+      characterIds ??
+      (zoneId === 'crozon_rade'
+        ? [activeHeroClass, ...CROZON_ENEMIES]
+        : zoneId === 'pen_hir'
+          ? [activeHeroClass, ...PEN_HIR_ENEMIES]
+          : [activeHeroClass]);
+
+    const resolvedNpcs: ReadonlyArray<string> =
+      npcIds ?? (zoneId === 'pen_hir' ? PEN_HIR_NPCS : []);
+
+    const uniquePlates = Array.from(new Set(resolvedPlates));
+    const uniqueChars = Array.from(new Set(resolvedCharacters));
+    const uniqueNpcs = Array.from(new Set(resolvedNpcs));
+
     const queue: Array<() => Promise<unknown>> = [];
-    for (const pid of plateIds) {
+    for (const pid of uniquePlates) {
       queue.push(() => this.loadJson(`scenes/${pid}/scene.json`).catch(() => null));
       queue.push(() =>
         this.loadTexture(`scenes/${pid}/base.webp`, {
@@ -320,7 +379,7 @@ export class AssetCache {
         }).catch(() => null)
       );
     }
-    for (const cid of characterIds) {
+    for (const cid of uniqueChars) {
       queue.push(() => this.loadJson(`characters/${cid}/manifest.json`).catch(() => null));
       queue.push(() =>
         this.loadTexture(`characters/${cid}/combat_sheet.webp`, {
@@ -329,14 +388,28 @@ export class AssetCache {
         }).catch(() => null)
       );
     }
+    for (const nid of uniqueNpcs) {
+      queue.push(() =>
+        this.loadTexture(`npcs/${nid}/portrait.webp`, {
+          colorKind: 'srgb',
+          generateMipmaps: false,
+        }).catch(() => null)
+      );
+      queue.push(() =>
+        this.loadTexture(`npcs/${nid}/token.webp`, {
+          colorKind: 'srgb',
+          generateMipmaps: true,
+        }).catch(() => null)
+      );
+    }
 
     const scheduleNext = () => {
-      if (this.disposed || queue.length === 0) {
-        this.idleHandle = null;
+      if (this.disposed || gen !== this.prefetchGeneration || queue.length === 0) {
+        if (gen === this.prefetchGeneration) this.idleHandle = null;
         return;
       }
       const runBatch = () => {
-        if (this.disposed) return;
+        if (this.disposed || gen !== this.prefetchGeneration) return;
         const task = queue.shift();
         if (!task) return;
         task().finally(() => {
@@ -356,12 +429,11 @@ export class AssetCache {
       }
     };
 
-    if (this.idleHandle === null) {
-      scheduleNext();
-    }
+    scheduleNext();
   }
 
   public cancelPrefetch(): void {
+    this.prefetchGeneration += 1;
     if (this.idleHandle === null || typeof window === 'undefined') return;
     const cic = (
       window as unknown as {

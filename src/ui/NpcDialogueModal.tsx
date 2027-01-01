@@ -735,7 +735,7 @@ export const NpcDialogueModal: React.FC = () => {
 
                   {roastDuel.crowdLine && (
                     <div className="text-xs font-body text-[#9ce3dc]/90 border-t border-parchment/10 pt-1.5">
-                      Taverne : &laquo; {stripOuterQuotes(roastDuel.crowdLine)} &raquo;
+                      {profile.zoneId === 'pen_hir' ? 'Quai' : 'Taverne'} : &laquo; {stripOuterQuotes(roastDuel.crowdLine)} &raquo;
                     </div>
                   )}
 
@@ -751,7 +751,11 @@ export const NpcDialogueModal: React.FC = () => {
                 {/* Panache QTE check */}
                 {roastDuel.panachePending && (
                   <SangFroidQte
-                    label="Soutenez son regard devant toute l'Ancre d'Ys !"
+                    label={
+                      profile.zoneId === 'pen_hir'
+                        ? 'Soutenez son regard face aux rafales de Pen-Hir !'
+                        : "Soutenez son regard devant toute l'Ancre d'Ys !"
+                    }
                     intent="panache"
                     difficulty={profile.tier === 'master' ? 2 : 1}
                     onResolve={(res) => applyPanacheResult(res.success)}
@@ -797,6 +801,22 @@ export const NpcDialogueModal: React.FC = () => {
                       {activeOutcome.grantGlobalBuff === 'risee_du_port' && (
                         <span className="px-2 py-0.5 bg-[#331215] border border-[#e05252] text-[10.5px] font-sans font-bold text-[#fca5a5]">
                           -1 PA Tour 1 · Risée du Port
+                        </span>
+                      )}
+                      {activeOutcome.bonusBreakPct ? (
+                        <span className="px-2 py-0.5 bg-[#0e2326] border border-[#5ccbc2] text-[10.5px] font-sans font-bold text-[#9ce3dc]">
+                          +{activeOutcome.bonusBreakPct}% Brisure
+                        </span>
+                      ) : null}
+                      {activeOutcome.freeHullRepair && (
+                        <span className="px-2 py-0.5 bg-[#0c261c] border border-[#4ec9a0] text-[10.5px] font-sans font-bold text-[#86f2c7]">
+                          Réparation gratuite
+                        </span>
+                      )}
+                      {(activeOutcome.revealSecretPin ||
+                        (activeOutcome.revealSecretPins && activeOutcome.revealSecretPins.length > 0)) && (
+                        <span className="px-2 py-0.5 bg-[#21190c] border border-[#c89b4b] text-[10.5px] font-sans font-bold text-[#f2d68d]">
+                          Repère ajouté au Portulan
                         </span>
                       )}
                       <button

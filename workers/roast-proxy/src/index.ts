@@ -6,7 +6,7 @@
  * - Strict CORS allowlist with safe wildcard subdomain matching.
  * - Per-IP sliding-window in-memory rate limiter (default 20 req / hour / IP).
  *   For global persistence across Cloudflare isolates/PoPs, back this with KV or Durable Objects.
- * - Strict streamed request body cap (<= 12 KB) and 8000 ms upstream timeout.
+ * - Strict streamed request body cap (<= 16 KB) and 8000 ms upstream timeout.
  * - Strict input & output JSON sanitization matching `BanterBatchItem`.
  */
 
@@ -73,13 +73,13 @@ const DEFAULT_ALLOWED_ORIGINS = [
 ];
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const MAX_BODY_BYTES = 12 * 1024; // 12 KB strict cap
+const MAX_BODY_BYTES = 16 * 1024; // 16 KB strict cap (headroom for 11-NPC UTF-8 batches + 60 card titles)
 const UPSTREAM_TIMEOUT_MS = 8000;
 const DEFAULT_RATE_LIMIT_MAX = 20;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 const MAX_RATE_LIMIT_KEYS = 5000;
 
-const MAX_NPCS_PER_BATCH = 12;
+const MAX_NPCS_PER_BATCH = 12; // Covers all 11 playable NPCs (incl. malo & nolwenn) + 1 headroom slot
 const MAX_COLLECTED_TITLES = 60;
 const MAX_TAUNT_LEN = 200;
 const MAX_CROWD_HINT_LEN = 100;
@@ -89,7 +89,7 @@ const MAX_CARD_LINE_LEN = 160;
 const ALLOWED_ANGLE_SET: ReadonlySet<string> = new Set(ALLOWED_ROAST_ANGLES);
 const ALLOWED_VEIL_TIERS: ReadonlySet<string> = new Set(['crachin', 'grain', 'glas']);
 const SAFE_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
-const CONTROL_TAG_BRACKET_RE = /\[[A-ZÀ-ÖØ-Þ0-9_:-]{3,}(?:\s[^\]]{0,60})?\]/g;
+const CONTROL_TAG_BRACKET_RE = /\[[A-ZÀ-ÖØ-Þ0-9_-]{3,}(?:[:=\s][^\]]{0,60})?\]/g;
 const XML_TAG_RE = /<\/?[a-zA-Z_][^>]{0,80}>/g;
 const ASCII_CTRL_RE = /[\u0000-\u001F\u007F]+/g;
 
@@ -775,7 +775,7 @@ export default {
       `<expedition_data>${safeDataJson}</expedition_data>`,
       'Réponds uniquement avec le JSON demandé.',
     ].join('\n');
-    const maxTokens = Math.max(360, Math.min(2600, 140 + batch.npcs.length * 240));
+    const maxTokens = Math.max(360, Math.min(3200, 140 + batch.npcs.length * 240));
 
     const geminiResult = await callGemini(apiKey, model, userPrompt, maxTokens);
     if (!geminiResult.ok) {

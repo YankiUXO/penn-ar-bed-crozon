@@ -1,8 +1,22 @@
 import * as THREE from 'three';
+import type { ClassId } from '../../config/classes';
 import { FORAGE_NODES } from '../../config/foraging';
-import { ALL_NPC_IDS, NPC_PROFILES } from '../../config/npcProfiles';
-import { SEA_HAZARDS, SEA_SALVAGE_NODES, getFogBankPosition } from '../../config/seaEvents';
-import type { NpcId } from '../../config/worldContract';
+import { NPC_PROFILES } from '../../config/npcProfiles';
+import {
+  SEA_HAZARDS,
+  SEA_SALVAGE_NODES,
+  getFogBankPosition,
+  type SeaFogBankDef,
+  type SeaSalvageId,
+} from '../../config/seaEvents';
+import {
+  LORE_STELES,
+  getEncounterSiteById,
+  type LoreSteleId,
+  type NpcId,
+  type ZoneId,
+} from '../../config/worldContract';
+import { WORLD_SECRETS } from '../../config/worldSecrets';
 import {
   runtimeState,
   useGameStore,
@@ -14,6 +28,7 @@ import {
   buildMapTerrainGroup,
   getElevationHeightM,
   resolveCanonicalForageId,
+  resolveCanonicalSalvageId,
   resolveCanonicalSecretId,
   type ParsedLightFx,
   type ParsedMapData,
@@ -28,18 +43,21 @@ import {
 //   - InstancedMesh biome props (`alphaTest: 0.5`, `depthWrite: true`,
 //     `transparent: false`, `-18°` tilt, matching `customDepthMaterial`)
 //   - Native 3D Breton stormy sea plane with depth-based shoreline foam,
-//     swirling whirlpools, and drifting layered fog-bank cards
+//     dual-vortex whirlpools, and drifting layered fog-bank cards
 //   - Dynamic pooled PointLights (hero/prow lantern scaled by `lanternOil` +
-//     hearths/forges/fanal/menhir runes) shifting across Veil tiers
-//   - 2D BD cutout tokens (heroes, boat + wake, 7 outdoor NPCs with live roast
-//     status glyphs, cairns, spectral cache, salvage, buoy, forage)
+//     hearths/forges/fanal/menhir runes) shifting across Veil tiers & zones
+//   - 2D BD cutout tokens (4 heroes lazily loaded, boat + wake, zone NPCs from
+//     TMJ gameplay objects with live roast status glyphs, cairns, spectral
+//     caches, salvage, buoys, forage, exit_zone beacons & lore steles)
 //   - Angular 12-sided [R] overworld spell shockwave ring (zero SphereGeometry)
-//   - Light rain streak particles
+//   - Wind-driven rain streak particles
 // ============================================================================
 
 export type WorldPickKind =
   | 'npc'
   | 'exit'
+  | 'exit_zone'
+  | 'stele'
   | 'pier'
   | 'forage'
   | 'secret'
@@ -59,6 +77,8 @@ export interface WorldPickTarget {
   z: number;
   interactRadius: number;
   target?: string;
+  targetZoneId?: ZoneId;
+  steleId?: LoreSteleId;
   plateId?: string;
   npcId?: NpcId;
   pierId?: string;
@@ -72,15 +92,6 @@ export interface WorldPickTarget {
 
 const TILT_RAD = -18 * (Math.PI / 180);
 const CAMERA_PITCH_RAD = 42 * (Math.PI / 180);
-const OUTDOOR_NPC_IDS: ReadonlyArray<NpcId> = [
-  'katell',
-  'erwan',
-  'rozenn',
-  'corentin',
-  'soazig',
-  'yann',
-  'gwenola',
-];
 
 const SWAPPABLE_PROPS = new Set<string>([
   'cairn_intact',
@@ -155,27 +166,36 @@ function makeCutoutAtlasShaderPatch(
 function makeSeaShaderMaterial(
   waterMaskTex: THREE.DataTexture,
   worldW: number,
-  worldH: number
+  worldH: number,
+  zoneId: ZoneId
 ): THREE.ShaderMaterial {
+  const isPenHir = zoneId === 'pen_hir';
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uVeil: { value: 0 },
       uWorldSize: { value: new THREE.Vector2(worldW, worldH) },
       uWaterMask: { value: waterMaskTex },
-      uDeepColor: { value: new THREE.Color('#0c1e26') },
-      uMidColor: { value: new THREE.Color('#193842') },
-      uCrestColor: { value: new THREE.Color('#32616a') },
-      uFoamColor: { value: new THREE.Color('#bdd2d6') },
-      uFogColor: { value: new THREE.Color('#26343d') },
-      uFogDensity: { value: 0.0085 },
+      uDeepColor: { value: new THREE.Color(isPenHir ? '#091924' : '#0c1e26') },
+      uMidColor: { value: new THREE.Color(isPenHir ? '#143242' : '#193842') },
+      uCrestColor: { value: new THREE.Color(isPenHir ? '#2d5c6e' : '#32616a') },
+      uFoamColor: { value: new THREE.Color(isPenHir ? '#c4d8e0' : '#bdd2d6') },
+      uFogColor: { value: new THREE.Color(isPenHir ? '#21313f' : '#26343d') },
+      uFogDensity: { value: isPenHir ? 0.0092 : 0.0085 },
       uLanternPos: { value: new THREE.Vector3(70, 2, 116) },
       uLanternIntensity: { value: 1.0 },
-      uWhirlpool: { value: new THREE.Vector3(82, 84, 14) },
+      uWaveScale: { value: isPenHir ? 1.12 : 1.0 },
+      uWhirlpools: {
+        value: [
+          new THREE.Vector4(0, 0, 14, 0),
+          new THREE.Vector4(0, 0, 14, 0),
+        ],
+      },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
-      uniform vec3 uWhirlpool;
+      uniform float uWaveScale;
+      uniform vec4 uWhirlpools[2];
       varying vec3 vWorldPos;
       varying float vWaveHeight;
       varying float vFogDepth;
@@ -185,9 +205,14 @@ function makeSeaShaderMaterial(
         float swellA = sin(worldPos.x * 0.14 + worldPos.z * 0.09 + uTime * 1.15) * 0.13;
         float swellB = cos(worldPos.x * 0.22 - worldPos.z * 0.19 - uTime * 0.88) * 0.08;
         float chop = sin(worldPos.x * 0.55 + worldPos.z * 0.42 + uTime * 2.1) * 0.025;
-        float wpDist = length(worldPos.xz - uWhirlpool.xy);
-        float wpFlatten = smoothstep(uWhirlpool.z * 0.45, uWhirlpool.z * 1.35, wpDist);
-        float h = (swellA + swellB + chop) * wpFlatten;
+        float wpFlatten = 1.0;
+        for (int i = 0; i < 2; i++) {
+          if (uWhirlpools[i].w > 0.5) {
+            float wpDist = length(worldPos.xz - uWhirlpools[i].xy);
+            wpFlatten *= smoothstep(uWhirlpools[i].z * 0.45, uWhirlpools[i].z * 1.35, wpDist);
+          }
+        }
+        float h = (swellA + swellB + chop) * uWaveScale * wpFlatten;
         worldPos.y += h;
         vWorldPos = worldPos.xyz;
         vWaveHeight = h;
@@ -210,7 +235,6 @@ function makeSeaShaderMaterial(
       uniform float uFogDensity;
       uniform vec3 uLanternPos;
       uniform float uLanternIntensity;
-      uniform vec3 uWhirlpool;
 
       varying vec3 vWorldPos;
       varying float vWaveHeight;
@@ -480,16 +504,17 @@ export class Hd2dWorldScene {
   private readonly ambColorTmp = new THREE.Color();
   private readonly sunColorTmp = new THREE.Color();
 
-  private readonly fogCrachin = new THREE.Color('#26343d');
-  private readonly fogGrain = new THREE.Color('#1d2a34');
-  private readonly fogGlas = new THREE.Color('#13222a');
-  private readonly ambCrachin = new THREE.Color('#708a99');
-  private readonly ambGrain = new THREE.Color('#5a7485');
-  private readonly ambGlas = new THREE.Color('#3f666e');
-  private readonly sunCrachin = new THREE.Color('#bed6e8');
-  private readonly sunGrain = new THREE.Color('#9abbd0');
-  private readonly sunGlas = new THREE.Color('#80d4d4');
+  private readonly fogCrachin: THREE.Color;
+  private readonly fogGrain: THREE.Color;
+  private readonly fogGlas: THREE.Color;
+  private readonly ambCrachin: THREE.Color;
+  private readonly ambGrain: THREE.Color;
+  private readonly ambGlas: THREE.Color;
+  private readonly sunCrachin: THREE.Color;
+  private readonly sunGrain: THREE.Color;
+  private readonly sunGlas: THREE.Color;
 
+  private readonly isPenHir: boolean;
   private terrainBuild: TerrainBuildResult;
   private hemiLight: THREE.HemisphereLight;
   private moonLight: THREE.DirectionalLight;
@@ -502,7 +527,14 @@ export class Hd2dWorldScene {
   private seaMesh: THREE.Mesh;
   private seaMat: THREE.ShaderMaterial;
   private whirlpoolMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.ShaderMaterial; spinDir: number }> = [];
-  private fogCards: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; radius: number }> = [];
+  private fogCards: Array<{
+    mesh: THREE.Mesh;
+    baseX: number;
+    baseZ: number;
+    phase: number;
+    radius: number;
+    hazard: SeaFogBankDef | null;
+  }> = [];
   private fogCardTex: THREE.CanvasTexture;
 
   private propInstanced: THREE.InstancedMesh | null = null;
@@ -511,21 +543,38 @@ export class Hd2dWorldScene {
   private propDepthMat: THREE.MeshDepthMaterial | null = null;
 
   private heroActor: CutoutSpriteActor | null = null;
-  private heroTextures: Partial<Record<string, THREE.Texture>> = {};
-  private currentHeroClass = '';
+  private heroTextures: Partial<Record<ClassId, THREE.Texture>> = {};
+  private heroTexLoading = new Set<ClassId>();
+  private currentHeroClass: ClassId;
 
   private boatActor: CutoutSpriteActor | null = null;
   private wakeMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; x: number; z: number; yaw: number }> = [];
   private wakeSpawnAcc = 0;
 
   private npcVisuals: NpcVisualEntry[] = [];
-  private cairnActor: CutoutSpriteActor | null = null;
+  private cairnActors: Array<{ secretId: string; actor: CutoutSpriteActor; isRubble: boolean }> = [];
   private cairnAtlasEntry: { intact: PropAtlasEntry; rubble: PropAtlasEntry } | null = null;
-  private cairnCurrentRubble = false;
 
-  private spectralCacheActor: CutoutSpriteActor | null = null;
+  private spectralCacheActors = new Map<string, { actor: CutoutSpriteActor; lanternRevealRadius: number }>();
   private salvageActors = new Map<string, CutoutSpriteActor>();
-  private buoyActor: CutoutSpriteActor | null = null;
+  private buoyActors: CutoutSpriteActor[] = [];
+  private exitBeaconGroups: Array<{
+    group: THREE.Group;
+    outerRing: THREE.Mesh;
+    innerRing: THREE.Mesh;
+    diamond: THREE.Mesh;
+    baseY: number;
+    phase: number;
+  }> = [];
+  private steleMarkers: Array<{
+    steleId: LoreSteleId;
+    ring: THREE.Mesh;
+    ringMat: THREE.MeshBasicMaterial;
+    glyph: THREE.Mesh;
+    glyphMat: THREE.MeshBasicMaterial;
+    baseY: number;
+    phase: number;
+  }> = [];
   private forageMarkers = new Map<string, THREE.Mesh>();
 
   private interactRing: THREE.Mesh;
@@ -542,6 +591,7 @@ export class Hd2dWorldScene {
   private currentQuality: GraphicsQuality = 'high';
   private propsAtlas: PropsAtlasJson;
   private propsAtlasTex: THREE.Texture;
+  private disposed = false;
 
   private constructor(
     map: ParsedMapData,
@@ -553,21 +603,42 @@ export class Hd2dWorldScene {
     quality: GraphicsQuality
   ) {
     this.map = map;
+    this.isPenHir = map.zoneId === 'pen_hir';
     this.propsAtlas = propsAtlas;
     this.propsAtlasTex = propsAtlasTex;
     this.currentQuality = quality;
+    this.currentHeroClass = useGameStore.getState().classId;
+
+    // Atmospheric mood palettes (`pen_hir` adds wilder Atlantic slate-blue gale tint)
+    this.fogCrachin = new THREE.Color(this.isPenHir ? '#21313f' : '#26343d');
+    this.fogGrain = new THREE.Color(this.isPenHir ? '#172531' : '#1d2a34');
+    this.fogGlas = new THREE.Color(this.isPenHir ? '#0f1f2b' : '#13222a');
+    this.ambCrachin = new THREE.Color(this.isPenHir ? '#66849c' : '#708a99');
+    this.ambGrain = new THREE.Color(this.isPenHir ? '#4e6d84' : '#5a7485');
+    this.ambGlas = new THREE.Color(this.isPenHir ? '#365d6e' : '#3f666e');
+    this.sunCrachin = new THREE.Color(this.isPenHir ? '#b4cfe6' : '#bed6e8');
+    this.sunGrain = new THREE.Color(this.isPenHir ? '#8eb1cc' : '#9abbd0');
+    this.sunGlas = new THREE.Color(this.isPenHir ? '#74cdd6' : '#80d4d4');
+
     this.scene = new THREE.Scene();
     this.scene.background = this.fogCrachin.clone();
-    this.scene.fog = new THREE.FogExp2('#26343d', 0.0085);
+    this.scene.fog = new THREE.FogExp2(
+      this.isPenHir ? '#21313f' : '#26343d',
+      this.isPenHir ? 0.0092 : 0.0085
+    );
 
     this.camera = new THREE.PerspectiveCamera(26, 16 / 9, 1.0, 280);
     this.tmpQuat.setFromEuler(this.tmpEuler);
 
     // Lighting
-    this.hemiLight = new THREE.HemisphereLight('#7a9cb0', '#2b3438', 0.78);
+    this.hemiLight = new THREE.HemisphereLight(
+      this.isPenHir ? '#6f92ad' : '#7a9cb0',
+      this.isPenHir ? '#232e36' : '#2b3438',
+      0.78
+    );
     this.scene.add(this.hemiLight);
 
-    this.moonLight = new THREE.DirectionalLight('#bed6e8', 1.05);
+    this.moonLight = new THREE.DirectionalLight(this.isPenHir ? '#b4cfe6' : '#bed6e8', 1.05);
     this.moonLight.position.set(60, 68, 86);
     this.moonLight.castShadow = true;
     const shadowSize = quality === 'low' ? 1024 : 2048;
@@ -607,7 +678,7 @@ export class Hd2dWorldScene {
     // Native 3D Breton stormy sea plane
     const seaGeom = new THREE.PlaneGeometry(map.widthM + 100, map.heightM + 100, 90, 90);
     seaGeom.rotateX(-Math.PI / 2);
-    this.seaMat = makeSeaShaderMaterial(map.waterMaskTexture, map.widthM, map.heightM);
+    this.seaMat = makeSeaShaderMaterial(map.waterMaskTexture, map.widthM, map.heightM, map.zoneId);
     this.seaMesh = new THREE.Mesh(seaGeom, this.seaMat);
     this.seaMesh.position.set(map.widthM * 0.5, SEA_LEVEL_Y, map.heightM * 0.5);
     this.seaMesh.receiveShadow = true;
@@ -660,9 +731,12 @@ export class Hd2dWorldScene {
     this.scene.add(this.spellRing);
     this.disposables.push(spellGeom, this.spellRingMat);
 
-    // Light rain streak particles
+    // Wind-driven rain streak particles (steeper Atlantic squall slant in pen_hir)
     this.rainCount = quality === 'low' ? 140 : quality === 'medium' ? 280 : 420;
     this.rainPositions = new Float32Array(this.rainCount * 2 * 3);
+    const rainSlantX = this.isPenHir ? -0.92 : -0.48;
+    const rainLenY = this.isPenHir ? 2.15 : 1.9;
+    const rainSlantZ = this.isPenHir ? 0.30 : 0.16;
     for (let i = 0; i < this.rainCount; i++) {
       const rx = (Math.random() - 0.5) * 76;
       const ry = Math.random() * 34;
@@ -671,16 +745,16 @@ export class Hd2dWorldScene {
       this.rainPositions[idx + 0] = rx;
       this.rainPositions[idx + 1] = ry;
       this.rainPositions[idx + 2] = rz;
-      this.rainPositions[idx + 3] = rx - 0.48;
-      this.rainPositions[idx + 4] = ry - 1.9;
-      this.rainPositions[idx + 5] = rz + 0.16;
+      this.rainPositions[idx + 3] = rx + rainSlantX;
+      this.rainPositions[idx + 4] = ry - rainLenY;
+      this.rainPositions[idx + 5] = rz + rainSlantZ;
     }
     const rainGeom = new THREE.BufferGeometry();
     rainGeom.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
     const rainMat = new THREE.LineBasicMaterial({
-      color: '#a8c6d4',
+      color: this.isPenHir ? '#9dc1d6' : '#a8c6d4',
       transparent: true,
-      opacity: 0.24,
+      opacity: this.isPenHir ? 0.28 : 0.24,
       depthWrite: false,
     });
     this.rainLines = new THREE.LineSegments(rainGeom, rainMat);
@@ -711,21 +785,31 @@ export class Hd2dWorldScene {
       this.disposables.push(wm);
     }
 
-    // Snap camera immediately to hero spawn framed toward tavern/quay NPCs
+    // Snap camera immediately to hero or boat position (preserving valid saved/fast-travel coords)
     this.camera.fov = 28;
     this.camera.updateProjectionMatrix();
-    const sp = map.getGameplayObjectByName('spawn_ker_ys');
-    const sx = sp ? sp.x : runtimeState.player.x;
-    const sz = sp ? sp.z : runtimeState.player.z;
+    const sp =
+      map.findFirstGameplayObject('spawn') ??
+      map.getGameplayObjectByName('spawn_ker_ys') ??
+      map.getGameplayObjectByName('spawn_pen_hir');
+    const keepPlayerPos = map.isWalkableFoot(runtimeState.player.x, runtimeState.player.z);
+    const sx = keepPlayerPos ? runtimeState.player.x : sp ? sp.x : runtimeState.player.x;
+    const sz = keepPlayerPos ? runtimeState.player.z : sp ? sp.z : runtimeState.player.z;
     const sy = map.getSampledHeightM(sx, sz);
     runtimeState.player.x = sx;
     runtimeState.player.z = sz;
     runtimeState.player.y = sy;
-    this.camTarget.set(sx, sy + 1.2, sz - 2.0);
+
+    const isBoatMode = useGameStore.getState().mode === 'EXPLORATION_BOAT';
+    const fx = isBoatMode ? runtimeState.boat.x : sx;
+    const fz = isBoatMode ? runtimeState.boat.z : sz - 2.0;
+    const fy = isBoatMode ? SEA_LEVEL_Y + 0.5 : sy;
+    const dist = isBoatMode ? 50 : 44;
+    this.camTarget.set(fx, fy + 1.2, fz);
     this.camera.position.set(
-      sx,
-      sy + 1.2 + Math.sin(CAMERA_PITCH_RAD) * 44,
-      sz - 2.0 + Math.cos(CAMERA_PITCH_RAD) * 44
+      fx,
+      fy + 1.2 + Math.sin(CAMERA_PITCH_RAD) * dist,
+      fz + Math.cos(CAMERA_PITCH_RAD) * dist
     );
     this.camera.lookAt(this.camTarget);
   }
@@ -773,16 +857,30 @@ export class Hd2dWorldScene {
   }
 
   private buildSeaHazards(): void {
-    // Whirlpools from TMJ lights_fx + SEA_HAZARDS fallback
+    // Whirlpools from TMJ lights_fx + zone-filtered SEA_HAZARDS fallback
     const wpGeom = new THREE.PlaneGeometry(1, 1);
     wpGeom.rotateX(-Math.PI / 2);
     this.disposables.push(wpGeom);
 
+    const zoneHazards = SEA_HAZARDS.filter((h) => h.zoneId === this.map.zoneId);
+    const wpUniforms = this.seaMat.uniforms.uWhirlpools.value as THREE.Vector4[];
+    wpUniforms[0].set(0, 0, 14, 0);
+    wpUniforms[1].set(0, 0, 14, 0);
+
     const wpList = this.map.lightsFx.filter((l) => l.kind === 'whirlpool');
     if (wpList.length > 0) {
-      const firstWp = wpList[0];
-      this.seaMat.uniforms.uWhirlpool.value.set(firstWp.x, firstWp.z, Math.max(12, firstWp.radius));
-      for (const wp of wpList) {
+      wpList.forEach((wp, idx) => {
+        const radius = Math.max(12, wp.radius);
+        if (idx < 2) {
+          wpUniforms[idx].set(wp.x, wp.z, radius, 1);
+        }
+        const matchedHazard = zoneHazards.find((h) => h.kind === 'whirlpool' && h.id === wp.name);
+        const spinDir =
+          matchedHazard && matchedHazard.kind === 'whirlpool'
+            ? matchedHazard.spinDir
+            : idx % 2 === 0
+              ? 1
+              : -1;
         const mat = makeWhirlpoolMaterial();
         const mesh = new THREE.Mesh(wpGeom, mat);
         const diam = Math.max(12, wp.radius * 2);
@@ -790,13 +888,17 @@ export class Hd2dWorldScene {
         mesh.position.set(wp.x, SEA_LEVEL_Y + 0.14, wp.z);
         mesh.renderOrder = 5;
         this.scene.add(mesh);
-        this.whirlpoolMeshes.push({ mesh, mat, spinDir: 1 });
+        this.whirlpoolMeshes.push({ mesh, mat, spinDir });
         this.disposables.push(mat);
-      }
+      });
     } else {
-      for (const h of SEA_HAZARDS) {
+      let slot = 0;
+      for (const h of zoneHazards) {
         if (h.kind !== 'whirlpool') continue;
-        this.seaMat.uniforms.uWhirlpool.value.set(h.x, h.z, h.radius);
+        if (slot < 2) {
+          wpUniforms[slot].set(h.x, h.z, h.radius, 1);
+          slot += 1;
+        }
         const mat = makeWhirlpoolMaterial();
         const mesh = new THREE.Mesh(wpGeom, mat);
         mesh.scale.set(h.radius * 1.4, 1, h.radius * 1.4);
@@ -808,15 +910,18 @@ export class Hd2dWorldScene {
       }
     }
 
-    // Drifting layered fog-bank cards
+    // Drifting layered fog-bank cards strictly bound to zone fog hazards
     const fogGeom = new THREE.PlaneGeometry(1, 1);
     this.disposables.push(fogGeom);
+    const zoneFogHazards = zoneHazards.filter((h): h is SeaFogBankDef => h.kind === 'fog_bank');
     const fogFx = this.map.lightsFx.filter((l) => l.kind === 'fog_bank');
     for (const fb of fogFx) {
+      const matchedFog =
+        zoneFogHazards.find((h) => h.id === fb.name) ?? zoneFogHazards[0] ?? null;
       for (let layer = 0; layer < 4; layer++) {
         const mat = new THREE.MeshBasicMaterial({
           map: this.fogCardTex,
-          color: '#8ca5af',
+          color: this.isPenHir ? '#86a2b4' : '#8ca5af',
           transparent: true,
           opacity: 0.36 - layer * 0.04,
           depthWrite: false,
@@ -839,6 +944,7 @@ export class Hd2dWorldScene {
           baseZ: fb.z + (layer % 2 === 0 ? -3.5 : 3.5),
           phase: layer * 1.57,
           radius: fb.radius,
+          hazard: matchedFog,
         });
         this.disposables.push(mat);
       }
@@ -1058,6 +1164,39 @@ export class Hd2dWorldScene {
   }
 
   private buildPickTargetsAndSpecialProps(): void {
+    const zoneForageNodes = FORAGE_NODES.filter((f) => f.zoneId === this.map.zoneId);
+    const zoneSalvageNodes = SEA_SALVAGE_NODES.filter((s) => s.zoneId === this.map.zoneId);
+    const zoneSecrets = WORLD_SECRETS.filter((s) => s.zoneId === this.map.zoneId);
+
+    const findNearestGameplayId = (
+      px: number,
+      pz: number,
+      type: 'secret' | 'salvage',
+      predicate?: (name: string, props: Record<string, string | number | boolean>) => boolean
+    ): string | null => {
+      let best: string | null = null;
+      let bestD = Infinity;
+      for (const o of this.map.gameplayObjects) {
+        if (o.type !== type) continue;
+        if (predicate && !predicate(o.name, o.properties)) continue;
+        const d = Math.hypot(o.x - px, o.z - pz);
+        if (d < bestD) {
+          bestD = d;
+          best =
+            type === 'secret'
+              ? resolveCanonicalSecretId(
+                  o.name,
+                  typeof o.properties.secretId === 'string' ? o.properties.secretId : undefined
+                )
+              : resolveCanonicalSalvageId(
+                  o.name,
+                  typeof o.properties.salvageId === 'string' ? o.properties.salvageId : undefined
+                );
+        }
+      }
+      return best;
+    };
+
     // 1. Dynamic swappable props (`cairn_intact`, `spectral_cache`, `salvage_chest`, `sea_buoy`)
     const intactEntry = this.getAtlasEntry('cairn_intact');
     const rubbleEntry = this.getAtlasEntry('cairn_rubble');
@@ -1067,26 +1206,77 @@ export class Hd2dWorldScene {
 
     for (const p of this.map.props) {
       if (p.propId === 'cairn_intact') {
-        this.cairnActor = this.createAtlasPropActor('cairn_intact', p.x, p.y, p.z, p.scale, p.flipX);
+        const actor = this.createAtlasPropActor('cairn_intact', p.x, p.y, p.z, p.scale, p.flipX);
+        if (actor) {
+          const matchedId =
+            findNearestGameplayId(p.x, p.z, 'secret', (name, props) => {
+              const sid = resolveCanonicalSecretId(
+                name,
+                typeof props.secretId === 'string' ? props.secretId : undefined
+              );
+              return sid.includes('cairn');
+            }) ??
+            zoneSecrets.find((s) => s.kind === 'fractured_cairn')?.id ??
+            p.name;
+          this.cairnActors.push({ secretId: matchedId, actor, isRubble: false });
+        }
       } else if (p.propId === 'spectral_cache') {
-        this.spectralCacheActor = this.createAtlasPropActor('spectral_cache', p.x, p.y, p.z, p.scale, p.flipX);
-        if (this.spectralCacheActor) {
-          this.spectralCacheActor.mesh.visible = false;
+        const actor = this.createAtlasPropActor('spectral_cache', p.x, p.y, p.z, p.scale, p.flipX);
+        if (actor) {
+          actor.mesh.visible = false;
+          const matchedId =
+            findNearestGameplayId(p.x, p.z, 'secret', (name, props) => {
+              const sid = resolveCanonicalSecretId(
+                name,
+                typeof props.secretId === 'string' ? props.secretId : undefined
+              );
+              return sid.includes('spectral_cache');
+            }) ??
+            zoneSecrets.find((s) => s.kind === 'spectral_cache')?.id ??
+            p.name;
+          const sDef = zoneSecrets.find((s) => s.id === matchedId);
+          this.spectralCacheActors.set(matchedId, {
+            actor,
+            lanternRevealRadius: sDef?.kind === 'spectral_cache' ? sDef.lanternRevealRadius : 14.5,
+          });
         }
       } else if (p.propId === 'salvage_chest') {
         const actor = this.createAtlasPropActor('salvage_chest', p.x, p.y, p.z, p.scale, p.flipX);
         if (actor) {
-          this.salvageActors.set('salvage_fog_chest', actor);
+          const matchedId =
+            findNearestGameplayId(p.x, p.z, 'salvage') ??
+            zoneSalvageNodes[0]?.id ??
+            resolveCanonicalSalvageId(p.name);
+          this.salvageActors.set(matchedId, actor);
         }
       } else if (p.propId === 'sea_buoy') {
-        this.buoyActor = this.createAtlasPropActor('sea_buoy', p.x, p.y, p.z, p.scale, p.flipX);
+        const actor = this.createAtlasPropActor('sea_buoy', p.x, p.y, p.z, p.scale, p.flipX);
+        if (actor) this.buoyActors.push(actor);
       }
     }
 
-    // Also add subtle thin muted ring markers for unharvested forage nodes
+    // Subtle thin muted ring markers for unharvested forage nodes
     const forageGeom = new THREE.RingGeometry(0.62, 0.70, 12);
     forageGeom.rotateX(-Math.PI / 2);
     this.disposables.push(forageGeom);
+
+    // Shared geometries for exit_zone beacon buoy & stele runic shimmer
+    const beaconOuterGeom = new THREE.RingGeometry(2.3, 2.65, 16);
+    beaconOuterGeom.rotateX(-Math.PI / 2);
+    const beaconInnerGeom = new THREE.RingGeometry(1.15, 1.45, 12);
+    beaconInnerGeom.rotateX(-Math.PI / 2);
+    const beaconDiamondGeom = new THREE.OctahedronGeometry(0.62, 0);
+    beaconDiamondGeom.scale(0.85, 1.5, 0.85);
+    const steleRingGeom = new THREE.RingGeometry(1.25, 1.45, 12);
+    steleRingGeom.rotateX(-Math.PI / 2);
+    const steleGlyphGeom = new THREE.PlaneGeometry(0.75, 1.1);
+    this.disposables.push(
+      beaconOuterGeom,
+      beaconInnerGeom,
+      beaconDiamondGeom,
+      steleRingGeom,
+      steleGlyphGeom
+    );
 
     const pickGeom = new THREE.CylinderGeometry(1.8, 1.8, 4.4, 8);
     pickGeom.translate(0, 2.2, 0);
@@ -1095,8 +1285,12 @@ export class Hd2dWorldScene {
 
     const addPick = (info: Omit<WorldPickTarget, 'pickMesh'>) => {
       const proxy = new THREE.Mesh(pickGeom, pickMat);
-      const rScale = Math.max(0.95, Math.min(2.6, info.interactRadius * 0.42));
-      proxy.scale.set(rScale, info.kind === 'exit' ? 1.5 : 1.0, rScale);
+      const rScale = Math.max(0.95, Math.min(2.8, info.interactRadius * 0.42));
+      proxy.scale.set(
+        rScale,
+        info.kind === 'exit' || info.kind === 'exit_zone' ? 1.5 : 1.0,
+        rScale
+      );
       proxy.position.set(info.x, info.y, info.z);
       proxy.userData.pickTargetId = info.id;
       this.scene.add(proxy);
@@ -1105,10 +1299,14 @@ export class Hd2dWorldScene {
     };
 
     for (const o of this.map.gameplayObjects) {
-      const y =
-        o.type === 'salvage' || o.type === 'hazard' || o.type === 'fog_bank' || o.name === 'sea_guardian_buoy'
-          ? SEA_LEVEL_Y
-          : this.map.getHeightM(o.x, o.z);
+      const isWaterObject =
+        o.type === 'salvage' ||
+        o.type === 'hazard' ||
+        o.type === 'fog_bank' ||
+        o.type === 'exit_zone' ||
+        o.name === 'sea_guardian_buoy' ||
+        o.properties.plateId === 'sea_battle';
+      const y = isWaterObject ? SEA_LEVEL_Y : this.map.getHeightM(o.x, o.z);
       const labelProp = typeof o.properties.label === 'string' ? o.properties.label : undefined;
 
       if (o.type === 'npc' && typeof o.properties.npcId === 'string') {
@@ -1139,6 +1337,114 @@ export class Hd2dWorldScene {
           interactRadius: 7.0,
           plateId: o.properties.plateId,
         });
+      } else if (o.type === 'exit_zone' && typeof o.properties.target === 'string') {
+        const targetZoneId = o.properties.target as ZoneId;
+        const beaconGroup = new THREE.Group();
+        beaconGroup.position.set(o.x, SEA_LEVEL_Y + 0.16, o.z);
+
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: '#f2b84b',
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const innerMat = new THREE.MeshBasicMaterial({
+          color: '#5bf2eb',
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const diamondMat = new THREE.MeshBasicMaterial({
+          color: '#ffd278',
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
+        });
+        const outerRing = new THREE.Mesh(beaconOuterGeom, outerMat);
+        outerRing.renderOrder = 7;
+        const innerRing = new THREE.Mesh(beaconInnerGeom, innerMat);
+        innerRing.position.y = 0.04;
+        innerRing.renderOrder = 7;
+        const diamond = new THREE.Mesh(beaconDiamondGeom, diamondMat);
+        diamond.position.y = 2.05;
+        diamond.renderOrder = 9;
+        beaconGroup.add(outerRing, innerRing, diamond);
+        this.scene.add(beaconGroup);
+        this.exitBeaconGroups.push({
+          group: beaconGroup,
+          outerRing,
+          innerRing,
+          diamond,
+          baseY: SEA_LEVEL_Y + 0.16,
+          phase: (o.x * 0.11 + o.z * 0.07) % (Math.PI * 2),
+        });
+        this.disposables.push(outerMat, innerMat, diamondMat);
+
+        addPick({
+          id: `exit_zone:${o.name}`,
+          kind: 'exit_zone',
+          name: o.name,
+          label: labelProp ?? 'Cap vers la Rade de Crozon',
+          x: o.x,
+          y: SEA_LEVEL_Y,
+          z: o.z,
+          interactRadius: 11.5,
+          targetZoneId,
+          target: o.properties.target,
+        });
+      } else if (o.type === 'stele') {
+        const steleId = String(o.properties.steleId ?? o.name) as LoreSteleId;
+        const steleDef = LORE_STELES.find((st) => st.id === steleId);
+        const sRingMat = new THREE.MeshBasicMaterial({
+          color: '#5bf2eb',
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const sRing = new THREE.Mesh(steleRingGeom, sRingMat);
+        sRing.position.set(o.x, y + 0.11, o.z);
+        sRing.renderOrder = 6;
+        this.scene.add(sRing);
+
+        const sGlyphMat = new THREE.MeshBasicMaterial({
+          color: '#7bf7f0',
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const sGlyph = new THREE.Mesh(steleGlyphGeom, sGlyphMat);
+        sGlyph.position.set(o.x, y + 2.35, o.z);
+        sGlyph.rotation.z = Math.PI / 4;
+        sGlyph.rotation.x = TILT_RAD * 0.4;
+        sGlyph.scale.set(0.45, 0.45, 1);
+        sGlyph.renderOrder = 9;
+        this.scene.add(sGlyph);
+        this.steleMarkers.push({
+          steleId,
+          ring: sRing,
+          ringMat: sRingMat,
+          glyph: sGlyph,
+          glyphMat: sGlyphMat,
+          baseY: y + 2.35,
+          phase: (o.x * 0.19 + o.z * 0.13) % (Math.PI * 2),
+        });
+        this.disposables.push(sRingMat, sGlyphMat);
+
+        addPick({
+          id: `stele:${steleId}`,
+          kind: 'stele',
+          name: o.name,
+          label: labelProp ?? steleDef?.title ?? 'Stèle ancienne',
+          x: o.x,
+          y,
+          z: o.z,
+          interactRadius: 7.0,
+          steleId,
+        });
       } else if (o.type === 'pier' && typeof o.properties.pierId === 'string') {
         addPick({
           id: `pier:${o.properties.pierId}`,
@@ -1153,7 +1459,7 @@ export class Hd2dWorldScene {
         });
       } else if (o.type === 'forage') {
         const forageId = resolveCanonicalForageId(o.name);
-        const def = FORAGE_NODES.find((f) => f.id === forageId);
+        const def = zoneForageNodes.find((f) => f.id === forageId);
         const mMat = new THREE.MeshBasicMaterial({
           color: '#88c9b8',
           transparent: true,
@@ -1184,11 +1490,15 @@ export class Hd2dWorldScene {
           o.name,
           typeof o.properties.secretId === 'string' ? o.properties.secretId : undefined
         );
+        const secretDef = zoneSecrets.find((s) => s.id === secretId);
         addPick({
           id: `secret:${secretId}`,
           kind: 'secret',
           name: o.name,
-          label: secretId === 'cairn_menhir' ? 'Cairn Fendu [R]' : 'Cache Spectrale',
+          label:
+            labelProp ??
+            secretDef?.title ??
+            (secretId.includes('cairn') ? 'Cairn Fendu [R]' : 'Cache Spectrale'),
           x: o.x,
           y,
           z: o.z,
@@ -1196,12 +1506,16 @@ export class Hd2dWorldScene {
           secretId,
         });
       } else if (o.type === 'salvage') {
-        const salvageId = o.name;
+        const salvageId = resolveCanonicalSalvageId(
+          o.name,
+          typeof o.properties.salvageId === 'string' ? o.properties.salvageId : undefined
+        );
+        const salvageDef = zoneSalvageNodes.find((s) => s.id === salvageId);
         addPick({
           id: `salvage:${salvageId}`,
           kind: 'salvage',
           name: o.name,
-          label: 'Coffre du Banc de Brume',
+          label: labelProp ?? salvageDef?.title ?? 'Coffre du Banc de Brume',
           x: o.x,
           y: SEA_LEVEL_Y,
           z: o.z,
@@ -1210,13 +1524,24 @@ export class Hd2dWorldScene {
         });
       } else if (o.type === 'encounter') {
         const encounterId =
-          typeof o.properties.encounterId === 'string' ? o.properties.encounterId : o.name;
+          typeof o.properties.encounterId === 'string'
+            ? o.properties.encounterId
+            : typeof o.properties.encounter === 'string'
+              ? o.properties.encounter
+              : o.name;
+        const siteDef = getEncounterSiteById(encounterId);
         const label =
-          encounterId === 'boss_sonneur'
+          labelProp ??
+          siteDef?.name ??
+          (encounterId === 'boss_sonneur'
             ? "Le Sonneur Englouti d'Ys"
             : encounterId === 'sea_guardian'
               ? "Bouée-Cloche d'Ys"
-              : 'Escarmouche du Dolmen';
+              : 'Escarmouche du Dolmen');
+        const resolvedPlateId =
+          typeof o.properties.plateId === 'string'
+            ? o.properties.plateId
+            : siteDef?.plateId ?? 'dolmen_combat';
         addPick({
           id: `encounter:${encounterId}`,
           kind: 'encounter',
@@ -1225,16 +1550,16 @@ export class Hd2dWorldScene {
           x: o.x,
           y,
           z: o.z,
-          interactRadius: encounterId === 'sea_guardian' ? 10.5 : 8.0,
+          interactRadius: resolvedPlateId === 'sea_battle' ? 10.5 : 8.0,
           encounterId,
-          plateId: typeof o.properties.plateId === 'string' ? o.properties.plateId : 'dolmen_combat',
+          plateId: resolvedPlateId,
         });
       } else if (o.type === 'plate' && typeof o.properties.plateId === 'string') {
         addPick({
           id: `plate:${o.properties.plateId}`,
           kind: 'plate',
           name: o.name,
-          label: 'Grand Menhir Runique',
+          label: labelProp ?? 'Grand Menhir Runique',
           x: o.x,
           y,
           z: o.z,
@@ -1242,11 +1567,18 @@ export class Hd2dWorldScene {
           plateId: o.properties.plateId,
         });
       } else if (o.type === 'vista' && typeof o.properties.plateId === 'string') {
+        const vistaLabel =
+          labelProp ??
+          (o.properties.plateId === 'cove_boat'
+            ? 'Point de vue · Anse'
+            : o.properties.plateId === 'pen_hir_cliffs'
+              ? 'Point de vue · Pen-Hir'
+              : 'Point de vue · Falaise');
         addPick({
           id: `vista:${o.properties.plateId}`,
           kind: 'vista',
           name: o.name,
-          label: o.properties.plateId === 'cove_boat' ? 'Point de vue · Anse' : 'Point de vue · Falaise',
+          label: vistaLabel,
           x: o.x,
           y,
           z: o.z,
@@ -1258,7 +1590,7 @@ export class Hd2dWorldScene {
           id: `service:${o.name}`,
           kind: 'service',
           name: o.name,
-          label: o.properties.service === 'forge' ? "Forge d'Erwan" : 'Service',
+          label: labelProp ?? (o.properties.service === 'forge' ? "Forge d'Erwan" : 'Service'),
           x: o.x,
           y,
           z: o.z,
@@ -1269,21 +1601,32 @@ export class Hd2dWorldScene {
       }
     }
 
-    // Add sea salvage bonus chest visual proxy if inside map bounds
-    const boatStartObj = this.map.getGameplayObjectByName('boat_start');
-    if (boatStartObj) {
+    // Ensure boat rests on navigable water inside this map
+    const boatStartObj =
+      this.map.findFirstGameplayObject('boat_spawn') ??
+      this.map.getGameplayObjectByName('boat_start') ??
+      this.map.getGameplayObjectByName('boat_start_pen_hir');
+    if (boatStartObj && !this.map.isNavigableBoat(runtimeState.boat.x, runtimeState.boat.z)) {
+      runtimeState.boat.x = boatStartObj.x;
+      runtimeState.boat.z = boatStartObj.z;
+      runtimeState.boat.y = SEA_LEVEL_Y;
+    } else if (boatStartObj && useGameStore.getState().mode !== 'EXPLORATION_BOAT') {
       runtimeState.boat.x = boatStartObj.x;
       runtimeState.boat.z = boatStartObj.z;
       runtimeState.boat.y = SEA_LEVEL_Y;
     }
 
-    // Add subtle thin rune marker ring on encounter/ritual spots
+    // Subtle thin rune marker ring on encounter/ritual spots
     const runeDiscGeom = new THREE.RingGeometry(1.75, 1.88, 16);
     runeDiscGeom.rotateX(-Math.PI / 2);
     this.disposables.push(runeDiscGeom);
     for (const t of this.pickTargets) {
       if (t.kind === 'encounter' || t.kind === 'plate') {
-        const isBoss = t.encounterId === 'boss_sonneur';
+        const site = t.encounterId ? getEncounterSiteById(t.encounterId) : undefined;
+        const isBoss =
+          t.encounterId === 'boss_sonneur' ||
+          site?.tier === 'boss' ||
+          site?.tier === 'shrine';
         const rMat = new THREE.MeshBasicMaterial({
           color: isBoss ? '#d97648' : '#74b8b4',
           transparent: true,
@@ -1299,28 +1642,55 @@ export class Hd2dWorldScene {
         this.disposables.push(rMat);
       }
     }
-    void SEA_SALVAGE_NODES;
-    void ALL_NPC_IDS;
+  }
+
+  private ensureHeroTexture(classId: ClassId): void {
+    if (this.heroTextures[classId] || this.heroTexLoading.has(classId) || this.disposed) return;
+    this.heroTexLoading.add(classId);
+    assetCache
+      .loadTexture(`characters/${classId}/token.webp`, { colorKind: 'srgb', pin: false })
+      .then((tex) => {
+        this.heroTexLoading.delete(classId);
+        if (this.disposed) return;
+        this.heroTextures[classId] = tex;
+        if (this.heroActor && useGameStore.getState().classId === classId) {
+          this.currentHeroClass = classId;
+          this.heroActor.material.map = tex;
+          this.heroActor.depthMat.map = tex;
+          this.heroActor.material.needsUpdate = true;
+          this.heroActor.depthMat.needsUpdate = true;
+        }
+      })
+      .catch(() => {
+        this.heroTexLoading.delete(classId);
+      });
   }
 
   private async loadDynamicTokens(): Promise<void> {
     const classId = useGameStore.getState().classId;
-    const [gardeTex, passeurTex, boatTex, ...npcTexList] = await Promise.all([
-      assetCache.loadTexture('characters/garde-menhir/token.webp', { colorKind: 'srgb', pin: true }),
-      assetCache.loadTexture('characters/passeur-ecume/token.webp', { colorKind: 'srgb', pin: true }),
+
+    // Derive zone NPCs strictly from map.gameplayObjects (zero hardcoded Crozon list!)
+    const npcPicks = this.pickTargets.filter(
+      (t): t is WorldPickTarget & { npcId: NpcId } => t.kind === 'npc' && Boolean(t.npcId)
+    );
+
+    const [activeHeroTex, boatTex, ...npcTexList] = await Promise.all([
+      assetCache.loadTexture(`characters/${classId}/token.webp`, { colorKind: 'srgb', pin: false }),
       assetCache.loadTexture('characters/boat/token.webp', { colorKind: 'srgb', pin: true }),
-      ...OUTDOOR_NPC_IDS.map((id) =>
-        assetCache.loadTexture(`npcs/${id}/token.webp`, { colorKind: 'srgb', pin: true }).catch(() => null)
+      ...npcPicks.map((pick) =>
+        assetCache
+          .loadTexture(`npcs/${pick.npcId}/token.webp`, { colorKind: 'srgb', pin: false })
+          .catch(() => null)
       ),
     ]);
 
-    this.heroTextures['garde-menhir'] = gardeTex;
-    this.heroTextures['passeur-ecume'] = passeurTex;
-    this.currentHeroClass = classId === 'garde-menhir' ? 'garde-menhir' : 'passeur-ecume';
+    if (this.disposed) return;
 
-    const startTex = this.heroTextures[this.currentHeroClass] ?? gardeTex;
+    this.heroTextures[classId] = activeHeroTex;
+    this.currentHeroClass = classId;
+
     this.heroActor = this.createTokenActor(
-      startTex,
+      activeHeroTex,
       runtimeState.player.x,
       runtimeState.player.y,
       runtimeState.player.z,
@@ -1341,15 +1711,14 @@ export class Hd2dWorldScene {
     );
     this.boatActor.mesh.name = 'boat_token';
 
-    // Spawn all 7 outdoor NPCs with crisp diegetic roast-available badge sprites
-    for (let i = 0; i < OUTDOOR_NPC_IDS.length; i++) {
-      const npcId = OUTDOOR_NPC_IDS[i];
+    // Spawn all outdoor NPCs present in this TMJ map with live roast-available badge sprites
+    for (let i = 0; i < npcPicks.length; i++) {
+      const pick = npcPicks[i];
       const tex = npcTexList[i];
-      const pick = this.pickTargets.find((t) => t.kind === 'npc' && t.npcId === npcId);
-      if (!tex || !pick) continue;
+      if (!tex) continue;
 
       const actor = this.createTokenActor(tex, pick.x, pick.y, pick.z, 1.75, 2.35, true);
-      actor.mesh.name = `npc_token_${npcId}`;
+      actor.mesh.name = `npc_token_${pick.npcId}`;
 
       const readyTex = makeNpcGlyphTexture('!', '#f4bf54');
       const doneTex = makeNpcGlyphTexture('…', '#7cd9d4');
@@ -1366,7 +1735,7 @@ export class Hd2dWorldScene {
       this.disposables.push(readyTex, doneTex, bMat);
 
       this.npcVisuals.push({
-        npcId,
+        npcId: pick.npcId,
         actor,
         badgeSprite: badge,
         badgeReadyTex: readyTex,
@@ -1404,20 +1773,25 @@ export class Hd2dWorldScene {
   }
 
   public getCairnMeshPosition(): { x: number; z: number } | null {
-    if (!this.cairnActor) return null;
-    return { x: this.cairnActor.mesh.position.x, z: this.cairnActor.mesh.position.z };
+    const first = this.cairnActors[0];
+    if (!first) return null;
+    return { x: first.actor.mesh.position.x, z: first.actor.mesh.position.z };
   }
 
-  private swapCairnToRubble(): void {
-    if (this.cairnCurrentRubble || !this.cairnActor || !this.cairnAtlasEntry) return;
-    this.cairnCurrentRubble = true;
-    const uvAttr = this.cairnActor.mesh.geometry.getAttribute('aUvRect') as THREE.BufferAttribute;
+  private swapCairnToRubble(entry: {
+    secretId: string;
+    actor: CutoutSpriteActor;
+    isRubble: boolean;
+  }): void {
+    if (entry.isRubble || !this.cairnAtlasEntry) return;
+    entry.isRubble = true;
+    const uvAttr = entry.actor.mesh.geometry.getAttribute('aUvRect') as THREE.BufferAttribute;
     const r = this.cairnAtlasEntry.rubble;
     for (let i = 0; i < 4; i++) {
       uvAttr.setXYZW(i, r.uv[0], r.uv[1], r.uv[2], r.uv[3]);
     }
     uvAttr.needsUpdate = true;
-    this.cairnActor.mesh.scale.set(r.sizeM[0], r.sizeM[1], 1);
+    entry.actor.mesh.scale.set(r.sizeM[0], r.sizeM[1], 1);
   }
 
   public update(dt: number, elapsedSec: number, activePromptTargetId: string | null): void {
@@ -1441,7 +1815,8 @@ export class Hd2dWorldScene {
     (this.scene.background as THREE.Color).copy(this.fogColorTmp);
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(this.fogColorTmp);
-    const baseDensity = 0.0078 + veilNorm * 0.0115 + runtimeState.seaFogDensity * 0.014;
+    const baseDensity =
+      (this.isPenHir ? 0.0086 : 0.0078) + veilNorm * 0.0115 + runtimeState.seaFogDensity * 0.014;
     fog.density += (baseDensity - fog.density) * Math.min(1, dt * 3.0);
 
     this.hemiLight.color.copy(this.ambColorTmp);
@@ -1449,14 +1824,19 @@ export class Hd2dWorldScene {
     this.moonLight.color.copy(this.sunColorTmp);
     this.moonLight.intensity = 1.08 - veilNorm * 0.30;
 
-    // 2. Hero class token swap & movement bob
-    const heroKey = store.classId === 'garde-menhir' ? 'garde-menhir' : 'passeur-ecume';
-    if (this.heroActor && this.currentHeroClass !== heroKey && this.heroTextures[heroKey]) {
-      this.currentHeroClass = heroKey;
-      this.heroActor.material.map = this.heroTextures[heroKey]!;
-      this.heroActor.depthMat.map = this.heroTextures[heroKey]!;
-      this.heroActor.material.needsUpdate = true;
-      this.heroActor.depthMat.needsUpdate = true;
+    // 2. Lazy hero class token swap across all 4 playable classes & movement bob
+    const heroKey = store.classId;
+    if (this.heroActor && this.currentHeroClass !== heroKey) {
+      const cached = this.heroTextures[heroKey];
+      if (cached) {
+        this.currentHeroClass = heroKey;
+        this.heroActor.material.map = cached;
+        this.heroActor.depthMat.map = cached;
+        this.heroActor.material.needsUpdate = true;
+        this.heroActor.depthMat.needsUpdate = true;
+      } else {
+        this.ensureHeroTexture(heroKey);
+      }
     }
 
     const focusX = isBoat ? runtimeState.boat.x : runtimeState.player.x;
@@ -1468,7 +1848,14 @@ export class Hd2dWorldScene {
       if (!isBoat) {
         const moveRatio = Math.min(1, runtimeState.player.speed / 6.0);
         const bob = Math.abs(Math.sin(elapsedSec * 9.5)) * 0.14 * moveRatio;
-        const dirSign = runtimeState.player.vx < -0.25 ? -1 : runtimeState.player.vx > 0.25 ? 1 : this.heroActor.flipX ? -1 : 1;
+        const dirSign =
+          runtimeState.player.vx < -0.25
+            ? -1
+            : runtimeState.player.vx > 0.25
+              ? 1
+              : this.heroActor.flipX
+                ? -1
+                : 1;
         this.heroActor.flipX = dirSign < 0;
         const curElev = this.map.getTileElevation(runtimeState.player.x, runtimeState.player.z);
         const northElev = this.map.getTileElevation(runtimeState.player.x, runtimeState.player.z - 0.9);
@@ -1489,9 +1876,11 @@ export class Hd2dWorldScene {
     // 3. Breton Rowboat swell roll/bob + wake trail
     if (this.boatActor) {
       const b = runtimeState.boat;
+      const waveScale = this.isPenHir ? 1.12 : 1.0;
       const waveY =
-        Math.sin(b.x * 0.14 + b.z * 0.09 + elapsedSec * 1.15) * 0.14 +
-        Math.cos(b.x * 0.22 - b.z * 0.19 - elapsedSec * 0.88) * 0.09;
+        (Math.sin(b.x * 0.14 + b.z * 0.09 + elapsedSec * 1.15) * 0.14 +
+          Math.cos(b.x * 0.22 - b.z * 0.19 - elapsedSec * 0.88) * 0.09) *
+        waveScale;
       const speed = Math.hypot(b.vx, b.vz);
       this.boatActor.mesh.position.set(b.x, SEA_LEVEL_Y + waveY + 0.08, b.z);
       const boatFlip = b.vx < -0.15 ? -1 : b.vx > 0.15 ? 1 : this.boatActor.flipX ? -1 : 1;
@@ -1540,7 +1929,7 @@ export class Hd2dWorldScene {
     // 5. Assign pooled dynamic PointLights to 8 nearest TMJ lights_fx
     this.updatePooledLights(focusX, focusZ, elapsedSec, store.havreUpgrades.lighthouseLit);
 
-    // 6. Sea shader uniforms, whirlpool rotation & drifting fog banks
+    // 6. Sea shader uniforms, whirlpool rotation & zone-linked drifting fog banks
     this.seaMat.uniforms.uTime.value = elapsedSec;
     this.seaMat.uniforms.uVeil.value = veilNorm;
     this.seaMat.uniforms.uFogColor.value.copy(this.fogColorTmp);
@@ -1554,11 +1943,10 @@ export class Hd2dWorldScene {
       wp.mesh.rotation.y += dt * 0.55 * wp.spinDir;
     }
 
-    const fbHazard = SEA_HAZARDS.find((h) => h.kind === 'fog_bank');
     for (let i = 0; i < this.fogCards.length; i++) {
       const fc = this.fogCards[i];
-      if (fbHazard && fbHazard.kind === 'fog_bank') {
-        const drifted = getFogBankPosition(fbHazard, elapsedSec + fc.phase * 2.0);
+      if (fc.hazard) {
+        const drifted = getFogBankPosition(fc.hazard, elapsedSec + fc.phase * 2.0);
         fc.mesh.position.x = drifted.x + Math.sin(elapsedSec * 0.25 + fc.phase) * 4.5;
         fc.mesh.position.z = drifted.z + Math.cos(elapsedSec * 0.21 + fc.phase) * 3.8;
       } else {
@@ -1589,36 +1977,55 @@ export class Hd2dWorldScene {
       }
     }
 
-    // 8. Dynamic swappable props (cairn, spectral cache, salvage chest, sea buoy, forage markers)
-    if (store.unlockedSecretIds.includes('cairn_menhir')) {
-      this.swapCairnToRubble();
-    }
-    if (this.spectralCacheActor) {
-      const revealed =
-        store.revealedSecretIds.includes('spectral_cache_chapel') ||
-        store.unlockedSecretIds.includes('spectral_cache_chapel');
-      const dCache = Math.hypot(
-        this.spectralCacheActor.mesh.position.x - focusX,
-        this.spectralCacheActor.mesh.position.z - focusZ
-      );
-      const nearWithLantern = store.lanternOn && store.lanternOil > 0 && dCache < 14.5;
-      this.spectralCacheActor.mesh.visible =
-        (revealed || nearWithLantern) && !store.unlockedSecretIds.includes('spectral_cache_chapel');
-      if (this.spectralCacheActor.mesh.visible) {
-        this.spectralCacheActor.mesh.position.y =
-          this.spectralCacheActor.baseY + Math.sin(elapsedSec * 3.0) * 0.09;
+    // 8. Dynamic swappable props (all zone cairns, spectral caches, salvage chests, sea buoys, forage, beacons, steles)
+    for (let i = 0; i < this.cairnActors.length; i++) {
+      const entry = this.cairnActors[i];
+      if (!entry.isRubble && store.unlockedSecretIds.includes(entry.secretId)) {
+        this.swapCairnToRubble(entry);
       }
     }
-    const fogChest = this.salvageActors.get('salvage_fog_chest');
-    if (fogChest) {
-      fogChest.mesh.visible = !store.claimedSeaSalvageIds.includes('salvage_fog_chest');
-      if (fogChest.mesh.visible) {
-        fogChest.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 2.0) * 0.14;
+    this.spectralCacheActors.forEach(({ actor, lanternRevealRadius }, secretId) => {
+      const unlocked = store.unlockedSecretIds.includes(secretId);
+      const revealed = store.revealedSecretIds.includes(secretId) || unlocked;
+      const dCache = Math.hypot(actor.mesh.position.x - focusX, actor.mesh.position.z - focusZ);
+      const nearWithLantern = store.lanternOn && store.lanternOil > 0 && dCache < lanternRevealRadius;
+      actor.mesh.visible = (revealed || nearWithLantern) && !unlocked;
+      if (actor.mesh.visible) {
+        actor.mesh.position.y = actor.baseY + Math.sin(elapsedSec * 3.0) * 0.09;
       }
+    });
+    this.salvageActors.forEach((actor, salvageId) => {
+      const claimed = store.claimedSeaSalvageIds.includes(salvageId as SeaSalvageId);
+      actor.mesh.visible = !claimed;
+      if (!claimed) {
+        actor.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 2.0) * 0.14;
+      }
+    });
+    for (let i = 0; i < this.buoyActors.length; i++) {
+      const buoy = this.buoyActors[i];
+      buoy.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 1.9 + 1.1 + i) * 0.18;
+      buoy.mesh.rotation.z = Math.sin(elapsedSec * 1.5 + i) * 0.09;
     }
-    if (this.buoyActor) {
-      this.buoyActor.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 1.9 + 1.1) * 0.18;
-      this.buoyActor.mesh.rotation.z = Math.sin(elapsedSec * 1.5) * 0.09;
+    for (let i = 0; i < this.exitBeaconGroups.length; i++) {
+      const bg = this.exitBeaconGroups[i];
+      const bob = Math.sin(elapsedSec * 2.0 + bg.phase) * 0.14;
+      bg.group.position.y = bg.baseY + bob;
+      bg.outerRing.rotation.z = elapsedSec * 0.45;
+      bg.outerRing.scale.setScalar(1.0 + Math.sin(elapsedSec * 2.4 + bg.phase) * 0.08);
+      bg.innerRing.rotation.z = -elapsedSec * 0.72;
+      bg.innerRing.scale.setScalar(1.0 + Math.cos(elapsedSec * 3.1 + bg.phase) * 0.1);
+      bg.diamond.rotation.y = elapsedSec * 1.1;
+      bg.diamond.position.y = 2.05 + Math.sin(elapsedSec * 2.7 + bg.phase) * 0.2;
+    }
+    for (let i = 0; i < this.steleMarkers.length; i++) {
+      const sm = this.steleMarkers[i];
+      const read = store.readSteles.includes(sm.steleId);
+      const pulse = 0.75 + Math.sin(elapsedSec * 2.6 + sm.phase) * 0.25;
+      sm.ring.rotation.z = elapsedSec * 0.28;
+      sm.ringMat.opacity = read ? 0.20 : 0.48 * pulse;
+      sm.glyph.position.y = sm.baseY + Math.sin(elapsedSec * 2.1 + sm.phase) * 0.14;
+      sm.glyph.rotation.y = elapsedSec * 0.8;
+      sm.glyphMat.opacity = read ? 0.16 : 0.58 * pulse;
     }
     this.forageMarkers.forEach((mesh, id) => {
       const harvested = store.harvestedForageIds.includes(id);
@@ -1636,11 +2043,20 @@ export class Hd2dWorldScene {
       this.interactRing.visible = true;
       this.interactRing.position.set(rt.x, rt.y + 0.14, rt.z);
       const pulse = 1.0 + Math.sin(elapsedSec * 5.0) * 0.08;
-      const baseR = rt.kind === 'encounter' || rt.kind === 'plate' ? 2.1 : 1.3;
+      const baseR =
+        rt.kind === 'exit_zone'
+          ? 2.8
+          : rt.kind === 'encounter' || rt.kind === 'plate'
+            ? 2.1
+            : 1.3;
       this.interactRing.scale.setScalar(baseR * pulse);
       this.interactRing.rotation.y = elapsedSec * 0.9;
       (this.interactRing.material as THREE.MeshBasicMaterial).color.set(
-        rt.kind === 'encounter' ? '#d98448' : rt.kind === 'secret' || rt.kind === 'vista' ? '#69c2be' : '#d8b264'
+        rt.kind === 'encounter'
+          ? '#d98448'
+          : rt.kind === 'secret' || rt.kind === 'vista' || rt.kind === 'stele'
+            ? '#69c2be'
+            : '#d8b264'
       );
     } else {
       this.interactRing.visible = false;
@@ -1666,31 +2082,41 @@ export class Hd2dWorldScene {
       this.spellRing.scale.setScalar(1.5 + t * 14.0);
       this.spellRingMat.opacity = (1.0 - t) * 0.92;
       this.spellRingMat.color.set(
-        runtimeState.overworldSpellKind === 'granit' ? '#f4c462' : '#5bf2eb'
+        runtimeState.overworldSpellKind === 'granit'
+          ? '#f4c462'
+          : runtimeState.overworldSpellKind === 'chant'
+            ? '#a9f5d8'
+            : '#5bf2eb'
       );
     } else {
       this.spellRing.visible = false;
     }
 
-    // 11. Rain streaks following camera target
-    const rainSpeed = 24 + veilNorm * 14;
+    // 11. Wind-driven rain streaks following camera target
+    const rainSpeed = (this.isPenHir ? 30 : 24) + veilNorm * 14;
+    const rainSlantX = this.isPenHir ? -0.92 : -0.48;
+    const rainLenY = this.isPenHir ? 2.15 : 1.85;
+    const rainSlantZ = this.isPenHir ? 0.30 : 0.16;
+    const rainDriftX = this.isPenHir ? -11.5 * dt : 0;
     const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < this.rainCount; i++) {
       const idx = i * 6;
       let y = this.rainPositions[idx + 1] - rainSpeed * dt;
+      let x = this.rainPositions[idx + 0] + rainDriftX;
       if (y < focusY - 4) {
         y = focusY + 26 + Math.random() * 8;
-        this.rainPositions[idx + 0] = focusX + (Math.random() - 0.5) * 68;
+        x = focusX + (Math.random() - 0.5) * 68;
         this.rainPositions[idx + 2] = focusZ + (Math.random() - 0.5) * 68;
       }
+      this.rainPositions[idx + 0] = x;
       this.rainPositions[idx + 1] = y;
-      this.rainPositions[idx + 3] = this.rainPositions[idx + 0] - 0.48;
-      this.rainPositions[idx + 4] = y - 1.85;
-      this.rainPositions[idx + 5] = this.rainPositions[idx + 2] + 0.16;
+      this.rainPositions[idx + 3] = x + rainSlantX;
+      this.rainPositions[idx + 4] = y - rainLenY;
+      this.rainPositions[idx + 5] = this.rainPositions[idx + 2] + rainSlantZ;
     }
     posAttr.needsUpdate = true;
     (this.rainLines.material as THREE.LineBasicMaterial).opacity =
-      (this.currentQuality === 'low' ? 0.16 : 0.24) + veilNorm * 0.12;
+      (this.currentQuality === 'low' ? 0.16 : this.isPenHir ? 0.28 : 0.24) + veilNorm * 0.12;
 
     // 12. Narrow-FOV oblique HD-2D camera follow (NO pointer-lock!)
     const dist = isBoat ? 50 : 44;
@@ -1700,8 +2126,8 @@ export class Hd2dWorldScene {
     this.camTarget.z += (targetZ - this.camTarget.z) * Math.min(1, dt * 6.5);
 
     const shakeMag = runtimeState.camera.shake;
-    const sx = shakeMag > 0.001 ? (Math.sin(elapsedSec * 57.0) * shakeMag) : 0;
-    const sy = shakeMag > 0.001 ? (Math.cos(elapsedSec * 63.0) * shakeMag * 0.6) : 0;
+    const sx = shakeMag > 0.001 ? Math.sin(elapsedSec * 57.0) * shakeMag : 0;
+    const sy = shakeMag > 0.001 ? Math.cos(elapsedSec * 63.0) * shakeMag * 0.6 : 0;
     runtimeState.camera.shake = Math.max(0, shakeMag - dt * 2.2);
 
     this.camDesiredPos.set(
@@ -1760,10 +2186,11 @@ export class Hd2dWorldScene {
       slot.light.visible = true;
       slot.source = src;
       slot.assignedId = src.id;
+      const elev = this.map.getTileElevation(src.x, src.z);
       const baseY =
-        src.name === 'buoy_lantern'
+        elev === 0 || src.name === 'buoy_lantern'
           ? SEA_LEVEL_Y + 3.2
-          : getElevationHeightM(this.map.getTileElevation(src.x, src.z)) + 2.6;
+          : getElevationHeightM(elev) + 2.6;
       slot.light.position.set(src.x, baseY, src.z);
       slot.light.color.set(src.color);
       const isFanal = src.name === 'fanal_beacon_fire';
@@ -1776,12 +2203,26 @@ export class Hd2dWorldScene {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.moonLight.shadow.map?.dispose();
+    this.moonLight.shadow.map = null;
     this.terrainBuild.dispose();
     this.map.dispose();
     for (let i = 0; i < this.disposables.length; i++) {
       this.disposables[i].dispose();
     }
     this.disposables = [];
+    this.cairnActors = [];
+    this.spectralCacheActors.clear();
+    this.salvageActors.clear();
+    this.buoyActors = [];
+    this.exitBeaconGroups = [];
+    this.steleMarkers = [];
+    this.forageMarkers.clear();
+    this.npcVisuals = [];
+    this.pickProxyMeshes = [];
+    this.lightCandidates = [];
+    this.heroTexLoading.clear();
     this.propInstanced = null;
     this.propMat = null;
     this.propDepthMat = null;

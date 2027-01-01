@@ -1141,13 +1141,282 @@ def audit_budgets() -> None:
     print("  ALL PAYLOAD BUDGETS PASSED!")
 
 
+def remove_interior_white_pockets(cutout: Image.Image, min_px: int = 10) -> Image.Image:
+    """Punch strictly pure-white background pockets trapped inside harps, ropes, arms, or chains."""
+    rgba = np.array(cutout, dtype=np.uint8)
+    rgb = rgba[..., :3].astype(np.float32)
+    alpha = rgba[..., 3]
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    cmax = np.max(rgb, axis=2)
+    cmin = np.min(rgb, axis=2)
+    sat = np.where(cmax > 1.0, (cmax - cmin) / np.maximum(cmax, 1.0), 0.0)
+    cand = (alpha > 20) & (lum > 240.0) & (sat < 0.055)
+    h, w = cand.shape
+    visited = np.zeros((h, w), dtype=bool)
+    ys, xs = np.nonzero(cand)
+    punched = False
+    for sy, sx in zip(ys.tolist(), xs.tolist()):
+        if visited[sy, sx]:
+            continue
+        comp = [(sy, sx)]
+        visited[sy, sx] = True
+        idx = 0
+        while idx < len(comp):
+            py, px = comp[idx]
+            idx += 1
+            for ny, nx in ((py - 1, px), (py + 1, px), (py, px - 1), (py, px + 1)):
+                if 0 <= ny < h and 0 <= nx < w and cand[ny, nx] and not visited[ny, nx]:
+                    visited[ny, nx] = True
+                    comp.append((ny, nx))
+        if len(comp) >= min_px:
+            for py, px in comp:
+                rgba[py, px, 3] = 0
+            punched = True
+    if punched:
+        rgba = edge_bleed_rgba(rgba, passes=3, alpha_thresh=18)
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+def save_webp_under_budget(
+    img: Image.Image,
+    out_path: Path,
+    max_bytes: int,
+    qualities: tuple[tuple[int, int], ...] = ((88, 90), (84, 86), (80, 82), (76, 78), (72, 74)),
+    sharp_yuv: bool = False,
+) -> tuple[int, int]:
+    """Encode WebP picking the highest quality that satisfies max_bytes."""
+    last_sz = 0
+    last_q = qualities[-1][0]
+    for q, aq in qualities:
+        last_sz = save_webp(img, out_path, quality=q, sharp_yuv=sharp_yuv, alpha_q=aq)
+        last_q = q
+        if last_sz <= max_bytes:
+            return last_sz, q
+    return last_sz, last_q
+
+
+def process_pen_hir(raw_dir: Path) -> None:
+    print("\n=== Processing Pen-Hir Extension Assets (2 Plates, 2 Heroes, 2 NPCs) ===")
+
+    # 1. Two Animated 2.5D BD Plates (1600x900 base + 800x450 fx_mask + scene.json)
+    pen_hir_scenes = [
+        {
+            "id": "pen_hir_cliffs",
+            "raw": "pen_hir_cliffs_raw",
+            "kind": "vista",
+            "palette": ["#161e24", "#394952", "#6c7a76", "#58e8df", "#ffb84d"],
+            "weather": "coastal_mist",
+            "lights": [
+                {"x": 0.137, "y": 0.543, "color": "#58e8df", "radius": 0.19, "flicker": 0.24},
+                {"x": 0.890, "y": 0.446, "color": "#ffb84d", "radius": 0.16, "flicker": 0.30},
+                {"x": 0.555, "y": 0.370, "color": "#7ec4c8", "radius": 0.18, "flicker": 0.12},
+            ],
+            "hotspots": [
+                {
+                    "id": "npc:nolwenn",
+                    "label": "Nolwenn la Vigie de l'Iroise",
+                    "poly": [[0.77, 0.28], [0.92, 0.28], [0.92, 0.56], [0.77, 0.56]],
+                    "action": "npc:nolwenn",
+                },
+                {
+                    "id": "exit:pen_hir",
+                    "label": "Sentier des Falaises de Pen-Hir",
+                    "poly": [[0.06, 0.66], [0.36, 0.66], [0.36, 0.96], [0.06, 0.96]],
+                    "action": "exit:pen_hir",
+                },
+            ],
+        },
+        {
+            "id": "pen_hir_combat",
+            "raw": "pen_hir_combat_raw",
+            "kind": "combat",
+            "palette": ["#131b20", "#2f434a", "#66746c", "#5ef4ed", "#ffb84d"],
+            "weather": "storm_sea",
+            "lights": [
+                {"x": 0.160, "y": 0.401, "color": "#5ef4ed", "radius": 0.16, "flicker": 0.25},
+                {"x": 0.655, "y": 0.320, "color": "#52e4dc", "radius": 0.21, "flicker": 0.28},
+                {"x": 0.830, "y": 0.450, "color": "#5ef4ed", "radius": 0.14, "flicker": 0.24},
+                {"x": 0.926, "y": 0.509, "color": "#ffb84d", "radius": 0.16, "flicker": 0.32},
+            ],
+            "combatSlots": {
+                "hero": [0.24, 0.79],
+                "enemies": [[0.62, 0.73], [0.49, 0.68], [0.73, 0.76]],
+            },
+        },
+    ]
+
+    for cfg in pen_hir_scenes:
+        out_dir = PUBLIC_DIR / "scenes" / cfg["id"]
+        out_dir.mkdir(parents=True, exist_ok=True)
+        im = Image.open(find_raw(raw_dir, cfg["raw"])).convert("RGB")
+        if im.size != (1600, 900):
+            im = im.resize((1600, 900), Image.Resampling.LANCZOS)
+        b_bytes = save_webp(im, out_dir / "base.webp", quality=82, sharp_yuv=True)
+
+        # Vista/combat fx_mask: boost localized cyan rune (R) & amber lantern (G) peaks cleanly
+        fx = generate_fx_mask(im, "combat" if cfg["id"] == "pen_hir_combat" else "vista", cfg["weather"], out_size=(800, 450))
+        small_rgb = np.array(im.resize((800, 450), Image.Resampling.BILINEAR), dtype=np.uint8)
+        h_deg, sat, val = rgb_to_hsv_np(small_rgb)
+        yy, xx = np.mgrid[0:450, 0:800].astype(np.float32)
+        yn, xn = yy / 450.0, xx / 800.0
+        fx_arr = np.array(fx, dtype=np.uint8).astype(np.float32)
+
+        # Crisp localized rune glow (slightly softer sat threshold for pale etched cyan on granite)
+        cyan_hue = np.clip(1.0 - np.abs(h_deg - 178.0) / 30.0, 0.0, 1.0)
+        rune_core = cyan_hue * np.clip((sat - 0.16) / 0.24, 0.0, 1.0) * np.clip((val - 0.44) / 0.30, 0.0, 1.0)
+        if cfg["id"] == "pen_hir_cliffs":
+            # Restrict rune boost tightly to left standing stone so waves stay in B channel
+            rune_roi = np.clip((0.20 - xn) / 0.04, 0.0, 1.0) * np.clip((xn - 0.08) / 0.03, 0.0, 1.0) * np.clip((yn - 0.40) / 0.05, 0.0, 1.0) * np.clip((0.68 - yn) / 0.05, 0.0, 1.0)
+            rune_core = rune_core * rune_roi
+            # Ensure central Tas de Pois bay water sparkles in B channel
+            teal_water = np.clip(1.0 - np.abs(h_deg - 190.0) / 38.0, 0.0, 1.0)
+            in_bay = np.clip((yn - 0.34) / 0.16, 0.0, 1.0) * np.clip((xn - 0.28) / 0.10, 0.0, 1.0) * np.clip((0.78 - xn) / 0.08, 0.0, 1.0)
+            bay_water = np.clip(teal_water * in_bay * (1.0 - rune_core * 0.8), 0.0, 1.0)
+            fx_arr[..., 2] = np.clip(np.maximum(fx_arr[..., 2], bay_water * 255.0), 0, 255)
+        else:
+            # Combat plate: keep runes strictly on the two menhirs + upper Tas de Pois stack
+            left_m = (xn > 0.11) & (xn < 0.21) & (yn > 0.24) & (yn < 0.56)
+            stack_m = (xn > 0.55) & (xn < 0.78) & (yn > 0.18) & (yn < 0.48)
+            right_m = (xn > 0.79) & (xn < 0.87) & (yn > 0.32) & (yn < 0.58)
+            rune_core = rune_core * (left_m | stack_m | right_m).astype(np.float32)
+
+        fx_arr[..., 0] = np.clip(np.maximum(fx_arr[..., 0], rune_core * 240.0), 0, 255)
+
+        # Crisp localized amber lantern glow
+        amber_hue = np.clip(1.0 - np.abs(h_deg - 34.0) / 26.0, 0.0, 1.0)
+        amber_core = amber_hue * np.clip((sat - 0.26) / 0.30, 0.0, 1.0) * np.clip((val - 0.55) / 0.28, 0.0, 1.0)
+        fx_arr[..., 1] = np.clip(np.maximum(fx_arr[..., 1], amber_core * 255.0), 0, 255)
+        fx = Image.fromarray(fx_arr.astype(np.uint8), mode="RGBA").filter(ImageFilter.GaussianBlur(radius=0.9))
+
+        m_bytes = save_webp(fx, out_dir / "fx_mask.webp", quality=80, alpha_q=80)
+        meta: dict[str, Any] = {
+            "id": cfg["id"],
+            "uvOrigin": "top-left",
+            "kind": cfg["kind"],
+            "palette": cfg["palette"],
+            "weather": cfg["weather"],
+            "base": "base.webp",
+            "fxMask": "fx_mask.webp",
+            "lights": cfg["lights"],
+        }
+        if "hotspots" in cfg:
+            meta["hotspots"] = cfg["hotspots"]
+        if "combatSlots" in cfg:
+            meta["combatSlots"] = cfg["combatSlots"]
+        (out_dir / "scene.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"  scene/{cfg['id']:16s}: base={b_bytes/1024:6.1f} KB, fx_mask={m_bytes/1024:5.1f} KB")
+
+    # 2. Two Reactivated Hero Sprite Packs (768x512 3x2 sheet <= 90 KB, 256x256 token <= 25 KB)
+    heroes = [
+        ("barde-tisseur", "hero_barde_tisseur_sheet_raw", "right", ["idle", "windup", "strike", "parry", "dodge", "hurt"], [1.6, 2.2], [2.4, 3.2], "cyan"),
+        ("ombrier-yeun", "hero_ombrier_yeun_sheet_v2_raw", "right", ["idle", "windup", "strike", "parry", "dodge", "hurt"], [1.6, 2.2], [2.4, 3.2], "cyan"),
+    ]
+    cell_w, cell_h = 256, 256
+    for char_id, raw_prefix, facing, pose_names, tok_size, cmb_size, glow in heroes:
+        out_dir = PUBLIC_DIR / "characters" / char_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        raw_sheet = Image.open(find_raw(raw_dir, raw_prefix))
+        raw_cells = split_grid_3x2(raw_sheet)
+
+        cutouts = []
+        for c in raw_cells:
+            cut = extract_white_bg_cutout(c, open_holes=False, preserve_glow=glow, trim=True, pad=4)
+            cut = remove_interior_white_pockets(cut, min_px=10)
+            cut = remove_border_slivers(cut, border_px=6, max_frac=0.025)
+            cutouts.append(cut)
+
+        max_dim = max(max(c.width, c.height) for c in cutouts)
+        uniform_scale = (min(cell_w, cell_h) * 0.90) / float(max(1, max_dim))
+
+        sheet_out = Image.new("RGBA", (cell_w * 3, cell_h * 2), (0, 0, 0, 0))
+        poses_meta: dict[str, Any] = {}
+        for i, (cut, pname) in enumerate(zip(cutouts, pose_names)):
+            col = i % 3
+            row = i // 3
+            nw = max(8, int(round(cut.width * uniform_scale)))
+            nh = max(8, int(round(cut.height * uniform_scale)))
+            if nw > cell_w - 8:
+                r = (cell_w - 8) / float(nw)
+                nw, nh = int(round(nw * r)), int(round(nh * r))
+            if nh > cell_h - 14:
+                r = (cell_h - 14) / float(nh)
+                nw, nh = int(round(nw * r)), int(round(nh * r))
+            pose_canvas = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+            resized = cut.resize((nw, nh), Image.Resampling.LANCZOS)
+            ox = (cell_w - nw) // 2
+            oy = cell_h - 10 - nh
+            pose_canvas.paste(resized, (ox, oy), resized)
+            pose_arr = edge_bleed_rgba(np.array(pose_canvas, dtype=np.uint8), passes=4, alpha_thresh=18)
+            sheet_out.paste(Image.fromarray(pose_arr, mode="RGBA"), (col * cell_w, row * cell_h))
+            poses_meta[pname] = {
+                "uv": [round(col / 3.0, 5), round(row / 2.0, 5), round(1.0 / 3.0, 5), 0.5]
+            }
+
+        s_bytes, s_q = save_webp_under_budget(sheet_out, out_dir / "combat_sheet.webp", 90 * 1024)
+        tok_img = fit_pose_to_cell(cutouts[0], cell_w=256, cell_h=256, bottom_margin=8, max_fill=0.92)
+        t_bytes, t_q = save_webp_under_budget(tok_img, out_dir / "token.webp", 25 * 1024)
+
+        manifest = {
+            "id": char_id,
+            "uvOrigin": "top-left",
+            "facing": facing,
+            "tokenSizeM": tok_size,
+            "combatSizeM": cmb_size,
+            "poses": poses_meta,
+        }
+        (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"  char/{char_id:16s}: token={t_bytes/1024:5.1f} KB (q={t_q}), combat_sheet={s_bytes/1024:6.1f} KB (q={s_q})")
+        assert t_bytes <= 25 * 1024, f"{char_id} token exceeds 25 KB ({t_bytes} bytes)"
+        assert s_bytes <= 90 * 1024, f"{char_id} combat_sheet exceeds 90 KB ({s_bytes} bytes)"
+
+    # 3. Two New Pen-Hir Breton NPCs (512x512 portrait <= 85 KB, 256x256 token <= 18 KB)
+    pen_hir_npcs = [
+        ("malo", "npc_portrait_malo_raw", "npc_token_malo_raw", "none"),
+        ("nolwenn", "npc_portrait_nolwenn_raw", "npc_token_nolwenn_raw", "amber"),
+    ]
+    for npc_id, p_raw_prefix, t_raw_prefix, glow in pen_hir_npcs:
+        out_dir = PUBLIC_DIR / "npcs" / npc_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        p_raw = Image.open(find_raw(raw_dir, p_raw_prefix))
+        pw, ph = p_raw.size
+        p_crop = p_raw.crop((3, 3, pw - 3, ph - 3)).convert("RGB").resize((512, 512), Image.Resampling.LANCZOS)
+        p_crop = Image.fromarray(normalize_ink_contours(np.array(p_crop, dtype=np.uint8), strength=0.20), mode="RGB")
+        p_bytes, p_q = save_webp_under_budget(
+            p_crop,
+            out_dir / "portrait.webp",
+            85 * 1024,
+            qualities=((88, 90), (84, 86), (80, 82), (76, 78), (72, 74)),
+            sharp_yuv=True,
+        )
+
+        t_raw = Image.open(find_raw(raw_dir, t_raw_prefix))
+        t_cut = extract_white_bg_cutout(t_raw, open_holes=False, preserve_glow=glow, trim=True, pad=4)
+        t_cut = remove_interior_white_pockets(t_cut, min_px=12)
+        t_cut = remove_border_slivers(t_cut, border_px=6, max_frac=0.025)
+        t_tok = fit_pose_to_cell(t_cut, cell_w=256, cell_h=256, bottom_margin=8, max_fill=0.92)
+        t_bytes, t_q = save_webp_under_budget(
+            t_tok,
+            out_dir / "token.webp",
+            18 * 1024,
+            qualities=((88, 90), (84, 86), (80, 82), (76, 78), (72, 74), (66, 70)),
+        )
+        print(f"  npc/{npc_id:10s}: portrait={p_bytes/1024:5.1f} KB (q={p_q}), token={t_bytes/1024:5.1f} KB (q={t_q})")
+        assert p_bytes <= 85 * 1024, f"{npc_id} portrait exceeds 85 KB ({p_bytes} bytes)"
+        assert t_bytes <= 18 * 1024, f"{npc_id} token exceeds 18 KB ({t_bytes} bytes)"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Process Franco-Belgian BD assets for Penn ar Bed: Crozon")
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR, help="Directory containing generated raw sheets")
+    parser.add_argument("--pen-hir-only", action="store_true", help="Only process Pen-Hir extension plates, heroes, and NPCs")
+    parser.add_argument("--pen-hir-raw-dir", type=Path, default=None, help="Directory containing raw Pen-Hir generated images")
     parser.add_argument("--audit-only", action="store_true", help="Only print payload budget audit")
     args = parser.parse_args()
 
-    if not args.audit_only:
+    if args.pen_hir_only:
+        raw_dir = args.pen_hir_raw_dir or args.raw_dir
+        process_pen_hir(raw_dir)
+    elif not args.audit_only:
         process_scenes(args.raw_dir)
         process_biome_tiles(args.raw_dir)
         process_props_atlas(args.raw_dir)

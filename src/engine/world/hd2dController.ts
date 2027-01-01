@@ -1,5 +1,14 @@
-import { getWorldRegion, type NpcId, type PierId, type PlateId } from '../../config/worldContract';
-import { SEA_HAZARDS, evaluateSeaHazardsAt } from '../../config/seaEvents';
+import {
+  LORE_STELES,
+  getWorldRegion,
+  type EncounterSiteId,
+  type LoreSteleId,
+  type PierId,
+  type PlateId,
+  type ZoneId,
+} from '../../config/worldContract';
+import { getWorldSecretById } from '../../config/worldSecrets';
+import { evaluateSeaHazardsAt } from '../../config/seaEvents';
 import { CHARACTER_CLASSES } from '../../config/classes';
 import { soundEngine } from '../audio/soundEngine';
 import {
@@ -54,6 +63,8 @@ export class Hd2dController {
   private whirlpoolCrackAcc = 0;
   private lastRegionId = '';
   private prevMode = '';
+  private prevZoneId: ZoneId;
+  private exitZoneTriggered = false;
   private prevPlayerX = 0;
   private prevPlayerZ = 0;
   private currentPromptTarget: WorldPickTarget | null = null;
@@ -68,7 +79,9 @@ export class Hd2dController {
     this.worldScene = worldScene;
     this.prevPlayerX = runtimeState.player.x;
     this.prevPlayerZ = runtimeState.player.z;
-    this.prevMode = useGameStore.getState().mode;
+    const store = useGameStore.getState();
+    this.prevMode = store.mode;
+    this.prevZoneId = map.zoneId;
     this.bindInputs();
   }
 
@@ -254,6 +267,14 @@ export class Hd2dController {
     if (t.kind === 'encounter' && t.encounterId === 'skirmish_dolmen' && s.skirmishDolmenCleared) return false;
     if (t.kind === 'encounter' && t.encounterId === 'boss_sonneur' && s.bossDefeated) return false;
     if (t.kind === 'encounter' && t.encounterId === 'sea_guardian' && s.seaGuardianCleared) return false;
+    if (t.kind === 'encounter' && t.encounterId === 'pen_hir_seal' && s.penHirCleared) return false;
+    if (
+      t.kind === 'encounter' &&
+      t.encounterId &&
+      s.purifiedWaysides.includes(t.encounterId as EncounterSiteId)
+    ) {
+      return false;
+    }
     return true;
   }
 
@@ -274,6 +295,22 @@ export class Hd2dController {
       soundEngine.playUiClick();
       if (t.npcId) store.openNpcDialogue(t.npcId);
       else store.openSanctuaryCraft('katell');
+    } else if (t.kind === 'exit_zone' && t.targetZoneId) {
+      if (this.exitZoneTriggered) return;
+      this.exitZoneTriggered = true;
+      soundEngine.playPageTurn();
+      const ok = store.travelToZone(t.targetZoneId);
+      if (!ok) this.exitZoneTriggered = false;
+    } else if (t.kind === 'stele' && t.steleId) {
+      const def = LORE_STELES.find((st) => st.id === t.steleId);
+      const alreadyRead = store.readSteles.includes(t.steleId as LoreSteleId);
+      store.markSteleRead(t.steleId as LoreSteleId);
+      soundEngine.playArcaneDiscovery(!alreadyRead);
+      if (def) {
+        store.pushToast(`${def.title} : ${def.excerpt}`, 'cyan');
+      } else {
+        store.pushToast('Stèle ancienne déchiffrée.', 'cyan');
+      }
     } else if ((t.kind === 'exit' || t.kind === 'plate' || t.kind === 'vista') && t.plateId) {
       soundEngine.playPageTurn();
       store.enterScenePlate(t.plateId as PlateId);
@@ -307,14 +344,16 @@ export class Hd2dController {
       soundEngine.playArcaneDiscovery(true);
       store.claimSeaSalvage(t.salvageId as never);
     } else if (t.kind === 'secret' && t.secretId) {
-      if (t.secretId === 'cairn_menhir') {
+      const secretDef = getWorldSecretById(t.secretId);
+      if (secretDef?.kind === 'fractured_cairn' || t.secretId.includes('cairn')) {
         store.pushToast('Brisez ce cairn fissuré avec votre sort [R] !', 'amber');
-      } else if (t.secretId === 'spectral_cache_chapel') {
-        const revealed = store.revealedSecretIds.includes('spectral_cache_chapel');
+      } else if (secretDef?.kind === 'spectral_cache' || t.secretId.includes('spectral_cache')) {
+        const revealed = store.revealedSecretIds.includes(t.secretId);
         const dist = Math.hypot(t.x - runtimeState.player.x, t.z - runtimeState.player.z);
-        if (revealed || (store.lanternOn && store.lanternOil > 0 && dist < 14)) {
+        const revealR = secretDef?.kind === 'spectral_cache' ? secretDef.lanternRevealRadius : 14;
+        if (revealed || (store.lanternOn && store.lanternOil > 0 && dist < revealR)) {
           soundEngine.playArcaneDiscovery(true);
-          store.unlockWorldSecret('spectral_cache_chapel');
+          store.unlockWorldSecret(t.secretId);
         } else {
           store.pushToast('Allumez la lanterne [F] ou lancez [R] pour révéler la cache.', 'cyan');
         }
@@ -325,6 +364,16 @@ export class Hd2dController {
         store.triggerSeaGuardianBattle();
       } else if (t.encounterId === 'boss_sonneur') {
         store.startBattle('boss', 'boss_sonneur');
+      } else if (
+        t.encounterId === 'pen_hir_sea_ambush' ||
+        t.encounterId === 'pen_hir_wayside_1' ||
+        t.encounterId === 'pen_hir_seal'
+      ) {
+        store.startBattle('pen_hir', t.encounterId as EncounterSiteId);
+      } else if (t.encounterId === 'skirmish_dolmen') {
+        store.startBattle('skirmish_dolmen', 'skirmish_dolmen');
+      } else if (t.encounterId) {
+        store.startWaysideBattle(t.encounterId as EncounterSiteId);
       } else {
         store.startBattle('skirmish_dolmen', 'skirmish_dolmen');
       }
@@ -333,6 +382,7 @@ export class Hd2dController {
 
   private castOverworldSpell(): void {
     const store = useGameStore.getState();
+    // Note: gameStore.triggerOverworldSpell() handles barde-tisseur Veil -12 calm (NO free HP heal!)
     const res = store.triggerOverworldSpell();
     if (!res.triggered) return;
 
@@ -342,32 +392,47 @@ export class Hd2dController {
     const px = runtimeState.player.x;
     const pz = runtimeState.player.z;
 
-    // 1. Shatter fractured cairn (`cairn_menhir`)
-    const cairnTarget = this.worldScene.pickTargets.find(
-      (t) => t.kind === 'secret' && t.secretId === 'cairn_menhir'
-    );
-    if (cairnTarget && !store.unlockedSecretIds.includes('cairn_menhir')) {
-      const d = Math.hypot(cairnTarget.x - px, cairnTarget.z - pz);
-      if (d <= 14.0) {
-        soundEngine.playArcaneDiscovery(true);
-        store.unlockWorldSecret('cairn_menhir');
-      }
-    }
+    for (const t of this.worldScene.pickTargets) {
+      if (t.kind !== 'secret' || !t.secretId) continue;
+      if (store.unlockedSecretIds.includes(t.secretId)) continue;
 
-    // 2. Reveal spectral cache (`spectral_cache_chapel`)
-    const cacheTarget = this.worldScene.pickTargets.find(
-      (t) => t.kind === 'secret' && t.secretId === 'spectral_cache_chapel'
-    );
-    if (cacheTarget && !store.unlockedSecretIds.includes('spectral_cache_chapel')) {
-      const d = Math.hypot(cacheTarget.x - px, cacheTarget.z - pz);
-      if (d <= 22.0) {
-        if (!store.revealedSecretIds.includes('spectral_cache_chapel')) {
-          useGameStore.setState((s) => ({
-            revealedSecretIds: [...s.revealedSecretIds, 'spectral_cache_chapel'],
-          }));
+      const secretDef = getWorldSecretById(t.secretId);
+      const d = Math.hypot(t.x - px, t.z - pz);
+
+      // 1. Shatter any nearby fractured cairn (`cairn_menhir`, `cairn_pen_hir`, etc.)
+      if (secretDef?.kind === 'fractured_cairn' || t.secretId.includes('cairn')) {
+        const shatterR =
+          secretDef?.kind === 'fractured_cairn' ? Math.max(14.0, secretDef.shatterRadius) : 14.0;
+        if (d <= shatterR) {
+          soundEngine.playArcaneDiscovery(true);
+          store.unlockWorldSecret(t.secretId);
         }
-        soundEngine.playArcaneDiscovery(false);
-        store.pushToast('Votre sort dévoile la Cache Spectrale ! Approchez [E].', 'cyan');
+      } else if (secretDef?.kind === 'spectral_cache' || t.secretId.includes('spectral_cache')) {
+        // 2. Reveal spectral cache (`spectral_cache_chapel`, `spectral_cache_pen_hir`, etc.)
+        const revealR =
+          secretDef?.kind === 'spectral_cache' ? Math.max(22.0, secretDef.spellRevealRadius) : 22.0;
+        if (d <= revealR) {
+          if (!useGameStore.getState().revealedSecretIds.includes(t.secretId)) {
+            const secretId = t.secretId;
+            useGameStore.setState((s) => ({
+              revealedSecretIds: s.revealedSecretIds.includes(secretId)
+                ? s.revealedSecretIds
+                : [...s.revealedSecretIds, secretId],
+            }));
+          }
+          // Ombrier du Yeun [R] instant spectral cache reveal + unlock with +1 Essence class bonus
+          if (
+            store.classId === 'ombrier-yeun' &&
+            secretDef?.favoredClassId === 'ombrier-yeun' &&
+            secretDef.favoredInstantReveal
+          ) {
+            soundEngine.playArcaneDiscovery(true);
+            store.unlockWorldSecret(t.secretId);
+          } else {
+            soundEngine.playArcaneDiscovery(false);
+            store.pushToast('Votre sort dévoile la Cache Spectrale ! Approchez [E].', 'cyan');
+          }
+        }
       }
     }
   }
@@ -425,7 +490,7 @@ export class Hd2dController {
     const jumped =
       Math.hypot(runtimeState.player.x - this.prevPlayerX, runtimeState.player.z - this.prevPlayerZ) > 5.0;
 
-    if (mode !== this.prevMode || jumped) {
+    if (mode !== this.prevMode || this.map.zoneId !== this.prevZoneId || jumped) {
       this.currentPromptTarget = null;
       this.moveGoal = null;
       this.activeHoverTarget = null;
@@ -435,6 +500,7 @@ export class Hd2dController {
         store.setInteractPrompt(null);
       }
       this.prevMode = mode;
+      this.prevZoneId = this.map.zoneId;
     }
     this.prevPlayerX = runtimeState.player.x;
     this.prevPlayerZ = runtimeState.player.z;
@@ -567,8 +633,8 @@ export class Hd2dController {
       }
     }
 
-    // Evaluate sea hazards (whirlpool & fog bank)
-    evaluateSeaHazardsAt(b.x, b.z, elapsedSec, this.hazardSample);
+    // Evaluate zone-filtered sea hazards (whirlpool & fog bank)
+    evaluateSeaHazardsAt(b.x, b.z, elapsedSec, this.hazardSample, this.map.zoneId);
     runtimeState.seaFogDensity = this.hazardSample.fogDensity;
 
     // Also evaluate TMJ whirlpool pull if closer
@@ -617,6 +683,23 @@ export class Hd2dController {
     if (speed > 0.4) {
       b.yaw = Math.atan2(b.vx, b.vz);
       b.facing = b.yaw;
+    }
+
+    // Boat proximity trigger for sea-lane exit_zone beacons (e.g. Pen-Hir -> Crozon return)
+    if (!this.exitZoneTriggered) {
+      for (const t of this.worldScene.pickTargets) {
+        if (t.kind !== 'exit_zone' || !t.targetZoneId) continue;
+        if (Math.hypot(t.x - b.x, t.z - b.z) <= 6.2) {
+          this.exitZoneTriggered = true;
+          soundEngine.playPageTurn();
+          const ok = store.travelToZone(t.targetZoneId);
+          if (!ok) {
+            this.exitZoneTriggered = false;
+          } else {
+            return;
+          }
+        }
+      }
     }
 
     // Whirlpool bilge shipping & plank crack
@@ -673,7 +756,6 @@ export class Hd2dController {
         store.triggerSoftShipwreck();
       }
     }
-    void SEA_HAZARDS;
   }
 
   private updateAtmosphereAndPrompts(dt: number, elapsedSec: number): void {
@@ -683,7 +765,7 @@ export class Hd2dController {
     const pz = isBoat ? runtimeState.boat.z : runtimeState.player.z;
 
     // 1. Region discovery & ambience mixing
-    const region = getWorldRegion('crozon_rade', px, pz);
+    const region = getWorldRegion(this.map.zoneId, px, pz);
     if (region.id !== this.lastRegionId) {
       this.lastRegionId = region.id;
       store.discoverRegion(region.id);
@@ -691,7 +773,7 @@ export class Hd2dController {
     }
 
     // 2. Veil pressure & lantern oil economy
-    const inKerYs = region.id === 'hamlet' && !isBoat;
+    const inKerYs = this.map.zoneId === 'crozon_rade' && region.id === 'hamlet' && !isBoat;
     if (inKerYs) {
       if (store.veilPressure > 0) {
         store.adjustVeilPressure(-dt * 4.5);
@@ -716,8 +798,15 @@ export class Hd2dController {
     for (let i = 0; i < this.worldScene.pickTargets.length; i++) {
       const t = this.worldScene.pickTargets[i];
       if (!this.isTargetCurrentlyVisible(t)) continue;
-      // In boat, allow piers, salvage, and sea encounters; ignore land NPCs/forage
-      if (isBoat && t.kind !== 'pier' && t.kind !== 'salvage' && t.encounterId !== 'sea_guardian') {
+      // In boat, allow piers, salvage, exit_zone beacons, and sea_battle encounters
+      if (
+        isBoat &&
+        t.kind !== 'pier' &&
+        t.kind !== 'salvage' &&
+        t.kind !== 'exit_zone' &&
+        t.plateId !== 'sea_battle' &&
+        t.encounterId !== 'sea_guardian'
+      ) {
         continue;
       }
       const d = Math.hypot(t.x - px, t.z - pz);
@@ -743,9 +832,15 @@ export class Hd2dController {
               ? 'Parler / Joute verbale'
               : best.kind === 'encounter'
                 ? 'Engager le combat'
-                : best.kind === 'exit'
-                  ? 'Entrer'
-                  : undefined;
+                : best.kind === 'exit_zone'
+                  ? "Lever l'ancre"
+                  : best.kind === 'stele'
+                    ? best.steleId && store.readSteles.includes(best.steleId)
+                      ? 'Relire la stèle'
+                      : 'Lire la stèle'
+                    : best.kind === 'exit'
+                      ? 'Entrer'
+                      : undefined;
         const prompt: InteractPrompt = { id: best.id, label: best.label, sublabel: sub };
         store.setInteractPrompt(prompt);
       } else {

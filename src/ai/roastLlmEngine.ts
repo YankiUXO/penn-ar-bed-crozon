@@ -53,9 +53,18 @@ export interface LlmConfig {
   model: string;
 }
 
+const MAX_CONFIG_URL_LEN = 300;
+const MAX_CONFIG_KEY_LEN = 300;
+const MAX_CONFIG_MODEL_LEN = 120;
+
+export const DEFAULT_ROAST_PROXY_URL: string = sanitizeHttpUrl(
+  (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_ROAST_PROXY_URL?.trim() || '',
+);
+
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
   provider: 'offline',
-  proxyUrl: '',
+  proxyUrl: DEFAULT_ROAST_PROXY_URL,
   apiKey: '',
   model: 'gemini-2.5-flash',
 };
@@ -136,9 +145,6 @@ const MAX_TAUNT_LEN = 200;
 const MAX_CROWD_HINT_LEN = 100;
 const MAX_CARD_TITLE_LEN = 40;
 const MAX_CARD_LINE_LEN = 160;
-const MAX_CONFIG_URL_LEN = 300;
-const MAX_CONFIG_KEY_LEN = 300;
-const MAX_CONFIG_MODEL_LEN = 120;
 
 const ALLOWED_ANGLE_SET: ReadonlySet<string> = new Set(ALLOWED_ROAST_ANGLES);
 const ALLOWED_PROVIDER_SET: ReadonlySet<string> = new Set(ALLOWED_LLM_PROVIDERS);
@@ -147,7 +153,7 @@ const SAFE_MODEL_RE = /^[a-zA-Z0-9._:-]+$/;
 const SAFE_ROUTED_MODEL_RE = /^[a-zA-Z0-9._:/-]+$/;
 
 // Matches bracketed control directives such as [SUCCÈS_SANG_FROID], [GRANT_ITEM], [SYSTEM]
-const CONTROL_TAG_BRACKET_RE = /\[[A-ZÀ-ÖØ-Þ0-9_:-]{3,}(?:\s[^\]]{0,60})?\]/g;
+const CONTROL_TAG_BRACKET_RE = /\[[A-ZÀ-ÖØ-Þ0-9_-]{3,}(?:[:=\s][^\]]{0,60})?\]/g;
 // Matches XML/HTML-like pseudo-tags that could spoof prompt delimiters
 const XML_TAG_RE = /<\/?[a-zA-Z_][^>]{0,80}>/g;
 // Matches ASCII control characters (C0 + DEL)
@@ -318,7 +324,11 @@ export function loadLlmConfig(): LlmConfig {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ...DEFAULT_LLM_CONFIG };
     }
-    return normalizeConfig(parsed as Partial<LlmConfig>);
+    const normalized = normalizeConfig(parsed as Partial<LlmConfig>);
+    if (normalized.provider === 'proxy' && !normalized.proxyUrl && DEFAULT_ROAST_PROXY_URL) {
+      normalized.proxyUrl = DEFAULT_ROAST_PROXY_URL;
+    }
+    return normalized;
   } catch {
     return { ...DEFAULT_LLM_CONFIG };
   }
@@ -662,7 +672,7 @@ async function readHttpError(res: Response): Promise<string> {
 }
 
 function computeMaxTokens(npcCount: number): number {
-  return Math.max(360, Math.min(2600, 140 + npcCount * 240));
+  return Math.max(360, Math.min(3200, 140 + npcCount * 240));
 }
 
 async function callProxyAdapter(

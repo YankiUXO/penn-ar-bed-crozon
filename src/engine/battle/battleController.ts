@@ -355,22 +355,35 @@ export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
   ],
 ];
 
+function isPenHirEncounter(
+  encounterKind: BattleEncounterKind,
+  waysideSiteId?: EncounterSiteId | null
+): boolean {
+  return (
+    encounterKind === 'pen_hir' ||
+    waysideSiteId === 'pen_hir_seal' ||
+    waysideSiteId === 'pen_hir_wayside_1'
+  );
+}
+
 function getEnemyIntentPool(
   slotIndex: number,
   encounterKind: BattleEncounterKind,
-  archetypeId?: BattleEnemyState['archetypeId']
+  archetypeId?: BattleEnemyState['archetypeId'],
+  waysideSiteId?: EncounterSiteId | null
 ): EnemyIntentDef[] {
+  if (isPenHirEncounter(encounterKind, waysideSiteId)) {
+    return PEN_HIR_INTENT_POOLS[slotIndex % PEN_HIR_INTENT_POOLS.length];
+  }
   if (archetypeId === 'hurleur_voile') return HURLEUR_INTENTS;
   if (archetypeId === 'garde_cairn') return GARDE_CAIRN_INTENTS;
   if (archetypeId === 'lame_brume') return LAME_BRUME_INTENTS;
   const source =
-    encounterKind === 'pen_hir'
-      ? PEN_HIR_INTENT_POOLS
-      : encounterKind === 'yeun_elez'
-        ? YEUN_ELEZ_INTENT_POOLS
-        : encounterKind === 'roch_ruz'
-          ? ROCH_RUZ_INTENT_POOLS
-          : ENEMY_INTENT_POOLS;
+    encounterKind === 'yeun_elez'
+      ? YEUN_ELEZ_INTENT_POOLS
+      : encounterKind === 'roch_ruz'
+        ? ROCH_RUZ_INTENT_POOLS
+        : ENEMY_INTENT_POOLS;
   return source[slotIndex % source.length];
 }
 
@@ -489,7 +502,8 @@ function resolveEnemyIntentDef(
   turnNumber: number,
   bossPhase: 1 | 2,
   encounterKind: BattleEncounterKind,
-  lameBrumeChain = false
+  lameBrumeChain = false,
+  waysideSiteId?: EncounterSiteId | null
 ): EnemyIntentDef {
   let base: EnemyIntentDef;
   if (enemy.isBoss) {
@@ -498,7 +512,12 @@ function resolveEnemyIntentDef(
       pool.find((p) => p.name === enemy.intentName) ??
       pool[Math.max(0, turnNumber - 1) % pool.length];
   } else {
-    const pool = getEnemyIntentPool(enemy.slotIndex, encounterKind, enemy.archetypeId);
+    const pool = getEnemyIntentPool(
+      enemy.slotIndex,
+      encounterKind,
+      enemy.archetypeId,
+      waysideSiteId
+    );
     base =
       pool.find((p) => p.name === enemy.intentName) ??
       pool[(Math.max(0, turnNumber - 1) + enemy.slotIndex) % pool.length];
@@ -2512,7 +2531,8 @@ class BattleController {
       } else {
         // Solo Hurleur hexes & marks the player
         const desiredAff: AfflictionId =
-          battle.encounterKind === 'pen_hir' || battle.encounterKind === 'sea_guardian'
+          isPenHirEncounter(battle.encounterKind, battle.waysideSiteId) ||
+          battle.encounterKind === 'sea_guardian'
             ? 'brulure_sel'
             : 'froid_marais';
         if (!nextAfflictions.includes(desiredAff)) {
@@ -2662,7 +2682,8 @@ class BattleController {
           const pool = getEnemyIntentPool(
             e.slotIndex,
             battle.encounterKind,
-            e.archetypeId
+            e.archetypeId,
+            battle.waysideSiteId
           );
           intent = pool[(nextTurn - 1 + e.slotIndex) % pool.length];
         }
@@ -2818,7 +2839,8 @@ class BattleController {
       battle.turnNumber,
       battle.bossPhase,
       battle.encounterKind,
-      chainActive
+      chainActive,
+      battle.waysideSiteId
     );
     this.currentEnemyParryableBeats = intentDef.beatKinds.filter(
       (k) => k === 'parryable'
@@ -2863,7 +2885,8 @@ class BattleController {
       battle.turnNumber,
       battle.bossPhase,
       battle.encounterKind,
-      this.currentEnemyChainActive
+      this.currentEnemyChainActive,
+      battle.waysideSiteId
     );
     const totalBeats = intentDef.beats;
     const attackKind: BattleAttackKind =
@@ -3172,8 +3195,15 @@ class BattleController {
         ? getEncounterSiteById(battle.waysideSiteId)
         : undefined;
 
+    const isPenHirSubEncounter =
+      encounterKind === 'pen_hir' &&
+      Boolean(battle.waysideSiteId && battle.waysideSiteId !== 'pen_hir_seal');
+    const isPenHirSeal =
+      battle.waysideSiteId === 'pen_hir_seal' ||
+      (encounterKind === 'pen_hir' && !battle.waysideSiteId);
+
     const firstClear =
-      encounterKind === 'wayside' && battle.waysideSiteId
+      (encounterKind === 'wayside' || isPenHirSubEncounter) && battle.waysideSiteId
         ? !store.purifiedWaysides.includes(battle.waysideSiteId)
         : encounterKind === 'boss'
           ? !store.bossDefeated
@@ -3181,7 +3211,7 @@ class BattleController {
             ? !store.seaGuardianCleared
             : encounterKind === 'barrow'
               ? !store.barrowCleared
-              : encounterKind === 'pen_hir'
+              : isPenHirSeal
                 ? !store.penHirCleared
                 : encounterKind === 'yeun_elez'
                   ? !store.yeunElezCleared
@@ -3193,7 +3223,7 @@ class BattleController {
     let essenceYsGained = 0;
     let droppedConsumables: ConsumableId[] = [];
     if (firstClear) {
-      if (encounterKind === 'wayside' && waysideSite) {
+      if ((encounterKind === 'wayside' || isPenHirSubEncounter) && waysideSite) {
         xpGained = waysideSite.xpReward;
         essenceYsGained = waysideSite.essenceYs;
         droppedConsumables = [];
@@ -3207,9 +3237,9 @@ class BattleController {
       } else if (encounterKind === 'barrow') {
         xpGained = XP_REWARDS.shrineBarrow;
         essenceYsGained = 2;
-      } else if (encounterKind === 'pen_hir') {
-        xpGained = XP_REWARDS.shrinePenHir;
-        essenceYsGained = 2;
+      } else if (isPenHirSeal) {
+        xpGained = waysideSite?.xpReward ?? XP_REWARDS.shrinePenHir;
+        essenceYsGained = waysideSite?.essenceYs ?? 2;
       } else if (encounterKind === 'yeun_elez') {
         xpGained = XP_REWARDS.shrineYeunElez;
         essenceYsGained = 2;
@@ -3223,7 +3253,7 @@ class BattleController {
     }
 
     if (
-      encounterKind === 'pen_hir' &&
+      isPenHirSeal &&
       !store.xpClaimedBounties.includes('bounty_pen_hir')
     ) {
       xpGained += XP_REWARDS.bountyCompleted;
@@ -3263,11 +3293,13 @@ class BattleController {
       callout: this.nextCallout(
         isBoss
           ? "VICTOIRE — LE SONNEUR ENGLOUTI EST BANNI !"
-          : encounterKind === 'sea_guardian'
-            ? "VICTOIRE — LA VIGIE DES ABYSSES S'EFFONDRE !"
-            : waysideSite
-              ? `VICTOIRE — ${waysideSite.name.toUpperCase()} !`
-              : 'VICTOIRE — SPECTRES BANNIS !',
+          : isPenHirSeal
+            ? 'VICTOIRE — SCEAU DE PEN-HIR BRISÉ !'
+            : encounterKind === 'sea_guardian'
+              ? "VICTOIRE — LA VIGIE DES ABYSSES S'EFFONDRE !"
+              : waysideSite
+                ? `VICTOIRE — ${waysideSite.name.toUpperCase()} !`
+                : 'VICTOIRE — SPECTRES BANNIS !',
         'gold'
       ),
       cameraCue: 'wide_dramatic',
@@ -3786,7 +3818,10 @@ class BattleController {
             let nextMarkedTurns = activeBattle.playerMarkedTurns;
             if (enemy?.archetypeId === 'hurleur_voile') {
               const desiredAff: AfflictionId =
-                activeBattle.encounterKind === 'pen_hir' ||
+                isPenHirEncounter(
+                  activeBattle.encounterKind,
+                  activeBattle.waysideSiteId
+                ) ||
                 activeBattle.encounterKind === 'sea_guardian' ||
                 enemy.slotIndex === 0
                   ? 'brulure_sel'
@@ -3992,7 +4027,9 @@ export function startEncounterBattle(
   arg: boolean | BattleEncounterKind,
   waysideSiteId?: EncounterSiteId
 ): void {
-  useGameStore.getState().startBattle(arg, waysideSiteId);
+  const resolvedSiteId =
+    waysideSiteId ?? (arg === 'pen_hir' ? 'pen_hir_seal' : undefined);
+  useGameStore.getState().startBattle(arg, resolvedSiteId);
 }
 
 export const battleController = new BattleController();

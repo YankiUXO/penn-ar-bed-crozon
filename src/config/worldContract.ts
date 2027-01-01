@@ -28,7 +28,9 @@ export type PlateId =
   | 'cliff_menhir'
   | 'ritual_menhir'
   | 'dolmen_combat'
-  | 'sea_battle';
+  | 'sea_battle'
+  | 'pen_hir_cliffs'
+  | 'pen_hir_combat';
 
 export type NpcId =
   | 'yann'
@@ -40,12 +42,16 @@ export type NpcId =
   | 'rozenn'
   | 'corentin'
   | 'gwenola'
+  | 'malo'
+  | 'nolwenn'
   | 'ronan';
 
 export type PierId =
   | 'pier_ker_ys'
   | 'pier_chapel'
   | 'pier_menhir'
+  | 'pier_pen_hir'
+  | 'pier_tas_pois'
   | (string & {});
 
 export type FastTravelId =
@@ -54,6 +60,7 @@ export type FastTravelId =
   | 'chapel_landing'
   | 'menhir_landing'
   | 'pen_hir_landing'
+  | 'pen_hir_promontory'
   | 'yeun_elez_cairn'
   | 'brasparts_parvis'
   | 'roch_ruz_summit';
@@ -72,6 +79,8 @@ export type EncounterSiteId =
   | 'skirmish_dolmen'
   | 'boss_sonneur'
   | 'sea_guardian'
+  | 'pen_hir_sea_ambush'
+  | 'pen_hir_wayside_1'
   | 'pen_hir_seal'
   | 'yeun_elez_seal'
   | 'roch_ruz_seal'
@@ -111,6 +120,8 @@ export type AnchorId =
   | 'npc_gwenola'
   | 'npc_gwenole'
   | 'npc_loic'
+  | 'npc_malo'
+  | 'npc_nolwenn'
   | 'npc_ronan'
   | 'pier_chapel'
   | 'cove_boat_vista'
@@ -131,6 +142,25 @@ export type AnchorId =
   | 'fog_bank_east'
   | 'salvage_fog_chest'
   | 'sea_guardian_buoy'
+  | 'spawn_pen_hir'
+  | 'pier_pen_hir'
+  | 'boat_start_pen_hir'
+  | 'sea_lane_crozon'
+  | 'forage_pen_hir_salt'
+  | 'pier_tas_pois'
+  | 'forage_pen_hir_heather'
+  | 'forage_pen_hir_peat'
+  | 'cairn_pen_hir'
+  | 'spectral_cache_pen_hir'
+  | 'stele_pen_hir_gale'
+  | 'pen_hir_vista'
+  | 'pen_hir_wayside_1'
+  | 'pen_hir_seal'
+  | 'pen_hir_sea_ambush'
+  | 'whirlpool_tas_pois_1'
+  | 'whirlpool_tas_pois_2'
+  | 'fog_bank_pen_hir'
+  | 'salvage_pen_hir_abyss'
   | 'pen_hir_encounter'
   | 'yeun_elez_encounter'
   | 'roch_ruz_encounter'
@@ -187,7 +217,7 @@ export interface EncounterSiteDef {
   zoneId: ZoneId;
   x: number;
   z: number;
-  plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle'>;
+  plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'>;
   tier: 'wayside' | 'shrine' | 'boss';
   enemies: ReadonlyArray<EnemyArchetypeId>;
   xpReward: number;
@@ -269,7 +299,7 @@ export const WORLD_REGIONS: Record<WorldRegionId, WorldRegionDef> = {
   pen_hir: {
     id: 'pen_hir',
     title: 'Pointe de Pen-Hir',
-    subtitle: 'Tas de Pois et falaises hurlantes (Post-Slice)',
+    subtitle: "Tas de Pois, chenal d'Iroise et falaises hurlantes",
     defaultAmbience: { hearth: 0, creek: 0, coast: 1.15, bog: 0, insideShelter: false },
   },
   yeun_elez: {
@@ -299,6 +329,8 @@ export const PLATE_AMBIENCE: Record<PlateId, AmbienceProfile> = {
   ritual_menhir: { hearth: 0, creek: 0, coast: 0.8, bog: 0.3, insideShelter: false },
   dolmen_combat: { hearth: 0, creek: 0, coast: 0.72, bog: 0.28, insideShelter: false },
   sea_battle: { hearth: 0, creek: 0, coast: 1.15, bog: 0.08, insideShelter: false },
+  pen_hir_cliffs: { hearth: 0, creek: 0, coast: 1.12, bog: 0.05, insideShelter: false },
+  pen_hir_combat: { hearth: 0, creek: 0, coast: 1.18, bog: 0.14, insideShelter: false },
 };
 
 export const ZONES: Record<ZoneId, ZoneDef> = {
@@ -357,13 +389,35 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     title: 'Pointe de Pen-Hir',
     subtitle: "Chenal des Tas de Pois — Sceau de l'Iroise",
     regionId: 'pen_hir',
-    playable: false,
-    lockedReason: "Brisez le Sonneur Englouti d'Ys pour ouvrir la passe maritime vers Pen-Hir.",
+    playable: true,
     mapFile: 'maps/pen_hir.tmj',
     bounds: { minX: 0, maxX: 160, minZ: 0, maxZ: 160 },
     parchmentRect: { u0: 0.08, v0: 0.48, u1: 0.24, v1: 0.66 },
     anchors: {
-      pen_hir_encounter: { id: 'pen_hir_encounter', x: 80, z: 72, label: 'Gardiens de Pen-Hir' },
+      // East Sheltered Landing (elev 1–2)
+      spawn_pen_hir: { id: 'spawn_pen_hir', x: 122, z: 118, facing: -0.65, label: 'Débarcadère de Pen-Hir' },
+      pier_pen_hir: { id: 'pier_pen_hir', x: 102, z: 118, facing: -1.5, label: 'Cale de Pen-Hir' },
+      boat_start_pen_hir: { id: 'boat_start_pen_hir', x: 92, z: 118, facing: -1.6, label: "Barque de l'Iroise" },
+      sea_lane_crozon: { id: 'sea_lane_crozon', x: 92, z: 138, facing: 1.5, label: 'Passe de Crozon' },
+      npc_malo: { id: 'npc_malo', x: 114, z: 126, label: 'Malo le Naufrageur' },
+      npc_nolwenn: { id: 'npc_nolwenn', x: 142, z: 106, label: "Nolwenn la Vigie de l'Iroise" },
+      forage_pen_hir_salt: { id: 'forage_pen_hir_salt', x: 126, z: 142, label: 'Sel de la Cale de Pen-Hir' },
+      // West Exposed Tas de Pois Channel (elev 0 water)
+      whirlpool_tas_pois_1: { id: 'whirlpool_tas_pois_1', x: 58, z: 102, label: 'Tourbillon du Tas de Pois Nord' },
+      whirlpool_tas_pois_2: { id: 'whirlpool_tas_pois_2', x: 28, z: 126, label: 'Gouffre des Aiguilles' },
+      fog_bank_pen_hir: { id: 'fog_bank_pen_hir', x: 64, z: 134, label: 'Brume des Tas de Pois' },
+      salvage_pen_hir_abyss: { id: 'salvage_pen_hir_abyss', x: 66, z: 136, label: 'Épave des Abysses de Pen-Hir' },
+      pen_hir_sea_ambush: { id: 'pen_hir_sea_ambush', x: 42, z: 86, label: 'Embuscade des Tas de Pois' },
+      // North-Central & NW Sheer Promontory (elev 1→4)
+      pier_tas_pois: { id: 'pier_tas_pois', x: 74, z: 66, facing: -2.2, label: 'Cale des Tas de Pois' },
+      forage_pen_hir_heather: { id: 'forage_pen_hir_heather', x: 90, z: 26, label: 'Bruyère de Pen-Hir' },
+      forage_pen_hir_peat: { id: 'forage_pen_hir_peat', x: 58, z: 14, label: 'Tourbe de la Falaise' },
+      cairn_pen_hir: { id: 'cairn_pen_hir', x: 30, z: 18, label: 'Cairn Écroulé de Pen-Hir' },
+      spectral_cache_pen_hir: { id: 'spectral_cache_pen_hir', x: 82, z: 14, label: 'Cache Spectrale de la Vigie' },
+      stele_pen_hir_gale: { id: 'stele_pen_hir_gale', x: 62, z: 26, label: 'Bornage de Pen-Hir' },
+      pen_hir_vista: { id: 'pen_hir_vista', x: 30, z: 30, label: 'Panorama des Tas de Pois' },
+      pen_hir_wayside_1: { id: 'pen_hir_wayside_1', x: 78, z: 30, label: 'Garde du Sentier des Falaises' },
+      pen_hir_seal: { id: 'pen_hir_seal', x: 46, z: 22, label: 'Sceau de Pen-Hir' },
     },
   },
   yeun_elez: {
@@ -466,24 +520,61 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
       "Ancrée au nord de la rade, la bouée-cloche sonne toute seule lorsque l'écume bleuit sous les grains d'ouest.",
     playableInSlice: true,
   },
-  // Post-slice seals & wayside sites (locked behind sea lanes)
+  // Playable Pen-Hir Expansion encounters (unlocked via sea lane after boss_sonneur)
+  {
+    id: 'pen_hir_sea_ambush',
+    name: 'Embuscade des Tas de Pois',
+    subtitle: 'Chenal des Tas de Pois · Rencontre maritime',
+    regionId: 'open_sea',
+    zoneId: 'pen_hir',
+    x: 42,
+    z: 86,
+    plateId: 'sea_battle',
+    tier: 'wayside',
+    enemies: ['hurleur_voile', 'lame_brume'],
+    xpReward: 130,
+    essenceYs: 2,
+    afflictionId: 'brulure_sel',
+    loreExcerpt:
+      "Entre les aiguilles de grès des Tas de Pois, la houle porte deux spectres d'écume à l'affût des barques égarées.",
+    playableInSlice: true,
+  },
+  {
+    id: 'pen_hir_wayside_1',
+    name: 'Garde du Sentier des Falaises',
+    subtitle: 'Pointe de Pen-Hir · Avant-poste du promontoire',
+    regionId: 'pen_hir',
+    zoneId: 'pen_hir',
+    x: 78,
+    z: 30,
+    plateId: 'pen_hir_combat',
+    tier: 'wayside',
+    enemies: ['garde_cairn', 'lame_brume'],
+    xpReward: 145,
+    essenceYs: 2,
+    afflictionId: 'carapace_quartz',
+    loreExcerpt:
+      "À mi-pente de la falaise hurlante, une sentinelle de grès et une lame de brume barrent l'accès à la crête.",
+    playableInSlice: true,
+  },
   {
     id: 'pen_hir_seal',
     name: 'Gardiens de Pen-Hir',
     subtitle: "Pointe de Pen-Hir · Sceau de l'Iroise",
     regionId: 'pen_hir',
     zoneId: 'pen_hir',
-    x: 80,
-    z: 72,
-    plateId: 'dolmen_combat',
+    x: 46,
+    z: 22,
+    plateId: 'pen_hir_combat',
     tier: 'shrine',
-    enemies: ['garde_cairn', 'lame_brume', 'hurleur_voile'],
-    xpReward: 160,
-    essenceYs: 3,
+    enemies: ['garde_cairn', 'hurleur_voile', 'lame_brume'],
+    xpReward: 210,
+    essenceYs: 4,
     afflictionId: 'carapace_quartz',
-    loreExcerpt: "Face aux Tas de Pois, les sentinelles de sel verrouillent le premier sceau du Finistère.",
-    playableInSlice: false,
+    loreExcerpt: "Face aux Tas de Pois, trois sentinelles de sel et de brume verrouillent le premier sceau du Finistère.",
+    playableInSlice: true,
   },
+  // Post-slice seals & wayside sites (locked behind sea lanes)
   {
     id: 'yeun_elez_seal',
     name: 'Gouffre du Youdig',
@@ -708,13 +799,15 @@ export const LORE_STELES: ReadonlyArray<LoreSteleDef> = [
   {
     id: 'stele_pen_hir_gale',
     title: 'Bornage de Pen-Hir',
-    subtitle: 'Pointe de Pen-Hir · Post-Slice',
+    subtitle: "Pointe de Pen-Hir · Falaise d'Iroise",
     regionId: 'pen_hir',
     zoneId: 'pen_hir',
-    x: 72,
-    z: 68,
-    excerpt: "« Au-delà des Tas de Pois, nul caboteur de comptoir ne tient le cap sans suer froid. »",
-    xpReward: 35,
+    x: 62,
+    z: 26,
+    excerpt:
+      "« Au-delà des Tas de Pois, nul caboteur de comptoir ne tient le cap sans suer froid — et même la plus fière vigie a déjà hissé le fanion rouge devant une simple baleine. »",
+    revealsWeakSpot: { npcId: 'nolwenn', weakSpotId: 'fanion_brise' },
+    xpReward: 40,
   },
   {
     id: 'stele_yeun_youdig',
@@ -806,16 +899,29 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
   },
   {
     id: 'pen_hir_landing',
-    title: 'Pointe de Pen-Hir',
-    subtitle: 'Zone post-slice verrouillée',
+    title: 'Débarcadère de Pen-Hir',
+    subtitle: 'Cale abritée, Malo & passe de Crozon',
     zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    x: 80,
-    z: 72,
-    mapU: 0.16,
-    mapV: 0.57,
+    x: 122,
+    z: 118,
+    mapU: 0.2,
+    mapV: 0.61,
+    kind: 'quay',
+    playableInSlice: true,
+  },
+  {
+    id: 'pen_hir_promontory',
+    title: 'Promontoire de Pen-Hir',
+    subtitle: 'Vigie de Nolwenn, Cairns & Tas de Pois',
+    zoneId: 'pen_hir',
+    regionId: 'pen_hir',
+    x: 46,
+    z: 22,
+    mapU: 0.13,
+    mapV: 0.5,
     kind: 'landmark',
-    playableInSlice: false,
+    playableInSlice: true,
   },
   {
     id: 'yeun_elez_cairn',
@@ -872,7 +978,21 @@ export function getWorldRegion(
   x?: number,
   z?: number
 ): WorldRegionDef {
-  if (zoneId !== 'crozon_rade' || x === undefined || z === undefined) {
+  if (x === undefined || z === undefined) {
+    return getRegionByZone(zoneId);
+  }
+  if (zoneId === 'pen_hir') {
+    // West exposed Tas de Pois channel keeps id 'open_sea' for sea music/discovery while displaying Pen-Hir copy
+    if (x <= 96 && z >= 70) {
+      return {
+        ...WORLD_REGIONS.open_sea,
+        title: 'Chenal des Tas de Pois',
+        subtitle: "Houle noire d'Iroise, aiguilles de grès et remous de Pen-Hir",
+      };
+    }
+    return WORLD_REGIONS.pen_hir;
+  }
+  if (zoneId !== 'crozon_rade') {
     return getRegionByZone(zoneId);
   }
   // SW Shore — Havre de Ker-Ys & Venelle du Lavoir

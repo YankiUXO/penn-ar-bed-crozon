@@ -1,0 +1,86 @@
+{
+  "id": "pen_hir_cliffs",
+  "uvOrigin": "top-left",
+  "kind": "vista",
+  "palette": [
+    "#161e24",
+    "#394952",
+    "#6c7a76",
+    "#58e8df",
+    "#ffb84d"
+  ],
+  "weather": "coastal_mist",
+  "base": "base.webp",
+  "fxMask": "fx_mask.webp",
+  "lights": [
+    {
+      "x": 0.137,
+      "y": 0.543,
+      "color": "#58e8df",
+      "radius": 0.19,
+      "flicker": 0.24
+    },
+    {
+      "x": 0.89,
+      "y": 0.446,
+      "color": "#ffb84d",
+      "radius": 0.16,
+      "flicker": 0.3
+    },
+    {
+      "x": 0.555,
+      "y": 0.37,
+      "color": "#7ec4c8",
+      "radius": 0.18,
+      "flicker": 0.12
+    }
+  ],
+  "hotspots": [
+    {
+      "id": "npc:nolwenn",
+      "label": "Nolwenn la Vigie de l'Iroise",
+      "poly": [
+        [
+          0.77,
+          0.28
+        ],
+        [
+          0.92,
+          0.28
+        ],
+        [
+          0.92,
+          0.56
+        ],
+        [
+          0.77,
+          0.56
+        ]
+      ],
+      "action": "npc:nolwenn"
+    },
+    {
+      "id": "exit:pen_hir",
+      "label": "Sentier des Falaises de Pen-Hir",
+      "poly": [
+        [
+          0.06,
+          0.66
+        ],
+        [
+          0.36,
+          0.66
+        ],
+        [
+          0.36,
+          0.96
+        ],
+        [
+          0.06,
+          0.96
+        ]
+      ],
+      "action": "exit:pen_hir"
+    }
+  ]
+}

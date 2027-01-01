@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Compass,
   Feather,
-  Lock,
   Settings,
   Shield,
   Sparkles,
@@ -143,23 +142,19 @@ export const ClassSelectScreen: React.FC = () => {
           </div>
         </header>
 
-        {/* 2x2 Grid: 2 Playable Vertical Slice + 2 Extension post-slice */}
+        {/* 2x2 Grid: 4 Playable Classes */}
         <div className="grid grid-cols-2 gap-2">
           {CLASS_LIST.map((cls) => {
-            const isPlayable = playableIds.includes(cls.id);
-            const isSelected = isPlayable && cls.id === effectiveSelectedId;
+            const isSelected = cls.id === effectiveSelectedId;
             return (
               <button
                 key={cls.id}
                 type="button"
-                disabled={!isPlayable}
                 onClick={() => handleSelect(cls.id)}
                 className={`text-left p-2 border transition-all relative ${
-                  !isPlayable
-                    ? 'bg-[#090c0e]/70 border-[#262d32] opacity-60 cursor-not-allowed'
-                    : isSelected
-                      ? 'bg-[#12181c]/95 border-[#c89b4b] ring-1 ring-[#c89b4b]/70 shadow-[0_0_16px_rgba(200,155,75,0.22)]'
-                      : 'bg-[#0b0e10]/85 border-[#2d3539] hover:border-[#6a7377]'
+                  isSelected
+                    ? 'bg-[#12181c]/95 border-[#c89b4b] ring-1 ring-[#c89b4b]/70 shadow-[0_0_16px_rgba(200,155,75,0.20)]'
+                    : 'bg-[#0b0e10]/85 border-[#2d3539] hover:border-[#6a7377]'
                 }`}
               >
                 <div className="flex items-center gap-2 mb-1">
@@ -173,7 +168,7 @@ export const ClassSelectScreen: React.FC = () => {
                     <img
                       src={getPortraitUrl(cls.id)}
                       alt={cls.name}
-                      className={`w-full h-full object-contain ${!isPlayable ? 'grayscale' : ''}`}
+                      className="w-full h-full object-contain"
                     />
                   </div>
                   <div className="min-w-0">
@@ -189,17 +184,10 @@ export const ClassSelectScreen: React.FC = () => {
                   </div>
                 </div>
 
-                {!isPlayable ? (
-                  <div className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#121619] border border-[#3a4348] text-[9px] font-sans font-bold uppercase text-parchment/65">
-                    <Lock className="w-2.5 h-2.5" />
-                    <span>Extension post-slice</span>
-                  </div>
-                ) : (
-                  <div className="text-[9.5px] font-sans text-[#9ce3dc] flex items-center gap-1 truncate">
-                    <Sword className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
-                    <span className="truncate">{cls.weaponLabel}</span>
-                  </div>
-                )}
+                <div className="text-[9.5px] font-sans text-[#9ce3dc] flex items-center gap-1 truncate">
+                  <Sword className="w-2.5 h-2.5 text-[#c89b4b] shrink-0" />
+                  <span className="truncate">{cls.weaponLabel}</span>
+                </div>
               </button>
             );
           })}
