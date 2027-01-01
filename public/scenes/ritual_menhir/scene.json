@@ -1,0 +1,44 @@
+{
+  "id": "ritual_menhir",
+  "kind": "ritual",
+  "palette": [
+    "#171e24",
+    "#3d4c54",
+    "#6e616b",
+    "#5bf2eb",
+    "#ffb64c"
+  ],
+  "weather": "veil_surge",
+  "base": "base.webp",
+  "fxMask": "fx_mask.webp",
+  "lights": [
+    {
+      "x": 0.21,
+      "y": 0.36,
+      "color": "#5bf2eb",
+      "radius": 0.22,
+      "flicker": 0.35
+    },
+    {
+      "x": 0.28,
+      "y": 0.44,
+      "color": "#72fff8",
+      "radius": 0.13,
+      "flicker": 0.45
+    },
+    {
+      "x": 0.67,
+      "y": 0.36,
+      "color": "#4ed6d9",
+      "radius": 0.2,
+      "flicker": 0.3
+    },
+    {
+      "x": 0.38,
+      "y": 0.58,
+      "color": "#ffb64c",
+      "radius": 0.1,
+      "flicker": 0.22
+    }
+  ]
+}

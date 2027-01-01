@@ -2,7 +2,7 @@ import type { ClassId } from './classes';
 
 export const MAX_RANK = 6;
 
-export const RANK_XP_THRESHOLDS: readonly number[] = [0, 90, 210, 360, 540, 750];
+export const RANK_XP_THRESHOLDS: readonly number[] = [0, 120, 300, 550, 880, 1300];
 
 export const XP_REWARDS = {
   loreStele: 20,

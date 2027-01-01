@@ -18,11 +18,11 @@ import {
 import { countFinistereSeals } from '../config/bounties';
 import { CHARACTER_CLASSES } from '../config/classes';
 import {
+  ENCOUNTER_SITES,
   LORE_STELES,
-  WAYSIDE_SITES,
   WORLD_REGIONS,
-  WorldRegionId,
-} from '../config/crozonWorld';
+  type WorldRegionId,
+} from '../config/worldContract';
 import { DifficultyId, getDifficultyConfig } from '../config/difficulty';
 import { RELIC_LIST, RELICS_CATALOG } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
@@ -58,13 +58,19 @@ export const VictoryOverlay: React.FC = () => {
   const discoveredRegions = useGameStore((s) => s.discoveredRegions);
   const relics = useGameStore((s) => s.relics);
   const readSteles = useGameStore((s) => s.readSteles);
-  const yann = useGameStore((s) => s.yann);
+  const yannState = useGameStore((s) => s.npcs.yann);
+  const revealedPortolanSecrets = useGameStore((s) => s.revealedPortolanSecrets);
   const setMode = useGameStore((s) => s.setMode);
   const returnToTitle = useGameStore((s) => s.returnToTitle);
 
   const cls = CHARACTER_CLASSES[classId];
   const earnedDifficulty = getDifficultyConfig(lowestDifficultyUsed);
-  const revealedSecrets = yann.secrets.filter((s) => s.status === 'revealed');
+  const yann = {
+    trust: yannState?.reputation ?? 0,
+    secrets: revealedPortolanSecrets.map((id) => ({ id, title: id, status: 'revealed' as const })),
+  };
+  const WAYSIDE_SITES = ENCOUNTER_SITES;
+  const revealedSecrets = yann.secrets;
   const sealsCount = countFinistereSeals({
     penHirCleared,
     yeunElezCleared,
@@ -78,10 +84,10 @@ export const VictoryOverlay: React.FC = () => {
   const handleContinueExplore = () => {
     soundEngine.playUiClick();
     const boat = runtimeState.boat as { z: number; vx: number; vz: number };
-    boat.z = -31.0;
+    boat.z = 54.0;
     boat.vx = 0;
     boat.vz = 0;
-    setMode('BOAT');
+    setMode('EXPLORATION_BOAT');
   };
 
   const handleReturnTitle = () => {

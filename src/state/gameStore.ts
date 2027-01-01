@@ -1,55 +1,38 @@
 import { create } from 'zustand';
-import { CHARACTER_CLASSES, ClassId } from '../config/classes';
+import {
+  BOUNTIES_CATALOG,
+  BOUNTY_LIST,
+  type BountyId,
+} from '../config/bounties';
+import { CHARACTER_CLASSES, type ClassId } from '../config/classes';
 import {
   CONSUMABLES_CATALOG,
-  ConsumableId,
-  ConsumableInventory,
+  type ConsumableId,
+  type ConsumableInventory,
   LANTERN_HEAL_MAX_CHARGES,
   addConsumable,
   createBaseConsumables,
   restockConsumablesToBase,
 } from '../config/consumables';
 import {
-  EnemyArchetypeId,
-  FAST_TRAVEL_POINTS,
-  FastTravelId,
-  getWalkableHeight,
-  getWaysideSiteById,
-  LORE_STELES,
-  LoreSteleDef,
-  LoreSteleId,
-  PierId,
-  WaysideSiteDef,
-  WaysideSiteId,
-  WORLD_LANDMARKS,
-  WORLD_REGIONS,
-  WorldRegionId,
-} from '../config/crozonWorld';
-import {
-  BOUNTIES_CATALOG,
-  BOUNTY_LIST,
-  BountyId,
-  countFinistereSeals,
-} from '../config/bounties';
-import {
-  DifficultyId,
-  getDifficultyConfig,
+  type DifficultyId,
   pickLowerDifficulty,
 } from '../config/difficulty';
 import {
   ESSENCE_YS_MAX,
   FORAGE_MATERIALS,
   FORAGE_MATERIAL_IDS,
-  ForageMaterialId,
-  MaterialInventory,
+  type ForageMaterialId,
+  type MaterialInventory,
   addMaterial,
   createEmptyMaterialInventory,
   getForageNodeById,
 } from '../config/foraging';
 import {
-  BrewRecipeId,
+  type BrewRecipeId,
+  type CraftCost,
   MAX_WEAPON_UPGRADE_TIER,
-  WeaponUpgradeTier,
+  type WeaponUpgradeTier,
   canAffordCosts,
   deductCraftCosts,
   getBrewRecipeById,
@@ -57,36 +40,57 @@ import {
   getNextWeaponUpgradeTier,
 } from '../config/forging';
 import {
-  KatellDialogueAction,
-  KatellNodeId,
-  buildKatellDialogueContext,
-} from '../config/katellDialogue';
-import {
-  YannDialogueAction,
-  YannNodeId,
-  buildYannDialogueContext,
-} from '../config/yannDialogue';
+  ALL_NPC_IDS,
+  type BanterBatchResultPayload,
+  type ExpeditionSummarySnapshot,
+  NPC_PROFILES,
+  type NpcRuntimeState,
+  type RoastDuelState,
+  createInitialNpcsMap,
+} from '../config/npcProfiles';
 import {
   CLASS_MASTERIES,
   XP_REWARDS,
   computeRankFromXp,
 } from '../config/progression';
-import { AfflictionId, RELICS_CATALOG, RelicId } from '../config/relics';
+import { type AfflictionId, RELICS_CATALOG, type RelicId } from '../config/relics';
 import {
-  HiddenCoveId,
+  type ComebackCardDef,
+  STARTER_COMEBACK_IDS,
+  evaluateRoastChoice,
+  getComebackCardById,
+} from '../config/roastDeck';
+import {
+  type HiddenCoveId,
   SEA_GUARDIAN_BUOY,
-  SeaSalvageId,
+  type SeaSalvageId,
   getHiddenCoveById,
   getSeaSalvageById,
 } from '../config/seaEvents';
 import {
-  WORLD_SECRETS,
-  getStandingStoneWorldPosition,
-  getWorldSecretById,
-} from '../config/worldSecrets';
-import { YANN_SECRETS_CATALOG } from '../ai/yannMemory';
+  type AnchorId,
+  type EncounterSiteId,
+  type EnemyArchetypeId,
+  FAST_TRAVEL_POINTS,
+  type FastTravelId,
+  LORE_STELES,
+  type LoreSteleId,
+  type NpcId,
+  type PierId,
+  type PlateId,
+  WORLD_REGIONS,
+  type WorldRegionId,
+  ZONES,
+  type ZoneId,
+  getAnchor,
+  getEncounterSiteById,
+} from '../config/worldContract';
 import {
-  KeyboardLayout,
+  getWorldSecretById,
+  getWorldSecretEssenceReward,
+} from '../config/worldSecrets';
+import {
+  type KeyboardLayout,
   getKeyboardLayout,
   setKeyboardLayout as setInputKeyboardLayout,
 } from '../engine/input/inputManager';
@@ -112,25 +116,13 @@ export type TutorialId =
 
 export type OverworldSpellKind = 'ronces' | 'granit' | 'brume' | 'chant';
 
-export interface PendingDialogueQte {
-  npc: 'yann' | 'katell';
-  optionId: string;
-  label: string;
-  playerLine: string;
-  intent: 'bluff' | 'intimidate' | 'negotiate';
-  difficulty: number;
-  successNodeId: string;
-  failNodeId: string;
-}
-
 export type GameMode =
-  | 'CLASS_SELECT'
-  | 'FOOT'
-  | 'BOAT'
-  | 'RITUAL_QTE'
-  | 'DIALOGUE'
-  | 'BATTLE'
-  | 'VICTORY';
+  | 'EXPLORATION_FOOT'
+  | 'EXPLORATION_BOAT'
+  | 'SCENE_25D'
+  | 'BATTLE_25D';
+
+export type VeilTier = 'crachin' | 'grain' | 'glas';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -146,12 +138,10 @@ export type BattleEncounterKind =
   | 'pen_hir'
   | 'yeun_elez'
   | 'roch_ruz'
-  | 'sea_guardian';
+  | 'sea_guardian'
+  | 'skirmish_dolmen';
 
-export type BattleEnemyIntentKind =
-  | 'attack'
-  | 'chant_bolster'
-  | 'guard_stance';
+export type BattleEnemyIntentKind = 'attack' | 'chant_bolster' | 'guard_stance';
 
 export type CombatAction =
   | 'idle'
@@ -189,7 +179,14 @@ export type BattleHeroAnim =
   | 'counter'
   | 'hurt';
 
-export type BattleEnemyAnim = 'idle' | 'windup' | 'strike' | 'hurt' | 'stagger' | 'roar' | 'dead';
+export type BattleEnemyAnim =
+  | 'idle'
+  | 'windup'
+  | 'strike'
+  | 'hurt'
+  | 'stagger'
+  | 'roar'
+  | 'dead';
 
 export interface BattleEnemyState {
   id: string;
@@ -211,7 +208,6 @@ export interface BattleEnemyState {
   archetypeId?: EnemyArchetypeId;
   armorKind?: 'carapace_quartz' | 'voile_airain' | null;
   armorActive?: boolean;
-  // V15 Synergy fields
   shieldHp: number;
   bolsteredTurns: number;
   guardingAllyId: string | null;
@@ -261,43 +257,6 @@ export interface BattleCinematicRuntime {
   isCrit: boolean;
 }
 
-export function createIdleBattleCinematic(): BattleCinematicRuntime {
-  return {
-    kind: 'none',
-    skillId: '',
-    subPhase: 'none',
-    progress: 0,
-    phaseProgress: 0,
-    hitStopTimer: 0,
-    timeScale: 1.0,
-    heroOffsetFwd: 0,
-    heroOffsetSide: 0,
-    heroJumpY: 0,
-    targetIndex: 0,
-    impactTriggered: false,
-    enemyLungeFwd: 0,
-    enemyLungeSide: 0,
-    isCrit: false,
-  };
-}
-
-/**
- * Shared 1/2/3-enemy slot geometry helper used by `startBattle`, `WraithEntities.tsx`,
- * `useBattleCamera.ts`, and `battleController.ts`.
- */
-export function getBattleEnemySlotOffset(
-  slotIndex: number,
-  totalEnemies: number
-): { lateral: number; depth: number } {
-  if (totalEnemies <= 1) return { lateral: 0, depth: 0 };
-  if (totalEnemies === 2) return { lateral: slotIndex === 0 ? -1.4 : 1.4, depth: 0 };
-  // 3-enemy shallow crescent for unobstructed silhouettes & camera framing
-  const lats = [-2.35, 0, 2.35];
-  const depths = [0.45, 0, 0.45];
-  const idx = Math.max(0, Math.min(2, slotIndex));
-  return { lateral: lats[idx], depth: depths[idx] };
-}
-
 export interface BattleVictoryRewards {
   xpGained: number;
   rankedUpFrom: number | null;
@@ -312,8 +271,9 @@ export interface BattleState {
   isStoryEncounter: boolean;
   isBossEncounter: boolean;
   encounterKind: BattleEncounterKind;
-  waysideSiteId: WaysideSiteId | null;
+  waysideSiteId: EncounterSiteId | null;
   encounterTier: 'wayside' | 'shrine' | 'boss';
+  plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'>;
   bossPhase: 1 | 2;
   phase: BattlePhase;
   turnNumber: number;
@@ -327,7 +287,7 @@ export interface BattleState {
   lanternOilBoostTurns: number;
   playerMarkedTurns: number;
   bossReinforcementSummoned: boolean;
-  returnModeAfterBattle: 'FOOT' | 'BOAT';
+  returnModeAfterBattle: 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT';
   lastVictoryRewards: BattleVictoryRewards | null;
   enemies: BattleEnemyState[];
   pendingAction: {
@@ -388,60 +348,8 @@ export interface LogbookEntry {
   artImage?: string;
 }
 
-export interface WraithRuntime {
-  id: string;
-  name: string;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  hp: number;
-  maxHp: number;
-  state: 'idle' | 'chase' | 'windup' | 'strike' | 'staggered' | 'dead';
-  stateTimer: number;
-  attackCooldown: number;
-  hitFlash: number;
-}
-
 export interface InteractPrompt {
-  id:
-    | 'menhir'
-    | 'breach'
-    | 'boat'
-    | 'dock_chapel'
-    | 'dock_beach'
-    | 'dock_penhir'
-    | 'dock_anse_est'
-    | 'yann'
-    | 'katell'
-    | 'hamlet_signpost'
-    | 'barrow_tumulus'
-    | 'chapel_altar'
-    | LoreSteleId
-    | WaysideSiteId
-    | 'calvaire_pen_hir'
-    | 'calvaire_yeun'
-    | 'calvaire_brasparts'
-    | 'calvaire_roch_ruz'
-    | 'shrine_pen_hir'
-    | 'shrine_yeun_elez'
-    | 'shrine_roch_ruz'
-    | 'boss_replay'
-    | 'tavern_hearth'
-    | 'tavern_sea_chart'
-    | 'tavern_sailor'
-    | 'tavern_keeper'
-    | 'tavern_bounty_board'
-    | 'hermit_ronan'
-    | 'brasparts_bell'
-    | SeaSalvageId
-    | 'sea_guardian_bell_buoy'
-    | 'sanctuary_craft_katell'
-    | 'sanctuary_craft_tavern'
-    | 'sanctuary_craft_ronan'
-    | `forage:${string}`
-    | `secret:${string}`
-    | `stone:${string}:${0 | 1 | 2}`;
+  id: string;
   label: string;
   sublabel?: string;
 }
@@ -452,29 +360,175 @@ export interface ToastItem {
   tone: 'info' | 'cyan' | 'amber' | 'danger';
 }
 
-export interface DialogueMessage {
-  id: string;
-  sender: 'player' | 'yann' | 'katell' | 'system';
-  text: string;
-  tensionTag?: '[SUCCÈS_SANG_FROID]' | '[ÉCHEC_SANG_FROID]';
-  toolEffects?: string[];
+export interface UnbankedHoldState {
+  essenceYs: number;
+  materials: MaterialInventory;
+  trophies: string[];
+  maxSlots: number;
 }
 
-export type YannMood = 'wary' | 'guarded' | 'intrigued' | 'trusting' | 'hostile';
+export type HavreUpgradeId =
+  | 'oakHull'
+  | 'stormOars'
+  | 'prowLantern'
+  | 'expandedHold'
+  | 'apothecarySatchel'
+  | 'lighthouseLit';
 
-export interface YannSecret {
-  id: 'ys_bell_location' | 'open_sea_passage' | 'chapel_relic';
+export type HavreUpgradesState = Record<HavreUpgradeId, boolean>;
+
+export interface HavreUpgradeDef {
+  id: HavreUpgradeId;
   title: string;
-  status: 'locked' | 'hinted' | 'revealed';
+  subtitle: string;
+  description: string;
+  discountNpcId: NpcId;
+  baseEssenceYs: number;
+  baseMaterials: Partial<Record<ForageMaterialId, number>>;
 }
 
-export interface YannState {
-  trust: number; // -100 to +100
-  suspicion: number; // 0 to 100
-  mood: YannMood;
-  secrets: YannSecret[];
-  episodicMemory: string[];
-  turnCount: number;
+export const HAVRE_UPGRADE_DEFS: Record<HavreUpgradeId, HavreUpgradeDef> = {
+  oakHull: {
+    id: 'oakHull',
+    title: 'Coque en Chêne de Cornouaille',
+    subtitle: 'Chantier de Corentin & Yann',
+    description: 'Renforce le bordage de la barque (+2 Coque max, soit 5 points).',
+    discountNpcId: 'yann',
+    baseEssenceYs: 3,
+    baseMaterials: { sel_iroise: 2 },
+  },
+  stormOars: {
+    id: 'stormOars',
+    title: 'Avirons de Tempête',
+    subtitle: 'Chantier de Yann',
+    description: 'Réduit la dérive dans la houle et élargit le rythme de rame.',
+    discountNpcId: 'yann',
+    baseEssenceYs: 2,
+    baseMaterials: { bruyere_crozon: 2 },
+  },
+  prowLantern: {
+    id: 'prowLantern',
+    title: 'Fanal de Proue Runique',
+    subtitle: 'Fanal de Gwenola & Yann',
+    description: 'Réduit la consommation d’huile de lanterne (-35 %) et la montée du Voile.',
+    discountNpcId: 'yann',
+    baseEssenceYs: 3,
+    baseMaterials: { sel_iroise: 2, bruyere_crozon: 2 },
+  },
+  expandedHold: {
+    id: 'expandedHold',
+    title: 'Cale Élargie',
+    subtitle: 'Cale de Corentin',
+    description: 'Double la capacité d’emport en mer (6 → 12 emplacements non banqués).',
+    discountNpcId: 'corentin',
+    baseEssenceYs: 4,
+    baseMaterials: { tourbe_noire: 2, sel_iroise: 2 },
+  },
+  apothecarySatchel: {
+    id: 'apothecarySatchel',
+    title: 'Besace d’Apothicaire',
+    subtitle: 'Foyer de Katell',
+    description: 'Offre +1 charge de Lanterne en combat et un cidre de Ker-Ys à chaque sortie.',
+    discountNpcId: 'katell',
+    baseEssenceYs: 2,
+    baseMaterials: { pommes_ker_ys: 2, bruyere_crozon: 2 },
+  },
+  lighthouseLit: {
+    id: 'lighthouseLit',
+    title: 'Grand Fanal de Ker-Ys',
+    subtitle: 'Tour de Gwenola',
+    description: 'Rallume le phare du havre : -20 % de pression du Voile dans toute la rade.',
+    discountNpcId: 'gwenola',
+    baseEssenceYs: 5,
+    baseMaterials: { sel_iroise: 3, tourbe_noire: 2 },
+  },
+};
+
+export const HAVRE_UPGRADE_LIST: ReadonlyArray<HavreUpgradeDef> = [
+  HAVRE_UPGRADE_DEFS.oakHull,
+  HAVRE_UPGRADE_DEFS.stormOars,
+  HAVRE_UPGRADE_DEFS.prowLantern,
+  HAVRE_UPGRADE_DEFS.expandedHold,
+  HAVRE_UPGRADE_DEFS.apothecarySatchel,
+  HAVRE_UPGRADE_DEFS.lighthouseLit,
+];
+
+// ============================================================================
+// PURE HELPERS
+// ============================================================================
+
+export function getVeilTier(veilPressure: number): VeilTier {
+  if (veilPressure >= 70) return 'glas';
+  if (veilPressure >= 35) return 'grain';
+  return 'crachin';
+}
+
+export function getMaxBoatHull(upgrades: HavreUpgradesState): number {
+  return upgrades.oakHull ? 5 : 3;
+}
+
+export function getMaxHoldSlots(upgrades: HavreUpgradesState): number {
+  return upgrades.expandedHold ? 12 : 6;
+}
+
+export function getHoldUsedSlots(hold: UnbankedHoldState): number {
+  let total = hold.essenceYs + hold.trophies.length;
+  for (const id of FORAGE_MATERIAL_IDS) {
+    total += hold.materials[id] ?? 0;
+  }
+  return total;
+}
+
+export function createInitialHavreUpgrades(): HavreUpgradesState {
+  return {
+    oakHull: false,
+    stormOars: false,
+    prowLantern: false,
+    expandedHold: false,
+    apothecarySatchel: false,
+    lighthouseLit: false,
+  };
+}
+
+export function createEmptyUnbankedHold(maxSlots = 6): UnbankedHoldState {
+  return {
+    essenceYs: 0,
+    materials: createEmptyMaterialInventory(),
+    trophies: [],
+    maxSlots,
+  };
+}
+
+export function createIdleBattleCinematic(): BattleCinematicRuntime {
+  return {
+    kind: 'none',
+    skillId: '',
+    subPhase: 'none',
+    progress: 0,
+    phaseProgress: 0,
+    hitStopTimer: 0,
+    timeScale: 1.0,
+    heroOffsetFwd: 0,
+    heroOffsetSide: 0,
+    heroJumpY: 0,
+    targetIndex: 0,
+    impactTriggered: false,
+    enemyLungeFwd: 0,
+    enemyLungeSide: 0,
+    isCrit: false,
+  };
+}
+
+export function getBattleEnemySlotOffset(
+  slotIndex: number,
+  totalEnemies: number
+): { lateral: number; depth: number } {
+  if (totalEnemies <= 1) return { lateral: 0, depth: 0 };
+  if (totalEnemies === 2) return { lateral: slotIndex === 0 ? -1.4 : 1.4, depth: 0 };
+  const lats = [-2.35, 0, 2.35];
+  const depths = [0.45, 0, 0.45];
+  const idx = Math.max(0, Math.min(2, slotIndex));
+  return { lateral: lats[idx], depth: depths[idx] };
 }
 
 export function createInitialBattleState(): BattleState {
@@ -482,9 +536,10 @@ export function createInitialBattleState(): BattleState {
     active: false,
     isStoryEncounter: false,
     isBossEncounter: false,
-    encounterKind: 'breach',
+    encounterKind: 'wayside',
     waysideSiteId: null,
-    encounterTier: 'shrine',
+    encounterTier: 'wayside',
+    plateId: 'dolmen_combat',
     bossPhase: 1,
     phase: 'INTRO',
     turnNumber: 1,
@@ -498,7 +553,7 @@ export function createInitialBattleState(): BattleState {
     lanternOilBoostTurns: 0,
     playerMarkedTurns: 0,
     bossReinforcementSummoned: false,
-    returnModeAfterBattle: 'FOOT',
+    returnModeAfterBattle: 'EXPLORATION_FOOT',
     lastVictoryRewards: null,
     enemies: [],
     pendingAction: null,
@@ -513,17 +568,183 @@ export function createInitialBattleState(): BattleState {
   };
 }
 
-/**
- * High-frequency 60fps mutable runtime state (read inside useFrame without triggering React re-renders).
- */
+export function createInitialRoastDuel(): RoastDuelState {
+  return {
+    active: false,
+    npcId: null,
+    round: 1,
+    maxRounds: 3,
+    face: 0,
+    panacheUsed: false,
+    panachePending: false,
+    currentVolley: null,
+    crowdLine: '',
+    lastNpcReply: '',
+    lastStamp: null,
+    result: null,
+    usedCardIds: [],
+  };
+}
+
+function getModifiedCost(
+  baseEssence: number,
+  baseMaterials: Partial<Record<ForageMaterialId, number>>,
+  priceMod: number
+): CraftCost {
+  const safeMod = Number.isFinite(priceMod) ? Math.max(0.5, Math.min(1.5, priceMod)) : 1.0;
+  return {
+    essenceYs: baseEssence > 0 ? Math.max(1, Math.round(baseEssence * safeMod)) : 0,
+    materials: { ...baseMaterials },
+  };
+}
+
+function addEssence(current: number, delta: number): number {
+  return Math.max(0, Math.min(ESSENCE_YS_MAX, Math.floor(current + delta)));
+}
+
+function applyMaterialRewards(
+  current: MaterialInventory,
+  rewards: Partial<Record<ForageMaterialId, number>>
+): MaterialInventory {
+  let next = current;
+  for (const id of FORAGE_MATERIAL_IDS) {
+    const qty = rewards[id];
+    if (qty && qty > 0) next = addMaterial(next, id, qty);
+  }
+  return next;
+}
+
+function buildEnemyFromArchetype(
+  archetypeId: EnemyArchetypeId,
+  slotIndex: number,
+  prefix: string,
+  tierBonus = 0,
+  isBoss = false
+): BattleEnemyState {
+  const base = {
+    id: `${prefix}-${slotIndex}`,
+    breakGauge: 0,
+    broken: false,
+    markedByVeil: false,
+    hitFlash: 0,
+    slotIndex,
+    alive: true,
+    isBoss,
+    archetypeId,
+    intentKind: 'attack' as BattleEnemyIntentKind,
+    shieldHp: 0,
+    bolsteredTurns: 0,
+    guardingAllyId: null as string | null,
+    guardedById: null as string | null,
+    synergyCooldown: 0,
+  };
+
+  if (archetypeId === 'boss_sonneur_ys') {
+    const maxHp = 240;
+    return {
+      ...base,
+      name: "Le Sonneur Englouti d'Ys",
+      hp: maxHp,
+      maxHp,
+      maxBreak: 120,
+      intentName: "Glas d'Airain",
+      intentBeats: 2,
+      damagePerBeat: 18,
+      isBoss: true,
+      armorKind: 'voile_airain',
+      armorActive: true,
+    };
+  }
+  if (archetypeId === 'garde_cairn') {
+    const maxHp = 96 + tierBonus;
+    return {
+      ...base,
+      name: 'Garde-Cairn',
+      hp: maxHp,
+      maxHp,
+      maxBreak: 86,
+      intentName: 'Heurt de Granit',
+      intentBeats: 1,
+      damagePerBeat: 14,
+      armorKind: 'carapace_quartz',
+      armorActive: true,
+    };
+  }
+  if (archetypeId === 'hurleur_voile') {
+    const maxHp = 74 + tierBonus;
+    return {
+      ...base,
+      name: 'Hurleur du Voile',
+      hp: maxHp,
+      maxHp,
+      maxBreak: 70,
+      intentName: 'Crissement du Voile',
+      intentBeats: 2,
+      damagePerBeat: 11,
+      armorKind: null,
+      armorActive: false,
+    };
+  }
+  if (archetypeId === 'lame_brume') {
+    const maxHp = 68 + tierBonus;
+    return {
+      ...base,
+      name: 'Lame-Brume',
+      hp: maxHp,
+      maxHp,
+      maxBreak: 64,
+      intentName: 'Entaille de Brume',
+      intentBeats: 2,
+      damagePerBeat: 12,
+      armorKind: null,
+      armorActive: false,
+    };
+  }
+  const maxHp = (archetypeId === 'ombre_ys' ? 72 : 82) + tierBonus;
+  return {
+    ...base,
+    name: archetypeId === 'ombre_ys' ? "Ombre d'Ys" : 'Spectre du Voile',
+    hp: maxHp,
+    maxHp,
+    maxBreak: 72,
+    intentName: 'Griffe du Voile',
+    intentBeats: 1,
+    damagePerBeat: 12,
+    armorKind: null,
+    armorActive: false,
+  };
+}
+
+function prelinkCairnGuards(enemies: BattleEnemyState[]): void {
+  if (enemies.length < 2) return;
+  for (const cairn of enemies) {
+    if (!cairn.alive || cairn.archetypeId !== 'garde_cairn') continue;
+    const ward = enemies.find((a) => a.alive && a.id !== cairn.id && a.guardedById === null);
+    if (ward) {
+      cairn.guardingAllyId = ward.id;
+      ward.guardedById = cairn.id;
+    }
+  }
+}
+
+const spawnAnchor = getAnchor('crozon_rade', 'spawn_ker_ys') ?? { x: 32, z: 126, facing: 0.45 };
+const boatAnchor = getAnchor('crozon_rade', 'boat_start') ?? { x: 58, z: 102, facing: -0.7 };
+
+// ============================================================================
+// HIGH-FREQUENCY MUTABLE RUNTIME STATE (60fps renderer, zero React re-renders)
+// ============================================================================
+
 export const runtimeState = {
+  zoneId: 'crozon_rade' as ZoneId,
+  activePlateId: null as PlateId | null,
   player: {
-    x: WORLD_LANDMARKS.playerSpawn.x as number,
-    y: WORLD_LANDMARKS.playerSpawn.y as number,
-    z: WORLD_LANDMARKS.playerSpawn.z as number,
+    x: spawnAnchor.x,
+    y: 0,
+    z: spawnAnchor.z,
     vx: 0,
     vz: 0,
-    yaw: 0.45,
+    yaw: spawnAnchor.facing ?? 0.45,
+    facing: spawnAnchor.facing ?? 0.45,
     speed: 0,
     action: 'idle' as CombatAction,
     actionTimer: 0,
@@ -535,16 +756,17 @@ export const runtimeState = {
     veilVisionTimer: 0,
   },
   camera: {
-    yaw: 0.45,
+    yaw: spawnAnchor.facing ?? 0.45,
     pitch: 0.24,
     pointerLocked: false,
     shake: 0,
   },
   boat: {
-    x: WORLD_LANDMARKS.boatInitialPos.x as number,
-    y: 0 as number,
-    z: WORLD_LANDMARKS.boatInitialPos.z as number,
-    yaw: -2.4, // pointing toward chapel channel
+    x: boatAnchor.x,
+    y: 0,
+    z: boatAnchor.z,
+    yaw: boatAnchor.facing ?? -0.7,
+    facing: boatAnchor.facing ?? -0.7,
     vx: 0,
     vz: 0,
     angularVel: 0,
@@ -552,64 +774,76 @@ export const runtimeState = {
     pitch: 0,
     oarPhase: 0,
     oarStrokeBoost: 0,
-    waterLevel: 0, // 0..100
-    swellPhase: 0, // 0..1 rhythmic rowing cycle
+    waterLevel: 0,
+    swellPhase: 0,
     lastRowResult: '' as '' | 'perfect' | 'good' | 'miss',
     lastRowTimer: 0,
   },
-  wraiths: [] as WraithRuntime[],
+  wraiths: [] as Array<{
+    id: string;
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    hp: number;
+    maxHp: number;
+    state: 'idle' | 'chase' | 'windup' | 'strike' | 'staggered' | 'dead';
+    stateTimer: number;
+    attackCooldown: number;
+    hitFlash: number;
+  }>,
   battle: {
-    stageCenterX: WORLD_LANDMARKS.spectralBreach.x as number,
-    stageCenterZ: WORLD_LANDMARKS.spectralBreach.z as number,
-    stageY: WORLD_LANDMARKS.spectralBreach.y as number,
-    stageYaw: 0.35 as number,
+    // V2 2.5D semantic stage state
+    plateId: 'dolmen_combat' as Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'>,
+    heroPose: 'idle' as string,
+    enemyPoses: ['idle', 'idle', 'idle'] as [string, string, string],
+    impactFrameTimer: 0,
+    zoomPulse: 0,
+    slashVfx: {
+      active: false,
+      targetIndex: 0,
+      color: '#4cf2df',
+      timer: 0,
+    },
+    // Compat fields read by battleController.ts until Wave 2 refactor
+    stageCenterX: 30,
+    stageCenterZ: 32,
+    stageY: 0,
+    stageYaw: 0,
     heroAnim: 'idle' as BattleHeroAnim,
-    heroAnimTimer: 0 as number,
-    activeEnemyIndex: 0 as number,
-    enemyAnims: [] as Array<BattleEnemyAnim>,
+    heroAnimTimer: 0,
+    activeEnemyIndex: 0,
+    enemyAnims: [] as BattleEnemyAnim[],
     enemyAnimTimers: [] as number[],
-    slowMoFactor: 1 as number,
+    slowMoFactor: 1,
     cinematic: createIdleBattleCinematic(),
   },
-  spellVfx: {
-    active: false,
-    timer: 0,
-    x: 0,
-    y: 0,
-    z: 0,
-    color: '#4cf2df',
-  },
-  menhirPulseTimer: 0,
-  braspartsBellPulseTimer: 0,
-  waysideAmbushGraceTimer: 0,
-  openingPanProgress: 0,
-  endingClimaxProgress: 0,
-  weaponTrailActive: false,
-  weaponTrailColor: '#4cf2df',
-  weaponTrailIntensity: 0,
-  weaponSocketBasePos: [0, 0, 0] as [number, number, number],
-  weaponSocketTipPos: [0, 0, 0] as [number, number, number],
+  spellVfx: { active: false, timer: 0, x: 0, y: 0, z: 0, color: '#4cf2df' },
   hitStopTimer: 0,
   cameraPunchIntensity: 0,
   cameraPunchDirX: 0,
   cameraPunchDirZ: 0,
   parryFlashTimer: 0,
-  // V15 Zero-GC overworld exploration pulse & sea hazard visuals
   overworldSpellPulseTimer: 0,
   overworldSpellPulseX: 0,
   overworldSpellPulseZ: 0,
   overworldSpellKind: null as OverworldSpellKind | null,
   seaFogDensity: 0,
   seaWhirlpoolStrength: 0,
-  lastSavedPlayerPos: {
-    x: WORLD_LANDMARKS.playerSpawn.x as number,
-    z: WORLD_LANDMARKS.playerSpawn.z as number,
-  },
+  lastSavedPlayerPos: { x: spawnAnchor.x, z: spawnAnchor.z },
 };
+
+// ============================================================================
+// ZUSTAND STORE INTERFACE
+// ============================================================================
 
 export interface GameStore {
   screenPhase: ScreenPhase;
   mode: GameMode;
+  zoneId: ZoneId;
+  activePlateId: PlateId | null;
+  returnModeAfterScene: 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT';
   classId: ClassId;
   difficulty: DifficultyId;
   lowestDifficultyUsed: DifficultyId;
@@ -617,101 +851,115 @@ export interface GameStore {
   seenTutorials: TutorialId[];
   activeTutorialId: TutorialId | null;
   endingClimaxActive: boolean;
+
+  // Vitals
   hp: number;
   maxHp: number;
   stamina: number;
   maxStamina: number;
-  lanternOn: boolean;
-  spellReadyRatio: number; // 0..1
+  xp: number;
+  rank: number;
+  spellReadyRatio: number;
   counterWindowActive: boolean;
   veilVisionActive: boolean;
 
-  // World progression flags
-  menhirActivated: boolean;
-  wraithsSpawned: boolean;
-  banishedWraiths: boolean;
-  bossDefeated: boolean;
-  activeWraithCount: number;
-  arrivedByBoat: boolean;
-  waterloggedBoat: boolean;
-  openSeaUnlocked: boolean;
-  inventory: string[];
-  relics: RelicId[];
-  readSteles: string[];
-  storyWeatherStage: StoryWeatherStage;
-  beaconCutsceneActive: boolean;
+  // Dredge × Darkest Dungeon Expedition Loop
+  veilPressure: number;
+  maxVeilTierThisCycle: VeilTier;
+  lanternOil: number;
+  lanternOn: boolean;
+  boatHull: number;
+  boatBilge: number;
+  swellCombo: number;
+  unbankedHold: UnbankedHoldState;
+  havreUpgrades: HavreUpgradesState;
+  unlockedSeaLanes: ZoneId[];
+  expeditionCycle: number;
+  lastExpeditionSummary: ExpeditionSummarySnapshot | null;
 
-  // Boat HUD values (throttled updates)
+  // Boat HUD values
   boatSpeedKnots: number;
   boatWaterPct: number;
   boatRowFeedback: '' | 'perfect' | 'good' | 'miss';
   boatSwellPhase: number;
 
-  // UI & prompts
+  // World progression flags
+  menhirActivated: boolean;
+  wraithsSpawned: boolean;
+  banishedWraiths: boolean;
+  skirmishDolmenCleared: boolean;
+  bossDefeated: boolean;
+  activeWraithCount: number;
+  arrivedByBoat: boolean;
+  waterloggedBoat: boolean;
+  openSeaUnlocked: boolean;
+  breachCleared: boolean;
+  barrowCleared: boolean;
+  penHirCleared: boolean;
+  yeunElezCleared: boolean;
+  rochRuzCleared: boolean;
+  bountyBoardRead: boolean;
+  acceptedBounties: BountyId[];
+  hermitMet: boolean;
+  braspartsBellRung: boolean;
+  trueEndingArmed: boolean;
+  storyWeatherStage: StoryWeatherStage;
+  beaconCutsceneActive: boolean;
+  braspartsBellCutsceneActive: boolean;
+  inventory: string[];
+  relics: RelicId[];
+  readSteles: LoreSteleId[];
+  discoveredRegions: WorldRegionId[];
+  discoveredFastTravel: FastTravelId[];
+  purifiedWaysides: EncounterSiteId[];
+  xpClaimedBounties: BountyId[];
+  consumables: ConsumableInventory;
+  forageMaterials: MaterialInventory;
+  essenceYs: number;
+  harvestedForageIds: string[];
+  weaponUpgradeTier: WeaponUpgradeTier;
+  claimedSeaSalvageIds: SeaSalvageId[];
+  discoveredCoveIds: HiddenCoveId[];
+  seaGuardianCleared: boolean;
+  unlockedSecretIds: string[];
+  revealedSecretIds: string[];
+  standingStoneProgress: Record<string, number[]>;
+  lastOverworldSpellAt: number;
+  overworldSpellCooldown: number;
+
+  // Unified Multi-NPC & Roast Duel System
+  activeNpcId: NpcId | null;
+  npcs: Record<NpcId, NpcRuntimeState>;
+  collectedComebackIds: string[];
+  activeRoastBuff: 'verbe_tranchant' | 'risee_du_port' | null;
+  salvageBonusPct: number;
+  breakBonusPct: number;
+  revealedPortolanSecrets: string[];
+  roastDuel: RoastDuelState;
+
+  // UI & Audio
   interactPrompt: InteractPrompt | null;
   logbookOpen: boolean;
   settingsOpen: boolean;
   worldMapOpen: boolean;
+  bountyBoardOpen: boolean;
+  sanctuaryCraftOpen: boolean;
+  sanctuaryCraftSource: 'katell' | 'tavern' | 'ronan' | null;
   logbook: LogbookEntry[];
   toasts: ToastItem[];
   pointerLocked: boolean;
   audioMuted: boolean;
   graphicsQuality: GraphicsQuality;
-
-  // Audio mixer settings
   musicVolume: number;
   sfxVolume: number;
   musicMuted: boolean;
-
-  // Expedition 33 reactive turn-based battle state
-  battle: BattleState;
-
-  // LLM / Yann, Katell & Ronan NPC state
-  geminiApiKey: string;
-  llmMode: 'hybrid' | 'local';
-  activeNpc: 'yann' | 'katell' | 'ronan';
-  yann: YannState;
-  yannNodeId: YannNodeId;
-  katellNodeId: KatellNodeId;
-  pendingDialogueQte: PendingDialogueQte | null;
-  dialogueHistory: DialogueMessage[];
-  katellDialogueHistory: DialogueMessage[];
-  katellMood: 'warm' | 'ominous';
-  dialogueBusy: boolean;
-  pendingTensionChoice: {
-    label: string;
-    playerText: string;
-    intent: 'bluff' | 'intimidate' | 'negotiate';
-    difficulty: number;
-  } | null;
-
-  // V8 / V11 / V12 / V13 Finistère Region, Fast Travel, Bounties, Brasparts, Waysides, Rank & Save Progression
-  discoveredRegions: WorldRegionId[];
-  discoveredFastTravel: FastTravelId[];
+  lastSavedAt: number | null;
   activeRegionBanner: {
     id: WorldRegionId;
     title: string;
     subtitle: string;
     seq: number;
   } | null;
-  breachCleared: boolean;
-  barrowCleared: boolean;
-  penHirCleared: boolean;
-  yeunElezCleared: boolean;
-  rochRuzCleared: boolean;
-  bountyBoardOpen: boolean;
-  bountyBoardRead: boolean;
-  acceptedBounties: BountyId[];
-  hermitMet: boolean;
-  braspartsBellRung: boolean;
-  braspartsBellCutsceneActive: boolean;
-  trueEndingArmed: boolean;
-  lastSavedAt: number | null;
-  xp: number;
-  rank: number;
-  consumables: ConsumableInventory;
-  purifiedWaysides: WaysideSiteId[];
-  xpClaimedBounties: BountyId[];
   activeRankUpBanner: {
     rank: number;
     title: string;
@@ -719,76 +967,108 @@ export interface GameStore {
     seq: number;
   } | null;
 
-  // V15 Foraging, Brewing & Sanctuary Weapon Forging
-  forageMaterials: MaterialInventory;
-  essenceYs: number;
-  harvestedForageIds: string[];
-  weaponUpgradeTier: WeaponUpgradeTier;
-  sanctuaryCraftOpen: boolean;
-  sanctuaryCraftSource: 'katell' | 'tavern' | 'ronan' | null;
+  // Battle
+  battle: BattleState;
 
-  // V15 Nautical Sea Events
-  claimedSeaSalvageIds: SeaSalvageId[];
-  discoveredCoveIds: HiddenCoveId[];
-  seaGuardianCleared: boolean;
-
-  // V15 Overworld [R] Exploration Spell & Lantern Secrets
-  unlockedSecretIds: string[];
-  revealedSecretIds: string[];
-  standingStoneProgress: Record<string, number[]>;
-  lastOverworldSpellAt: number;
-  overworldSpellCooldown: number;
-
-  // V14 Flow, Difficulty, Layout & Tutorial Actions
+  // Flow actions
   goToClassSelect: () => void;
   returnToTitle: () => void;
   startNewExpedition: (classId: ClassId) => void;
   continueSavedExpedition: () => boolean;
   skipOpeningPan: () => void;
   finishOpeningPan: () => void;
-  startEndingClimax: () => void;
-  skipEndingClimax: () => void;
-  finishEndingClimax: () => void;
   setDifficulty: (d: DifficultyId) => void;
   setKeyboardLayout: (l: KeyboardLayout) => void;
   triggerTutorial: (id: TutorialId) => void;
   markTutorialSeen: (id: TutorialId) => void;
   dismissActiveTutorial: () => void;
-
-  // Actions
   selectClass: (classId: ClassId) => void;
   setMode: (mode: GameMode) => void;
+  enterScenePlate: (plateId: PlateId) => void;
+  exitScenePlate: () => void;
+
+  // Expedition actions
+  adjustVeilPressure: (delta: number) => void;
+  consumeLanternOil: (amount: number) => void;
+  refillLanternOil: (amount?: number) => void;
   toggleLantern: () => void;
+  damageBoatHull: (amount?: number) => boolean;
+  repairBoatHull: (free?: boolean) => boolean;
+  setBoatMetrics: (patch: { bilge?: number; swellCombo?: number; speedKnots?: number; rowFeedback?: '' | 'perfect' | 'good' | 'miss'; swellPhase?: number }) => void;
+  addToUnbankedHold: (payload: { essenceYs?: number; materials?: Partial<Record<ForageMaterialId, number>>; trophy?: string }) => { storedEssence: number; overflow: boolean };
+  bankExpeditionHaul: () => ExpeditionSummarySnapshot;
+  triggerSoftShipwreck: () => ExpeditionSummarySnapshot;
+  getHavreUpgradeCost: (id: HavreUpgradeId) => CraftCost;
+  purchaseHavreUpgrade: (id: HavreUpgradeId) => boolean;
+
+  // Multi-NPC & Roast Duel actions
+  openNpcDialogue: (npcId: NpcId) => void;
+  closeNpcDialogue: () => void;
+  startRoastDuel: (npcId: NpcId) => boolean;
+  triggerPanacheCheck: () => void;
+  applyPanacheResult: (hit: boolean) => void;
+  submitRoastCard: (cardId: string) => void;
+  finishRoastDuel: () => void;
+  closeRoastDuel: () => void;
+  applyBanterBatchResults: (batch: BanterBatchResultPayload) => void;
+
+  // Battle actions
+  startBattle: (arg: boolean | BattleEncounterKind, waysideSiteId?: EncounterSiteId) => void;
+  startWaysideBattle: (siteId: EncounterSiteId) => void;
+  endBattle: (victory: boolean) => void;
+  retreatFromBattle: () => void;
+  setBattleState: (patch: Partial<BattleState> | ((prev: BattleState) => BattleState)) => void;
+  selectBattleTarget: (index: number) => void;
+
+  // World / RPG actions
+  harvestForageNode: (nodeId: string) => boolean;
+  openSanctuaryCraft: (source: 'katell' | 'tavern' | 'ronan') => void;
+  closeSanctuaryCraft: () => void;
+  brewConsumable: (recipeId: BrewRecipeId) => boolean;
+  forgeWeaponUpgrade: () => boolean;
+  claimSeaSalvage: (salvageId: SeaSalvageId) => boolean;
+  discoverHiddenCove: (coveId: HiddenCoveId) => boolean;
+  triggerSeaGuardianBattle: () => void;
+  triggerOverworldSpell: () => { triggered: boolean; revealedSecretIds: string[]; shatteredSecretIds: string[] };
+  unlockWorldSecret: (secretId: string) => boolean;
+  attuneStandingStone: (secretId: string, stoneIndex: number) => 'progress' | 'reset' | 'completed' | 'already_unlocked';
+  boardBoat: () => void;
+  dockBoat: (pier: PierId) => void;
+  completeMenhirRitual: (perfectCount: number) => void;
+  completePenHirSeal: () => void;
+  grantRelic: (id: RelicId) => void;
+  grantXp: (amount: number, sourceLabel?: string) => { rankedUp: boolean; prevRank: number; nextRank: number };
+  useExplorationCidre: () => boolean;
+  consumeBattleItem: (id: ConsumableId) => boolean;
+  markSteleRead: (id: LoreSteleId) => void;
+  discoverRegion: (id: WorldRegionId) => void;
+  discoverFastTravel: (id: FastTravelId) => void;
+  travelToZone: (targetZoneId: ZoneId, anchorId?: AnchorId) => boolean;
+  fastTravelTo: (id: FastTravelId) => void;
+  restAtSanctuary: (source: 'katell' | 'tavern' | 'ronan') => void;
+  acceptBounty: (id: BountyId) => void;
+  acceptAllBounties: () => void;
+  damagePlayer: (amount: number) => void;
+  healPlayer: (amount: number) => void;
+  unlockOpenSea: (reason: string) => void;
+
+  // UI & persistence actions
   toggleLogbook: (open?: boolean) => void;
   toggleSettings: (open?: boolean) => void;
   toggleWorldMap: (open?: boolean) => void;
   toggleBountyBoard: (open?: boolean) => void;
-  acceptBounty: (id: BountyId) => void;
-  acceptAllBounties: () => void;
   toggleAudioMuted: () => void;
   setMusicVolume: (volume: number) => void;
   setSfxVolume: (volume: number) => void;
   toggleMusicMuted: () => void;
   setGraphicsQuality: (q: GraphicsQuality) => void;
   setStoryWeatherStage: (stage: StoryWeatherStage) => void;
-  setBeaconCutsceneActive: (v: boolean) => void;
-  setBraspartsBellCutsceneActive: (v: boolean) => void;
-  ringBraspartsBell: () => void;
-  grantRelic: (id: RelicId) => void;
-  grantXp: (
-    amount: number,
-    sourceLabel?: string
-  ) => { rankedUp: boolean; prevRank: number; nextRank: number };
-  useExplorationCidre: () => boolean;
-  consumeBattleItem: (id: ConsumableId) => boolean;
-  markSteleRead: (id: LoreSteleDef['id']) => void;
-  discoverRegion: (id: WorldRegionId) => void;
-  discoverFastTravel: (id: FastTravelId) => void;
-  fastTravelTo: (id: FastTravelId) => void;
-  fastTravelToCoveOverlook: () => void;
   setPointerLocked: (locked: boolean) => void;
-  setGeminiApiKey: (key: string) => void;
   setInteractPrompt: (prompt: InteractPrompt | null) => void;
+  addLogbookEntry: (entry: Omit<LogbookEntry, 'timestamp'>) => void;
+  grantItem: (itemName: string) => void;
+  pushToast: (text: string, tone?: ToastItem['tone']) => void;
+  removeToast: (id: string) => void;
   syncHudVitals: (patch: {
     hp?: number;
     stamina?: number;
@@ -800,4105 +1080,1642 @@ export interface GameStore {
     boatRowFeedback?: '' | 'perfect' | 'good' | 'miss';
     boatSwellPhase?: number;
   }) => void;
-  damagePlayer: (amount: number) => void;
-  healPlayer: (amount: number) => void;
-  completeMenhirRitual: (perfectCount: number) => void;
-  markWraithBanished: (remaining: number) => void;
-
-  // Battle actions
-  startBattle: (arg: boolean | BattleEncounterKind, waysideSiteId?: WaysideSiteId) => void;
-  startWaysideBattle: (siteId: WaysideSiteId) => void;
-  endBattle: (victory: boolean) => void;
-  setBattleState: (
-    patch: Partial<BattleState> | ((prev: BattleState) => BattleState)
-  ) => void;
-  selectBattleTarget: (index: number) => void;
-
-  // V15 Foraging, Brewing & Sanctuary Forging actions
-  harvestForageNode: (nodeId: string) => boolean;
-  openSanctuaryCraft: (source: 'katell' | 'tavern' | 'ronan') => void;
-  closeSanctuaryCraft: () => void;
-  brewConsumable: (recipeId: BrewRecipeId) => boolean;
-  forgeWeaponUpgrade: () => boolean;
-
-  // V15 Nautical Sea Events actions
-  claimSeaSalvage: (salvageId: SeaSalvageId) => boolean;
-  discoverHiddenCove: (coveId: HiddenCoveId) => boolean;
-  triggerSeaGuardianBattle: () => void;
-
-  // V15 Overworld [R] Exploration Spell & Lantern Secrets actions
-  triggerOverworldSpell: () => {
-    triggered: boolean;
-    revealedSecretIds: string[];
-    shatteredSecretIds: string[];
-  };
-  unlockWorldSecret: (secretId: string) => boolean;
-  attuneStandingStone: (
-    secretId: string,
-    stoneIndex: number
-  ) => 'progress' | 'reset' | 'completed' | 'already_unlocked';
-
-  boardBoat: () => void;
-  dockBoat: (pier: PierId) => void;
-  addLogbookEntry: (entry: Omit<LogbookEntry, 'timestamp'>) => void;
-  grantItem: (itemName: string) => void;
-  unlockOpenSea: (reason: string) => void;
-  pushToast: (text: string, tone?: ToastItem['tone']) => void;
-  removeToast: (id: string) => void;
-
-  // Dialogue & NPC mutations (Yann, Katell & Ronan)
-  openDialogueWithYann: () => void;
-  openDialogueWithKatell: () => void;
-  openDialogueWithHermit: () => void;
-  closeDialogue: () => void;
-  setYannNodeId: (nodeId: YannNodeId) => void;
-  setKatellNodeId: (nodeId: KatellNodeId) => void;
-  selectYannChoice: (optionId: string) => void;
-  selectKatellChoice: (optionId: string) => void;
-  completeDialogueQte: (success: boolean) => void;
-  cancelDialogueQte: () => void;
-  setDialogueBusy: (busy: boolean) => void;
-  addDialogueMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
-  addKatellMessage: (msg: Omit<DialogueMessage, 'id'>) => void;
-  setKatellMood: (mood: 'warm' | 'ominous') => void;
-  restAtSanctuary: (source: 'katell' | 'tavern' | 'ronan') => void;
-  blessFromHermitRonan: () => void;
-  healFromKatell: () => void;
-  setPendingTensionChoice: (choice: GameStore['pendingTensionChoice']) => void;
-  updateYannState: (updater: (prev: YannState) => YannState) => void;
-  restAtTavernHearth: () => void;
-  inspectTavernSeaChart: () => void;
-  talkToTavernPatron: (patron: 'sailor' | 'keeper') => void;
-
-  // V12/V13/V14/V15 Persistence actions
   saveExpedition: (manual?: boolean) => void;
   resumeSavedExpedition: () => boolean;
   clearSaveAndReset: () => void;
   resetSlice: () => void;
 }
 
-let beaconCutsceneTimeoutId: number | null = null;
-let braspartsBellTimeoutId: number | null = null;
+let toastSeq = 0;
 let regionBannerSeq = 0;
-let regionBannerTimeoutId: number | null = null;
 let rankUpBannerSeq = 0;
-let rankUpBannerTimeoutId: number | null = null;
-let tavernChartLoreIdx = 0;
-let tavernSailorLineIdx = 0;
-let tavernKeeperLineIdx = 0;
+let veilPressureAccum = 0;
 
-const SANCTUARY_RESPAWNS: ReadonlyArray<{
-  id: 'katell' | 'tavern' | 'ronan';
-  x: number;
-  z: number;
-  yaw: number;
-  label: string;
-}> = [
-  { id: 'katell', x: 2.0, z: 97.5, yaw: 0.25, label: 'le foyer de Katell (Ker-Ys)' },
-  { id: 'tavern', x: -13.2, z: 98.2, yaw: 0.0, label: "l'âtre de L'Ancre d'Ys" },
-  { id: 'ronan', x: 225.5, z: 264.5, yaw: -0.9, label: 'le parvis de Frère Ronan (Brasparts)' },
-];
-
-const OVERWORLD_SPELL_COOLDOWN_MS = 2500;
-
-const WAYSIDE_V15_ROSTERS: Readonly<Record<WaysideSiteId, ReadonlyArray<EnemyArchetypeId>>> = {
-  // 1-enemy solo elites (1.35x HP / 1.15x Break)
-  ws_penhir_west_road: ['garde_cairn'],
-  ws_brasparts_ridge_stone: ['lame_brume'],
-  // 2-enemy pairs
-  ws_crozon_moor: ['lame_brume', 'hurleur_voile'],
-  ws_penhir_cliff_cairn: ['hurleur_voile', 'lame_brume'],
-  ws_brasparts_lower_trail: ['garde_cairn', 'hurleur_voile'],
-  ws_yeun_west_approach: ['hurleur_voile', 'garde_cairn'],
-  // 3-enemy packs
-  ws_yeun_north_approach: ['garde_cairn', 'hurleur_voile', 'lame_brume'],
-  ws_arree_quartz_dolmen: ['garde_cairn', 'lame_brume', 'hurleur_voile'],
-};
-
-function defaultEnemySynergyFields(): Pick<
-  BattleEnemyState,
-  'intentKind' | 'shieldHp' | 'bolsteredTurns' | 'guardingAllyId' | 'guardedById' | 'synergyCooldown'
-> {
-  return {
-    intentKind: 'attack',
-    shieldHp: 0,
-    bolsteredTurns: 0,
-    guardingAllyId: null,
-    guardedById: null,
-    synergyCooldown: 0,
-  };
+function formatLogTimestamp(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-function prelinkCairnGuards(enemies: BattleEnemyState[]): void {
-  if (enemies.length < 2) return;
-  for (let i = 0; i < enemies.length; i++) {
-    const cairn = enemies[i];
-    if (!cairn.alive || cairn.archetypeId !== 'garde_cairn') continue;
-    const candidates = enemies.filter(
-      (ally) => ally.alive && ally.id !== cairn.id && ally.guardedById === null
-    );
-    if (candidates.length === 0) continue;
-    candidates.sort((a, b) => {
-      const aPri = a.archetypeId === 'hurleur_voile' ? 0 : 1;
-      const bPri = b.archetypeId === 'hurleur_voile' ? 0 : 1;
-      if (aPri !== bPri) return aPri - bPri;
-      return a.maxHp - b.maxHp;
-    });
-    const ward = candidates[0];
-    cairn.guardingAllyId = ward.id;
-    ward.guardedById = cairn.id;
-  }
-}
-
-function addEssenceYs(current: number, delta: number): number {
-  const safeCur = Number.isFinite(current) ? current : 0;
-  const safeDelta = Number.isFinite(delta) ? Math.floor(delta) : 0;
-  return Math.max(0, Math.min(ESSENCE_YS_MAX, Math.floor(safeCur) + safeDelta));
-}
-
-function applyMaterialRewards(
-  current: MaterialInventory,
-  rewards: Partial<Record<ForageMaterialId, number>>
-): MaterialInventory {
-  let next = current;
-  for (const id of FORAGE_MATERIAL_IDS) {
-    const qty = rewards[id];
-    if (qty && qty > 0) {
-      next = addMaterial(next, id, qty);
-    }
-  }
-  return next;
-}
-
-function formatMaterialRewardsList(
-  rewards: Partial<Record<ForageMaterialId, number>>
-): string {
-  const parts: string[] = [];
-  for (const id of FORAGE_MATERIAL_IDS) {
-    const qty = rewards[id];
-    if (qty && qty > 0) {
-      parts.push(`+${qty} ${FORAGE_MATERIALS[id].shortLabel}`);
-    }
-  }
-  return parts.join(', ');
-}
-
-function getOverworldSpellKindForClass(classId: ClassId): OverworldSpellKind {
-  if (classId === 'ombrier-yeun') return 'ronces';
-  if (classId === 'garde-menhir') return 'granit';
-  if (classId === 'passeur-ecume') return 'brume';
-  return 'chant';
-}
-
-function buildWaysideEnemy(
-  archetypeId: EnemyArchetypeId,
-  slotIndex: number,
-  site: WaysideSiteDef,
-  soloElite = false
-): BattleEnemyState {
-  const tierBonus = Math.max(0, Math.round((site.xpReward - 35) * 0.4));
-  const quartzFromSite =
-    site.afflictionId === 'carapace_quartz' &&
-    (slotIndex === 0 || archetypeId === 'garde_cairn');
-  const hpScale = soloElite ? 1.35 : 1.0;
-  const breakScale = soloElite ? 1.15 : 1.0;
-
-  if (archetypeId === 'hurleur_voile') {
-    const maxHp = Math.round((74 + tierBonus) * hpScale);
-    return {
-      id: `${site.id}-${slotIndex}`,
-      name: soloElite ? 'Hurleur du Voile (Élite)' : 'Hurleur du Voile',
-      hp: maxHp,
-      maxHp,
-      breakGauge: 0,
-      maxBreak: Math.round(70 * breakScale),
-      broken: false,
-      intentName: 'Crissement du Voile',
-      intentBeats: 2,
-      damagePerBeat: 11,
-      markedByVeil: false,
-      hitFlash: 0,
-      slotIndex,
-      alive: true,
-      isBoss: false,
-      archetypeId: 'hurleur_voile',
-      armorKind: quartzFromSite ? 'carapace_quartz' : null,
-      armorActive: quartzFromSite,
-      ...defaultEnemySynergyFields(),
-    };
-  }
-
-  if (archetypeId === 'garde_cairn') {
-    const maxHp = Math.round((96 + tierBonus) * hpScale);
-    return {
-      id: `${site.id}-${slotIndex}`,
-      name: soloElite ? 'Garde-Cairn (Élite)' : 'Garde-Cairn',
-      hp: maxHp,
-      maxHp,
-      breakGauge: 0,
-      maxBreak: Math.round(86 * breakScale),
-      broken: false,
-      intentName: 'Heurt de Granit',
-      intentBeats: 1,
-      damagePerBeat: 15,
-      markedByVeil: false,
-      hitFlash: 0,
-      slotIndex,
-      alive: true,
-      isBoss: false,
-      archetypeId: 'garde_cairn',
-      armorKind: 'carapace_quartz',
-      armorActive: true,
-      ...defaultEnemySynergyFields(),
-    };
-  }
-
-  if (archetypeId === 'lame_brume') {
-    const maxHp = Math.round((68 + tierBonus) * hpScale);
-    return {
-      id: `${site.id}-${slotIndex}`,
-      name: soloElite ? 'Lame-Brume (Élite)' : 'Lame-Brume',
-      hp: maxHp,
-      maxHp,
-      breakGauge: 0,
-      maxBreak: Math.round(64 * breakScale),
-      broken: false,
-      intentName: 'Entaille de Brume',
-      intentBeats: 2,
-      damagePerBeat: 12,
-      markedByVeil: false,
-      hitFlash: 0,
-      slotIndex,
-      alive: true,
-      isBoss: false,
-      archetypeId: 'lame_brume',
-      armorKind: quartzFromSite ? 'carapace_quartz' : null,
-      armorActive: quartzFromSite,
-      ...defaultEnemySynergyFields(),
-    };
-  }
-
-  const isOmbre = archetypeId === 'standard_ombre';
-  const maxHp = Math.round(((isOmbre ? 72 : 82) + tierBonus) * hpScale);
-  return {
-    id: `${site.id}-${slotIndex}`,
-    name: isOmbre ? "Ombre d'Ys" : 'Spectre du Voile',
-    hp: maxHp,
-    maxHp,
-    breakGauge: 0,
-    maxBreak: Math.round((isOmbre ? 68 : 74) * breakScale),
-    broken: false,
-    intentName: isOmbre ? "Faux d'Ys" : 'Griffe du Voile',
-    intentBeats: isOmbre ? 2 : 1,
-    damagePerBeat: isOmbre ? 11 : 13,
-    markedByVeil: false,
-    hitFlash: 0,
-    slotIndex,
-    alive: true,
-    isBoss: false,
-    archetypeId,
-    armorKind: quartzFromSite ? 'carapace_quartz' : null,
-    armorActive: quartzFromSite,
-    ...defaultEnemySynergyFields(),
-  };
-}
-
-function createInitialYann(classId: ClassId): YannState {
+function getInitialFreshState(classId: ClassId = 'passeur-ecume', difficulty: DifficultyId = 'veilleur') {
   const cls = CHARACTER_CLASSES[classId];
   return {
-    trust: cls.yannInitialTrust,
-    suspicion: cls.yannInitialSuspicion,
-    mood: cls.yannInitialSuspicion >= 45 ? 'wary' : 'guarded',
-    secrets: [
-      { id: 'ys_bell_location', title: 'Le Glas englouti de la Baie', status: 'locked' },
-      { id: 'open_sea_passage', title: 'La Passe des Écueils vers le Large', status: 'locked' },
-      { id: 'chapel_relic', title: 'Le Médaillon de Sainte-Marine', status: 'locked' },
-    ],
-    episodicMemory: [
-      `Un voyageur (${cls.name}) a accosté près de la chapelle en ruine de Crozon.`,
-    ],
-    turnCount: 0,
+    screenPhase: 'title' as ScreenPhase,
+    mode: 'EXPLORATION_FOOT' as GameMode,
+    zoneId: 'crozon_rade' as ZoneId,
+    activePlateId: null as PlateId | null,
+    returnModeAfterScene: 'EXPLORATION_FOOT' as 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT',
+    classId,
+    difficulty,
+    lowestDifficultyUsed: difficulty,
+    keyboardLayout: getKeyboardLayout(),
+    seenTutorials: [] as TutorialId[],
+    activeTutorialId: null as TutorialId | null,
+    endingClimaxActive: false,
+    hp: cls.stats.maxHp,
+    maxHp: cls.stats.maxHp,
+    stamina: cls.stats.maxStamina,
+    maxStamina: cls.stats.maxStamina,
+    xp: 0,
+    rank: 1,
+    spellReadyRatio: 1,
+    counterWindowActive: false,
+    veilVisionActive: false,
+    veilPressure: 0,
+    maxVeilTierThisCycle: 'crachin' as VeilTier,
+    lanternOil: 100,
+    lanternOn: true,
+    boatHull: 3,
+    boatBilge: 0,
+    swellCombo: 0,
+    unbankedHold: createEmptyUnbankedHold(6),
+    havreUpgrades: createInitialHavreUpgrades(),
+    unlockedSeaLanes: ['crozon_rade'] as ZoneId[],
+    expeditionCycle: 0,
+    lastExpeditionSummary: null as ExpeditionSummarySnapshot | null,
+    boatSpeedKnots: 0,
+    boatWaterPct: 0,
+    boatRowFeedback: '' as '' | 'perfect' | 'good' | 'miss',
+    boatSwellPhase: 0,
+    menhirActivated: false,
+    wraithsSpawned: false,
+    banishedWraiths: false,
+    skirmishDolmenCleared: false,
+    bossDefeated: false,
+    activeWraithCount: 0,
+    arrivedByBoat: false,
+    waterloggedBoat: false,
+    openSeaUnlocked: false,
+    breachCleared: false,
+    barrowCleared: false,
+    penHirCleared: false,
+    yeunElezCleared: false,
+    rochRuzCleared: false,
+    bountyBoardRead: false,
+    acceptedBounties: [] as BountyId[],
+    hermitMet: false,
+    braspartsBellRung: false,
+    trueEndingArmed: false,
+    storyWeatherStage: 'drizzle' as StoryWeatherStage,
+    beaconCutsceneActive: false,
+    braspartsBellCutsceneActive: false,
+    inventory: [] as string[],
+    relics: [] as RelicId[],
+    readSteles: [] as LoreSteleId[],
+    discoveredRegions: ['hamlet'] as WorldRegionId[],
+    discoveredFastTravel: ['ker_ys_quay', 'tavern_door'] as FastTravelId[],
+    purifiedWaysides: [] as EncounterSiteId[],
+    xpClaimedBounties: [] as BountyId[],
+    consumables: createBaseConsumables(),
+    forageMaterials: createEmptyMaterialInventory(),
+    essenceYs: 0,
+    harvestedForageIds: [] as string[],
+    weaponUpgradeTier: 0 as WeaponUpgradeTier,
+    claimedSeaSalvageIds: [] as SeaSalvageId[],
+    discoveredCoveIds: [] as HiddenCoveId[],
+    seaGuardianCleared: false,
+    unlockedSecretIds: [] as string[],
+    revealedSecretIds: [] as string[],
+    standingStoneProgress: {} as Record<string, number[]>,
+    lastOverworldSpellAt: 0,
+    overworldSpellCooldown: 2500,
+    activeNpcId: null as NpcId | null,
+    npcs: createInitialNpcsMap(),
+    collectedComebackIds: [...STARTER_COMEBACK_IDS],
+    activeRoastBuff: null as 'verbe_tranchant' | 'risee_du_port' | null,
+    salvageBonusPct: 0,
+    breakBonusPct: 0,
+    revealedPortolanSecrets: [] as string[],
+    roastDuel: createInitialRoastDuel(),
+    interactPrompt: null as InteractPrompt | null,
+    logbookOpen: false,
+    settingsOpen: false,
+    worldMapOpen: false,
+    bountyBoardOpen: false,
+    sanctuaryCraftOpen: false,
+    sanctuaryCraftSource: null as 'katell' | 'tavern' | 'ronan' | null,
+    logbook: [] as LogbookEntry[],
+    toasts: [] as ToastItem[],
+    pointerLocked: false,
+    audioMuted: false,
+    graphicsQuality: 'high' as GraphicsQuality,
+    musicVolume: 0.72,
+    sfxVolume: 0.78,
+    musicMuted: false,
+    lastSavedAt: getSaveSummary()?.savedAt ?? null,
+    activeRegionBanner: null,
+    activeRankUpBanner: null,
+    battle: createInitialBattleState(),
   };
 }
 
-function nowTimeStr(): string {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-const STORED_API_KEY =
-  typeof window !== 'undefined' ? window.localStorage.getItem('pab_gemini_key') || '' : '';
-
-const INITIAL_SAVED_AT = getSaveSummary()?.savedAt ?? null;
-
-function inferYannMood(trust: number, suspicion: number, requested?: YannMood): YannMood {
-  if (requested) return requested;
-  if (suspicion >= 80 || trust <= -35) return 'hostile';
-  if (trust >= 25 && suspicion <= 40) return 'trusting';
-  if (trust >= 8) return 'intrigued';
-  if (suspicion >= 50) return 'wary';
-  return 'guarded';
-}
-
-function applyYannDialogueAction(action: YannDialogueAction | undefined, store: GameStore): void {
-  if (!action) return;
-
-  if (
-    action.deltaTrust ||
-    action.deltaSuspicion ||
-    action.newMood ||
-    action.memoryNote
-  ) {
-    const dt = action.deltaTrust ?? 0;
-    const ds = action.deltaSuspicion ?? 0;
-    const note = action.memoryNote?.trim() || '';
-    store.updateYannState((prev) => {
-      const trust = Math.max(-100, Math.min(100, prev.trust + dt));
-      const suspicion = Math.max(0, Math.min(100, prev.suspicion + ds));
-      const mood = inferYannMood(trust, suspicion, action.newMood);
-      const episodicMemory =
-        note && !prev.episodicMemory.includes(note)
-          ? [...prev.episodicMemory.slice(-7), note]
-          : prev.episodicMemory;
-      return { ...prev, trust, suspicion, mood, episodicMemory, turnCount: prev.turnCount + 1 };
-    });
-  }
-
-  if (action.revealSecret) {
-    const secretId = action.revealSecret;
-    const lore = YANN_SECRETS_CATALOG[secretId];
-    store.updateYannState((prev) => ({
-      ...prev,
-      secrets: prev.secrets.map((s) =>
-        s.id === secretId ? { ...s, status: 'revealed' } : s
-      ),
-    }));
-    if (lore) {
-      store.addLogbookEntry({
-        id: `secret_${secretId}`,
-        title: lore.logbookTitle,
-        summary: lore.revealSummary,
-        category: 'yann',
-        artImage: lore.artImage,
-      });
-    }
-  }
-
-  if (action.grantItem) {
-    store.grantItem(action.grantItem);
-  }
-
-  if (action.addLogbookNote) {
-    store.addLogbookEntry({
-      id: action.addLogbookNote.id,
-      title: action.addLogbookNote.title,
-      summary: action.addLogbookNote.summary,
-      category: action.addLogbookNote.category ?? 'yann',
-      artImage: action.addLogbookNote.artImage,
-    });
-  }
-
-  if (action.unlockOpenSeaReason) {
-    store.unlockOpenSea(action.unlockOpenSeaReason);
-  }
-}
-
-function applyKatellDialogueAction(
-  action: KatellDialogueAction | undefined,
-  store: GameStore
-): void {
-  if (!action) return;
-  if (action.setMood) {
-    store.setKatellMood(action.setMood);
-  }
-  if (action.healSanctuary) {
-    store.restAtSanctuary('katell');
-  }
-  if (action.addLogbookNote) {
-    store.addLogbookEntry({
-      id: action.addLogbookNote.id,
-      title: action.addLogbookNote.title,
-      summary: action.addLogbookNote.summary,
-      category: action.addLogbookNote.category ?? 'exploration',
-      artImage: action.addLogbookNote.artImage,
-    });
-  }
+function resetRuntimePositionsToSpawn(): void {
+  veilPressureAccum = 0;
+  const sp = getAnchor('crozon_rade', 'spawn_ker_ys') ?? { x: 32, z: 126, facing: 0.45 };
+  const bt = getAnchor('crozon_rade', 'boat_start') ?? { x: 58, z: 102, facing: -0.7 };
+  runtimeState.zoneId = 'crozon_rade';
+  runtimeState.activePlateId = null;
+  runtimeState.player.x = sp.x;
+  runtimeState.player.z = sp.z;
+  runtimeState.player.y = 0;
+  runtimeState.player.vx = 0;
+  runtimeState.player.vz = 0;
+  runtimeState.player.facing = sp.facing ?? 0.45;
+  runtimeState.player.yaw = sp.facing ?? 0.45;
+  runtimeState.boat.x = bt.x;
+  runtimeState.boat.z = bt.z;
+  runtimeState.boat.vx = 0;
+  runtimeState.boat.vz = 0;
+  runtimeState.boat.facing = bt.facing ?? -0.7;
+  runtimeState.boat.yaw = bt.facing ?? -0.7;
+  runtimeState.boat.waterLevel = 0;
+  runtimeState.lastSavedPlayerPos = { x: sp.x, z: sp.z };
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
-  screenPhase: 'title',
-  mode: 'CLASS_SELECT',
-  classId: 'garde-menhir',
-  difficulty: 'veilleur',
-  lowestDifficultyUsed: 'veilleur',
-  keyboardLayout: getKeyboardLayout(),
-  seenTutorials: [],
-  activeTutorialId: null,
-  endingClimaxActive: false,
-  hp: 140,
-  maxHp: 140,
-  stamina: 110,
-  maxStamina: 110,
-  lanternOn: true,
-  spellReadyRatio: 1,
-  counterWindowActive: false,
-  veilVisionActive: false,
+  ...getInitialFreshState(),
 
-  menhirActivated: false,
-  wraithsSpawned: false,
-  banishedWraiths: false,
-  bossDefeated: false,
-  activeWraithCount: 0,
-  arrivedByBoat: false,
-  waterloggedBoat: false,
-  openSeaUnlocked: false,
-  inventory: ['Lanterne de ceinture en laiton', 'Carte marine déchirée'],
-  relics: [],
-  readSteles: [],
-  storyWeatherStage: 'drizzle',
-  beaconCutsceneActive: false,
-
-  boatSpeedKnots: 0,
-  boatWaterPct: 0,
-  boatRowFeedback: '',
-  boatSwellPhase: 0,
-
-  interactPrompt: null,
-  logbookOpen: false,
-  settingsOpen: false,
-  worldMapOpen: false,
-  logbook: [],
-  toasts: [],
-  pointerLocked: false,
-  audioMuted: false,
-  graphicsQuality: 'high',
-
-  musicVolume: 0.55,
-  sfxVolume: 0.75,
-  musicMuted: false,
-
-  battle: createInitialBattleState(),
-
-  geminiApiKey: STORED_API_KEY,
-  llmMode: STORED_API_KEY ? 'hybrid' : 'local',
-  activeNpc: 'yann',
-  yann: createInitialYann('garde-menhir'),
-  yannNodeId: 'root',
-  katellNodeId: 'root',
-  pendingDialogueQte: null,
-  dialogueHistory: [],
-  katellDialogueHistory: [],
-  katellMood: 'warm',
-  dialogueBusy: false,
-  pendingTensionChoice: null,
-
-  discoveredRegions: [],
-  discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
-  activeRegionBanner: null,
-  breachCleared: false,
-  barrowCleared: false,
-  penHirCleared: false,
-  yeunElezCleared: false,
-  rochRuzCleared: false,
-  bountyBoardOpen: false,
-  bountyBoardRead: false,
-  acceptedBounties: [],
-  hermitMet: false,
-  braspartsBellRung: false,
-  braspartsBellCutsceneActive: false,
-  trueEndingArmed: false,
-  lastSavedAt: INITIAL_SAVED_AT,
-  xp: 0,
-  rank: 1,
-  consumables: createBaseConsumables(),
-  purifiedWaysides: [],
-  xpClaimedBounties: [],
-  activeRankUpBanner: null,
-
-  // V15 Foraging, Brewing & Sanctuary Weapon Forging
-  forageMaterials: createEmptyMaterialInventory(),
-  essenceYs: 0,
-  harvestedForageIds: [],
-  weaponUpgradeTier: 0,
-  sanctuaryCraftOpen: false,
-  sanctuaryCraftSource: null,
-
-  // V15 Nautical Sea Events
-  claimedSeaSalvageIds: [],
-  discoveredCoveIds: [],
-  seaGuardianCleared: false,
-
-  // V15 Overworld [R] Exploration Spell & Lantern Secrets
-  unlockedSecretIds: [],
-  revealedSecretIds: [],
-  standingStoneProgress: {},
-  lastOverworldSpellAt: 0,
-  overworldSpellCooldown: OVERWORLD_SPELL_COOLDOWN_MS / 1000,
-
-  goToClassSelect: () => {
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    set({
-      screenPhase: 'class_select',
-      mode: 'CLASS_SELECT',
-      settingsOpen: false,
-      logbookOpen: false,
-      worldMapOpen: false,
-      bountyBoardOpen: false,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      endingClimaxActive: false,
-    });
-  },
-
-  returnToTitle: () => {
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    const cur = get();
-    if (cur.screenPhase === 'playing' && cur.mode !== 'CLASS_SELECT') {
-      cur.saveExpedition(false);
-    }
-    runtimeState.openingPanProgress = 0;
-    runtimeState.endingClimaxProgress = 0;
-    runtimeState.weaponTrailActive = false;
-    runtimeState.weaponTrailIntensity = 0;
-    runtimeState.overworldSpellPulseTimer = 0;
-    runtimeState.seaFogDensity = 0;
-    runtimeState.seaWhirlpoolStrength = 0;
-    set({
-      screenPhase: 'title',
-      mode: 'CLASS_SELECT',
-      settingsOpen: false,
-      logbookOpen: false,
-      worldMapOpen: false,
-      bountyBoardOpen: false,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      interactPrompt: null,
-      activeTutorialId: null,
-      endingClimaxActive: false,
-      lastSavedAt: getSaveSummary()?.savedAt ?? cur.lastSavedAt,
-    });
-  },
+  goToClassSelect: () => set({ screenPhase: 'class_select' }),
+  returnToTitle: () => set({ screenPhase: 'title', activeNpcId: null, activePlateId: null }),
 
   startNewExpedition: (classId) => {
-    const cls = CHARACTER_CLASSES[classId];
-    const currentDifficulty = get().difficulty;
-    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(beaconCutsceneTimeoutId);
-      beaconCutsceneTimeoutId = null;
-    }
-    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(braspartsBellTimeoutId);
-      braspartsBellTimeoutId = null;
-    }
-    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(regionBannerTimeoutId);
-      regionBannerTimeoutId = null;
-    }
-    if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(rankUpBannerTimeoutId);
-      rankUpBannerTimeoutId = null;
-    }
-
-    // Spawn cleanly in Hameau de Ker-Ys (-2.0, 9.2, 100.5) facing North down the country lane!
-    runtimeState.player = {
-      x: WORLD_LANDMARKS.playerSpawn.x,
-      y: WORLD_LANDMARKS.playerSpawn.y,
-      z: WORLD_LANDMARKS.playerSpawn.z,
-      vx: 0,
-      vz: 0,
-      yaw: 0.0,
-      speed: 0,
-      action: 'idle',
-      actionTimer: 0,
-      guardStartTime: -10,
-      counterWindowTimer: 0,
-      spellCooldownTimer: 0,
-      invulnTimer: 0,
-      hitFlash: 0,
-      veilVisionTimer: 0,
-    };
-    runtimeState.camera = { yaw: 0.0, pitch: 0.2, pointerLocked: false, shake: 0 };
-    runtimeState.boat = {
-      x: WORLD_LANDMARKS.boatInitialPos.x,
-      y: 0,
-      z: WORLD_LANDMARKS.boatInitialPos.z,
-      yaw: -2.5,
-      vx: 0,
-      vz: 0,
-      angularVel: 0,
-      roll: 0,
-      pitch: 0,
-      oarPhase: 0,
-      oarStrokeBoost: 0,
-      waterLevel: 0,
-      swellPhase: 0,
-      lastRowResult: '',
-      lastRowTimer: 0,
-    };
-    runtimeState.wraiths = [];
-    runtimeState.battle = {
-      stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
-      stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
-      stageY: WORLD_LANDMARKS.spectralBreach.y,
-      stageYaw: 0.35,
-      heroAnim: 'idle',
-      heroAnimTimer: 0,
-      activeEnemyIndex: 0,
-      enemyAnims: [],
-      enemyAnimTimers: [],
-      slowMoFactor: 1,
-      cinematic: createIdleBattleCinematic(),
-    };
-    runtimeState.menhirPulseTimer = 0;
-    runtimeState.braspartsBellPulseTimer = 0;
-    runtimeState.waysideAmbushGraceTimer = 0;
-    runtimeState.openingPanProgress = 0;
-    runtimeState.endingClimaxProgress = 0;
-    runtimeState.weaponTrailActive = false;
-    runtimeState.weaponTrailIntensity = 0;
-    runtimeState.hitStopTimer = 0;
-    runtimeState.cameraPunchIntensity = 0;
-    runtimeState.parryFlashTimer = 0;
-    runtimeState.overworldSpellPulseTimer = 0;
-    runtimeState.overworldSpellPulseX = 0;
-    runtimeState.overworldSpellPulseZ = 0;
-    runtimeState.overworldSpellKind = null;
-    runtimeState.seaFogDensity = 0;
-    runtimeState.seaWhirlpoolStrength = 0;
-    runtimeState.lastSavedPlayerPos = {
-      x: WORLD_LANDMARKS.playerSpawn.x,
-      z: WORLD_LANDMARKS.playerSpawn.z,
-    };
-
-    const initialMaxHp = computeEffectiveMaxHp(classId, [], 1);
+    const difficulty = get().difficulty;
+    clearSavedExpedition();
+    resetRuntimePositionsToSpawn();
+    const fresh = getInitialFreshState(classId, difficulty);
     set({
-      screenPhase: 'opening_pan',
-      classId,
-      difficulty: currentDifficulty,
-      lowestDifficultyUsed: currentDifficulty,
-      endingClimaxActive: false,
-      seenTutorials: [],
-      activeTutorialId: null,
-      mode: 'FOOT',
-      hp: initialMaxHp,
-      maxHp: initialMaxHp,
-      stamina: cls.stats.maxStamina,
-      maxStamina: cls.stats.maxStamina,
-      xp: 0,
-      rank: 1,
-      consumables: createBaseConsumables(),
-      purifiedWaysides: [],
-      xpClaimedBounties: [],
-      activeRankUpBanner: null,
-      forageMaterials: createEmptyMaterialInventory(),
-      essenceYs: 0,
-      harvestedForageIds: [],
-      weaponUpgradeTier: 0,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      claimedSeaSalvageIds: [],
-      discoveredCoveIds: [],
-      seaGuardianCleared: false,
-      unlockedSecretIds: [],
-      revealedSecretIds: [],
-      standingStoneProgress: {},
-      lastOverworldSpellAt: 0,
-      lanternOn: true,
-      spellReadyRatio: 1,
-      counterWindowActive: false,
-      veilVisionActive: false,
-      menhirActivated: false,
-      wraithsSpawned: false,
-      banishedWraiths: false,
-      bossDefeated: false,
-      activeWraithCount: 0,
-      arrivedByBoat: false,
-      waterloggedBoat: false,
-      openSeaUnlocked: false,
-      relics: [],
-      readSteles: [],
-      storyWeatherStage: 'drizzle',
-      beaconCutsceneActive: false,
-      battle: createInitialBattleState(),
-      inventory: ['Lanterne de ceinture en laiton', cls.weaponLabel],
-      activeNpc: 'yann',
-      yann: createInitialYann(classId),
-      yannNodeId: 'root',
-      katellNodeId: 'root',
-      pendingDialogueQte: null,
-      dialogueHistory: [],
-      katellDialogueHistory: [],
-      katellMood: 'warm',
-      pendingTensionChoice: null,
-      discoveredRegions: [],
-      discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
-      activeRegionBanner: null,
-      breachCleared: false,
-      barrowCleared: false,
-      penHirCleared: false,
-      yeunElezCleared: false,
-      rochRuzCleared: false,
-      bountyBoardOpen: false,
-      bountyBoardRead: false,
-      acceptedBounties: [],
-      hermitMet: false,
-      braspartsBellRung: false,
-      braspartsBellCutsceneActive: false,
-      trueEndingArmed: false,
-      worldMapOpen: false,
-      logbookOpen: false,
-      settingsOpen: false,
-      logbook: [
-        {
-          id: 'arrival_crozon',
-          title: 'Départ du Hameau de Ker-Ys',
-          summary: `Arrivé sous le crachin au hameau de Ker-Ys en tant que ${cls.name}. Katell la Guérisseuse veille près du foyer ; le sentier au Nord mène au Pont du Ruisseau, au Tumulus des Landes, puis à la Crique de Crozon.`,
-          timestamp: nowTimeStr(),
-          category: 'exploration',
-          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
-        },
-      ],
+      ...fresh,
+      screenPhase: 'playing',
+      mode: 'EXPLORATION_FOOT',
+      lastSavedAt: Date.now(),
     });
-    get().discoverRegion('hamlet');
-    get().saveExpedition(false);
-    get().pushToast(
-      `Voie choisie : ${cls.name} — Parlez à Katell près du feu ou suivez le sentier au Nord vers Crozon`,
-      'amber'
-    );
+    saveExpeditionToStorage(get(), runtimeState);
+    get().pushToast(`${CHARACTER_CLASSES[classId].name} appareille au Havre de Ker-Ys.`, 'cyan');
   },
 
-  continueSavedExpedition: () => {
-    const ok = get().resumeSavedExpedition();
-    if (ok) {
-      set({ screenPhase: 'playing', endingClimaxActive: false });
-    }
-    return ok;
-  },
+  continueSavedExpedition: () => get().resumeSavedExpedition(),
+  skipOpeningPan: () => set({ screenPhase: 'playing', mode: 'EXPLORATION_FOOT' }),
+  finishOpeningPan: () => set({ screenPhase: 'playing', mode: 'EXPLORATION_FOOT' }),
 
-  skipOpeningPan: () => {
-    if (get().screenPhase !== 'opening_pan') return;
-    get().finishOpeningPan();
-  },
-
-  finishOpeningPan: () => {
-    if (get().screenPhase !== 'opening_pan') return;
-    runtimeState.openingPanProgress = 1;
-    runtimeState.camera.yaw = runtimeState.player.yaw;
-    runtimeState.camera.pitch = 0.2;
-    set({ screenPhase: 'playing' });
-    get().triggerTutorial('movement');
-  },
-
-  startEndingClimax: () => {
-    if (get().endingClimaxActive || get().mode === 'VICTORY') return;
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    runtimeState.endingClimaxProgress = 0;
-    set({
-      endingClimaxActive: true,
-      interactPrompt: null,
-      activeTutorialId: null,
-      worldMapOpen: false,
-      logbookOpen: false,
-      settingsOpen: false,
-      bountyBoardOpen: false,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-    });
-  },
-
-  skipEndingClimax: () => {
-    if (!get().endingClimaxActive) return;
-    get().finishEndingClimax();
-  },
-
-  finishEndingClimax: () => {
-    runtimeState.endingClimaxProgress = 1;
-    set({
-      endingClimaxActive: false,
-      mode: 'VICTORY',
-      interactPrompt: null,
-    });
-    eventBus.emit('OPEN_SEA_REACHED', undefined);
-    get().saveExpedition(false);
-  },
-
-  setDifficulty: (d) => {
-    const state = get();
-    const nextLowest =
-      state.screenPhase === 'playing' || state.screenPhase === 'opening_pan'
-        ? pickLowerDifficulty(state.lowestDifficultyUsed, d)
-        : d;
-    set({
+  setDifficulty: (d) =>
+    set((s) => ({
       difficulty: d,
-      lowestDifficultyUsed: nextLowest,
-    });
-    if (state.screenPhase === 'playing') {
-      get().saveExpedition(false);
-    }
-  },
+      lowestDifficultyUsed: pickLowerDifficulty(s.lowestDifficultyUsed, d),
+    })),
 
   setKeyboardLayout: (l) => {
     setInputKeyboardLayout(l);
     set({ keyboardLayout: l });
-    if (get().screenPhase === 'playing') {
-      get().saveExpedition(false);
-    }
   },
 
-  triggerTutorial: (id) => {
-    const state = get();
-    if (state.seenTutorials.includes(id)) return;
-    if (state.activeTutorialId === id) return;
-    set({ activeTutorialId: id });
-  },
+  triggerTutorial: (id) =>
+    set((s) =>
+      s.seenTutorials.includes(id) || s.activeTutorialId === id
+        ? s
+        : { activeTutorialId: id }
+    ),
 
-  markTutorialSeen: (id) => {
-    const state = get();
-    const alreadySeen = state.seenTutorials.includes(id);
-    const shouldClear = state.activeTutorialId === id;
-    if (alreadySeen && !shouldClear) return;
-    set({
-      seenTutorials: alreadySeen ? state.seenTutorials : [...state.seenTutorials, id],
-      activeTutorialId: shouldClear ? null : state.activeTutorialId,
-    });
-    if (!alreadySeen && state.screenPhase === 'playing') {
-      get().saveExpedition(false);
-    }
-  },
+  markTutorialSeen: (id) =>
+    set((s) => ({
+      seenTutorials: s.seenTutorials.includes(id) ? s.seenTutorials : [...s.seenTutorials, id],
+      activeTutorialId: s.activeTutorialId === id ? null : s.activeTutorialId,
+    })),
 
   dismissActiveTutorial: () => {
-    const active = get().activeTutorialId;
-    if (active) {
-      get().markTutorialSeen(active);
-    }
+    const id = get().activeTutorialId;
+    if (id) get().markTutorialSeen(id);
   },
 
   selectClass: (classId) => {
-    const state = get();
-    const startingFresh =
-      state.screenPhase === 'title' ||
-      state.screenPhase === 'class_select' ||
-      state.mode === 'CLASS_SELECT';
-    if (startingFresh) {
-      get().startNewExpedition(classId);
-      return;
-    }
-    // Mid-expedition class switch (e.g. via Settings): preserve playing state smoothly
     const cls = CHARACTER_CLASSES[classId];
-    const nextMaxHp = computeEffectiveMaxHp(classId, state.relics, state.rank);
+    const maxHp = computeEffectiveMaxHp(classId, get().relics, get().rank);
     set({
       classId,
-      maxHp: nextMaxHp,
-      hp: Math.min(nextMaxHp, Math.max(1, state.hp)),
+      hp: maxHp,
+      maxHp,
+      stamina: cls.stats.maxStamina,
       maxStamina: cls.stats.maxStamina,
-      stamina: Math.min(cls.stats.maxStamina, state.stamina),
     });
-    get().saveExpedition(false);
-    get().pushToast(`Voie changée : ${cls.name}`, 'amber');
   },
 
-  setMode: (mode) => {
-    const leavingExploration = mode !== 'FOOT' && mode !== 'BOAT';
-    if (leavingExploration) {
-      if (typeof document !== 'undefined' && document.pointerLockElement) {
-        document.exitPointerLock?.();
+  setMode: (mode) => set({ mode }),
+
+  enterScenePlate: (plateId) => {
+    const s = get();
+    const returnMode =
+      s.mode === 'EXPLORATION_BOAT' || s.mode === 'EXPLORATION_FOOT'
+        ? s.mode
+        : s.returnModeAfterScene;
+    runtimeState.activePlateId = plateId;
+    set({
+      activePlateId: plateId,
+      returnModeAfterScene: returnMode,
+      mode: 'SCENE_25D',
+      interactPrompt: null,
+    });
+    eventBus.emit('SCENE_PLATE_ENTERED', { plateId });
+  },
+
+  exitScenePlate: () => {
+    const returnMode = get().returnModeAfterScene;
+    runtimeState.activePlateId = null;
+    set({
+      activePlateId: null,
+      activeNpcId: null,
+      mode: returnMode,
+    });
+  },
+
+  // ==========================================================================
+  // DREDGE × DARKEST DUNGEON EXPEDITION LOOP
+  // ==========================================================================
+
+  adjustVeilPressure: (delta) => {
+    const s = get();
+    let adjusted = delta;
+    if (delta > 0) {
+      if (s.havreUpgrades.lighthouseLit) adjusted *= 0.8;
+      if (s.havreUpgrades.prowLantern) adjusted *= 0.85;
+      if (s.activeRoastBuff === 'verbe_tranchant') adjusted *= 0.9;
+      if (s.activeRoastBuff === 'risee_du_port') adjusted *= 1.1;
+    }
+    const rawTotal = s.veilPressure + veilPressureAccum + adjusted;
+    const clampedTotal = Math.max(0, Math.min(100, rawTotal));
+    const next = Math.round(clampedTotal);
+    veilPressureAccum = next === 0 || next === 100 ? 0 : clampedTotal - next;
+    const prevTier = getVeilTier(s.veilPressure);
+    const nextTier = getVeilTier(next);
+    const tierOrder: Record<VeilTier, number> = { crachin: 0, grain: 1, glas: 2 };
+    const maxTier =
+      tierOrder[nextTier] > tierOrder[s.maxVeilTierThisCycle]
+        ? nextTier
+        : s.maxVeilTierThisCycle;
+    if (next !== s.veilPressure || maxTier !== s.maxVeilTierThisCycle) {
+      set({ veilPressure: next, maxVeilTierThisCycle: maxTier });
+    }
+    if (nextTier !== prevTier) {
+      eventBus.emit('VEIL_TIER_CHANGED', { tier: nextTier });
+      if (nextTier === 'glas') {
+        get().pushToast('Le Glas englouti se lève — rentrez vite au Havre !', 'danger');
+      } else if (nextTier === 'grain') {
+        get().pushToast('Un Grain noir épaissit la rade.', 'amber');
       }
     }
-    const weather = get().storyWeatherStage;
-    if (mode === 'RITUAL_QTE' && weather === 'drizzle') {
-      set({
-        mode,
-        storyWeatherStage: 'squall',
-        worldMapOpen: false,
-        bountyBoardOpen: false,
-        sanctuaryCraftOpen: false,
-        sanctuaryCraftSource: null,
-      });
-    } else if (leavingExploration) {
-      set({
-        mode,
-        worldMapOpen: false,
-        bountyBoardOpen: false,
-        sanctuaryCraftOpen: false,
-        sanctuaryCraftSource: null,
-      });
-    } else {
-      set({ mode });
-    }
   },
+
+  consumeLanternOil: (amount) => {
+    const s = get();
+    if (!s.lanternOn || amount <= 0) return;
+    const drain = s.havreUpgrades.prowLantern ? amount * 0.65 : amount;
+    const next = Math.max(0, s.lanternOil - drain);
+    set({ lanternOil: next, lanternOn: next > 0 ? s.lanternOn : false });
+  },
+
+  refillLanternOil: (amount = 100) =>
+    set((s) => ({ lanternOil: Math.min(100, s.lanternOil + amount), lanternOn: true })),
 
   toggleLantern: () => {
-    set((s) => ({ lanternOn: !s.lanternOn }));
-  },
-
-  toggleLogbook: (open) => {
-    const next = open ?? !get().logbookOpen;
-    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    set({
-      logbookOpen: next,
-      settingsOpen: next ? false : get().settingsOpen,
-      worldMapOpen: next ? false : get().worldMapOpen,
-      bountyBoardOpen: next ? false : get().bountyBoardOpen,
-      sanctuaryCraftOpen: next ? false : get().sanctuaryCraftOpen,
-      sanctuaryCraftSource: next ? null : get().sanctuaryCraftSource,
-    });
-  },
-
-  toggleSettings: (open) => {
-    const next = open ?? !get().settingsOpen;
-    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    set({
-      settingsOpen: next,
-      logbookOpen: next ? false : get().logbookOpen,
-      worldMapOpen: next ? false : get().worldMapOpen,
-      bountyBoardOpen: next ? false : get().bountyBoardOpen,
-      sanctuaryCraftOpen: next ? false : get().sanctuaryCraftOpen,
-      sanctuaryCraftSource: next ? null : get().sanctuaryCraftSource,
-    });
-  },
-
-  toggleWorldMap: (open) => {
-    const next = open ?? !get().worldMapOpen;
-    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    set({
-      worldMapOpen: next,
-      logbookOpen: next ? false : get().logbookOpen,
-      settingsOpen: next ? false : get().settingsOpen,
-      bountyBoardOpen: next ? false : get().bountyBoardOpen,
-      sanctuaryCraftOpen: next ? false : get().sanctuaryCraftOpen,
-      sanctuaryCraftSource: next ? null : get().sanctuaryCraftSource,
-    });
-  },
-
-  toggleBountyBoard: (open) => {
-    const next = open ?? !get().bountyBoardOpen;
-    if (next && typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    set({
-      bountyBoardOpen: next,
-      bountyBoardRead: next ? true : get().bountyBoardRead,
-      logbookOpen: next ? false : get().logbookOpen,
-      settingsOpen: next ? false : get().settingsOpen,
-      worldMapOpen: next ? false : get().worldMapOpen,
-      sanctuaryCraftOpen: next ? false : get().sanctuaryCraftOpen,
-      sanctuaryCraftSource: next ? null : get().sanctuaryCraftSource,
-    });
-  },
-
-  acceptBounty: (id) => {
-    const state = get();
-    const def = BOUNTIES_CATALOG[id];
-    if (!def) return;
-    if (state.acceptedBounties.includes(id)) return;
-
-    set((s) => ({
-      acceptedBounties: s.acceptedBounties.includes(id)
-        ? s.acceptedBounties
-        : [...s.acceptedBounties, id],
-      bountyBoardRead: true,
-    }));
-
-    const logId = `bounty_${id}`;
-    if (!get().logbook.some((e) => e.id === logId)) {
-      get().addLogbookEntry({
-        id: logId,
-        title: `Avis de quête : ${def.title}`,
-        summary: def.posterText,
-        category: def.isMainCall ? 'ritual' : 'exploration',
-        artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
-      });
-    }
-
-    eventBus.emit('BOUNTY_ACCEPTED', { bountyId: id, title: def.title });
-    get().pushToast(`Avis accepté : ${def.title}`, def.isMainCall ? 'amber' : 'cyan');
-    get().saveExpedition(false);
-  },
-
-  acceptAllBounties: () => {
-    const state = get();
-    const isCompleted = (id: BountyId) => {
-      if (id === 'bounty_pen_hir') return state.penHirCleared;
-      if (id === 'bounty_yeun_elez') return state.yeunElezCleared;
-      if (id === 'bounty_roch_ruz') return state.rochRuzCleared;
-      return state.braspartsBellRung;
-    };
-    const toAccept = BOUNTY_LIST.filter(
-      (b) => !state.acceptedBounties.includes(b.id) && !isCompleted(b.id)
-    );
-    if (toAccept.length === 0) return;
-
-    set((s) => ({
-      acceptedBounties: Array.from(
-        new Set([...s.acceptedBounties, ...toAccept.map((b) => b.id)])
-      ),
-      bountyBoardRead: true,
-    }));
-
-    for (const def of toAccept) {
-      const logId = `bounty_${def.id}`;
-      if (!get().logbook.some((e) => e.id === logId)) {
-        get().addLogbookEntry({
-          id: logId,
-          title: `Avis de quête : ${def.title}`,
-          summary: def.posterText,
-          category: def.isMainCall ? 'ritual' : 'exploration',
-          artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
-        });
-      }
-      eventBus.emit('BOUNTY_ACCEPTED', { bountyId: def.id, title: def.title });
-    }
-
-    get().pushToast(
-      `${toAccept.length} avis inscrit${toAccept.length > 1 ? 's' : ''} au carnet d'expédition.`,
-      'amber'
-    );
-    get().saveExpedition(false);
-  },
-
-  toggleAudioMuted: () => set((s) => ({ audioMuted: !s.audioMuted })),
-
-  setMusicVolume: (volume) =>
-    set({ musicVolume: Math.max(0, Math.min(1, volume)) }),
-
-  setSfxVolume: (volume) =>
-    set({ sfxVolume: Math.max(0, Math.min(1, volume)) }),
-
-  toggleMusicMuted: () => set((s) => ({ musicMuted: !s.musicMuted })),
-
-  setGraphicsQuality: (q) => set({ graphicsQuality: q }),
-
-  setStoryWeatherStage: (stage) => set({ storyWeatherStage: stage }),
-
-  setBeaconCutsceneActive: (v) => {
-    if (!v && beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(beaconCutsceneTimeoutId);
-      beaconCutsceneTimeoutId = null;
-    }
-    set({ beaconCutsceneActive: v });
-  },
-
-  setBraspartsBellCutsceneActive: (v) => {
-    if (!v && braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(braspartsBellTimeoutId);
-      braspartsBellTimeoutId = null;
-    }
-    set({ braspartsBellCutsceneActive: v });
-  },
-
-  ringBraspartsBell: () => {
-    const state = get();
-    const sealsCount = countFinistereSeals(state);
-
-    if (sealsCount < 3) {
-      const remaining = 3 - sealsCount;
-      import('../engine/audio/soundEngine')
-        .then((m) => m.soundEngine.playMutedBellCreak())
-        .catch(() => {});
-      get().pushToast(
-        `La cloche demeure muette : ${remaining} sceau${remaining > 1 ? 'x' : ''} du Finistère reste${remaining > 1 ? 'nt' : ''} à briser (${sealsCount}/3).`,
-        'amber'
-      );
+    const s = get();
+    if (!s.lanternOn && s.lanternOil <= 0) {
+      get().pushToast('Votre lanterne est à sec !', 'amber');
       return;
     }
-
-    if (state.braspartsBellRung) {
-      runtimeState.braspartsBellPulseTimer = 3.5;
-      eventBus.emit('BRASPARTS_BELL_RUNG', undefined);
-      get().pushToast(
-        "La cloche de Saint-Michel résonne à nouveau sur les Monts d'Arrée — le Voile reste fendu.",
-        'amber'
-      );
-      return;
-    }
-
-    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(braspartsBellTimeoutId);
-      braspartsBellTimeoutId = null;
-    }
-
-    runtimeState.braspartsBellPulseTimer = 5.0;
-    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.72);
-
-    set({
-      braspartsBellRung: true,
-      trueEndingArmed: true,
-      braspartsBellCutsceneActive: true,
-      storyWeatherStage: 'storm_break',
-      interactPrompt: null,
-    });
-
-    get().grantRelic('echo_saint_michel');
-    if (!get().xpClaimedBounties.includes('quest_brasparts')) {
-      set((s) => ({
-        xpClaimedBounties: s.xpClaimedBounties.includes('quest_brasparts')
-          ? s.xpClaimedBounties
-          : [...s.xpClaimedBounties, 'quest_brasparts'],
-      }));
-      get().grantXp(XP_REWARDS.bountyCompleted, "L'Appel de Brasparts");
-    }
-    get().addLogbookEntry({
-      id: 'brasparts_bell_climax',
-      title: 'Le Glas de Saint-Michel de Brasparts',
-      summary:
-        "Après avoir brisé les sceaux de Pen-Hir, du Youdig et de Roc'h Ruz, vous avez fait retentir la cloche d'airain du Mont Saint-Michel. Son souffle sacré fend la tempête jusqu'à Crozon et éveille l'Écho de Saint-Michel.",
-      category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-    });
-
-    eventBus.emit('BRASPARTS_BELL_RUNG', undefined);
-    get().pushToast(
-      "Le Glas de Saint-Michel fend le Voile d'Ys ! Écho de Saint-Michel éveillé (+15% PV max, +25% Compétences).",
-      'cyan'
-    );
-
-    if (typeof window !== 'undefined') {
-      braspartsBellTimeoutId = window.setTimeout(() => {
-        braspartsBellTimeoutId = null;
-        useGameStore.getState().setBraspartsBellCutsceneActive(false);
-      }, 4800);
-    }
-
-    get().saveExpedition(false);
+    set({ lanternOn: !s.lanternOn });
   },
 
-  grantRelic: (id) => {
-    const state = get();
-    if (state.relics.includes(id)) return;
-    const relic = RELICS_CATALOG[id];
-    if (!relic) return;
-
-    const nextRelics = [...state.relics, id];
-    const isEcho = id === 'echo_saint_michel';
-    const nextMaxHp = isEcho
-      ? computeEffectiveMaxHp(state.classId, nextRelics, state.rank)
-      : state.maxHp;
-
-    set((s) => ({
-      relics: s.relics.includes(id) ? s.relics : [...s.relics, id],
-      maxHp: nextMaxHp,
-      hp: isEcho ? nextMaxHp : s.hp,
-      inventory: s.inventory.includes(relic.name)
-        ? s.inventory
-        : [...s.inventory, relic.name],
-    }));
-
-    get().addLogbookEntry({
-      id: `relic_${id}`,
-      title: `Relique : ${relic.name}`,
-      summary: `${relic.lore} Effet : ${relic.shortEffect}`,
-      category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-    });
-
-    eventBus.emit('RELIC_GRANTED', { relicId: id, name: relic.name });
-    get().pushToast(
-      `Relique d'Ys obtenue : ${relic.name} — ${relic.shortEffect}`,
-      'amber'
-    );
-    get().saveExpedition(false);
+  damageBoatHull: (amount = 1) => {
+    const s = get();
+    const next = Math.max(0, s.boatHull - Math.max(1, Math.floor(amount)));
+    set({ boatHull: next, waterloggedBoat: next <= 1 });
+    if (next <= 0) {
+      get().triggerSoftShipwreck();
+      return true;
+    }
+    get().pushToast(`Coque touchée ! (${next}/${getMaxBoatHull(s.havreUpgrades)})`, 'danger');
+    return false;
   },
 
-  grantXp: (amount, sourceLabel) => {
-    const state = get();
-    const safeGain = Math.max(0, Math.floor(Number.isFinite(amount) ? amount : 0));
-    const prevRank = state.rank;
-    if (safeGain <= 0) {
-      return { rankedUp: false, prevRank, nextRank: prevRank };
-    }
-
-    const nextXp = state.xp + safeGain;
-    const nextRank = computeRankFromXp(nextXp);
-    const rankedUp = nextRank > prevRank;
-
-    const nextMaxHp = computeEffectiveMaxHp(state.classId, state.relics, nextRank);
-    const hpDelta = rankedUp ? Math.max(0, nextMaxHp - state.maxHp) : 0;
-    const nextHp = rankedUp
-      ? Math.min(nextMaxHp, Math.max(1, state.hp + hpDelta))
-      : state.hp;
-
-    set({
-      xp: nextXp,
-      rank: nextRank,
-      maxHp: nextMaxHp,
-      hp: nextHp,
-    });
-
-    if (rankedUp) {
-      const cls = CHARACTER_CLASSES[state.classId];
-      const rank3Skill = cls.battleSkills[2];
-      const mastery = CLASS_MASTERIES[state.classId];
-      let title = `RANG ${nextRank} ATTEINT`;
-      let subtitle = `+8% PV max · +6% Puissance`;
-      if (prevRank < 3 && nextRank >= 3 && rank3Skill) {
-        subtitle = `Compétence débloquée : ${rank3Skill.name} !`;
-      } else if (prevRank < 5 && nextRank >= 5) {
-        subtitle = `Maîtrise éveillée : ${mastery.name} !`;
+  repairBoatHull: (free = false) => {
+    const s = get();
+    const maxHull = getMaxBoatHull(s.havreUpgrades);
+    if (s.boatHull >= maxHull && s.boatBilge <= 0) return false;
+    if (!free) {
+      const mod = s.npcs.corentin?.activePriceMod ?? 1.0;
+      const cost = getModifiedCost(1, {}, mod);
+      if (!canAffordCosts(s.forageMaterials, s.essenceYs, cost)) {
+        get().pushToast(`Réparation : ${cost.essenceYs} Essence d'Ys requise.`, 'amber');
+        return false;
       }
-
-      rankUpBannerSeq += 1;
-      const seq = rankUpBannerSeq;
-      if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
-        window.clearTimeout(rankUpBannerTimeoutId);
-        rankUpBannerTimeoutId = null;
-      }
-      set({
-        activeRankUpBanner: {
-          rank: nextRank,
-          title,
-          subtitle,
-          seq,
-        },
-      });
-      if (typeof window !== 'undefined') {
-        rankUpBannerTimeoutId = window.setTimeout(() => {
-          rankUpBannerTimeoutId = null;
-          if (useGameStore.getState().activeRankUpBanner?.seq === seq) {
-            useGameStore.setState({ activeRankUpBanner: null });
-          }
-        }, 4800);
-      }
-
-      eventBus.emit('RANK_UP', { prevRank, nextRank, title });
-      get().pushToast(`${title} — ${subtitle}`, 'amber');
-    } else if (sourceLabel) {
-      get().pushToast(`+${safeGain} XP (${sourceLabel})`, 'cyan');
+      const next = deductCraftCosts(s.forageMaterials, s.essenceYs, cost);
+      set({ forageMaterials: next.materials, essenceYs: next.essenceYs });
     }
-
-    return { rankedUp, prevRank, nextRank };
-  },
-
-  useExplorationCidre: () => {
-    const state = get();
-    if (state.mode !== 'FOOT') return false;
-    if (state.consumables.cidre_ker_ys <= 0) {
-      get().pushToast('Plus de Cidre de Ker-Ys — reposez-vous à un sanctuaire.', 'info');
-      return false;
-    }
-    if (state.hp >= state.maxHp) {
-      get().pushToast('Votre vitalité est déjà à son maximum.', 'info');
-      return false;
-    }
-
-    const healAmt = Math.round(state.maxHp * 0.45);
-    const nextHp = Math.min(state.maxHp, state.hp + healAmt);
-    const nextConsumables: ConsumableInventory = {
-      ...state.consumables,
-      cidre_ker_ys: Math.max(0, state.consumables.cidre_ker_ys - 1),
-    };
-
-    set({ hp: nextHp, consumables: nextConsumables });
-    eventBus.emit('CONSUMABLE_USED', { id: 'cidre_ker_ys', inBattle: false });
-    get().pushToast(
-      `Cidre de Ker-Ys bu (+${nextHp - state.hp} PV) · ${nextConsumables.cidre_ker_ys} restant(s).`,
-      'amber'
-    );
-    get().saveExpedition(false);
+    runtimeState.boat.waterLevel = 0;
+    set({ boatHull: maxHull, boatBilge: 0, waterloggedBoat: false, boatWaterPct: 0 });
+    get().pushToast('Coque calfatée à neuf !', 'cyan');
     return true;
   },
 
-  consumeBattleItem: (id) => {
-    const state = get();
-    if ((state.consumables[id] ?? 0) <= 0) return false;
-    const nextConsumables: ConsumableInventory = {
-      ...state.consumables,
-      [id]: Math.max(0, state.consumables[id] - 1),
-    };
-    set({ consumables: nextConsumables });
-    eventBus.emit('CONSUMABLE_USED', { id, inBattle: true });
-    return true;
-  },
+  setBoatMetrics: (patch) =>
+    set((s) => ({
+      boatBilge: patch.bilge !== undefined ? Math.max(0, Math.min(100, patch.bilge)) : s.boatBilge,
+      boatWaterPct: patch.bilge !== undefined ? Math.max(0, Math.min(100, Math.round(patch.bilge))) : s.boatWaterPct,
+      swellCombo: patch.swellCombo !== undefined ? Math.max(0, Math.min(3, patch.swellCombo)) : s.swellCombo,
+      boatSpeedKnots: patch.speedKnots ?? s.boatSpeedKnots,
+      boatRowFeedback: patch.rowFeedback ?? s.boatRowFeedback,
+      boatSwellPhase: patch.swellPhase ?? s.boatSwellPhase,
+    })),
 
-  markSteleRead: (id) => {
-    const state = get();
-    if (state.readSteles.includes(id)) return;
-    const stele = LORE_STELES.find((s) => s.id === id);
-    if (!stele) return;
+  addToUnbankedHold: (payload) => {
+    const s = get();
+    const hold = s.unbankedHold;
+    let remaining = Math.max(0, hold.maxSlots - getHoldUsedSlots(hold));
+    let overflow = false;
+    let storedEssence = 0;
+    let nextEssence = hold.essenceYs;
+    let nextMaterials = { ...hold.materials };
+    const nextTrophies = [...hold.trophies];
 
-    set((s) => ({ readSteles: [...s.readSteles, id] }));
-    get().addLogbookEntry({
-      id: stele.id,
-      title: stele.title,
-      summary: stele.summary,
-      category: 'exploration',
-      artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
-    });
-    eventBus.emit('LORE_STELE_READ', { steleId: stele.id, title: stele.title });
-    get().pushToast(`Stèle déchiffrée : ${stele.title}`, 'cyan');
-    get().grantXp(XP_REWARDS.loreStele, 'Stèle ancienne');
-    get().saveExpedition(false);
-  },
-
-  discoverRegion: (id) => {
-    const state = get();
-    if (state.discoveredRegions.includes(id)) return;
-    const meta = WORLD_REGIONS[id];
-    if (!meta) return;
-
-    regionBannerSeq += 1;
-    const seq = regionBannerSeq;
-
-    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(regionBannerTimeoutId);
-      regionBannerTimeoutId = null;
+    if (payload.essenceYs && payload.essenceYs > 0) {
+      const bonus = s.salvageBonusPct > 0 ? Math.round((payload.essenceYs * s.salvageBonusPct) / 100) : 0;
+      const want = Math.floor(payload.essenceYs + bonus);
+      const take = Math.min(want, remaining);
+      storedEssence = take;
+      nextEssence += take;
+      remaining -= take;
+      if (take < want) overflow = true;
     }
 
-    set((s) => ({
-      discoveredRegions: [...s.discoveredRegions, id],
-      activeRegionBanner: {
-        id: meta.id,
-        title: meta.title,
-        subtitle: meta.subtitle,
-        seq,
-      },
-    }));
-
-    eventBus.emit('REGION_DISCOVERED', {
-      regionId: meta.id,
-      title: meta.title,
-      subtitle: meta.subtitle,
-    });
-
-    if (typeof window !== 'undefined') {
-      regionBannerTimeoutId = window.setTimeout(() => {
-        regionBannerTimeoutId = null;
-        if (useGameStore.getState().activeRegionBanner?.seq === seq) {
-          useGameStore.setState({ activeRegionBanner: null });
+    if (payload.materials) {
+      for (const id of FORAGE_MATERIAL_IDS) {
+        const want = payload.materials[id] ?? 0;
+        if (want <= 0) continue;
+        const take = Math.min(Math.floor(want), remaining);
+        if (take > 0) {
+          nextMaterials[id] = (nextMaterials[id] ?? 0) + take;
+          remaining -= take;
         }
-      }, 3600);
+        if (take < want) overflow = true;
+      }
     }
 
-    get().saveExpedition(false);
+    if (payload.trophy) {
+      if (remaining > 0) {
+        nextTrophies.push(payload.trophy);
+        remaining -= 1;
+      } else {
+        overflow = true;
+      }
+    }
+
+    set({
+      unbankedHold: {
+        ...hold,
+        essenceYs: nextEssence,
+        materials: nextMaterials,
+        trophies: nextTrophies,
+      },
+    });
+    if (overflow) {
+      get().pushToast('Cale pleine ! Rentrez banquer au Havre de Ker-Ys.', 'amber');
+    }
+    return { storedEssence, overflow };
   },
 
-  discoverFastTravel: (id) => {
-    const state = get();
-    if (state.discoveredFastTravel.includes(id)) return;
-    const pt = FAST_TRAVEL_POINTS.find((p) => p.id === id);
-    if (!pt) return;
+  bankExpeditionHaul: () => {
+    const s = get();
+    const hold = s.unbankedHold;
+    const matCount = FORAGE_MATERIAL_IDS.reduce((sum, id) => sum + (hold.materials[id] ?? 0), 0);
+    const nextEssence = addEssence(s.essenceYs, hold.essenceYs);
+    const nextMaterials = applyMaterialRewards(s.forageMaterials, hold.materials);
+    const nextCycle = s.expeditionCycle + 1;
+    const nextLanes =
+      s.bossDefeated && !s.unlockedSeaLanes.includes('pen_hir')
+        ? [...s.unlockedSeaLanes, 'pen_hir' as ZoneId]
+        : s.unlockedSeaLanes;
 
+    const summary: ExpeditionSummarySnapshot = {
+      cycle: nextCycle,
+      shipwrecked: false,
+      bossDefeated: s.bossDefeated,
+      maxVeilTier: s.maxVeilTierThisCycle,
+      essenceBanked: hold.essenceYs,
+      essenceLost: 0,
+      materialsBankedCount: matCount,
+      materialsLostCount: 0,
+      lastRoastNpcId: s.lastExpeditionSummary?.lastRoastNpcId,
+      lastRoastResult: s.lastExpeditionSummary?.lastRoastResult,
+      timestamp: Date.now(),
+    };
+
+    const nextConsumables = s.havreUpgrades.apothecarySatchel
+      ? addConsumable(restockConsumablesToBase(s.consumables).next, 'cidre_ker_ys', 1)
+      : restockConsumablesToBase(s.consumables).next;
+
+    veilPressureAccum = 0;
+    runtimeState.boat.waterLevel = 0;
+    set({
+      essenceYs: nextEssence,
+      forageMaterials: nextMaterials,
+      unbankedHold: createEmptyUnbankedHold(getMaxHoldSlots(s.havreUpgrades)),
+      consumables: nextConsumables,
+      veilPressure: 0,
+      maxVeilTierThisCycle: 'crachin',
+      lanternOil: 100,
+      lanternOn: true,
+      boatBilge: 0,
+      boatWaterPct: 0,
+      swellCombo: 0,
+      waterloggedBoat: false,
+      expeditionCycle: nextCycle,
+      unlockedSeaLanes: nextLanes,
+      lastExpeditionSummary: summary,
+      activeRoastBuff: s.activeRoastBuff === 'risee_du_port' ? null : s.activeRoastBuff,
+      hp: s.maxHp,
+      stamina: s.maxStamina,
+    });
+
+    eventBus.emit('EXTRACTION_BANKED', { essenceBanked: hold.essenceYs, cycle: nextCycle });
+    get().pushToast(
+      hold.essenceYs > 0 || matCount > 0
+        ? `Butin banqué : +${hold.essenceYs} Essence, +${matCount} matériaux !`
+        : 'Havre de Ker-Ys : lanterne et santé restaurées.',
+      'cyan'
+    );
+    if (s.bossDefeated && !s.unlockedSeaLanes.includes('pen_hir')) {
+      get().pushToast('Passe maritime ouverte : Pointe de Pen-Hir déverrouillée sur le portulan !', 'amber');
+    }
+    get().saveExpedition(false);
+    return summary;
+  },
+
+  triggerSoftShipwreck: () => {
+    const s = get();
+    const hold = s.unbankedHold;
+    const essenceLost = Math.ceil(hold.essenceYs * 0.5);
+    const essenceKept = Math.max(0, hold.essenceYs - essenceLost);
+    let materialsLostCount = 0;
+    let materialsKeptCount = 0;
+    const keptMaterials = createEmptyMaterialInventory();
+    for (const id of FORAGE_MATERIAL_IDS) {
+      const qty = hold.materials[id] ?? 0;
+      const lost = Math.ceil(qty * 0.5);
+      const kept = Math.max(0, qty - lost);
+      keptMaterials[id] = kept;
+      materialsLostCount += lost;
+      materialsKeptCount += kept;
+    }
+
+    const nextCycle = s.expeditionCycle + 1;
+    const summary: ExpeditionSummarySnapshot = {
+      cycle: nextCycle,
+      shipwrecked: true,
+      bossDefeated: s.bossDefeated,
+      maxVeilTier: s.maxVeilTierThisCycle,
+      essenceBanked: essenceKept,
+      essenceLost,
+      materialsBankedCount: materialsKeptCount,
+      materialsLostCount,
+      lastRoastNpcId: s.lastExpeditionSummary?.lastRoastNpcId,
+      lastRoastResult: s.lastExpeditionSummary?.lastRoastResult,
+      timestamp: Date.now(),
+    };
+
+    resetRuntimePositionsToSpawn();
+    const maxHull = getMaxBoatHull(s.havreUpgrades);
+    set({
+      zoneId: 'crozon_rade',
+      mode: 'EXPLORATION_FOOT',
+      activePlateId: null,
+      essenceYs: addEssence(s.essenceYs, essenceKept),
+      forageMaterials: applyMaterialRewards(s.forageMaterials, keptMaterials),
+      unbankedHold: createEmptyUnbankedHold(getMaxHoldSlots(s.havreUpgrades)),
+      boatHull: Math.max(1, maxHull - 1),
+      boatBilge: 0,
+      boatWaterPct: 0,
+      waterloggedBoat: true,
+      veilPressure: 15,
+      maxVeilTierThisCycle: 'crachin',
+      lanternOil: 65,
+      lanternOn: true,
+      swellCombo: 0,
+      hp: Math.max(1, Math.round(s.maxHp * 0.6)),
+      stamina: s.maxStamina,
+      expeditionCycle: nextCycle,
+      lastExpeditionSummary: summary,
+      battle: createInitialBattleState(),
+    });
+
+    eventBus.emit('SHIPWRECKED', { essenceLost, cycle: nextCycle });
+    get().pushToast(
+      `Naufrage sur la grève ! -${essenceLost} Essence et moitié de la cale perdus. XP, reliques et cartes conservés.`,
+      'danger'
+    );
+    get().saveExpedition(false);
+    return summary;
+  },
+
+  getHavreUpgradeCost: (id) => {
+    const def = HAVRE_UPGRADE_DEFS[id];
+    const mod = get().npcs[def.discountNpcId]?.activePriceMod ?? 1.0;
+    return getModifiedCost(def.baseEssenceYs, def.baseMaterials, mod);
+  },
+
+  purchaseHavreUpgrade: (id) => {
+    const s = get();
+    if (s.havreUpgrades[id]) return false;
+    const def = HAVRE_UPGRADE_DEFS[id];
+    const cost = s.getHavreUpgradeCost(id);
+    if (!canAffordCosts(s.forageMaterials, s.essenceYs, cost)) {
+      get().pushToast(`Ressources insuffisantes pour ${def.title}.`, 'amber');
+      return false;
+    }
+    const spent = deductCraftCosts(s.forageMaterials, s.essenceYs, cost);
+    const nextUpgrades: HavreUpgradesState = { ...s.havreUpgrades, [id]: true };
+    const nextMaxSlots = getMaxHoldSlots(nextUpgrades);
+    const nextMaxHull = getMaxBoatHull(nextUpgrades);
+    set({
+      forageMaterials: spent.materials,
+      essenceYs: spent.essenceYs,
+      havreUpgrades: nextUpgrades,
+      boatHull: id === 'oakHull' ? nextMaxHull : s.boatHull,
+      unbankedHold: { ...s.unbankedHold, maxSlots: nextMaxSlots },
+    });
+    eventBus.emit('HAVRE_UPGRADE_PURCHASED', { id });
+    get().pushToast(`${def.title} installé au Havre !`, 'cyan');
+    get().saveExpedition(false);
+    return true;
+  },
+
+  // ==========================================================================
+  // UNIFIED MULTI-NPC & ROAST DUEL SYSTEM
+  // ==========================================================================
+
+  openNpcDialogue: (npcId) =>
+    set({
+      activeNpcId: npcId,
+      interactPrompt: null,
+    }),
+
+  closeNpcDialogue: () =>
     set((s) => ({
-      discoveredFastTravel: s.discoveredFastTravel.includes(id)
-        ? s.discoveredFastTravel
-        : [...s.discoveredFastTravel, id],
-    }));
+      activeNpcId: null,
+      roastDuel: s.roastDuel.active ? createInitialRoastDuel() : s.roastDuel,
+    })),
 
-    if (pt.kind === 'calvaire') {
-      eventBus.emit('CALVAIRE_DISCOVERED', { id: pt.id, title: pt.title });
-      get().pushToast(
-        `Calvaire découvert : ${pt.title} — Voyage rapide déverrouillé !`,
-        'cyan'
-      );
-    } else if (pt.kind === 'pier') {
-      get().pushToast(
-        `Cale découverte : ${pt.title} — Voyage rapide déverrouillé.`,
-        'cyan'
-      );
+  startRoastDuel: (npcId) => {
+    const s = get();
+    const npcState = s.npcs[npcId];
+    const profile = NPC_PROFILES[npcId];
+    if (npcState && npcState.lastDuelCycle === s.expeditionCycle) {
+      get().pushToast(`${profile.shortName} refuse une revanche avant votre prochaine sortie en rade.`, 'amber');
+      return false;
+    }
+    const baseVolley =
+      profile.volleys[s.expeditionCycle % profile.volleys.length] ?? profile.volleys[0];
+    const volley = npcState?.cachedAiTaunt
+      ? { ...baseVolley, text: npcState.cachedAiTaunt }
+      : baseVolley;
+    const startingFace = s.classId === 'barde-tisseur' ? 1 : 0;
+
+    const fallbackCrowdLine =
+      profile.ambientCrowdLine ||
+      (profile.insidePlateId === 'yann_tavern'
+        ? 'La salle retient son souffle autour du comptoir…'
+        : profile.zoneId === 'pen_hir'
+          ? 'Les embruns fouettent le grès tandis que le quai guette votre répartie…'
+          : 'Le port retient son souffle sous le crachin…');
+
+    set({
+      activeNpcId: npcId,
+      roastDuel: {
+        active: true,
+        npcId,
+        round: 1,
+        maxRounds: 3,
+        face: startingFace,
+        panacheUsed: false,
+        panachePending: false,
+        currentVolley: volley,
+        crowdLine: npcState?.cachedCrowdHint || fallbackCrowdLine,
+        lastNpcReply: '',
+        lastStamp: null,
+        result: null,
+        usedCardIds: [],
+      },
+    });
+    get().saveExpedition(false);
+    return true;
+  },
+
+  triggerPanacheCheck: () =>
+    set((s) =>
+      s.roastDuel.active && !s.roastDuel.panacheUsed
+        ? { roastDuel: { ...s.roastDuel, panachePending: true } }
+        : s
+    ),
+
+  applyPanacheResult: (hit) =>
+    set((s) =>
+      s.roastDuel.active
+        ? {
+            roastDuel: {
+              ...s.roastDuel,
+              panacheUsed: true,
+              panachePending: false,
+              crowdLine: hit
+                ? '« Quel aplomb ! Coup de Panache (+1) ! »'
+                : '« La voix a légèrement chevroté… »',
+            },
+          }
+        : s
+    ),
+
+  submitRoastCard: (cardId) => {
+    const s = get();
+    const duel = s.roastDuel;
+    if (!duel.active || !duel.npcId || !duel.currentVolley || duel.result) return;
+
+    const profile = NPC_PROFILES[duel.npcId];
+    const npcState = s.npcs[duel.npcId];
+    let card: ComebackCardDef | undefined = getComebackCardById(cardId);
+    if (!card && cardId === 'ai_improvised' && npcState.cachedAiImprovisedCard) {
+      const imp = npcState.cachedAiImprovisedCard;
+      card = {
+        id: 'ai_improvised',
+        title: imp.title,
+        line: imp.line,
+        angles: imp.angles,
+        weakSpotTags: imp.weakSpotTag ? [imp.weakSpotTag] : [],
+        crowdCheer: '« Oh ! Quelle improvisation de comptoir ! »',
+        crowdGroan: '« Un peu hasardeux pour un impromptu… »',
+      };
+    }
+    if (!card) return;
+
+    const panacheBonus = duel.panacheUsed && duel.crowdLine.includes('(+1)') ? 1 : 0;
+    const evalRes = evaluateRoastChoice(
+      card,
+      duel.currentVolley,
+      profile,
+      s.classId,
+      npcState.knownWeakSpots,
+      panacheBonus
+    );
+
+    const nextFace = Math.max(-3, Math.min(3, duel.face + evalRes.faceDelta));
+    const nextUsed = [...duel.usedCardIds, card.id];
+    const nextWeakSpots =
+      evalRes.weakSpotId && !npcState.knownWeakSpots.includes(evalRes.weakSpotId)
+        ? [...npcState.knownWeakSpots, evalRes.weakSpotId]
+        : npcState.knownWeakSpots;
+
+    let result: 'win' | 'lose' | null = null;
+    if (nextFace >= 3) result = 'win';
+    else if (nextFace <= -3) result = 'lose';
+    else if (duel.round >= duel.maxRounds) {
+      result = nextFace >= 0 ? 'win' : 'lose';
+    }
+
+    const nextRound = result ? duel.round : duel.round + 1;
+    const nextVolley = result
+      ? duel.currentVolley
+      : profile.volleys[(duel.round + s.expeditionCycle) % profile.volleys.length] ??
+        duel.currentVolley;
+
+    set({
+      npcs: {
+        ...s.npcs,
+        [duel.npcId]: {
+          ...npcState,
+          knownWeakSpots: nextWeakSpots,
+          mood: evalRes.stamp === 'touche' ? 'stunned' : evalRes.stamp === 'bide' ? 'smug' : 'amused',
+        },
+      },
+      roastDuel: {
+        ...duel,
+        round: nextRound,
+        face: nextFace,
+        currentVolley: nextVolley,
+        crowdLine: evalRes.crowdLine,
+        lastNpcReply: result === 'win' ? profile.winReply : result === 'lose' ? profile.loseReply : evalRes.npcReply,
+        lastStamp: evalRes.stamp,
+        result,
+        usedCardIds: nextUsed,
+        panachePending: false,
+      },
+    });
+  },
+
+  finishRoastDuel: () => {
+    const s = get();
+    const duel = s.roastDuel;
+    if (!duel.active || !duel.npcId || !duel.result) {
+      set({ roastDuel: createInitialRoastDuel() });
+      return;
+    }
+
+    const npcId = duel.npcId;
+    const profile = NPC_PROFILES[npcId];
+    const outcome = duel.result === 'win' ? profile.winOutcome : profile.loseOutcome;
+    const nextNpcs: Record<NpcId, NpcRuntimeState> = { ...s.npcs };
+    const current = { ...nextNpcs[npcId] };
+
+    current.lastDuelCycle = s.expeditionCycle;
+    if (duel.result === 'win') {
+      current.roastWins += 1;
+      current.reputation = Math.min(100, current.reputation + 18);
+      current.mood = 'trusting';
+      current.unlockedSecret = true;
     } else {
-      get().pushToast(`Repère découvert : ${pt.title}.`, 'cyan');
+      current.roastLosses += 1;
+      current.reputation = Math.max(-100, current.reputation - 10);
+      current.mood = 'smug';
     }
-    get().saveExpedition(false);
-  },
+    if (outcome.priceModDelta !== undefined) {
+      current.activePriceMod = Math.max(0.5, Math.min(1.5, 1 + outcome.priceModDelta));
+    }
+    nextNpcs[npcId] = current;
 
-  fastTravelTo: (id) => {
-    const pt = FAST_TRAVEL_POINTS.find((p) => p.id === id);
-    if (!pt) return;
-
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
+    // Cross-NPC weak-spot disclosures
+    if (outcome.revealWeakSpots) {
+      for (const r of outcome.revealWeakSpots) {
+        const target = { ...nextNpcs[r.npcId] };
+        if (!target.knownWeakSpots.includes(r.weakSpotId)) {
+          target.knownWeakSpots = [...target.knownWeakSpots, r.weakSpotId];
+        }
+        nextNpcs[r.npcId] = target;
+      }
     }
 
-    const groundY = getWalkableHeight(pt.x, pt.z).height;
-    runtimeState.player.x = pt.x;
-    runtimeState.player.y = groundY;
-    runtimeState.player.z = pt.z;
-    runtimeState.player.vx = 0;
-    runtimeState.player.vz = 0;
-    runtimeState.player.speed = 0;
-    runtimeState.player.yaw = pt.yaw;
-    runtimeState.player.action = 'idle';
-    runtimeState.player.actionTimer = 0;
-    runtimeState.camera.yaw = pt.yaw;
-    runtimeState.camera.pitch = 0.22;
-    runtimeState.waysideAmbushGraceTimer = 3.0;
+    let nextCards = [...s.collectedComebackIds];
+    if (outcome.grantCardIds) {
+      for (const cid of outcome.grantCardIds) {
+        if (!nextCards.includes(cid)) nextCards.push(cid);
+      }
+    }
 
-    if (pt.kind === 'pier' && pt.boatX !== undefined && pt.boatZ !== undefined) {
-      runtimeState.boat.x = pt.boatX;
-      runtimeState.boat.z = pt.boatZ;
-      runtimeState.boat.vx = 0;
-      runtimeState.boat.vz = 0;
-      runtimeState.boat.angularVel = 0;
+    let nextSecrets = [...s.revealedPortolanSecrets];
+    let nextRevealedWorldSecrets = [...s.revealedSecretIds];
+    const pinsToReveal: string[] = [];
+    if (outcome.revealSecretPin) pinsToReveal.push(outcome.revealSecretPin);
+    if (outcome.revealSecretPins) pinsToReveal.push(...outcome.revealSecretPins);
+    for (const pin of pinsToReveal) {
+      if (!nextSecrets.includes(pin)) {
+        nextSecrets.push(pin);
+      }
+      if (getWorldSecretById(pin) && !nextRevealedWorldSecrets.includes(pin)) {
+        nextRevealedWorldSecrets.push(pin);
+      }
+    }
+
+    let nextConsumables = s.consumables;
+    if (outcome.grantConsumableId) {
+      nextConsumables = addConsumable(nextConsumables, outcome.grantConsumableId, 1);
+    }
+    let nextMaterials = s.forageMaterials;
+    if (outcome.loseAppleOrCider) {
+      if (nextConsumables.cidre_ker_ys > 0) {
+        nextConsumables = { ...nextConsumables, cidre_ker_ys: nextConsumables.cidre_ker_ys - 1 };
+      } else if (nextMaterials.pommes_ker_ys > 0) {
+        nextMaterials = { ...nextMaterials, pommes_ker_ys: nextMaterials.pommes_ker_ys - 1 };
+      }
+    }
+
+    let nextHull = s.boatHull;
+    if (outcome.freeHullRepair) {
+      nextHull = getMaxBoatHull(s.havreUpgrades);
     }
 
     set({
-      mode: 'FOOT',
-      worldMapOpen: false,
-      logbookOpen: false,
-      settingsOpen: false,
-      bountyBoardOpen: false,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      interactPrompt: null,
+      npcs: nextNpcs,
+      collectedComebackIds: nextCards,
+      revealedPortolanSecrets: nextSecrets,
+      revealedSecretIds: nextRevealedWorldSecrets,
+      consumables: nextConsumables,
+      forageMaterials: nextMaterials,
+      boatHull: nextHull,
+      salvageBonusPct: s.salvageBonusPct + (outcome.bonusSalvagePct ?? 0),
+      breakBonusPct: s.breakBonusPct + (outcome.bonusBreakPct ?? 0),
+      activeRoastBuff: outcome.grantGlobalBuff ?? s.activeRoastBuff,
+      lastExpeditionSummary: s.lastExpeditionSummary
+        ? { ...s.lastExpeditionSummary, lastRoastNpcId: npcId, lastRoastResult: duel.result }
+        : {
+            cycle: s.expeditionCycle,
+            shipwrecked: false,
+            bossDefeated: s.bossDefeated,
+            maxVeilTier: s.maxVeilTierThisCycle,
+            essenceBanked: 0,
+            essenceLost: 0,
+            materialsBankedCount: 0,
+            materialsLostCount: 0,
+            lastRoastNpcId: npcId,
+            lastRoastResult: duel.result,
+            timestamp: Date.now(),
+          },
+      roastDuel: createInitialRoastDuel(),
     });
-    get().discoverRegion(pt.regionId);
-    eventBus.emit('FAST_TRAVEL', { id: pt.id, title: pt.title });
-    get().saveExpedition(false);
+
+    eventBus.emit('ROAST_DUEL_ENDED', { npcId, result: duel.result });
     get().pushToast(
-      pt.kind === 'pier'
-        ? `Voyage rapide vers ${pt.title} — Votre barque vous attend à la cale.`
-        : `Voyage rapide vers ${pt.title}.`,
-      'cyan'
+      `${duel.result === 'win' ? 'Victoire !' : 'Défaite !'} ${outcome.summary}`,
+      duel.result === 'win' ? 'cyan' : 'amber'
     );
-  },
-
-  fastTravelToCoveOverlook: () => {
-    const overlook = WORLD_LANDMARKS.coveOverlook;
-    const groundY = getWalkableHeight(overlook.x, overlook.z).height;
-    runtimeState.player.x = overlook.x;
-    runtimeState.player.y = groundY;
-    runtimeState.player.z = overlook.z;
-    runtimeState.player.vx = 0;
-    runtimeState.player.vz = 0;
-    runtimeState.player.speed = 0;
-    runtimeState.player.yaw = 0.12;
-    runtimeState.camera.yaw = 0.12;
-    runtimeState.camera.pitch = 0.22;
-    runtimeState.waysideAmbushGraceTimer = 3.0;
-
-    set((s) => ({
-      interactPrompt: null,
-      bountyBoardOpen: false,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      discoveredFastTravel: s.discoveredFastTravel.includes('cove_overlook')
-        ? s.discoveredFastTravel
-        : [...s.discoveredFastTravel, 'cove_overlook'],
-    }));
-    get().discoverRegion('cove');
     get().saveExpedition(false);
-    get().pushToast(
-      "Vous gagnez le Belvédère de Crozon — la crique battue par le suroît s'ouvre en contrebas !",
-      'cyan'
-    );
   },
 
-  setPointerLocked: (locked) => {
-    runtimeState.camera.pointerLocked = locked;
-    set({ pointerLocked: locked });
-  },
+  closeRoastDuel: () => set({ roastDuel: createInitialRoastDuel() }),
 
-  setGeminiApiKey: (key) => {
-    const trimmed = key.trim();
-    if (typeof window !== 'undefined') {
-      if (trimmed) window.localStorage.setItem('pab_gemini_key', trimmed);
-      else window.localStorage.removeItem('pab_gemini_key');
-    }
-    set({ geminiApiKey: trimmed, llmMode: trimmed ? 'hybrid' : 'local' });
-  },
+  applyBanterBatchResults: (batch) =>
+    set((s) => {
+      const nextNpcs: Record<NpcId, NpcRuntimeState> = { ...s.npcs };
+      for (const npcId of ALL_NPC_IDS) {
+        const item = batch.items[npcId];
+        if (!item) continue;
+        nextNpcs[npcId] = {
+          ...nextNpcs[npcId],
+          cachedAiTaunt: item.taunt,
+          cachedCrowdHint: item.crowdHint,
+          cachedAiImprovisedCard: item.improvisedCard,
+        };
+      }
+      return { npcs: nextNpcs };
+    }),
 
-  setInteractPrompt: (prompt) => {
-    const cur = get().interactPrompt;
-    if (cur?.id === prompt?.id && cur?.label === prompt?.label) return;
-    set({ interactPrompt: prompt });
-  },
-
-  syncHudVitals: (patch) => set(patch),
-
-  damagePlayer: (amount) => {
-    const state = get();
-    const nextHp = Math.max(0, state.hp - amount);
-    runtimeState.player.hitFlash = 0.35;
-    runtimeState.camera.shake = Math.max(runtimeState.camera.shake, 0.35);
-    eventBus.emit('PLAYER_HIT', { damage: amount });
-
-    // During tactical battle, battleController owns the DEFEAT transition
-    if (state.mode === 'BATTLE') {
-      set({ hp: nextHp });
-      return;
-    }
-
-    if (nextHp <= 0) {
-      // Diegetic respawn at cove beach via Lantern of Ys
-      runtimeState.player.x = WORLD_LANDMARKS.playerSpawn.x;
-      runtimeState.player.y = WORLD_LANDMARKS.playerSpawn.y;
-      runtimeState.player.z = WORLD_LANDMARKS.playerSpawn.z;
-      runtimeState.player.invulnTimer = 2.0;
-      set({ hp: Math.round(state.maxHp * 0.75) });
-      state.pushToast(
-        "Votre lanterne repousse le Voile — vous reprenez souffle sur la grève.",
-        'amber'
-      );
-      return;
-    }
-    set({ hp: nextHp });
-  },
-
-  healPlayer: (amount) => {
-    set((s) => ({ hp: Math.min(s.maxHp, s.hp + amount) }));
-  },
-
-  completeMenhirRitual: (perfectCount) => {
-    const state = get();
-    runtimeState.menhirPulseTimer = 4.5;
-    runtimeState.camera.shake = 0.65;
-
-    set({
-      menhirActivated: true,
-      wraithsSpawned: true,
-    });
-
-    state.addLogbookEntry({
-      id: 'menhir_awakened',
-      title: 'Réveil du Menhir de Crozon',
-      summary: `Les sceaux runiques se sont alignés (${perfectCount}/3 parfaits). Le Voile d'Ys s'est fissuré, révélant les courants de l'Annwn et libérant deux Spectres anciens.`,
-      category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-    });
-
-    eventBus.emit('RUNE_ACTIVATED', { classId: state.classId, perfectCount });
-    state.pushToast(
-      'Le Menhir s’embrase ! Deux Spectres de l’Annwn surgissent du Voile !',
-      'cyan'
-    );
-
-    // Immediately launch the dramatic Expedition 33 battle on the Menhir ridge
-    get().startBattle(true);
-  },
-
-  startWaysideBattle: (siteId) => {
-    get().startBattle('wayside', siteId);
-  },
+  // ==========================================================================
+  // COMBAT & 2.5D BATTLE STAGE
+  // ==========================================================================
 
   startBattle: (arg, waysideSiteId) => {
-    const state = get();
-    const encounterKind: BattleEncounterKind =
-      arg === true || arg === 'boss'
-        ? 'boss'
-        : arg === 'wayside' && waysideSiteId
-          ? 'wayside'
-          : arg === 'barrow' ||
-              arg === 'pen_hir' ||
-              arg === 'yeun_elez' ||
-              arg === 'roch_ruz' ||
-              arg === 'sea_guardian'
-            ? arg
-            : 'breach';
-    const isWayside = encounterKind === 'wayside';
-    const waysideSite = isWayside && waysideSiteId ? getWaysideSiteById(waysideSiteId) : undefined;
-    if (isWayside && !waysideSite) return;
+    const s = get();
+    const kind: BattleEncounterKind =
+      typeof arg === 'boolean' ? (arg ? 'boss' : 'skirmish_dolmen') : arg;
+    const site = waysideSiteId ? getEncounterSiteById(waysideSiteId) : getEncounterSiteById(kind);
+    const isBoss = kind === 'boss' || site?.tier === 'boss';
+    const plateId: Extract<PlateId, 'dolmen_combat' | 'sea_battle' | 'pen_hir_combat'> =
+      kind === 'sea_guardian' || site?.plateId === 'sea_battle'
+        ? 'sea_battle'
+        : site?.plateId === 'pen_hir_combat'
+          ? 'pen_hir_combat'
+          : 'dolmen_combat';
 
-    const isBoss = encounterKind === 'boss';
-    const isBarrow = encounterKind === 'barrow';
-    const isPenHir = encounterKind === 'pen_hir';
-    const isYeunElez = encounterKind === 'yeun_elez';
-    const isRochRuz = encounterKind === 'roch_ruz';
-    const isSeaGuardian = encounterKind === 'sea_guardian';
-    const isStoryEncounter = isBoss;
-    const encounterTier: 'wayside' | 'shrine' | 'boss' = isBoss
-      ? 'boss'
-      : isWayside
-        ? 'wayside'
-        : 'shrine';
+    const archetypes: ReadonlyArray<EnemyArchetypeId> = isBoss
+      ? ['boss_sonneur_ys']
+      : site
+        ? site.enemies
+        : ['garde_cairn', 'hurleur_voile'];
 
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-
-    // Tabletop-flat, raycast-verified unobstructed battle stages:
-    // - Wayside: offset cleanly 5.2m beside each Pierre Maudite / Petit Dolmen
-    // - Boss: Menhir crest (-24.5, 9.5, yaw -1.22)
-    // - Barrow: Tumulus Moorland clearing (-8.0, 56.5, yaw 1.35)
-    // - Breach & Sea-Guardian: Open coastal meadow (-10.8, 19.2, yaw 1.18)
-    // - Pen-Hir / Yeun Elez / Roc'h Ruz: dedicated sanctuary rings
-    const stageCenterX = isWayside && waysideSite
-      ? waysideSite.x + Math.cos(waysideSite.stageYaw) * 5.2
-      : isBoss
-        ? -24.5
-        : isBarrow
-          ? -8.0
-          : isPenHir
-            ? WORLD_LANDMARKS.penHirEncounter.x
-            : isYeunElez
-              ? WORLD_LANDMARKS.yeunEncounter.x
-              : isRochRuz
-                ? WORLD_LANDMARKS.rochRuzEncounter.x
-                : -10.8;
-    const stageCenterZ = isWayside && waysideSite
-      ? waysideSite.z - Math.sin(waysideSite.stageYaw) * 5.2
-      : isBoss
-        ? 9.5
-        : isBarrow
-          ? 56.5
-          : isPenHir
-            ? WORLD_LANDMARKS.penHirEncounter.z
-            : isYeunElez
-              ? WORLD_LANDMARKS.yeunEncounter.z
-              : isRochRuz
-                ? WORLD_LANDMARKS.rochRuzEncounter.z
-                : 19.2;
-    const stageYaw = isWayside && waysideSite
-      ? waysideSite.stageYaw
-      : isBoss
-        ? -1.22
-        : isBarrow
-          ? 1.35
-          : isPenHir
-            ? 1.38
-            : isYeunElez
-              ? 0.0
-              : isRochRuz
-                ? -0.8
-                : 1.18;
-    const stageY = getWalkableHeight(stageCenterX, stageCenterZ).height;
-
-    const fwdX = -Math.sin(stageYaw);
-    const fwdZ = -Math.cos(stageYaw);
-    const rightX = Math.cos(stageYaw);
-    const rightZ = -Math.sin(stageYaw);
-
-    const heroX = stageCenterX - fwdX * 3.4;
-    const heroZ = stageCenterZ - fwdZ * 3.4;
-    const heroY = getWalkableHeight(heroX, heroZ).height;
-
-    const enemies: BattleEnemyState[] =
-      isWayside && waysideSite
-        ? (() => {
-            const roster = WAYSIDE_V15_ROSTERS[waysideSite.id] ?? waysideSite.enemies;
-            const soloElite = roster.length === 1;
-            return roster.map((arch, idx) =>
-              buildWaysideEnemy(arch, idx, waysideSite, soloElite)
-            );
-          })()
-        : isBoss
-          ? [
-              {
-                id: 'boss-sonneur',
-                name: "Le Sonneur Englouti d'Ys",
-                hp: 340,
-                maxHp: 340,
-                breakGauge: 0,
-                maxBreak: 155,
-                broken: false,
-                intentName: "Glas d'Airain",
-                intentBeats: 2,
-                damagePerBeat: 23,
-                markedByVeil: false,
-                hitFlash: 0,
-                slotIndex: 0,
-                alive: true,
-                isBoss: true,
-                archetypeId: 'boss_sonneur',
-                armorKind: null,
-                armorActive: false,
-                ...defaultEnemySynergyFields(),
-              },
-              {
-                id: 'wraith-2',
-                name: "Ombre d'Ys",
-                hp: 128,
-                maxHp: 128,
-                breakGauge: 0,
-                maxBreak: 100,
-                broken: false,
-                intentName: "Faux d'Ys",
-                intentBeats: 2,
-                damagePerBeat: 17,
-                markedByVeil: false,
-                hitFlash: 0,
-                slotIndex: 1,
-                alive: true,
-                isBoss: false,
-                archetypeId: 'standard_ombre',
-                armorKind: null,
-                armorActive: false,
-                ...defaultEnemySynergyFields(),
-              },
-            ]
-          : isSeaGuardian
-            ? [
-                {
-                  id: 'seaguardian-0',
-                  name: 'Cairn des Abysses',
-                  hp: 182,
-                  maxHp: 182,
-                  breakGauge: 0,
-                  maxBreak: 124,
-                  broken: false,
-                  intentName: 'Heurt de Granit',
-                  intentBeats: 1,
-                  damagePerBeat: 21,
-                  markedByVeil: false,
-                  hitFlash: 0,
-                  slotIndex: 0,
-                  alive: true,
-                  isBoss: false,
-                  archetypeId: 'garde_cairn',
-                  armorKind: 'carapace_quartz',
-                  armorActive: true,
-                  ...defaultEnemySynergyFields(),
-                },
-                {
-                  id: 'seaguardian-1',
-                  name: 'Hurleur du Glas Marin',
-                  hp: 132,
-                  maxHp: 132,
-                  breakGauge: 0,
-                  maxBreak: 98,
-                  broken: false,
-                  intentName: 'Crissement du Voile',
-                  intentBeats: 2,
-                  damagePerBeat: 16,
-                  markedByVeil: false,
-                  hitFlash: 0,
-                  slotIndex: 1,
-                  alive: true,
-                  isBoss: false,
-                  archetypeId: 'hurleur_voile',
-                  armorKind: null,
-                  armorActive: false,
-                  ...defaultEnemySynergyFields(),
-                },
-                {
-                  id: 'seaguardian-2',
-                  name: "Lame-Brume d'Iroise",
-                  hp: 138,
-                  maxHp: 138,
-                  breakGauge: 0,
-                  maxBreak: 96,
-                  broken: false,
-                  intentName: 'Entaille de Brume',
-                  intentBeats: 2,
-                  damagePerBeat: 18,
-                  markedByVeil: false,
-                  hitFlash: 0,
-                  slotIndex: 2,
-                  alive: true,
-                  isBoss: false,
-                  archetypeId: 'lame_brume',
-                  armorKind: null,
-                  armorActive: false,
-                  ...defaultEnemySynergyFields(),
-                },
-              ]
-            : isPenHir
-              ? [
-                  {
-                    id: 'penhir-1',
-                    name: 'Revenant de Pen-Hir',
-                    hp: 172,
-                    maxHp: 172,
-                    breakGauge: 0,
-                    maxBreak: 120,
-                    broken: false,
-                    intentName: 'Lame de Saumure',
-                    intentBeats: 1,
-                    damagePerBeat: 22,
-                    markedByVeil: false,
-                    hitFlash: 0,
-                    slotIndex: 0,
-                    alive: true,
-                    isBoss: false,
-                    archetypeId: 'standard_spectre',
-                    armorKind: null,
-                    armorActive: false,
-                    ...defaultEnemySynergyFields(),
-                  },
-                  {
-                    id: 'penhir-2',
-                    name: 'Lame-Brume des Falaises',
-                    hp: 124,
-                    maxHp: 124,
-                    breakGauge: 0,
-                    maxBreak: 96,
-                    broken: false,
-                    intentName: 'Embruns Tranchants',
-                    intentBeats: 2,
-                    damagePerBeat: 17,
-                    markedByVeil: false,
-                    hitFlash: 0,
-                    slotIndex: 1,
-                    alive: true,
-                    isBoss: false,
-                    archetypeId: 'lame_brume',
-                    armorKind: null,
-                    armorActive: false,
-                    ...defaultEnemySynergyFields(),
-                  },
-                  {
-                    id: 'penhir-3',
-                    name: "Hurleur d'Iroise",
-                    hp: 118,
-                    maxHp: 118,
-                    breakGauge: 0,
-                    maxBreak: 92,
-                    broken: false,
-                    intentName: 'Crissement du Voile',
-                    intentBeats: 2,
-                    damagePerBeat: 15,
-                    markedByVeil: false,
-                    hitFlash: 0,
-                    slotIndex: 2,
-                    alive: true,
-                    isBoss: false,
-                    archetypeId: 'hurleur_voile',
-                    armorKind: null,
-                    armorActive: false,
-                    ...defaultEnemySynergyFields(),
-                  },
-                ]
-              : isYeunElez
-                ? [
-                    {
-                      id: 'yeun-1',
-                      name: 'Noyé du Youdig',
-                      hp: 184,
-                      maxHp: 184,
-                      breakGauge: 0,
-                      maxBreak: 126,
-                      broken: false,
-                      intentName: 'Souffle du Youdig',
-                      intentBeats: 2,
-                      damagePerBeat: 20,
-                      markedByVeil: false,
-                      hitFlash: 0,
-                      slotIndex: 0,
-                      alive: true,
-                      isBoss: false,
-                      archetypeId: 'standard_spectre',
-                      armorKind: null,
-                      armorActive: false,
-                      ...defaultEnemySynergyFields(),
-                    },
-                    {
-                      id: 'yeun-2',
-                      name: 'Garde-Cairn du Marais',
-                      hp: 158,
-                      maxHp: 158,
-                      breakGauge: 0,
-                      maxBreak: 114,
-                      broken: false,
-                      intentName: 'Heurt de Granit',
-                      intentBeats: 1,
-                      damagePerBeat: 21,
-                      markedByVeil: false,
-                      hitFlash: 0,
-                      slotIndex: 1,
-                      alive: true,
-                      isBoss: false,
-                      archetypeId: 'garde_cairn',
-                      armorKind: 'carapace_quartz',
-                      armorActive: true,
-                      ...defaultEnemySynergyFields(),
-                    },
-                    {
-                      id: 'yeun-3',
-                      name: 'Hurleur du Yeun',
-                      hp: 122,
-                      maxHp: 122,
-                      breakGauge: 0,
-                      maxBreak: 94,
-                      broken: false,
-                      intentName: 'Crissement du Voile',
-                      intentBeats: 2,
-                      damagePerBeat: 16,
-                      markedByVeil: false,
-                      hitFlash: 0,
-                      slotIndex: 2,
-                      alive: true,
-                      isBoss: false,
-                      archetypeId: 'hurleur_voile',
-                      armorKind: null,
-                      armorActive: false,
-                      ...defaultEnemySynergyFields(),
-                    },
-                  ]
-                : isRochRuz
-                  ? [
-                      {
-                        id: 'rochruz-1',
-                        name: 'Garde-Cairn de Quartz',
-                        hp: 196,
-                        maxHp: 196,
-                        breakGauge: 0,
-                        maxBreak: 132,
-                        broken: false,
-                        intentName: 'Éclat de Quartz',
-                        intentBeats: 1,
-                        damagePerBeat: 23,
-                        markedByVeil: false,
-                        hitFlash: 0,
-                        slotIndex: 0,
-                        alive: true,
-                        isBoss: false,
-                        archetypeId: 'garde_cairn',
-                        armorKind: 'carapace_quartz',
-                        armorActive: true,
-                        ...defaultEnemySynergyFields(),
-                      },
-                      {
-                        id: 'rochruz-2',
-                        name: "Ombre de l'Arrée",
-                        hp: 148,
-                        maxHp: 148,
-                        breakGauge: 0,
-                        maxBreak: 108,
-                        broken: false,
-                        intentName: 'Givre de Quartzite',
-                        intentBeats: 2,
-                        damagePerBeat: 19,
-                        markedByVeil: false,
-                        hitFlash: 0,
-                        slotIndex: 1,
-                        alive: true,
-                        isBoss: false,
-                        archetypeId: 'standard_ombre',
-                        armorKind: 'carapace_quartz',
-                        armorActive: true,
-                        ...defaultEnemySynergyFields(),
-                      },
-                      {
-                        id: 'rochruz-3',
-                        name: 'Lame-Brume de Crête',
-                        hp: 136,
-                        maxHp: 136,
-                        breakGauge: 0,
-                        maxBreak: 100,
-                        broken: false,
-                        intentName: 'Entaille de Brume',
-                        intentBeats: 2,
-                        damagePerBeat: 18,
-                        markedByVeil: false,
-                        hitFlash: 0,
-                        slotIndex: 2,
-                        alive: true,
-                        isBoss: false,
-                        archetypeId: 'lame_brume',
-                        armorKind: 'carapace_quartz',
-                        armorActive: true,
-                        ...defaultEnemySynergyFields(),
-                      },
-                    ]
-                  : isBarrow
-                    ? [
-                        {
-                          id: 'wraith-1',
-                          name: 'Spectre du Voile',
-                          hp: 128,
-                          maxHp: 128,
-                          breakGauge: 0,
-                          maxBreak: 104,
-                          broken: false,
-                          intentName: 'Griffe du Voile',
-                          intentBeats: 1,
-                          damagePerBeat: 19,
-                          markedByVeil: false,
-                          hitFlash: 0,
-                          slotIndex: 0,
-                          alive: true,
-                          isBoss: false,
-                          archetypeId: 'standard_spectre',
-                          armorKind: null,
-                          armorActive: false,
-                          ...defaultEnemySynergyFields(),
-                        },
-                        {
-                          id: 'wraith-2',
-                          name: 'Lame-Brume du Tumulus',
-                          hp: 102,
-                          maxHp: 102,
-                          breakGauge: 0,
-                          maxBreak: 88,
-                          broken: false,
-                          intentName: 'Entaille de Brume',
-                          intentBeats: 2,
-                          damagePerBeat: 15,
-                          markedByVeil: false,
-                          hitFlash: 0,
-                          slotIndex: 1,
-                          alive: true,
-                          isBoss: false,
-                          archetypeId: 'lame_brume',
-                          armorKind: null,
-                          armorActive: false,
-                          ...defaultEnemySynergyFields(),
-                        },
-                      ]
-                    : [
-                        {
-                          id: 'wraith-1',
-                          name: 'Spectre du Voile',
-                          hp: 135,
-                          maxHp: 135,
-                          breakGauge: 0,
-                          maxBreak: 108,
-                          broken: false,
-                          intentName: 'Griffe du Voile',
-                          intentBeats: 1,
-                          damagePerBeat: 20,
-                          markedByVeil: false,
-                          hitFlash: 0,
-                          slotIndex: 0,
-                          alive: true,
-                          isBoss: false,
-                          archetypeId: 'standard_spectre',
-                          armorKind: null,
-                          armorActive: false,
-                          ...defaultEnemySynergyFields(),
-                        },
-                        {
-                          id: 'wraith-2',
-                          name: "Ombre d'Ys",
-                          hp: 112,
-                          maxHp: 112,
-                          breakGauge: 0,
-                          maxBreak: 94,
-                          broken: false,
-                          intentName: "Faux d'Ys",
-                          intentBeats: 2,
-                          damagePerBeat: 16,
-                          markedByVeil: false,
-                          hitFlash: 0,
-                          slotIndex: 1,
-                          alive: true,
-                          isBoss: false,
-                          archetypeId: 'standard_ombre',
-                          armorKind: null,
-                          armorActive: false,
-                          ...defaultEnemySynergyFields(),
-                        },
-                      ];
-
-    // Pre-link any Garde-Cairn's guard stance with a vulnerable ally on multi-enemy formations
+    const enemies = archetypes.map((arch, idx) =>
+      buildEnemyFromArchetype(arch, idx, site?.id ?? kind, isBoss ? 0 : 8, isBoss)
+    );
     prelinkCairnGuards(enemies);
 
-    const diffCfg = getDifficultyConfig(state.difficulty);
-    if (diffCfg.enemyHpMultiplier !== 1.0) {
-      for (let i = 0; i < enemies.length; i++) {
-        const scaledMax = Math.max(1, Math.round(enemies[i].maxHp * diffCfg.enemyHpMultiplier));
-        enemies[i].maxHp = scaledMax;
-        enemies[i].hp = scaledMax;
-      }
-    }
+    const startAp =
+      3 +
+      (s.relics.includes('torc_tumulus') ? 1 : 0) +
+      (s.activeRoastBuff === 'verbe_tranchant' ? 1 : 0) -
+      (s.activeRoastBuff === 'risee_du_port' ? 1 : 0);
 
-    const playerAfflictions: AfflictionId[] = [];
-    if (isPenHir || isSeaGuardian) {
-      playerAfflictions.push('brulure_sel');
-    } else if (isYeunElez) {
-      playerAfflictions.push('froid_marais');
-    } else if (isWayside && waysideSite) {
-      if (
-        waysideSite.afflictionId === 'brulure_sel' ||
-        waysideSite.afflictionId === 'froid_marais'
-      ) {
-        playerAfflictions.push(waysideSite.afflictionId);
-      }
-    }
+    const returnMode =
+      s.mode === 'EXPLORATION_BOAT' || s.mode === 'EXPLORATION_FOOT'
+        ? s.mode
+        : s.returnModeAfterScene;
 
-    runtimeState.player.x = heroX;
-    runtimeState.player.y = heroY;
-    runtimeState.player.z = heroZ;
-    runtimeState.player.vx = 0;
-    runtimeState.player.vz = 0;
-    runtimeState.player.speed = 0;
-    runtimeState.player.yaw = stageYaw;
-    runtimeState.player.action = 'idle';
-    runtimeState.player.actionTimer = 0;
-    runtimeState.player.hitFlash = 0;
-
-    runtimeState.battle = {
-      stageCenterX,
-      stageCenterZ,
-      stageY,
-      stageYaw,
-      heroAnim: 'idle',
-      heroAnimTimer: 0,
-      activeEnemyIndex: 0,
-      enemyAnims: enemies.map(() => 'idle'),
-      enemyAnimTimers: enemies.map(() => 0),
-      slowMoFactor: 1,
-      cinematic: createIdleBattleCinematic(),
-    };
-
-    runtimeState.wraiths = enemies.map((enemy, idx) => {
-      const slot = getBattleEnemySlotOffset(idx, enemies.length);
-      const ex = stageCenterX + fwdX * (3.4 + slot.depth) + rightX * slot.lateral;
-      const ez = stageCenterZ + fwdZ * (3.4 + slot.depth) + rightZ * slot.lateral;
-      const ey = getWalkableHeight(ex, ez).height;
-      return {
-        id: enemy.id,
-        name: enemy.name,
-        x: ex,
-        y: ey,
-        z: ez,
-        yaw: stageYaw + Math.PI,
-        hp: enemy.hp,
-        maxHp: enemy.maxHp,
-        state: 'idle',
-        stateTimer: 0,
-        attackCooldown: 0,
-        hitFlash: 0,
-      };
-    });
-
-    // Persistent HP: carry current HP directly into combat (clamped [1, maxHp]).
-    const battleHp = Math.max(1, Math.min(state.maxHp, state.hp));
-
-    const nextWeather: StoryWeatherStage =
-      state.storyWeatherStage === 'storm_break'
-        ? 'storm_break'
-        : isBoss || isSeaGuardian
-          ? 'squall'
-          : state.storyWeatherStage;
-
-    // Relic `torc_tumulus`: +1 Élan at the start of every battle!
-    const startAp = state.relics.includes('torc_tumulus') ? 4 : 3;
-    // Relic `tourbe_yeun`: 24 spectral Shield HP at the start of every battle!
-    const startShieldHp = state.relics.includes('tourbe_yeun') ? 24 : 0;
-
-    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(regionBannerTimeoutId);
-      regionBannerTimeoutId = null;
-    }
-
-    const introCallout = isWayside && waysideSite
-      ? `${waysideSite.name.toUpperCase()} — EN GARDE !`
-      : isBoss
-        ? "LE SONNEUR ENGLOUTI D'YS S'ÉVEILLE !"
-        : isSeaGuardian
-          ? "LE GARDIEN DES ABYSSES D'YS SURGIT !"
-          : isPenHir
-            ? 'LES VEILLEURS DE PEN-HIR SURGISSENT !'
-            : isYeunElez
-              ? "LES ÂMES DU YOUDIG S'ÉLÈVENT !"
-              : isRochRuz
-                ? "LA VIGIE DE QUARTZ S'ÉVEILLE !"
-                : isBarrow
-                  ? 'LES GARDIENS DU TUMULUS SURGISSENT !'
-                  : "FAILLE DE L'ANNWN OUVERTE !";
-
-    const introTitle = isWayside && waysideSite
-      ? waysideSite.name.toUpperCase()
-      : isBoss
-        ? "LE SONNEUR ENGLOUTI D'YS"
-        : isSeaGuardian
-          ? SEA_GUARDIAN_BUOY.encounterTitle.toUpperCase()
-          : isPenHir
-            ? 'POINTE DE PEN-HIR'
-            : isYeunElez
-              ? 'GOUFFRE DU YOUDIG'
-              : isRochRuz
-                ? "SOMMET DE ROC'H RUZ"
-                : isBarrow
-                  ? 'TUMULUS DES LANDES'
-                  : null;
+    runtimeState.activePlateId = plateId;
+    runtimeState.battle.plateId = plateId;
+    runtimeState.battle.heroPose = 'idle';
+    runtimeState.battle.enemyPoses = ['idle', 'idle', 'idle'];
+    runtimeState.battle.impactFrameTimer = 0;
+    runtimeState.battle.zoomPulse = 0;
+    runtimeState.battle.slashVfx = { active: false, targetIndex: 0, color: '#4cf2df', timer: 0 };
+    runtimeState.battle.heroAnim = 'idle';
+    runtimeState.battle.enemyAnims = enemies.map(() => 'idle');
+    runtimeState.battle.enemyAnimTimers = enemies.map(() => 0);
+    runtimeState.battle.activeEnemyIndex = 0;
+    runtimeState.battle.cinematic = createIdleBattleCinematic();
 
     set({
-      mode: 'BATTLE',
-      hp: battleHp,
+      mode: 'BATTLE_25D',
+      activePlateId: plateId,
+      returnModeAfterScene: returnMode,
+      activeNpcId: null,
       interactPrompt: null,
-      activeRegionBanner: null,
-      logbookOpen: false,
-      settingsOpen: false,
-      worldMapOpen: false,
-      bountyBoardOpen: false,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      wraithsSpawned: true,
-      activeWraithCount: enemies.length,
-      storyWeatherStage: nextWeather,
       battle: {
+        ...createInitialBattleState(),
         active: true,
-        isStoryEncounter,
+        isStoryEncounter:
+          isBoss ||
+          kind === 'skirmish_dolmen' ||
+          kind === 'sea_guardian' ||
+          kind === 'pen_hir' ||
+          site?.tier === 'shrine',
         isBossEncounter: isBoss,
-        encounterKind,
-        waysideSiteId: isWayside && waysideSite ? waysideSite.id : null,
-        encounterTier,
-        bossPhase: 1,
-        phase: 'INTRO',
-        turnNumber: 1,
-        ap: startAp,
-        maxAp: 6,
-        selectedTargetIndex: 0,
-        guardActive: false,
-        shieldHp: startShieldHp,
-        lanternHealChargesLeft: LANTERN_HEAL_MAX_CHARGES,
-        playerAfflictions,
-        lanternOilBoostTurns: 0,
-        playerMarkedTurns: 0,
-        bossReinforcementSummoned: false,
-        returnModeAfterBattle: isSeaGuardian ? 'BOAT' : 'FOOT',
-        lastVictoryRewards: null,
+        encounterKind: kind,
+        waysideSiteId: site?.id ?? null,
+        encounterTier: isBoss ? 'boss' : site?.tier ?? 'wayside',
+        plateId,
+        ap: Math.max(2, Math.min(6, startAp)),
+        shieldHp: s.relics.includes('tourbe_yeun') ? 24 : 0,
+        lanternHealChargesLeft: LANTERN_HEAL_MAX_CHARGES + (s.havreUpgrades.apothecarySatchel ? 1 : 0),
+        playerAfflictions: site?.afflictionId === 'brulure_sel' || site?.afflictionId === 'froid_marais' ? [site.afflictionId] : [],
+        returnModeAfterBattle: returnMode,
         enemies,
-        pendingAction: null,
-        attackQte: null,
-        enemyTelegraph: null,
-        callout: {
-          text: introCallout,
-          tone: isBoss || isSeaGuardian ? 'gold' : 'cyan',
-          seq: 1,
-        },
-        cameraCue: 'wide_dramatic',
-        slowMoFactor: 1,
-        cinematicTitle: introTitle,
-        letterboxActive: false,
-        floatingPopups: [],
+        cinematicTitle: site?.name ?? (isBoss ? "Le Sonneur Englouti d'Ys" : 'Rencontre du Voile'),
       },
     });
-
-    eventBus.emit('WRAITHS_SPAWNED', { count: enemies.length });
-    eventBus.emit('BATTLE_STARTED', { isStoryEncounter });
+    eventBus.emit('BATTLE_STARTED', { isStoryEncounter: isBoss || Boolean(site) });
   },
+
+  startWaysideBattle: (siteId) => get().startBattle('wayside', siteId),
 
   endBattle: (victory) => {
-    const state = get();
-    const isStory = state.battle.isStoryEncounter;
-    const isBoss = state.battle.isBossEncounter;
-    const encounterKind = state.battle.encounterKind;
-    const waysideSiteId = state.battle.waysideSiteId;
-    const returnModeAfterBattle = state.battle.returnModeAfterBattle;
-    const waysideSite =
-      encounterKind === 'wayside' && waysideSiteId
-        ? getWaysideSiteById(waysideSiteId)
-        : undefined;
+    const s = get();
+    const b = s.battle;
+    const returnMode = b.returnModeAfterBattle;
+    runtimeState.activePlateId = null;
 
-    runtimeState.battle.heroAnim = 'idle';
-    runtimeState.battle.heroAnimTimer = 0;
-    runtimeState.battle.enemyAnims = [];
-    runtimeState.battle.enemyAnimTimers = [];
-    runtimeState.battle.slowMoFactor = 1;
-    Object.assign(runtimeState.battle.cinematic, createIdleBattleCinematic());
-    runtimeState.wraiths = [];
-    runtimeState.camera.yaw = runtimeState.player.yaw;
-    runtimeState.camera.pitch = 0.22;
-    runtimeState.waysideAmbushGraceTimer = 3.0;
-
-    if (victory) {
-      const persistentHp = Math.max(1, Math.min(state.maxHp, state.hp));
-      const alreadyCleared =
-        encounterKind === 'wayside' && waysideSiteId
-          ? state.purifiedWaysides.includes(waysideSiteId)
-          : encounterKind === 'boss'
-            ? state.bossDefeated
-            : encounterKind === 'sea_guardian'
-              ? state.seaGuardianCleared
-              : encounterKind === 'barrow'
-                ? state.barrowCleared
-                : encounterKind === 'pen_hir'
-                  ? state.penHirCleared
-                  : encounterKind === 'yeun_elez'
-                    ? state.yeunElezCleared
-                    : encounterKind === 'roch_ruz'
-                      ? state.rochRuzCleared
-                      : state.breachCleared;
-
-      const essenceGain = alreadyCleared
-        ? 0
-        : encounterKind === 'wayside'
-          ? 1
-          : encounterKind === 'boss'
-            ? 3
-            : encounterKind === 'sea_guardian'
-              ? SEA_GUARDIAN_BUOY.essenceYs
-              : 2;
-
-      const returnToBoat = returnModeAfterBattle === 'BOAT';
-      if (returnToBoat) {
-        runtimeState.player.x = runtimeState.boat.x;
-        runtimeState.player.y = runtimeState.boat.y;
-        runtimeState.player.z = runtimeState.boat.z;
-        runtimeState.player.yaw = runtimeState.boat.yaw;
-        runtimeState.camera.yaw = runtimeState.boat.yaw;
-      }
-
-      set({
-        mode: returnToBoat ? 'BOAT' : 'FOOT',
-        hp: persistentHp,
-        essenceYs: addEssenceYs(state.essenceYs, essenceGain),
-        activeWraithCount: 0,
-        banishedWraiths: isBoss ? true : state.banishedWraiths,
-        bossDefeated: isBoss ? true : state.bossDefeated,
-        breachCleared: encounterKind === 'breach' ? true : state.breachCleared,
-        barrowCleared: encounterKind === 'barrow' ? true : state.barrowCleared,
-        penHirCleared: encounterKind === 'pen_hir' ? true : state.penHirCleared,
-        yeunElezCleared: encounterKind === 'yeun_elez' ? true : state.yeunElezCleared,
-        rochRuzCleared: encounterKind === 'roch_ruz' ? true : state.rochRuzCleared,
-        seaGuardianCleared:
-          encounterKind === 'sea_guardian' ? true : state.seaGuardianCleared,
-        purifiedWaysides:
-          encounterKind === 'wayside' &&
-          waysideSiteId &&
-          !state.purifiedWaysides.includes(waysideSiteId)
-            ? [...state.purifiedWaysides, waysideSiteId]
-            : state.purifiedWaysides,
-        battle: createInitialBattleState(),
-        interactPrompt: null,
-      });
-
-      if (encounterKind === 'wayside' && waysideSite) {
-        if (!alreadyCleared) {
-          let nextConsumables = get().consumables;
-          for (const itemId of waysideSite.dropConsumables) {
-            nextConsumables = addConsumable(nextConsumables, itemId, 1);
-          }
-          set({ consumables: nextConsumables });
-          eventBus.emit('WAYSIDE_PURIFIED', {
-            siteId: waysideSite.id,
-            name: waysideSite.name,
-          });
-          const dropText = waysideSite.dropConsumables
-            .map((id) => CONSUMABLES_CATALOG[id].shortLabel)
-            .join(', ');
-          state.pushToast(
-            `${waysideSite.name} purifiée ! +1 Essence d'Ys · Butin : ${dropText}.`,
-            'cyan'
-          );
-          get().grantXp(waysideSite.xpReward, waysideSite.name);
-        } else {
-          state.pushToast(
-            `${waysideSite.name} apaisée (rejouable · XP déjà acquis).`,
-            'info'
-          );
-        }
-      } else if (encounterKind === 'sea_guardian') {
-        state.addLogbookEntry({
-          id: SEA_GUARDIAN_BUOY.loreEntry.id,
-          title: SEA_GUARDIAN_BUOY.loreEntry.title,
-          summary: SEA_GUARDIAN_BUOY.loreEntry.excerpt,
-          category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
-        });
-        if (!alreadyCleared) {
-          let nextConsumables = get().consumables;
-          for (const itemId of SEA_GUARDIAN_BUOY.consumableRewards) {
-            nextConsumables = addConsumable(nextConsumables, itemId, 1);
-          }
-          const nextMaterials = applyMaterialRewards(
-            get().forageMaterials,
-            SEA_GUARDIAN_BUOY.materialRewards
-          );
-          set({ consumables: nextConsumables, forageMaterials: nextMaterials });
-          get().grantXp(SEA_GUARDIAN_BUOY.xpReward, SEA_GUARDIAN_BUOY.encounterTitle);
-          const matText = formatMaterialRewardsList(SEA_GUARDIAN_BUOY.materialRewards);
-          state.pushToast(
-            `${SEA_GUARDIAN_BUOY.encounterTitle} vaincu ! +${SEA_GUARDIAN_BUOY.essenceYs} Essence d'Ys${matText ? ` · ${matText}` : ''}.`,
-            'amber'
-          );
-        } else {
-          state.pushToast(
-            `${SEA_GUARDIAN_BUOY.encounterTitle} apaisé dans la Passe du Large.`,
-            'info'
-          );
-        }
-      } else if (isBoss) {
-        state.addLogbookEntry({
-          id: 'wraiths_banished',
-          title: "Le Sonneur Englouti d'Ys vaincu",
-          summary:
-            "Le titan sonneur du glas englouti et son ombre ont été renvoyés dans l'Annwn au pied du menhir. L'écho d'Ys résonne désormais vers la chapelle de l'îlot.",
-          category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
-        });
-        get().grantRelic('eclat_menhir');
-        eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
-        if (!alreadyCleared) {
-          get().grantXp(XP_REWARDS.bossSonneur, "Le Sonneur Englouti d'Ys");
-        }
-        state.pushToast(
-          alreadyCleared
-            ? "Le Sonneur Englouti est banni ! Rejoignez la barque au ponton pour gagner la chapelle."
-            : "Le Sonneur Englouti est banni ! +3 Essence d'Ys · Rejoignez la barque au ponton.",
-          'cyan'
-        );
-      } else if (encounterKind === 'barrow') {
-        state.addLogbookEntry({
-          id: 'barrow_purified',
-          title: 'Tumulus des Landes purifié',
-          summary:
-            "Les spectres veillant devant la sépulture mégalithique ont été dissipés. Parmi les pierres levées reposait le Torc du Tumulus.",
-          category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-        });
-        get().grantRelic('torc_tumulus');
-        if (!alreadyCleared) {
-          get().grantXp(XP_REWARDS.shrineBarrow, 'Tumulus des Landes');
-        }
-        state.pushToast(
-          alreadyCleared
-            ? 'Tumulus des Landes purifié ! Continuez au Nord vers le Belvédère de Crozon.'
-            : "Tumulus des Landes purifié ! +2 Essence d'Ys · Continuez au Nord vers le Belvédère de Crozon.",
-          'cyan'
-        );
-      } else if (encounterKind === 'pen_hir') {
-        state.addLogbookEntry({
-          id: 'pen_hir_purified',
-          title: 'Pointe de Pen-Hir purifiée',
-          summary:
-            "Les spectres des falaises ont été renvoyés vers la mer d'Iroise. Sur le promontoire battu par les embruns brillait l'Écaille de Pen-Hir.",
-          category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
-        });
-        get().grantRelic('ecaille_pen_hir');
-        if (!alreadyCleared) {
-          get().grantXp(XP_REWARDS.shrinePenHir, 'Pointe de Pen-Hir');
-        }
-        if (!get().xpClaimedBounties.includes('bounty_pen_hir')) {
-          set((s) => ({
-            xpClaimedBounties: s.xpClaimedBounties.includes('bounty_pen_hir')
-              ? s.xpClaimedBounties
-              : [...s.xpClaimedBounties, 'bounty_pen_hir'],
-          }));
-          get().grantXp(XP_REWARDS.bountyCompleted, 'Contrat : Pen-Hir');
-        }
-        state.pushToast(
-          alreadyCleared
-            ? "Pointe de Pen-Hir purifiée ! Les falaises s'apaisent face aux Tas de Pois."
-            : "Pointe de Pen-Hir purifiée ! +2 Essence d'Ys · Les falaises s'apaisent face aux Tas de Pois.",
-          'cyan'
-        );
-      } else if (encounterKind === 'yeun_elez') {
-        state.addLogbookEntry({
-          id: 'yeun_elez_purified',
-          title: 'Gouffre du Youdig apaisé',
-          summary:
-            "Les âmes noyées du marais noir ont regagné le silence de la tourbe. Sur l'îlot central reposait la Tourbe du Yeun.",
-          category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
-        });
-        get().grantRelic('tourbe_yeun');
-        if (!alreadyCleared) {
-          get().grantXp(XP_REWARDS.shrineYeunElez, 'Gouffre du Youdig');
-        }
-        if (!get().xpClaimedBounties.includes('bounty_yeun_elez')) {
-          set((s) => ({
-            xpClaimedBounties: s.xpClaimedBounties.includes('bounty_yeun_elez')
-              ? s.xpClaimedBounties
-              : [...s.xpClaimedBounties, 'bounty_yeun_elez'],
-          }));
-          get().grantXp(XP_REWARDS.bountyCompleted, 'Contrat : Youdig');
-        }
-        state.pushToast(
-          alreadyCleared
-            ? 'Gouffre du Youdig apaisé ! Les brumes du Yeun Elez retombent.'
-            : "Gouffre du Youdig apaisé ! +2 Essence d'Ys · Les brumes du Yeun Elez retombent.",
-          'cyan'
-        );
-      } else if (encounterKind === 'roch_ruz') {
-        state.addLogbookEntry({
-          id: 'roch_ruz_purified',
-          title: "Sommet de Roc'h Ruz purifié",
-          summary:
-            "Les gardiens de quartzite de l'Arrée ont été brisés sur la plus haute crête du Finistère. Un cristal pur de Quartz de Roc'h Ruz repose au pied du cairn.",
-          category: 'combat',
-          artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-        });
-        get().grantRelic('quartz_roch_ruz');
-        if (!alreadyCleared) {
-          get().grantXp(XP_REWARDS.shrineRochRuz, "Sommet de Roc'h Ruz");
-        }
-        if (!get().xpClaimedBounties.includes('bounty_roch_ruz')) {
-          set((s) => ({
-            xpClaimedBounties: s.xpClaimedBounties.includes('bounty_roch_ruz')
-              ? s.xpClaimedBounties
-              : [...s.xpClaimedBounties, 'bounty_roch_ruz'],
-          }));
-          get().grantXp(XP_REWARDS.bountyCompleted, "Contrat : Roc'h Ruz");
-        }
-        state.pushToast(
-          alreadyCleared
-            ? "Sommet de Roc'h Ruz purifié ! La crête des Monts d'Arrée rayonne."
-            : "Sommet de Roc'h Ruz purifié ! +2 Essence d'Ys · La crête des Monts d'Arrée rayonne.",
-          'cyan'
-        );
-      } else {
-        get().grantRelic('goutte_annwn');
-        if (!alreadyCleared) {
-          get().grantXp(XP_REWARDS.shrineBreach, 'Faille Spectrale');
-        }
-        state.pushToast(
-          alreadyCleared
-            ? 'Faille spectrale refermée ! Pensez au Cidre [C] ou à un sanctuaire pour soigner vos blessures.'
-            : "Faille spectrale refermée ! +2 Essence d'Ys · Pensez au Cidre [C] ou à un sanctuaire.",
-          'cyan'
-        );
-      }
-    } else {
-      // Defeat: clean respawn at the nearest sanctuary (75% HP, full stamina, base provisions refilled, zero XP/relic loss)
-      let nearest = SANCTUARY_RESPAWNS[0];
-      let bestDist = Infinity;
-      for (const s of SANCTUARY_RESPAWNS) {
-        const d = Math.hypot(runtimeState.player.x - s.x, runtimeState.player.z - s.z);
-        if (d < bestDist) {
-          bestDist = d;
-          nearest = s;
-        }
-      }
-      const groundY = getWalkableHeight(nearest.x, nearest.z).height;
-      runtimeState.player.x = nearest.x;
-      runtimeState.player.y = groundY;
-      runtimeState.player.z = nearest.z;
-      runtimeState.player.vx = 0;
-      runtimeState.player.vz = 0;
-      runtimeState.player.speed = 0;
-      runtimeState.player.yaw = nearest.yaw;
-      runtimeState.player.action = 'idle';
-      runtimeState.player.actionTimer = 0;
-      runtimeState.player.invulnTimer = 2.0;
-      runtimeState.camera.yaw = nearest.yaw;
-      runtimeState.camera.pitch = 0.22;
-
-      const { next: restocked } = restockConsumablesToBase(state.consumables);
-      const restoredHp = Math.max(1, Math.round(state.maxHp * 0.75));
-      set({
-        mode: 'FOOT',
-        hp: restoredHp,
-        stamina: state.maxStamina,
-        consumables: restocked,
-        activeWraithCount: 0,
-        battle: createInitialBattleState(),
-        interactPrompt: null,
-      });
-      state.pushToast(
-        `Votre lanterne vous ramène vers ${nearest.label} (75% PV, provisions rechargées, aucun XP perdu).`,
-        'amber'
-      );
+    if (!victory) {
+      set({ battle: createInitialBattleState() });
+      get().triggerSoftShipwreck();
+      return;
     }
 
-    eventBus.emit('BATTLE_ENDED', { victory, isStoryEncounter: isStory });
-    get().saveExpedition(false);
-  },
+    const site = b.waysideSiteId ? getEncounterSiteById(b.waysideSiteId) : undefined;
+    const firstClear = b.waysideSiteId ? !s.purifiedWaysides.includes(b.waysideSiteId) : true;
+    const nextPurified =
+      b.waysideSiteId && firstClear ? [...s.purifiedWaysides, b.waysideSiteId] : s.purifiedWaysides;
+    const essenceReward = site ? (firstClear ? site.essenceYs : Math.max(1, Math.floor(site.essenceYs * 0.5))) : b.isBossEncounter ? 5 : 2;
+    const xpReward = site ? (firstClear ? site.xpReward : Math.round(site.xpReward * 0.45)) : b.isBossEncounter ? XP_REWARDS.bossSonneur : 90;
 
-  setBattleState: (patch) => {
-    set((s) => ({
-      battle:
-        typeof patch === 'function' ? patch(s.battle) : { ...s.battle, ...patch },
-    }));
-  },
-
-  selectBattleTarget: (index) => {
-    const b = get().battle;
-    if (!b.active || index < 0 || index >= b.enemies.length) return;
-    if (!b.enemies[index].alive) return;
-    set({ battle: { ...b, selectedTargetIndex: index } });
-  },
-
-  // ============================================================================
-  // V15 FORAGING, BREWING & SANCTUARY WEAPON FORGING
-  // ============================================================================
-
-  harvestForageNode: (nodeId) => {
-    const state = get();
-    const node = getForageNodeById(nodeId);
-    if (!node) return false;
-    if (state.harvestedForageIds.includes(node.id)) return false;
-
-    const nextMaterials = addMaterial(
-      state.forageMaterials,
-      node.materialId,
-      node.yieldQty
-    );
-    const matDef = FORAGE_MATERIALS[node.materialId];
+    get().addToUnbankedHold({
+      essenceYs: essenceReward,
+      trophy: b.isBossEncounter && !s.bossDefeated ? 'battant_sonneur' : undefined,
+    });
+    const xpRes = get().grantXp(xpReward, site?.name ?? 'Combat');
 
     set({
-      forageMaterials: nextMaterials,
-      harvestedForageIds: [...state.harvestedForageIds, node.id],
+      mode: returnMode,
+      activePlateId: null,
+      purifiedWaysides: nextPurified,
+      skirmishDolmenCleared: s.skirmishDolmenCleared || b.waysideSiteId === 'skirmish_dolmen',
+      bossDefeated: s.bossDefeated || b.isBossEncounter,
+      seaGuardianCleared: s.seaGuardianCleared || b.encounterKind === 'sea_guardian',
+      activeRoastBuff: s.activeRoastBuff === 'risee_du_port' ? null : s.activeRoastBuff,
+      battle: {
+        ...createInitialBattleState(),
+        lastVictoryRewards: {
+          xpGained: xpReward,
+          rankedUpFrom: xpRes.rankedUp ? xpRes.prevRank : null,
+          rankedUpTo: xpRes.rankedUp ? xpRes.nextRank : null,
+          droppedConsumables: [],
+          firstClear,
+          essenceYsGained: essenceReward,
+        },
+      },
     });
-
-    get().pushToast(
-      `Récolté : +${node.yieldQty} ${matDef.name} (${node.label}).`,
-      'amber'
-    );
+    get().adjustVeilPressure(b.isBossEncounter ? 15 : 8);
+    if (b.waysideSiteId === 'pen_hir_seal') {
+      get().completePenHirSeal();
+    }
+    if (b.isBossEncounter && !s.bossDefeated) {
+      get().grantRelic('eclat_menhir');
+      get().pushToast('Le Sonneur Englouti tombe ! Rentrez banquer au Havre pour ouvrir Pen-Hir !', 'amber');
+    }
+    eventBus.emit('BATTLE_ENDED', { victory: true, isStoryEncounter: b.isStoryEncounter });
     get().saveExpedition(false);
+  },
+
+  retreatFromBattle: () => {
+    const s = get();
+    if (!s.battle.active) return;
+    const returnMode = s.battle.returnModeAfterBattle;
+    const hold = s.unbankedHold;
+    const lostEssence = Math.ceil(hold.essenceYs * 0.25);
+    const nextMaterials = createEmptyMaterialInventory();
+    for (const id of FORAGE_MATERIAL_IDS) {
+      const qty = hold.materials[id] ?? 0;
+      nextMaterials[id] = Math.max(0, qty - Math.ceil(qty * 0.25));
+    }
+
+    runtimeState.activePlateId = null;
+    set({
+      mode: returnMode,
+      activePlateId: null,
+      battle: createInitialBattleState(),
+      unbankedHold: {
+        ...hold,
+        essenceYs: Math.max(0, hold.essenceYs - lostEssence),
+        materials: nextMaterials,
+      },
+    });
+    get().adjustVeilPressure(20);
+    eventBus.emit('BATTLE_RETREATED', { veilPenalty: 20, cargoLostPct: 25 });
+    get().pushToast('Repli précipité ! +20 Voile et 25 % de la cargaison abandonnés.', 'danger');
+    get().saveExpedition(false);
+  },
+
+  setBattleState: (patch) =>
+    set((s) => ({
+      battle: typeof patch === 'function' ? patch(s.battle) : { ...s.battle, ...patch },
+    })),
+
+  selectBattleTarget: (index) =>
+    set((s) => ({
+      battle: { ...s.battle, selectedTargetIndex: Math.max(0, Math.min(s.battle.enemies.length - 1, index)) },
+    })),
+
+  // ==========================================================================
+  // WORLD, CRAFT, SECRETS & NAVIGATION ACTIONS
+  // ==========================================================================
+
+  harvestForageNode: (nodeId) => {
+    const s = get();
+    if (s.harvestedForageIds.includes(nodeId)) return false;
+    const node = getForageNodeById(nodeId);
+    if (!node) return false;
+    get().addToUnbankedHold({ materials: { [node.materialId]: node.yieldQty } });
+    set({ harvestedForageIds: [...s.harvestedForageIds, nodeId] });
+    get().pushToast(`+${node.yieldQty} ${FORAGE_MATERIALS[node.materialId].shortLabel} en cale.`, 'cyan');
     return true;
   },
 
-  openSanctuaryCraft: (source) => {
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-    set({
-      sanctuaryCraftOpen: true,
-      sanctuaryCraftSource: source,
-      logbookOpen: false,
-      settingsOpen: false,
-      worldMapOpen: false,
-      bountyBoardOpen: false,
-    });
-  },
+  openSanctuaryCraft: (source) =>
+    set({ sanctuaryCraftOpen: true, sanctuaryCraftSource: source }),
 
-  closeSanctuaryCraft: () => {
-    set({
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-    });
-  },
+  closeSanctuaryCraft: () =>
+    set({ sanctuaryCraftOpen: false, sanctuaryCraftSource: null }),
 
   brewConsumable: (recipeId) => {
-    const state = get();
+    const s = get();
     const recipe = getBrewRecipeById(recipeId);
     if (!recipe) return false;
-
-    const currentStock = state.consumables[recipe.consumableId] ?? 0;
-    if (currentStock >= recipe.maxCarry) {
-      get().pushToast(
-        `Stock déjà plein : ${recipe.title} (${currentStock}/${recipe.maxCarry}).`,
-        'info'
-      );
+    const mod = s.npcs.katell?.activePriceMod ?? 1.0;
+    const cost = getModifiedCost(recipe.costs.essenceYs, recipe.costs.materials, mod);
+    if (!canAffordCosts(s.forageMaterials, s.essenceYs, cost)) {
+      get().pushToast('Ingrédients insuffisants pour ce brassage.', 'amber');
       return false;
     }
-
-    if (!canAffordCosts(state.forageMaterials, state.essenceYs, recipe.costs)) {
-      get().pushToast(
-        `Ingrédients insuffisants pour brasser ${recipe.title}.`,
-        'info'
-      );
-      return false;
-    }
-
-    const { materials: nextMaterials, essenceYs: nextEssence } = deductCraftCosts(
-      state.forageMaterials,
-      state.essenceYs,
-      recipe.costs
-    );
-    const nextConsumables = addConsumable(
-      state.consumables,
-      recipe.consumableId,
-      recipe.yieldQty
-    );
-
+    const spent = deductCraftCosts(s.forageMaterials, s.essenceYs, cost);
     set({
-      forageMaterials: nextMaterials,
-      essenceYs: nextEssence,
-      consumables: nextConsumables,
+      forageMaterials: spent.materials,
+      essenceYs: spent.essenceYs,
+      consumables: addConsumable(s.consumables, recipe.consumableId, recipe.yieldQty),
     });
-
-    get().pushToast(
-      `Brassé : ${recipe.title} (${nextConsumables[recipe.consumableId]}/${recipe.maxCarry}).`,
-      'amber'
-    );
-    get().saveExpedition(false);
+    get().pushToast(`${recipe.title} brassé !`, 'cyan');
     return true;
   },
 
   forgeWeaponUpgrade: () => {
-    const state = get();
-    if (state.weaponUpgradeTier >= MAX_WEAPON_UPGRADE_TIER) {
-      get().pushToast(
-        "Votre arme a déjà atteint la maîtrise suprême (Forge d'Ys +3).",
-        'info'
-      );
+    const s = get();
+    const nextDef = getNextWeaponUpgradeTier(s.weaponUpgradeTier);
+    if (!nextDef || s.weaponUpgradeTier >= MAX_WEAPON_UPGRADE_TIER) return false;
+    const mod = s.npcs.erwan?.activePriceMod ?? 1.0;
+    const cost = getModifiedCost(nextDef.costs.essenceYs, nextDef.costs.materials, mod);
+    if (!canAffordCosts(s.forageMaterials, s.essenceYs, cost)) {
+      get().pushToast('Matériaux ou Essence insuffisants pour forger.', 'amber');
       return false;
     }
-
-    const nextTier = getNextWeaponUpgradeTier(state.weaponUpgradeTier);
-    if (!nextTier) return false;
-
-    if (!canAffordCosts(state.forageMaterials, state.essenceYs, nextTier.costs)) {
-      get().pushToast(
-        `Matériaux ou Essence d'Ys insuffisants pour ${nextTier.title}.`,
-        'info'
-      );
-      return false;
-    }
-
-    const { materials: nextMaterials, essenceYs: nextEssence } = deductCraftCosts(
-      state.forageMaterials,
-      state.essenceYs,
-      nextTier.costs
-    );
-    const weaponTitle = getClassWeaponTitle(state.classId, nextTier.tier);
-
+    const spent = deductCraftCosts(s.forageMaterials, s.essenceYs, cost);
     set({
-      forageMaterials: nextMaterials,
-      essenceYs: nextEssence,
-      weaponUpgradeTier: nextTier.tier,
+      forageMaterials: spent.materials,
+      essenceYs: spent.essenceYs,
+      weaponUpgradeTier: nextDef.tier,
     });
-
-    get().addLogbookEntry({
-      id: `weapon_forge_${nextTier.tier}`,
-      title: `Forge runique : ${weaponTitle}`,
-      summary: `${nextTier.description} Bonus de combat : +${nextTier.atkBonus} ATQ, +${nextTier.breakBonus} Brisure.`,
-      category: 'ritual',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-    });
-
-    get().pushToast(
-      `Arme trempée : ${weaponTitle} (+${nextTier.atkBonus} ATQ, +${nextTier.breakBonus} Brisure) !`,
-      'cyan'
-    );
+    get().pushToast(`Forgé : ${getClassWeaponTitle(s.classId, nextDef.tier)} !`, 'amber');
     get().saveExpedition(false);
     return true;
   },
 
-  // ============================================================================
-  // V15 NAUTICAL SEA EVENTS
-  // ============================================================================
-
   claimSeaSalvage: (salvageId) => {
-    const state = get();
-    const salvage = getSeaSalvageById(salvageId);
-    if (!salvage) return false;
-    if (state.claimedSeaSalvageIds.includes(salvage.id)) return false;
-
-    const nextMaterials = applyMaterialRewards(
-      state.forageMaterials,
-      salvage.materialRewards
-    );
-    const nextEssence = addEssenceYs(state.essenceYs, salvage.essenceYs);
-    const nextConsumables = salvage.consumableReward
-      ? addConsumable(state.consumables, salvage.consumableReward, 1)
-      : state.consumables;
-
-    set({
-      claimedSeaSalvageIds: [...state.claimedSeaSalvageIds, salvage.id],
-      forageMaterials: nextMaterials,
-      essenceYs: nextEssence,
-      consumables: nextConsumables,
-    });
-
-    get().addLogbookEntry({
-      id: `sea_${salvage.id}`,
-      title: salvage.loreTitle,
-      summary: salvage.loreExcerpt,
-      category: 'navigation',
-      artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
-    });
-
-    const rewardParts: string[] = [];
-    if (salvage.essenceYs > 0) rewardParts.push(`+${salvage.essenceYs} Essence d'Ys`);
-    const matText = formatMaterialRewardsList(salvage.materialRewards);
-    if (matText) rewardParts.push(matText);
-    if (salvage.consumableReward) {
-      rewardParts.push(`+1 ${CONSUMABLES_CATALOG[salvage.consumableReward].shortLabel}`);
+    const s = get();
+    if (s.claimedSeaSalvageIds.includes(salvageId)) return false;
+    const node = getSeaSalvageById(salvageId);
+    if (!node) return false;
+    get().addToUnbankedHold({ essenceYs: node.essenceYs, materials: node.materialRewards });
+    if (node.consumableReward) {
+      set({ consumables: addConsumable(s.consumables, node.consumableReward, 1) });
     }
-
-    get().pushToast(
-      `Épave repêchée : ${salvage.title} (${rewardParts.join(' · ')}).`,
-      'amber'
-    );
-    get().grantXp(salvage.xpReward, salvage.title);
-    get().saveExpedition(false);
+    set({ claimedSeaSalvageIds: [...s.claimedSeaSalvageIds, salvageId] });
+    get().grantXp(node.xpReward, node.title);
+    get().adjustVeilPressure(6);
+    get().pushToast(`Épave récupérée : ${node.title} (+${node.essenceYs} Essence en cale)`, 'cyan');
     return true;
   },
 
   discoverHiddenCove: (coveId) => {
-    const state = get();
+    const s = get();
+    if (s.discoveredCoveIds.includes(coveId)) return false;
     const cove = getHiddenCoveById(coveId);
     if (!cove) return false;
-    if (state.discoveredCoveIds.includes(cove.id)) return false;
-
-    const nextMaterials = applyMaterialRewards(
-      state.forageMaterials,
-      cove.materialRewards
-    );
-    const nextEssence = addEssenceYs(state.essenceYs, cove.essenceYs);
-
-    set({
-      discoveredCoveIds: [...state.discoveredCoveIds, cove.id],
-      forageMaterials: nextMaterials,
-      essenceYs: nextEssence,
-    });
-
-    get().addLogbookEntry({
-      id: cove.loreEntry.id,
-      title: cove.loreEntry.title,
-      summary: cove.loreEntry.excerpt,
-      category: 'navigation',
-      artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
-    });
-
-    const matText = formatMaterialRewardsList(cove.materialRewards);
-    get().pushToast(
-      `Crique secrète découverte : ${cove.title} (+${cove.essenceYs} Essence d'Ys${matText ? ` · ${matText}` : ''}) !`,
-      'amber'
-    );
+    get().addToUnbankedHold({ essenceYs: cove.essenceYs, materials: cove.materialRewards });
+    set({ discoveredCoveIds: [...s.discoveredCoveIds, coveId] });
     get().grantXp(cove.xpReward, cove.title);
-    get().saveExpedition(false);
+    get().pushToast(`Crique secrète découverte : ${cove.title} !`, 'amber');
     return true;
   },
 
   triggerSeaGuardianBattle: () => {
-    const state = get();
-    if (state.seaGuardianCleared || state.battle.active) return;
-    get().startBattle('sea_guardian');
+    get().startBattle('sea_guardian', 'sea_guardian');
+    get().pushToast(SEA_GUARDIAN_BUOY.encounterTitle, 'danger');
   },
 
-  // ============================================================================
-  // V15 OVERWORLD [R] EXPLORATION SPELL & LANTERN SECRETS
-  // ============================================================================
-
   triggerOverworldSpell: () => {
-    const state = get();
-    if (state.mode !== 'FOOT' || state.battle.active) {
-      return { triggered: false, revealedSecretIds: [], shatteredSecretIds: [] };
-    }
-
+    const s = get();
     const now = Date.now();
-    if (now - state.lastOverworldSpellAt < OVERWORLD_SPELL_COOLDOWN_MS) {
+    if (now - s.lastOverworldSpellAt < s.overworldSpellCooldown) {
       return { triggered: false, revealedSecretIds: [], shatteredSecretIds: [] };
     }
-
-    const spellKind = getOverworldSpellKindForClass(state.classId);
-    const cls = CHARACTER_CLASSES[state.classId];
-    const px = runtimeState.player.x;
-    const py = runtimeState.player.y;
-    const pz = runtimeState.player.z;
-
-    runtimeState.overworldSpellPulseTimer = 1.4;
-    runtimeState.overworldSpellPulseX = px;
-    runtimeState.overworldSpellPulseZ = pz;
-    runtimeState.overworldSpellKind = spellKind;
-    runtimeState.player.action = 'spell';
-    runtimeState.player.actionTimer = 0.55;
-    runtimeState.spellVfx.active = true;
-    runtimeState.spellVfx.timer = 1.0;
-    runtimeState.spellVfx.x = px;
-    runtimeState.spellVfx.y = py + 0.8;
-    runtimeState.spellVfx.z = pz;
-    runtimeState.spellVfx.color = cls.colors.magic;
-
+    runtimeState.overworldSpellPulseTimer = 1.0;
+    runtimeState.overworldSpellPulseX = runtimeState.player.x;
+    runtimeState.overworldSpellPulseZ = runtimeState.player.z;
+    runtimeState.overworldSpellKind =
+      s.classId === 'ombrier-yeun'
+        ? 'ronces'
+        : s.classId === 'garde-menhir'
+          ? 'granit'
+          : s.classId === 'passeur-ecume'
+            ? 'brume'
+            : 'chant';
     set({ lastOverworldSpellAt: now });
-    eventBus.emit('SPELL_CAST', { classId: state.classId, x: px, y: py, z: pz });
-
-    const revealedSecretIds: string[] = [];
-    const shatteredSecretIds: string[] = [];
-    let resonatedStonePuzzle = false;
-
-    for (let i = 0; i < WORLD_SECRETS.length; i++) {
-      const secret = WORLD_SECRETS[i];
-      if (get().unlockedSecretIds.includes(secret.id)) continue;
-
-      const dist = Math.hypot(px - secret.x, pz - secret.z);
-
-      if (secret.kind === 'spectral_cache') {
-        if (dist <= secret.spellRevealRadius) {
-          revealedSecretIds.push(secret.id);
-          if (!get().revealedSecretIds.includes(secret.id)) {
-            set((s) => ({
-              revealedSecretIds: s.revealedSecretIds.includes(secret.id)
-                ? s.revealedSecretIds
-                : [...s.revealedSecretIds, secret.id],
-            }));
-          }
-          get().pushToast(
-            `Piste spectrale révélée : ${secret.title} — approchez et fouillez [E] !`,
-            'cyan'
-          );
-        }
-      } else if (secret.kind === 'fractured_cairn') {
-        if (dist <= secret.shatterRadius) {
-          const unlocked = get().unlockWorldSecret(secret.id);
-          if (unlocked) {
-            shatteredSecretIds.push(secret.id);
-          }
-        }
-      } else if (secret.kind === 'standing_stones') {
-        // Check if close to an individual stone to attune it via [R]
-        let closestStone: 0 | 1 | 2 | null = null;
-        let closestDist = Infinity;
-        for (let sIdx = 0; sIdx < secret.stones.length; sIdx++) {
-          const idx = sIdx as 0 | 1 | 2;
-          const pos = getStandingStoneWorldPosition(secret, idx);
-          const dStone = Math.hypot(px - pos.x, pz - pos.z);
-          if (dStone <= secret.interactRadius + 1.0 && dStone < closestDist) {
-            closestDist = dStone;
-            closestStone = idx;
-          }
-        }
-        if (closestStone !== null) {
-          get().attuneStandingStone(secret.id, closestStone);
-          resonatedStonePuzzle = true;
-        } else if (dist <= 10.0) {
-          get().pushToast(`${secret.title} — ${secret.riddleHint}`, 'cyan');
-          resonatedStonePuzzle = true;
-        }
-      }
+    if (s.classId === 'barde-tisseur') {
+      get().adjustVeilPressure(-12);
+      get().pushToast("Accord d'Apaisement : le Voile reflue (-12).", 'cyan');
     }
-
-    if (
-      revealedSecretIds.length === 0 &&
-      shatteredSecretIds.length === 0 &&
-      !resonatedStonePuzzle
-    ) {
-      get().pushToast(
-        `${cls.magicName} pulse sur la lande — aucun secret ancien à portée.`,
-        'info'
-      );
-    }
-
-    return { triggered: true, revealedSecretIds, shatteredSecretIds };
+    eventBus.emit('SPELL_CAST', {
+      classId: s.classId,
+      x: runtimeState.player.x,
+      y: 0,
+      z: runtimeState.player.z,
+    });
+    return { triggered: true, revealedSecretIds: [], shatteredSecretIds: [] };
   },
 
   unlockWorldSecret: (secretId) => {
-    const state = get();
-    if (state.unlockedSecretIds.includes(secretId)) return false;
+    const s = get();
+    if (s.unlockedSecretIds.includes(secretId)) return false;
     const secret = getWorldSecretById(secretId);
     if (!secret) return false;
-
-    const nextMaterials = applyMaterialRewards(
-      state.forageMaterials,
-      secret.materialRewards
-    );
-    const nextEssence = addEssenceYs(state.essenceYs, secret.essenceYs);
-    const nextConsumables = secret.consumableReward
-      ? addConsumable(state.consumables, secret.consumableReward, 1)
-      : state.consumables;
-
-    const nextProgress = { ...state.standingStoneProgress };
-    delete nextProgress[secret.id];
-
+    const essence = getWorldSecretEssenceReward(secret, s.classId);
+    get().addToUnbankedHold({ essenceYs: essence, materials: secret.materialRewards });
     set({
-      unlockedSecretIds: [...state.unlockedSecretIds, secret.id],
-      revealedSecretIds: state.revealedSecretIds.filter((id) => id !== secret.id),
-      standingStoneProgress: nextProgress,
-      forageMaterials: nextMaterials,
-      essenceYs: nextEssence,
-      consumables: nextConsumables,
+      unlockedSecretIds: [...s.unlockedSecretIds, secretId],
+      revealedSecretIds: s.revealedSecretIds.includes(secretId)
+        ? s.revealedSecretIds
+        : [...s.revealedSecretIds, secretId],
+      consumables: secret.consumableReward
+        ? addConsumable(s.consumables, secret.consumableReward, 1)
+        : s.consumables,
     });
-
-    get().addLogbookEntry({
-      id: secret.loreEntry.id,
-      title: secret.loreEntry.title,
-      summary: secret.loreEntry.excerpt,
-      category: 'exploration',
-      artImage: `${import.meta.env.BASE_URL}art/ritual-menhir.webp`,
-    });
-
-    const rewardParts: string[] = [];
-    if (secret.essenceYs > 0) rewardParts.push(`+${secret.essenceYs} Essence d'Ys`);
-    const matText = formatMaterialRewardsList(secret.materialRewards);
-    if (matText) rewardParts.push(matText);
-    if (secret.consumableReward) {
-      rewardParts.push(`+1 ${CONSUMABLES_CATALOG[secret.consumableReward].shortLabel}`);
-    }
-
-    const verb =
-      secret.kind === 'fractured_cairn'
-        ? 'Cairn brisé'
-        : secret.kind === 'standing_stones'
-          ? 'Alignement éveillé'
-          : 'Cache découverte';
-
+    get().grantXp(secret.xpReward, secret.title);
     get().pushToast(
-      `${verb} : ${secret.title} (${rewardParts.join(' · ')}) !`,
+      `Secret révélé : ${secret.title} (+${essence} Essence${secret.favoredClassId === s.classId ? ' · Bonus classe !' : ''})`,
       'amber'
     );
-    get().grantXp(secret.xpReward, secret.title);
-    get().saveExpedition(false);
     return true;
   },
 
   attuneStandingStone: (secretId, stoneIndex) => {
-    const state = get();
-    if (state.unlockedSecretIds.includes(secretId)) return 'already_unlocked';
+    const s = get();
+    if (s.unlockedSecretIds.includes(secretId)) return 'already_unlocked';
     const secret = getWorldSecretById(secretId);
     if (!secret || secret.kind !== 'standing_stones') return 'reset';
-    if (stoneIndex < 0 || stoneIndex > 2) return 'reset';
-
-    const current = state.standingStoneProgress[secret.id] ?? [];
-    const expected = secret.attuneOrder[current.length];
-
-    if (stoneIndex === expected) {
-      const nextSeq = [...current, stoneIndex];
-      if (nextSeq.length >= secret.attuneOrder.length) {
-        const nextProgress = { ...state.standingStoneProgress };
-        delete nextProgress[secret.id];
-        set({ standingStoneProgress: nextProgress });
-        get().unlockWorldSecret(secret.id);
-        return 'completed';
-      }
-      set({
-        standingStoneProgress: {
-          ...state.standingStoneProgress,
-          [secret.id]: nextSeq,
-        },
-      });
-      const stone = secret.stones[stoneIndex];
-      get().pushToast(
-        `${stone.glyphName} (${stone.glyphSymbol}) résonne — ${nextSeq.length}/${secret.attuneOrder.length}.`,
-        'cyan'
-      );
-      return 'progress';
+    const progress = s.standingStoneProgress[secretId] ?? [];
+    const expected = secret.attuneOrder[progress.length];
+    if (stoneIndex !== expected) {
+      set({ standingStoneProgress: { ...s.standingStoneProgress, [secretId]: [] } });
+      return 'reset';
     }
-
-    set({
-      standingStoneProgress: {
-        ...state.standingStoneProgress,
-        [secret.id]: [],
-      },
-    });
-    get().pushToast(
-      `L'accord se brise et s'éteint… ${secret.riddleHint}`,
-      'info'
-    );
-    return 'reset';
-  },
-
-  markWraithBanished: (remaining) => {
-    const state = get();
-    set({
-      activeWraithCount: remaining,
-      banishedWraiths: remaining === 0 ? true : state.banishedWraiths,
-    });
-    if (remaining === 0) {
-      state.addLogbookEntry({
-        id: 'wraiths_banished',
-        title: 'Spectres de l’Annwn repoussés',
-        summary:
-          'Les entités surgies du menhir ont été dissipées. L’écho d’Ys vibre désormais vers la chapelle de l’îlot.',
-        category: 'combat',
-        artImage: `${import.meta.env.BASE_URL}art/dolmen-combat.webp`,
-      });
-      eventBus.emit('ALL_WRAITHS_BANISHED', undefined);
-      state.pushToast(
-        'Les Spectres sont bannis ! Rejoignez la barque au ponton pour gagner la chapelle.',
-        'cyan'
-      );
+    const next = [...progress, stoneIndex];
+    if (next.length >= secret.attuneOrder.length) {
+      set({ standingStoneProgress: { ...s.standingStoneProgress, [secretId]: next } });
+      get().unlockWorldSecret(secretId);
+      return 'completed';
     }
+    set({ standingStoneProgress: { ...s.standingStoneProgress, [secretId]: next } });
+    return 'progress';
   },
 
   boardBoat: () => {
-    set({ mode: 'BOAT', interactPrompt: null });
+    const z = get().zoneId;
+    set({ mode: 'EXPLORATION_BOAT', activeNpcId: null, interactPrompt: null });
     eventBus.emit('BOAT_BOARDED', undefined);
     get().pushToast(
-      'À bord de la barque ! Q/D pour barrer, ESPACE au rythme de la houle pour ramer.',
-      'amber'
+      `Barque à flot — cap sur ${ZONES[z]?.title ?? 'la rade'}.`,
+      'cyan'
     );
   },
 
   dockBoat: (pier) => {
-    const state = get();
-    const waterlogged = runtimeState.boat.waterLevel >= 45;
-
-    if (pier === 'chapel') {
-      runtimeState.player.x = 15.6;
-      runtimeState.player.y = 0.85;
-      runtimeState.player.z = -13.3;
-      runtimeState.player.yaw = -0.8;
-      runtimeState.boat.x = WORLD_LANDMARKS.chapelDockBoatPos.x;
-      runtimeState.boat.z = WORLD_LANDMARKS.chapelDockBoatPos.z;
-      runtimeState.boat.vx = 0;
-      runtimeState.boat.vz = 0;
-      runtimeState.boat.angularVel = 0;
-
-      set({
-        mode: 'FOOT',
-        arrivedByBoat: true,
-        waterloggedBoat: state.waterloggedBoat || waterlogged,
-        interactPrompt: null,
-      });
-
-      get().discoverRegion('cove');
-      get().discoverFastTravel('pier_chapel');
-      state.addLogbookEntry({
-        id: 'chapel_landing',
-        title: 'Accostage à l’Îlot de la Chapelle',
-        summary: waterlogged
-          ? 'Traversée périlleuse dans le clapot de Crozon — la barque a embarqué de l’eau. La chapelle en ruine domine le piton.'
-          : 'Traversée maîtrisée à travers les courants de la crique. Une lanterne vacille devant le porche de la chapelle.',
-        category: 'navigation',
-        artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
-      });
-      state.pushToast(
-        'Accosté au ponton de la chapelle ! Montez rencontrer Yann le Veilleur.',
-        'amber'
-      );
-    } else if (pier === 'penhir') {
-      runtimeState.player.x = -244.0;
-      runtimeState.player.y = 0.85;
-      runtimeState.player.z = -18.0;
-      runtimeState.player.yaw = Math.PI * 0.5;
-      runtimeState.camera.yaw = Math.PI * 0.5;
-      runtimeState.camera.pitch = 0.22;
-      runtimeState.boat.x = WORLD_LANDMARKS.penHirDockBoatPos.x;
-      runtimeState.boat.z = WORLD_LANDMARKS.penHirDockBoatPos.z;
-      runtimeState.boat.vx = 0;
-      runtimeState.boat.vz = 0;
-      runtimeState.boat.angularVel = 0;
-
-      set({
-        mode: 'FOOT',
-        arrivedByBoat: true,
-        waterloggedBoat: state.waterloggedBoat || waterlogged,
-        interactPrompt: null,
-      });
-
-      get().discoverRegion('pen_hir');
-      get().discoverFastTravel('pier_penhir');
-      state.addLogbookEntry({
-        id: 'penhir_landing',
-        title: "Accostage à l'Anse de Pen-Hir",
-        summary:
-          "La barque a touché la cale abritée sous les falaises de grès armoricain. Plus haut veillent le calvaire et les Tas de Pois fouettés par l'Iroise.",
-        category: 'navigation',
-        artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
-      });
-      state.pushToast(
-        "Accosté à l'Anse de Pen-Hir ! Montez vers le calvaire et les falaises.",
-        'amber'
-      );
-    } else if (pier === 'anse_est') {
-      runtimeState.player.x = 196.0;
-      runtimeState.player.y = 0.85;
-      runtimeState.player.z = -24.0;
-      runtimeState.player.yaw = -Math.PI * 0.5;
-      runtimeState.camera.yaw = -Math.PI * 0.5;
-      runtimeState.camera.pitch = 0.22;
-      runtimeState.boat.x = WORLD_LANDMARKS.eastDockBoatPos.x;
-      runtimeState.boat.z = WORLD_LANDMARKS.eastDockBoatPos.z;
-      runtimeState.boat.vx = 0;
-      runtimeState.boat.vz = 0;
-      runtimeState.boat.angularVel = 0;
-
-      set({
-        mode: 'FOOT',
-        arrivedByBoat: true,
-        waterloggedBoat: state.waterloggedBoat || waterlogged,
-        interactPrompt: null,
-      });
-
-      get().discoverRegion('cove');
-      get().discoverFastTravel('pier_anse_est');
-      state.addLogbookEntry({
-        id: 'anse_est_landing',
-        title: "Accostage à la Cale de l'Anse Est",
-        summary:
-          "La barque est amarrée à l'est de la crique. Le sentier escarpé s'élève vers le dôme de Mont Saint-Michel de Brasparts et les Monts d'Arrée.",
-        category: 'navigation',
-        artImage: `${import.meta.env.BASE_URL}art/cove-boat.webp`,
-      });
-      state.pushToast(
-        "Accosté à la Cale de l'Anse Est ! Le sentier monte vers Brasparts.",
-        'amber'
-      );
-    } else {
-      runtimeState.player.x = -2.2;
-      runtimeState.player.y = 0.85;
-      runtimeState.player.z = 16.6;
-      runtimeState.boat.x = WORLD_LANDMARKS.boatInitialPos.x;
-      runtimeState.boat.z = WORLD_LANDMARKS.boatInitialPos.z;
-      runtimeState.boat.vx = 0;
-      runtimeState.boat.vz = 0;
-      runtimeState.boat.angularVel = 0;
-      set({ mode: 'FOOT', interactPrompt: null });
-      state.pushToast('Barque amarrée au ponton de la grève.', 'info');
-    }
-
-    eventBus.emit('BOAT_DOCKED', { pier });
-    get().saveExpedition(false);
-  },
-
-  addLogbookEntry: (entry) => {
-    set((s) => {
-      if (s.logbook.some((e) => e.id === entry.id)) {
-        return {
-          logbook: s.logbook.map((e) =>
-            e.id === entry.id ? { ...e, ...entry, timestamp: nowTimeStr() } : e
-          ),
-        };
-      }
-      return {
-        logbook: [{ ...entry, timestamp: nowTimeStr() }, ...s.logbook],
-      };
-    });
-    eventBus.emit('LOGBOOK_UPDATED', { title: entry.title });
-  },
-
-  grantItem: (itemName) => {
-    set((s) =>
-      s.inventory.includes(itemName) ? s : { inventory: [...s.inventory, itemName] }
-    );
-    get().pushToast(`Objet reçu : ${itemName}`, 'amber');
-    if (itemName.toLowerCase().includes('médaillon') || itemName.toLowerCase().includes('sainte-marine')) {
-      get().grantRelic('medaillon_sainte_marine');
-    }
-  },
-
-  unlockOpenSea: (reason) => {
-    const state = get();
-    if (state.openSeaUnlocked) return;
-
-    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(beaconCutsceneTimeoutId);
-      beaconCutsceneTimeoutId = null;
-    }
-
-    set({
-      openSeaUnlocked: true,
-      storyWeatherStage: 'storm_break',
-      beaconCutsceneActive: true,
-    });
-
-    get().grantRelic('compas_amers');
-
-    state.addLogbookEntry({
-      id: 'open_sea_route',
-      title: 'La Passe du Large est ouverte',
-      summary: `Yann le Veilleur vous a confié les amers entre les récifs : ${reason}. Les balises s'embraseront au nord de la crique, dévoilant au loin les flèches englouties d'Ys.`,
-      category: 'yann',
-      artImage: `${import.meta.env.BASE_URL}art/yann-tavern.webp`,
-    });
-
-    eventBus.emit('BEACON_CUTSCENE_STARTED', undefined);
-    eventBus.emit('OPEN_SEA_UNLOCKED', { reason });
-    state.pushToast(
-      'Route vers le large débloquée ! Reprenez la barque vers les balises au Nord.',
-      'cyan'
-    );
-
-    if (typeof window !== 'undefined') {
-      beaconCutsceneTimeoutId = window.setTimeout(() => {
-        beaconCutsceneTimeoutId = null;
-        useGameStore.getState().setBeaconCutsceneActive(false);
-      }, 4200);
-    }
-
-    get().saveExpedition(false);
-  },
-
-  pushToast: (text, tone = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }));
-    if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
-        get().removeToast(id);
-      }, 4800);
-    }
-  },
-
-  removeToast: (id) => {
-    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-  },
-
-  openDialogueWithYann: () => {
-    const state = get();
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-
-    // Ensure hero stands on the front-west porch in front of Yann so Yann turns his
-    // sculpted face, eye-patch & lantern toward the cinematic dialogue camera (never his back!)
-    const yann = WORLD_LANDMARKS.yannPos;
-    const relX = runtimeState.player.x - yann.x;
-    const relZ = runtimeState.player.z - yann.z;
-    const frontDot = relX * -0.72 + relZ * 0.69;
-    if (frontDot < 0.85) {
-      const talkX = yann.x - 1.55;
-      const talkZ = yann.z + 1.45;
-      runtimeState.player.x = talkX;
-      runtimeState.player.z = talkZ;
-      runtimeState.player.y = getWalkableHeight(talkX, talkZ).height;
+    const z = get().zoneId;
+    const fallbackPier: AnchorId = z === 'pen_hir' ? 'pier_pen_hir' : 'pier_ker_ys';
+    const targetAnchor = getAnchor(z, pier as AnchorId) ?? getAnchor(z, fallbackPier);
+    if (targetAnchor) {
+      runtimeState.player.x = targetAnchor.x;
+      runtimeState.player.z = targetAnchor.z;
       runtimeState.player.vx = 0;
       runtimeState.player.vz = 0;
-      runtimeState.player.speed = 0;
-      runtimeState.player.yaw = Math.atan2(-(yann.x - talkX), -(yann.z - talkZ));
+      runtimeState.lastSavedPlayerPos = { x: targetAnchor.x, z: targetAnchor.z };
     }
-
-    const hasHistory = state.dialogueHistory.length > 0;
-
-    if (!hasHistory) {
-      let greeting = '';
-      if (state.classId === 'passeur-ecume') {
-        greeting =
-          "Hoo… tu tiens l'aviron comme quelqu'un qui connaît la houle d'Iroise. Approche de la lanterne. Qu'est-ce qu'un Passeur d'Écume vient chercher dans cette crique maudite ?";
-      } else if (state.classId === 'ombrier-yeun') {
-        greeting =
-          "Halte là, marcheur du Yeun Elez ! Je reconnais cette lueur pâle sur ta serpe… Le Voile est déjà assez fin ici sans que tu ramènes les brumes des marais devant ma chapelle.";
-      } else if (state.classId === 'barde-tisseur') {
-        greeting =
-          "Un Barde-Tisseur sous le grain ? Les chants d'Ys font tourner la tête aux fous et noient les barques. Parle clair, si tu veux que j'écoute.";
-      } else {
-        greeting =
-          "Du granit plein les bottes et le marteau lourd à la main… Un Garde-Menhir. Tu viens voir si la pierre tient encore face à la marée d'Ys ?";
-      }
-
-      if (state.menhirActivated) {
-        greeting +=
-          " J'ai senti la terre gronder depuis le promontoire tout à l'heure — c'est toi qui as réveillé le vieux menhir, pas vrai ?";
-      }
-      if (state.waterloggedBoat) {
-        greeting += " Et vu l'eau dans ta barque, la crique t'a déjà souhaité la bienvenue.";
-      }
-
-      set({
-        mode: 'DIALOGUE',
-        activeNpc: 'yann',
-        yannNodeId: 'root',
-        pendingDialogueQte: null,
-        pendingTensionChoice: null,
-        interactPrompt: null,
-        dialogueHistory: [
-          {
-            id: 'yann-intro',
-            sender: 'yann',
-            text: greeting,
-          },
-        ],
-      });
-    } else {
-      set({
-        mode: 'DIALOGUE',
-        activeNpc: 'yann',
-        yannNodeId: 'root',
-        pendingDialogueQte: null,
-        pendingTensionChoice: null,
-        interactPrompt: null,
-      });
+    set({ mode: 'EXPLORATION_FOOT', arrivedByBoat: true, interactPrompt: null });
+    eventBus.emit('BOAT_DOCKED', { pier });
+    if (pier === 'pier_ker_ys') {
+      get().bankExpeditionHaul();
     }
   },
 
-  openDialogueWithKatell: () => {
-    const state = get();
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
+  completeMenhirRitual: (perfectCount) => {
+    veilPressureAccum = 0;
+    const prevTier = getVeilTier(get().veilPressure);
+    const nextVeil = Math.max(75, get().veilPressure);
+    set({
+      menhirActivated: true,
+      wraithsSpawned: true,
+      veilPressure: nextVeil,
+      maxVeilTierThisCycle: 'glas',
+    });
+    if (prevTier !== 'glas') {
+      eventBus.emit('VEIL_TIER_CHANGED', { tier: 'glas' });
+    }
+    eventBus.emit('RUNE_ACTIVATED', { classId: get().classId, perfectCount });
+    get().grantXp(40 + perfectCount * 15, 'Rituel du Menhir');
+    get().exitScenePlate();
+    get().pushToast('Le Grand Menhir s’éveille — le Glas englouti déchire la rade !', 'danger');
+  },
+
+  completePenHirSeal: () => {
+    const s = get();
+    const wasCleared = s.penHirCleared;
+    const nextClaimed = s.xpClaimedBounties.includes('bounty_pen_hir')
+      ? s.xpClaimedBounties
+      : [...s.xpClaimedBounties, 'bounty_pen_hir' as BountyId];
+    const nextLanes = s.unlockedSeaLanes.includes('yeun_elez')
+      ? s.unlockedSeaLanes
+      : [...s.unlockedSeaLanes, 'yeun_elez' as ZoneId];
+
+    set({
+      penHirCleared: true,
+      xpClaimedBounties: nextClaimed,
+      unlockedSeaLanes: nextLanes,
+    });
+
+    if (!s.relics.includes('ecaille_pen_hir')) {
+      get().grantRelic('ecaille_pen_hir');
+    }
+    if (!s.xpClaimedBounties.includes('bounty_pen_hir')) {
+      get().grantXp(XP_REWARDS.shrinePenHir, BOUNTIES_CATALOG.bounty_pen_hir.title);
+    }
+    if (!wasCleared) {
+      get().addLogbookEntry({
+        id: 'seal_pen_hir_cleared',
+        title: 'Sceau de Pen-Hir brisé',
+        summary:
+          "Les sentinelles des Tas de Pois sont tombées. L'Écaille de Pen-Hir rejoint vos reliques et la route du Marais du Yeun Elez apparaît sur le portulan (zone post-slice).",
+        category: 'combat',
+      });
+      eventBus.emit('WAYSIDE_PURIFIED', {
+        siteId: 'pen_hir_seal',
+        name: "Sceau de l'Iroise · Pen-Hir",
+      });
+      get().pushToast(
+        "Sceau de Pen-Hir brisé ! Écaille de Pen-Hir obtenue · Yeun Elez inscrit sur le portulan.",
+        'amber'
+      );
+    }
+    get().saveExpedition(false);
+  },
+
+  grantRelic: (id) => {
+    const s = get();
+    if (s.relics.includes(id)) return;
+    const nextRelics = [...s.relics, id];
+    const nextMaxHp = computeEffectiveMaxHp(s.classId, nextRelics, s.rank);
+    set({ relics: nextRelics, maxHp: nextMaxHp, hp: Math.min(nextMaxHp, s.hp + 15) });
+    eventBus.emit('RELIC_GRANTED', { relicId: id, name: RELICS_CATALOG[id].name });
+    get().pushToast(`Relique obtenue : ${RELICS_CATALOG[id].name}`, 'amber');
+  },
+
+  grantXp: (amount, sourceLabel) => {
+    const s = get();
+    const prevRank = s.rank;
+    const nextXp = Math.max(0, Math.floor(s.xp + amount));
+    const nextRank = computeRankFromXp(nextXp);
+    const rankedUp = nextRank > prevRank;
+    const nextMaxHp = computeEffectiveMaxHp(s.classId, s.relics, nextRank);
+    set({
+      xp: nextXp,
+      rank: nextRank,
+      maxHp: nextMaxHp,
+      hp: rankedUp ? nextMaxHp : Math.min(nextMaxHp, s.hp),
+      activeRankUpBanner: rankedUp
+        ? {
+            rank: nextRank,
+            title: `Rang ${nextRank}`,
+            subtitle: nextRank === 3 ? CLASS_MASTERIES[s.classId].name : sourceLabel ?? 'Veilleur aguerri',
+            seq: ++rankUpBannerSeq,
+          }
+        : s.activeRankUpBanner,
+    });
+    if (rankedUp) {
+      eventBus.emit('RANK_UP', { prevRank, nextRank, title: `Rang ${nextRank}` });
+    }
+    return { rankedUp, prevRank, nextRank };
+  },
+
+  useExplorationCidre: () => {
+    const s = get();
+    if (s.consumables.cidre_ker_ys <= 0 || s.hp >= s.maxHp) return false;
+    const heal = Math.round(s.maxHp * 0.45);
+    set({
+      consumables: { ...s.consumables, cidre_ker_ys: s.consumables.cidre_ker_ys - 1 },
+      hp: Math.min(s.maxHp, s.hp + heal),
+    });
+    eventBus.emit('CONSUMABLE_USED', { id: 'cidre_ker_ys', inBattle: false });
+    get().pushToast(`Cidre de Ker-Ys : +${heal} PV.`, 'cyan');
+    return true;
+  },
+
+  consumeBattleItem: (id) => {
+    const s = get();
+    if ((s.consumables[id] ?? 0) <= 0) return false;
+    set({ consumables: { ...s.consumables, [id]: s.consumables[id] - 1 } });
+    eventBus.emit('CONSUMABLE_USED', { id, inBattle: true });
+    get().pushToast(`${CONSUMABLES_CATALOG[id].name} utilisé.`, 'cyan');
+    return true;
+  },
+
+  markSteleRead: (id) => {
+    const s = get();
+    if (s.readSteles.includes(id)) return;
+    const stele = LORE_STELES.find((st) => st.id === id);
+    const nextNpcs = { ...s.npcs };
+    if (stele?.revealsWeakSpot) {
+      const { npcId, weakSpotId } = stele.revealsWeakSpot;
+      const target = { ...nextNpcs[npcId] };
+      if (!target.knownWeakSpots.includes(weakSpotId)) {
+        target.knownWeakSpots = [...target.knownWeakSpots, weakSpotId];
+        nextNpcs[npcId] = target;
+        get().pushToast(`Faille révélée sur ${NPC_PROFILES[npcId].shortName} !`, 'amber');
+      }
+    }
+    set({ readSteles: [...s.readSteles, id], npcs: nextNpcs });
+    if (stele) {
+      get().grantXp(stele.xpReward, stele.title);
+      eventBus.emit('LORE_STELE_READ', { steleId: id, title: stele.title });
+    }
+  },
+
+  discoverRegion: (id) => {
+    const s = get();
+    if (s.discoveredRegions.includes(id)) return;
+    const r = WORLD_REGIONS[id];
+    set({
+      discoveredRegions: [...s.discoveredRegions, id],
+      activeRegionBanner: {
+        id,
+        title: r.title,
+        subtitle: r.subtitle,
+        seq: ++regionBannerSeq,
+      },
+    });
+    eventBus.emit('REGION_DISCOVERED', { regionId: id, title: r.title, subtitle: r.subtitle });
+  },
+
+  discoverFastTravel: (id) =>
+    set((s) =>
+      s.discoveredFastTravel.includes(id)
+        ? s
+        : { discoveredFastTravel: [...s.discoveredFastTravel, id] }
+    ),
+
+  travelToZone: (targetZoneId, anchorId) => {
+    const s = get();
+    const zone = ZONES[targetZoneId];
+    if (!zone || !zone.playable) {
+      get().pushToast('Passe maritime post-slice encore verrouillée.', 'amber');
+      return false;
+    }
+    const seaLaneOpen =
+      targetZoneId === 'crozon_rade' || s.unlockedSeaLanes.includes(targetZoneId);
+    if (!seaLaneOpen) {
+      get().pushToast(
+        `Brisez le Sonneur Englouti d'Ys et rentrez banquer au Havre pour ouvrir ${zone.title}.`,
+        'amber'
+      );
+      return false;
     }
 
-    // Place hero cleanly beside the crackling hearth facing Katell (~1.85m behind-left of
-    // the dialogue camera so the player never clips into the lens while Katell faces the camera!)
-    const katell = WORLD_LANDMARKS.katellPos;
-    const talkX = 1.4;
-    const talkZ = 97.6;
-    runtimeState.player.x = talkX;
-    runtimeState.player.z = talkZ;
-    runtimeState.player.y = getWalkableHeight(talkX, talkZ).height;
+    const hold = s.unbankedHold;
+    const hasUnbankedCargo =
+      hold.essenceYs > 0 ||
+      hold.trophies.length > 0 ||
+      FORAGE_MATERIAL_IDS.some((id) => (hold.materials[id] ?? 0) > 0);
+    if (targetZoneId === 'crozon_rade' && hasUnbankedCargo) {
+      get().bankExpeditionHaul();
+    }
+
+    const defaultPlayerAnchorId: AnchorId =
+      targetZoneId === 'pen_hir' ? 'spawn_pen_hir' : 'spawn_ker_ys';
+    const defaultBoatAnchorId: AnchorId =
+      targetZoneId === 'pen_hir' ? 'boat_start_pen_hir' : 'boat_start';
+    const resolvedPlayerAnchor =
+      (anchorId ? getAnchor(targetZoneId, anchorId) : undefined) ??
+      getAnchor(targetZoneId, defaultPlayerAnchorId) ??
+      (targetZoneId === 'pen_hir'
+        ? { id: 'spawn_pen_hir' as AnchorId, x: 122, z: 122, facing: -0.65 }
+        : { id: 'spawn_ker_ys' as AnchorId, x: 34, z: 122, facing: 0.45 });
+    const resolvedBoatAnchor =
+      getAnchor(targetZoneId, defaultBoatAnchorId) ??
+      (targetZoneId === 'pen_hir'
+        ? { id: 'boat_start_pen_hir' as AnchorId, x: 102, z: 120, facing: -1.6 }
+        : { id: 'boat_start' as AnchorId, x: 70, z: 116, facing: -0.7 });
+
+    const arriveInBoat =
+      anchorId === 'boat_start_pen_hir' || anchorId === 'boat_start';
+
+    runtimeState.zoneId = targetZoneId;
+    runtimeState.activePlateId = null;
+    runtimeState.player.x = resolvedPlayerAnchor.x;
+    runtimeState.player.z = resolvedPlayerAnchor.z;
+    runtimeState.player.y = 0;
     runtimeState.player.vx = 0;
     runtimeState.player.vz = 0;
-    runtimeState.player.speed = 0;
-    runtimeState.player.yaw = Math.atan2(-(katell.x - talkX), -(katell.z - talkZ));
+    runtimeState.player.facing = resolvedPlayerAnchor.facing ?? 0;
+    runtimeState.player.yaw = resolvedPlayerAnchor.facing ?? 0;
+    runtimeState.boat.x = resolvedBoatAnchor.x;
+    runtimeState.boat.z = resolvedBoatAnchor.z;
+    runtimeState.boat.vx = 0;
+    runtimeState.boat.vz = 0;
+    runtimeState.boat.facing = resolvedBoatAnchor.facing ?? 0;
+    runtimeState.boat.yaw = resolvedBoatAnchor.facing ?? 0;
+    runtimeState.lastSavedPlayerPos = {
+      x: resolvedPlayerAnchor.x,
+      z: resolvedPlayerAnchor.z,
+    };
 
-    const hasHistory = state.katellDialogueHistory.length > 0;
-    if (!hasHistory) {
-      let greeting = '';
-      if (state.classId === 'ombrier-yeun') {
-        greeting =
-          "Approche du feu, enfant du Yeun Elez… Je sens l'armoise et la tourbe sur ton manteau. Mes herbes ne valent peut-être pas celles des marais, mais la houle de Crozon réveille des morts bien plus anciens ce soir.";
-      } else if (state.classId === 'garde-menhir') {
-        greeting =
-          "Réchauffe tes mains près de la braise, Garde-Menhir. On dit que la grande pierre du promontoire bourdonne depuis la marée haute… et que le Sonneur Englouti remue sous les vagues.";
-      } else if (state.classId === 'passeur-ecume') {
-        greeting =
-          "Un marin d'Iroise dans nos landes ! Assieds-toi près du chaudron. Si tu descends vers la Crique de Crozon au Nord, méfie-toi du Tumulus après le pont — et du vieux Yann à la chapelle, il a la rancune salée.";
-      } else {
-        greeting =
-          "Entre dans la lueur du foyer, Barde-Tisseur. Tes cordes vibrent déjà à l'appel du Nord… Prends donc une bolée de tisane avant de franchir le pont du ruisseau vers le Tumulus et la crique.";
-      }
-
-      set({
-        mode: 'DIALOGUE',
-        activeNpc: 'katell',
-        katellNodeId: 'root',
-        pendingDialogueQte: null,
-        pendingTensionChoice: null,
-        interactPrompt: null,
-        katellDialogueHistory: [
-          {
-            id: 'katell-intro',
-            sender: 'katell',
-            text: greeting,
-          },
-        ],
-      });
-    } else {
-      set({
-        mode: 'DIALOGUE',
-        activeNpc: 'katell',
-        katellNodeId: 'root',
-        pendingDialogueQte: null,
-        pendingTensionChoice: null,
-        interactPrompt: null,
-      });
-    }
-  },
-
-  openDialogueWithHermit: () => {
-    const state = get();
-    if (typeof document !== 'undefined' && document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
-
-    const hadQuest = state.acceptedBounties.includes('quest_brasparts');
-    set((s) => ({
-      mode: 'DIALOGUE',
-      activeNpc: 'ronan',
-      interactPrompt: null,
-      bountyBoardOpen: false,
-      hermitMet: true,
-      acceptedBounties: s.acceptedBounties.includes('quest_brasparts')
-        ? s.acceptedBounties
-        : [...s.acceptedBounties, 'quest_brasparts'],
-    }));
-
-    if (!hadQuest) {
-      const questDef = BOUNTIES_CATALOG.quest_brasparts;
-      eventBus.emit('BOUNTY_ACCEPTED', {
-        bountyId: questDef.id,
-        title: questDef.title,
-      });
-    }
-
-    if (!get().logbook.some((e) => e.id === 'met_frere_ronan')) {
-      get().addLogbookEntry({
-        id: 'met_frere_ronan',
-        title: 'Frère Ronan du Mont Saint-Michel',
-        summary:
-          "Au sommet de Brasparts, l'ermite Frère Ronan veille sur la cloche d'airain qui répond au glas englouti d'Ys. Brisez les trois sceaux du Finistère — Pen-Hir, le Youdig et Roc'h Ruz — avant de la faire retentir.",
-        category: 'exploration',
-        artImage: `${import.meta.env.BASE_URL}art/cliff-menhir.webp`,
-      });
-    }
-
-    get().saveExpedition(false);
-  },
-
-  closeDialogue: () => {
     set({
-      mode: 'FOOT',
-      pendingTensionChoice: null,
-      pendingDialogueQte: null,
-      yannNodeId: 'root',
-      katellNodeId: 'root',
+      zoneId: targetZoneId,
+      mode: arriveInBoat ? 'EXPLORATION_BOAT' : 'EXPLORATION_FOOT',
+      activePlateId: null,
+      activeNpcId: null,
+      interactPrompt: null,
+      worldMapOpen: false,
     });
+
+    if (targetZoneId === 'pen_hir') {
+      get().discoverRegion('pen_hir');
+      get().discoverFastTravel('pen_hir_landing');
+    } else if (targetZoneId === 'crozon_rade') {
+      get().discoverRegion('hamlet');
+    }
+    get().pushToast(`Traversée vers ${zone.title}.`, 'cyan');
+    get().saveExpedition(false);
+    return true;
+  },
+
+  fastTravelTo: (id) => {
+    const pt = FAST_TRAVEL_POINTS.find((p) => p.id === id);
+    if (!pt || !pt.playableInSlice) {
+      get().pushToast('Passe maritime post-slice encore verrouillée.', 'amber');
+      return;
+    }
+    if (pt.zoneId !== get().zoneId) {
+      const ok = get().travelToZone(pt.zoneId);
+      if (!ok) return;
+    }
+    runtimeState.player.x = pt.x;
+    runtimeState.player.z = pt.z;
+    runtimeState.player.vx = 0;
+    runtimeState.player.vz = 0;
+    runtimeState.zoneId = pt.zoneId;
+    runtimeState.activePlateId = null;
+    runtimeState.lastSavedPlayerPos = { x: pt.x, z: pt.z };
+    set({
+      zoneId: pt.zoneId,
+      mode: 'EXPLORATION_FOOT',
+      activePlateId: null,
+      activeNpcId: null,
+      interactPrompt: null,
+      worldMapOpen: false,
+    });
+    eventBus.emit('FAST_TRAVEL', { id, title: pt.title });
     get().saveExpedition(false);
   },
-
-  setYannNodeId: (nodeId) => set({ yannNodeId: nodeId, pendingDialogueQte: null }),
-
-  setKatellNodeId: (nodeId) => set({ katellNodeId: nodeId, pendingDialogueQte: null }),
-
-  selectYannChoice: (optionId) => {
-    const state = get();
-    const ctx = buildYannDialogueContext({
-      classId: state.classId,
-      yann: state.yann,
-      menhirActivated: state.menhirActivated,
-      banishedWraiths: state.banishedWraiths,
-      bossDefeated: state.bossDefeated,
-      arrivedByBoat: state.arrivedByBoat,
-      waterloggedBoat: state.waterloggedBoat,
-      openSeaUnlocked: state.openSeaUnlocked,
-      penHirCleared: state.penHirCleared,
-      yeunElezCleared: state.yeunElezCleared,
-      rochRuzCleared: state.rochRuzCleared,
-      hermitMet: state.hermitMet,
-      braspartsBellRung: state.braspartsBellRung,
-      trueEndingArmed: state.trueEndingArmed,
-      relics: state.relics,
-      purifiedWaysides: state.purifiedWaysides,
-      inventory: state.inventory,
-    });
-    const currentNode = ctx.nodes[state.yannNodeId] ?? ctx.nodes.root;
-    const option = currentNode.options.find((o) => o.id === optionId);
-    if (!option) return;
-
-    if (option.sangFroid) {
-      set({
-        pendingDialogueQte: {
-          npc: 'yann',
-          optionId: option.id,
-          label: option.label,
-          playerLine: option.sangFroid.playerLine,
-          intent: option.sangFroid.intent,
-          difficulty: option.sangFroid.difficulty,
-          successNodeId: option.sangFroid.successNodeId,
-          failNodeId: option.sangFroid.failNodeId,
-        },
-      });
-      return;
-    }
-
-    applyYannDialogueAction(option.action, get());
-
-    if (option.nextNodeId === 'CLOSE') {
-      get().closeDialogue();
-      return;
-    }
-
-    const nextNode = ctx.nodes[option.nextNodeId];
-    set({ yannNodeId: option.nextNodeId, pendingDialogueQte: null });
-    if (nextNode?.action) {
-      applyYannDialogueAction(nextNode.action, get());
-    }
-    get().saveExpedition(false);
-  },
-
-  selectKatellChoice: (optionId) => {
-    const state = get();
-    const ctx = buildKatellDialogueContext({
-      classId: state.classId,
-      katellMood: state.katellMood,
-      barrowCleared: state.barrowCleared,
-      menhirActivated: state.menhirActivated,
-      bossDefeated: state.bossDefeated,
-      openSeaUnlocked: state.openSeaUnlocked,
-      penHirCleared: state.penHirCleared,
-      yeunElezCleared: state.yeunElezCleared,
-      rochRuzCleared: state.rochRuzCleared,
-      hermitMet: state.hermitMet,
-      braspartsBellRung: state.braspartsBellRung,
-      trueEndingArmed: state.trueEndingArmed,
-      relics: state.relics,
-      purifiedWaysides: state.purifiedWaysides,
-      hp: state.hp,
-      maxHp: state.maxHp,
-    });
-    const currentNode = ctx.nodes[state.katellNodeId] ?? ctx.nodes.root;
-    const option = currentNode.options.find((o) => o.id === optionId);
-    if (!option) return;
-
-    if (option.sangFroid) {
-      set({
-        pendingDialogueQte: {
-          npc: 'katell',
-          optionId: option.id,
-          label: option.label,
-          playerLine: option.sangFroid.playerLine,
-          intent: option.sangFroid.intent,
-          difficulty: option.sangFroid.difficulty,
-          successNodeId: option.sangFroid.successNodeId,
-          failNodeId: option.sangFroid.failNodeId,
-        },
-      });
-      return;
-    }
-
-    applyKatellDialogueAction(option.action, get());
-
-    if (option.nextNodeId === 'CLOSE') {
-      get().closeDialogue();
-      return;
-    }
-
-    const nextNode = ctx.nodes[option.nextNodeId];
-    set({ katellNodeId: option.nextNodeId, pendingDialogueQte: null });
-    if (nextNode?.action) {
-      applyKatellDialogueAction(nextNode.action, get());
-    }
-    get().saveExpedition(false);
-  },
-
-  completeDialogueQte: (success) => {
-    const state = get();
-    const pending = state.pendingDialogueQte;
-    if (!pending) return;
-
-    if (pending.npc === 'yann') {
-      const targetId = (success ? pending.successNodeId : pending.failNodeId) as YannNodeId;
-      const ctx = buildYannDialogueContext({
-        classId: state.classId,
-        yann: state.yann,
-        menhirActivated: state.menhirActivated,
-        banishedWraiths: state.banishedWraiths,
-        bossDefeated: state.bossDefeated,
-        arrivedByBoat: state.arrivedByBoat,
-        waterloggedBoat: state.waterloggedBoat,
-        openSeaUnlocked: state.openSeaUnlocked,
-        penHirCleared: state.penHirCleared,
-        yeunElezCleared: state.yeunElezCleared,
-        rochRuzCleared: state.rochRuzCleared,
-        hermitMet: state.hermitMet,
-        braspartsBellRung: state.braspartsBellRung,
-        trueEndingArmed: state.trueEndingArmed,
-        relics: state.relics,
-        purifiedWaysides: state.purifiedWaysides,
-        inventory: state.inventory,
-      });
-      const targetNode = ctx.nodes[targetId] ?? ctx.nodes.root;
-      set({ yannNodeId: targetNode.id, pendingDialogueQte: null });
-      if (targetNode.action) {
-        applyYannDialogueAction(targetNode.action, get());
-      }
-      get().saveExpedition(false);
-      return;
-    }
-
-    const targetId = (success ? pending.successNodeId : pending.failNodeId) as KatellNodeId;
-    const ctx = buildKatellDialogueContext({
-      classId: state.classId,
-      katellMood: state.katellMood,
-      barrowCleared: state.barrowCleared,
-      menhirActivated: state.menhirActivated,
-      bossDefeated: state.bossDefeated,
-      openSeaUnlocked: state.openSeaUnlocked,
-      penHirCleared: state.penHirCleared,
-      yeunElezCleared: state.yeunElezCleared,
-      rochRuzCleared: state.rochRuzCleared,
-      hermitMet: state.hermitMet,
-      braspartsBellRung: state.braspartsBellRung,
-      trueEndingArmed: state.trueEndingArmed,
-      relics: state.relics,
-      purifiedWaysides: state.purifiedWaysides,
-      hp: state.hp,
-      maxHp: state.maxHp,
-    });
-    const targetNode = ctx.nodes[targetId] ?? ctx.nodes.root;
-    set({ katellNodeId: targetNode.id, pendingDialogueQte: null });
-    if (targetNode.action) {
-      applyKatellDialogueAction(targetNode.action, get());
-    }
-    get().saveExpedition(false);
-  },
-
-  cancelDialogueQte: () => set({ pendingDialogueQte: null }),
-
-  setDialogueBusy: (busy) => set({ dialogueBusy: busy }),
-
-  addDialogueMessage: (msg) => {
-    set((s) => ({
-      dialogueHistory: [
-        ...s.dialogueHistory,
-        { ...msg, id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}` },
-      ],
-    }));
-  },
-
-  addKatellMessage: (msg) => {
-    set((s) => ({
-      katellDialogueHistory: [
-        ...s.katellDialogueHistory,
-        { ...msg, id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}` },
-      ],
-    }));
-  },
-
-  setKatellMood: (mood) => set({ katellMood: mood }),
 
   restAtSanctuary: (source) => {
-    const state = get();
-    const cidreWasEmpty = (state.consumables.cidre_ker_ys ?? 0) < 1;
-    const nextConsumables: ConsumableInventory = cidreWasEmpty
-      ? { ...state.consumables, cidre_ker_ys: 1 }
-      : state.consumables;
-    set({
-      hp: state.maxHp,
-      stamina: state.maxStamina,
-      consumables: nextConsumables,
-    });
-    eventBus.emit('KATELL_HEALED', undefined);
-
-    const restockNote = cidreWasEmpty
-      ? ' Une gourde de Cidre de Ker-Ys vous est offerte.'
-      : '';
-    const msg =
-      source === 'katell'
-        ? `Katell vous tend une tisane brûlante de bruyère et d'armoise — vitalité restaurée !${restockNote}`
-        : source === 'tavern'
-          ? `L'âtre de L'Ancre d'Ys réchauffe vos membres — vitalité et endurance restaurées !${restockNote}`
-          : `Bénédiction de Frère Ronan — vitalité et souffle restaurés au sanctuaire de Brasparts !${restockNote}`;
-    get().pushToast(msg, 'amber');
-    get().saveExpedition(false);
+    get().bankExpeditionHaul();
+    get().pushToast(
+      source === 'katell' ? 'Foyer de Katell : repos et potions refaites.' : 'Sanctuaire : repos apaisant.',
+      'cyan'
+    );
   },
 
-  blessFromHermitRonan: () => {
-    get().restAtSanctuary('ronan');
+  acceptBounty: (id) => {
+    const s = get();
+    if (s.acceptedBounties.includes(id)) return;
+    set({ acceptedBounties: [...s.acceptedBounties, id], bountyBoardRead: true });
+    eventBus.emit('BOUNTY_ACCEPTED', { bountyId: id, title: BOUNTIES_CATALOG[id].title });
   },
 
-  healFromKatell: () => {
-    get().restAtSanctuary('katell');
+  acceptAllBounties: () =>
+    set({ acceptedBounties: BOUNTY_LIST.map((b) => b.id), bountyBoardRead: true }),
+
+  damagePlayer: (amount) =>
+    set((s) => ({ hp: Math.max(0, Math.round(s.hp - amount)) })),
+
+  healPlayer: (amount) =>
+    set((s) => ({ hp: Math.min(s.maxHp, Math.round(s.hp + amount)) })),
+
+  unlockOpenSea: (reason) => {
+    set({ openSeaUnlocked: true });
+    eventBus.emit('OPEN_SEA_UNLOCKED', { reason });
   },
 
-  setPendingTensionChoice: (choice) => set({ pendingTensionChoice: choice }),
+  toggleLogbook: (open) => set((s) => ({ logbookOpen: open ?? !s.logbookOpen })),
+  toggleSettings: (open) => set((s) => ({ settingsOpen: open ?? !s.settingsOpen })),
+  toggleWorldMap: (open) => set((s) => ({ worldMapOpen: open ?? !s.worldMapOpen })),
+  toggleBountyBoard: (open) => set((s) => ({ bountyBoardOpen: open ?? !s.bountyBoardOpen })),
+  toggleAudioMuted: () => set((s) => ({ audioMuted: !s.audioMuted })),
+  setMusicVolume: (volume) => set({ musicVolume: Math.max(0, Math.min(1, volume)) }),
+  setSfxVolume: (volume) => set({ sfxVolume: Math.max(0, Math.min(1, volume)) }),
+  toggleMusicMuted: () => set((s) => ({ musicMuted: !s.musicMuted })),
+  setGraphicsQuality: (q) => set({ graphicsQuality: q }),
+  setStoryWeatherStage: (stage) => set({ storyWeatherStage: stage }),
+  setPointerLocked: (locked) => set({ pointerLocked: locked }),
+  setInteractPrompt: (prompt) => set({ interactPrompt: prompt }),
 
-  updateYannState: (updater) => {
-    set((s) => ({ yann: updater(s.yann) }));
-  },
+  addLogbookEntry: (entry) =>
+    set((s) => {
+      if (s.logbook.some((e) => e.id === entry.id)) return s;
+      eventBus.emit('LOGBOOK_UPDATED', { title: entry.title });
+      return {
+        logbook: [{ ...entry, timestamp: formatLogTimestamp() }, ...s.logbook].slice(0, 64),
+      };
+    }),
 
-  restAtTavernHearth: () => {
-    get().restAtSanctuary('tavern');
-  },
+  grantItem: (itemName) =>
+    set((s) =>
+      s.inventory.includes(itemName) ? s : { inventory: [...s.inventory, itemName] }
+    ),
 
-  inspectTavernSeaChart: () => {
-    const lines: ReadonlyArray<{ text: string; tone: 'cyan' | 'amber' }> = [
-      {
-        text: "Carte d'Iroise : trois récifs dentelés ferment la Passe du Large au nord de la chapelle de Crozon.",
-        tone: 'cyan',
-      },
-      {
-        text: "À l'encre sépia, un vieux compas désigne le Tumulus des Landes et la pierre levée du promontoire.",
-        tone: 'amber',
-      },
-      {
-        text: "Dans la marge effacée : « Quand la marée descend sous le glas d'Ys, les flèches percent encore l'écume. »",
-        tone: 'cyan',
-      },
-    ];
-    const entry = lines[tavernChartLoreIdx % lines.length];
-    tavernChartLoreIdx += 1;
-    get().pushToast(entry.text, entry.tone);
-  },
-
-  talkToTavernPatron: (patron) => {
-    if (patron === 'sailor') {
-      const lines = [
-        "« Approche tes mains de la braise… ce suroît de Cornouaille gèle jusqu'à la moelle. »",
-        "« J'ai entendu sonner la cloche sous les vagues hier soir. Ni mon père ni moi n'y retournons avant l'aube. »",
-        "« Yann veille toujours là-haut sur son piton. Parle-lui franchement, il déteste les beaux discours. »",
-        "« Au nord du ruisseau, les pierres du Tumulus murmurent quand la brume devient bleue. »",
-      ];
-      get().pushToast(lines[tavernSailorLineIdx % lines.length], 'amber');
-      tavernSailorLineIdx += 1;
-    } else {
-      const lines = [
-        "« Bienvenue à L'Ancre d'Ys, voyageur ! Assieds-toi près du feu, le crachin n'est pas prêt de faiblir. »",
-        "« Une bolée de cidre trouble de Ker-Ys ? Elle remet d'aplomb même après une traversée d'Iroise. »",
-        "« Katell cueille encore sa bruyère dehors sous l'averse — va donc la saluer près du chaudron du hameau. »",
-        "« Si tu comptes déchiffrer la grande carte marine, jette un œil à la table près de la fenêtre plombée. »",
-      ];
-      get().pushToast(lines[tavernKeeperLineIdx % lines.length], 'amber');
-      tavernKeeperLineIdx += 1;
+  pushToast: (text, tone = 'info') => {
+    const id = `toast-${++toastSeq}`;
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }));
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => get().removeToast(id), 4200);
     }
   },
+
+  removeToast: (id) =>
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  syncHudVitals: (patch) => set((s) => ({ ...s, ...patch })),
 
   saveExpedition: (manual = false) => {
-    const state = get();
-    if (state.mode === 'CLASS_SELECT') return;
-    const saved = saveExpeditionToStorage(state, runtimeState);
-    if (!saved) {
-      if (manual) {
-        get().pushToast(
-          "Impossible d'enregistrer l'expédition dans le navigateur.",
-          'danger'
-        );
-      }
-      return;
-    }
-    runtimeState.lastSavedPlayerPos = {
-      x: saved.player.x,
-      z: saved.player.z,
-    };
-    set({ lastSavedAt: saved.savedAt });
-    eventBus.emit('GAME_SAVED', { manual });
-    if (manual) {
-      get().pushToast('Expédition sauvegardée dans les chroniques.', 'amber');
+    const saved = saveExpeditionToStorage(get(), runtimeState);
+    if (saved) {
+      set({ lastSavedAt: saved.savedAt });
+      eventBus.emit('GAME_SAVED', { manual });
+      if (manual) get().pushToast('Partie sauvegardée.', 'cyan');
     }
   },
 
   resumeSavedExpedition: () => {
-    const save = loadSavedExpedition();
-    if (!save) return false;
-
-    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(beaconCutsceneTimeoutId);
-      beaconCutsceneTimeoutId = null;
-    }
-    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(braspartsBellTimeoutId);
-      braspartsBellTimeoutId = null;
-    }
-    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(regionBannerTimeoutId);
-      regionBannerTimeoutId = null;
-    }
-    if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(rankUpBannerTimeoutId);
-      rankUpBannerTimeoutId = null;
-    }
-
-    const cls = CHARACTER_CLASSES[save.classId];
-    const maxHp = computeEffectiveMaxHp(save.classId, save.relics, save.rank);
-    const maxStamina = cls.stats.maxStamina;
-    const playerY =
-      save.mode === 'FOOT'
-        ? getWalkableHeight(save.player.x, save.player.z).height
-        : save.player.y;
-
-    runtimeState.player = {
-      x: save.player.x,
-      y: playerY,
-      z: save.player.z,
-      vx: 0,
-      vz: 0,
-      yaw: save.player.yaw,
-      speed: 0,
-      action: 'idle',
-      actionTimer: 0,
-      guardStartTime: -10,
-      counterWindowTimer: 0,
-      spellCooldownTimer: 0,
-      invulnTimer: 0,
-      hitFlash: 0,
-      veilVisionTimer: 0,
-    };
-    runtimeState.camera = {
-      yaw: save.player.yaw,
-      pitch: 0.22,
-      pointerLocked: false,
-      shake: 0,
-    };
-    runtimeState.boat = {
-      x: save.boat.x,
-      y: 0,
-      z: save.boat.z,
-      yaw: save.boat.yaw,
-      vx: 0,
-      vz: 0,
-      angularVel: 0,
-      roll: 0,
-      pitch: 0,
-      oarPhase: 0,
-      oarStrokeBoost: 0,
-      waterLevel: save.boat.waterLevel,
-      swellPhase: 0,
-      lastRowResult: '',
-      lastRowTimer: 0,
-    };
-    runtimeState.wraiths = [];
-    runtimeState.battle = {
-      stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
-      stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
-      stageY: WORLD_LANDMARKS.spectralBreach.y,
-      stageYaw: 0.35,
-      heroAnim: 'idle',
-      heroAnimTimer: 0,
-      activeEnemyIndex: 0,
-      enemyAnims: [],
-      enemyAnimTimers: [],
-      slowMoFactor: 1,
-      cinematic: createIdleBattleCinematic(),
-    };
-    runtimeState.menhirPulseTimer = 0;
-    runtimeState.braspartsBellPulseTimer = 0;
-    runtimeState.waysideAmbushGraceTimer = 3.0;
-    runtimeState.openingPanProgress = 1;
-    runtimeState.endingClimaxProgress = 0;
-    runtimeState.weaponTrailActive = false;
-    runtimeState.weaponTrailIntensity = 0;
-    runtimeState.hitStopTimer = 0;
-    runtimeState.cameraPunchIntensity = 0;
-    runtimeState.parryFlashTimer = 0;
-    runtimeState.overworldSpellPulseTimer = 0;
-    runtimeState.overworldSpellPulseX = 0;
-    runtimeState.overworldSpellPulseZ = 0;
-    runtimeState.overworldSpellKind = null;
-    runtimeState.seaFogDensity = 0;
-    runtimeState.seaWhirlpoolStrength = 0;
-    runtimeState.lastSavedPlayerPos = {
-      x: save.player.x,
-      z: save.player.z,
-    };
-
-    const fastTravel = Array.from(
-      new Set<FastTravelId>([
-        'hamlet_signpost',
-        'pier_boarding',
-        ...save.discoveredFastTravel,
-      ])
-    );
-
-    setInputKeyboardLayout(save.keyboardLayout);
+    const data = loadSavedExpedition();
+    if (!data) return false;
+    veilPressureAccum = 0;
+    setInputKeyboardLayout(data.keyboardLayout);
+    runtimeState.zoneId = data.zoneId;
+    runtimeState.activePlateId = null;
+    runtimeState.player.x = data.player.x;
+    runtimeState.player.z = data.player.z;
+    runtimeState.player.facing = data.player.facing;
+    runtimeState.player.yaw = data.player.facing;
+    runtimeState.boat.x = data.boat.x;
+    runtimeState.boat.z = data.boat.z;
+    runtimeState.boat.facing = data.boat.facing;
+    runtimeState.boat.yaw = data.boat.facing;
+    runtimeState.boat.waterLevel = data.boat.waterLevel;
 
     set({
+      ...data,
       screenPhase: 'playing',
-      mode: save.mode,
-      classId: save.classId,
-      difficulty: save.difficulty,
-      lowestDifficultyUsed: save.lowestDifficultyUsed,
-      keyboardLayout: save.keyboardLayout,
-      seenTutorials: save.seenTutorials,
-      activeTutorialId: null,
-      endingClimaxActive: false,
-      hp: Math.min(maxHp, Math.max(1, save.hp)),
-      maxHp,
-      stamina: Math.min(maxStamina, Math.max(0, save.stamina)),
-      maxStamina,
-      xp: save.xp,
-      rank: save.rank,
-      consumables: save.consumables,
-      purifiedWaysides: save.purifiedWaysides,
-      xpClaimedBounties: save.xpClaimedBounties,
-      activeRankUpBanner: null,
-      forageMaterials: save.forageMaterials,
-      essenceYs: save.essenceYs,
-      harvestedForageIds: save.harvestedForageIds,
-      weaponUpgradeTier: save.weaponUpgradeTier,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      claimedSeaSalvageIds: save.claimedSeaSalvageIds,
-      discoveredCoveIds: save.discoveredCoveIds,
-      seaGuardianCleared: save.seaGuardianCleared,
-      unlockedSecretIds: save.unlockedSecretIds,
-      revealedSecretIds: [],
-      standingStoneProgress: {},
-      lastOverworldSpellAt: 0,
-      lanternOn: save.lanternOn,
-      spellReadyRatio: 1,
-      counterWindowActive: false,
-      veilVisionActive: false,
-      menhirActivated: save.menhirActivated,
-      wraithsSpawned: save.wraithsSpawned,
-      banishedWraiths: save.banishedWraiths,
-      bossDefeated: save.bossDefeated,
-      activeWraithCount: 0,
-      arrivedByBoat: save.arrivedByBoat,
-      waterloggedBoat: save.waterloggedBoat,
-      openSeaUnlocked: save.openSeaUnlocked,
-      breachCleared: save.breachCleared,
-      barrowCleared: save.barrowCleared,
-      penHirCleared: save.penHirCleared,
-      yeunElezCleared: save.yeunElezCleared,
-      rochRuzCleared: save.rochRuzCleared,
-      bountyBoardOpen: false,
-      bountyBoardRead: save.bountyBoardRead,
-      acceptedBounties: save.acceptedBounties,
-      hermitMet: save.hermitMet,
-      braspartsBellRung: save.braspartsBellRung,
-      braspartsBellCutsceneActive: false,
-      trueEndingArmed: save.trueEndingArmed,
-      storyWeatherStage: save.storyWeatherStage,
-      beaconCutsceneActive: false,
-      inventory: save.inventory,
-      relics: save.relics,
-      readSteles: save.readSteles,
-      discoveredRegions: save.discoveredRegions,
-      discoveredFastTravel: fastTravel,
-      activeRegionBanner: null,
-      logbook: save.logbook,
+      activePlateId: null,
+      activeNpcId: null,
+      roastDuel: createInitialRoastDuel(),
       battle: createInitialBattleState(),
-      activeNpc: 'yann',
-      yann: save.yann,
-      yannNodeId: 'root',
-      katellNodeId: 'root',
-      pendingDialogueQte: null,
-      dialogueHistory: save.dialogueHistory,
-      katellDialogueHistory: save.katellDialogueHistory,
-      katellMood: save.katellMood,
-      pendingTensionChoice: null,
-      interactPrompt: null,
-      logbookOpen: false,
-      settingsOpen: false,
-      worldMapOpen: false,
-      lastSavedAt: save.savedAt,
+      unbankedHold: createEmptyUnbankedHold(getMaxHoldSlots(data.havreUpgrades)),
+      maxStamina: CHARACTER_CLASSES[data.classId].stats.maxStamina,
+      lastSavedAt: data.savedAt,
     });
-
-    get().pushToast(
-      `Expédition reprise (${cls.name} · Rang ${save.rank}) — Bon retour en Finistère.`,
-      'cyan'
-    );
     return true;
   },
 
   clearSaveAndReset: () => {
     clearSavedExpedition();
-    get().resetSlice();
-    set({ lastSavedAt: null });
-    get().pushToast('Sauvegarde effacée.', 'info');
+    resetRuntimePositionsToSpawn();
+    set({ ...getInitialFreshState(), lastSavedAt: null });
   },
 
   resetSlice: () => {
-    if (beaconCutsceneTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(beaconCutsceneTimeoutId);
-      beaconCutsceneTimeoutId = null;
-    }
-    if (braspartsBellTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(braspartsBellTimeoutId);
-      braspartsBellTimeoutId = null;
-    }
-    if (regionBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(regionBannerTimeoutId);
-      regionBannerTimeoutId = null;
-    }
-    if (rankUpBannerTimeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(rankUpBannerTimeoutId);
-      rankUpBannerTimeoutId = null;
-    }
-    runtimeState.battle = {
-      stageCenterX: WORLD_LANDMARKS.spectralBreach.x,
-      stageCenterZ: WORLD_LANDMARKS.spectralBreach.z,
-      stageY: WORLD_LANDMARKS.spectralBreach.y,
-      stageYaw: 0.35,
-      heroAnim: 'idle',
-      heroAnimTimer: 0,
-      activeEnemyIndex: 0,
-      enemyAnims: [],
-      enemyAnimTimers: [],
-      slowMoFactor: 1,
-      cinematic: createIdleBattleCinematic(),
-    };
-    runtimeState.wraiths = [];
-    runtimeState.braspartsBellPulseTimer = 0;
-    runtimeState.waysideAmbushGraceTimer = 0;
-    runtimeState.openingPanProgress = 0;
-    runtimeState.endingClimaxProgress = 0;
-    runtimeState.weaponTrailActive = false;
-    runtimeState.weaponTrailIntensity = 0;
-    runtimeState.hitStopTimer = 0;
-    runtimeState.cameraPunchIntensity = 0;
-    runtimeState.parryFlashTimer = 0;
-    runtimeState.overworldSpellPulseTimer = 0;
-    runtimeState.overworldSpellPulseX = 0;
-    runtimeState.overworldSpellPulseZ = 0;
-    runtimeState.overworldSpellKind = null;
-    runtimeState.seaFogDensity = 0;
-    runtimeState.seaWhirlpoolStrength = 0;
-    const baseMaxHp = computeEffectiveMaxHp(get().classId, [], 1);
-    set({
-      screenPhase: 'title',
-      mode: 'CLASS_SELECT',
-      endingClimaxActive: false,
-      activeTutorialId: null,
-      hp: baseMaxHp,
-      maxHp: baseMaxHp,
-      xp: 0,
-      rank: 1,
-      consumables: createBaseConsumables(),
-      purifiedWaysides: [],
-      xpClaimedBounties: [],
-      activeRankUpBanner: null,
-      forageMaterials: createEmptyMaterialInventory(),
-      essenceYs: 0,
-      harvestedForageIds: [],
-      weaponUpgradeTier: 0,
-      sanctuaryCraftOpen: false,
-      sanctuaryCraftSource: null,
-      claimedSeaSalvageIds: [],
-      discoveredCoveIds: [],
-      seaGuardianCleared: false,
-      unlockedSecretIds: [],
-      revealedSecretIds: [],
-      standingStoneProgress: {},
-      lastOverworldSpellAt: 0,
-      battle: createInitialBattleState(),
-      relics: [],
-      readSteles: [],
-      storyWeatherStage: 'drizzle',
-      beaconCutsceneActive: false,
-      bossDefeated: false,
-      activeNpc: 'yann',
-      yannNodeId: 'root',
-      katellNodeId: 'root',
-      pendingDialogueQte: null,
-      dialogueHistory: [],
-      katellDialogueHistory: [],
-      katellMood: 'warm',
-      discoveredRegions: [],
-      discoveredFastTravel: ['hamlet_signpost', 'pier_boarding'],
-      activeRegionBanner: null,
-      breachCleared: false,
-      barrowCleared: false,
-      penHirCleared: false,
-      yeunElezCleared: false,
-      rochRuzCleared: false,
-      bountyBoardOpen: false,
-      bountyBoardRead: false,
-      acceptedBounties: [],
-      hermitMet: false,
-      braspartsBellRung: false,
-      braspartsBellCutsceneActive: false,
-      trueEndingArmed: false,
-      logbookOpen: false,
-      settingsOpen: false,
-      worldMapOpen: false,
-      lastSavedAt: getSaveSummary()?.savedAt ?? null,
-    });
+    resetRuntimePositionsToSpawn();
+    set(getInitialFreshState(get().classId, get().difficulty));
   },
 }));

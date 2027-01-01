@@ -2,9 +2,17 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Flame, ShieldAlert } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
 import { soundEngine } from '../engine/audio/soundEngine';
+import { subscribeGamepadButtons } from '../engine/input/inputManager';
 import { eventBus } from '../state/eventBus';
 import { useGameStore } from '../state/gameStore';
-import { TensionIntent, TensionResult } from '../ai/llmBridge';
+
+export type TensionIntent = 'bluff' | 'intimidate' | 'negotiate' | 'panache';
+
+export interface TensionResult {
+  success: boolean;
+  margin: number;
+  intent: TensionIntent;
+}
 
 interface SangFroidQteProps {
   label: string;
@@ -14,12 +22,13 @@ interface SangFroidQteProps {
   onCancel: () => void;
 }
 
-const TOTAL_DURATION_SEC = 6.0;
+const TOTAL_DURATION_SEC = 5.0;
 
 const INTENT_LABELS: Record<TensionIntent, string> = {
   bluff: 'Bluff',
   intimidate: 'Intimidation',
   negotiate: 'Négociation',
+  panache: 'Coup de Panache',
 };
 
 export const SangFroidQte: React.FC<SangFroidQteProps> = ({
@@ -35,12 +44,11 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
   const instability = cls.stats.sangFroidInstability;
   const compasBonus = relics.includes('compas_amers') ? 1.25 : 1.0;
 
-  // Half-width of golden calm zone in [-1, 1] scale (wider for Barde-Tisseur / Compas des Amers relic)
   const baseCalm = Math.max(
-    0.16,
-    Math.min(0.38, 0.34 - (difficulty - 1) * 0.06 - (instability - 0.85) * 0.12)
+    0.18,
+    Math.min(0.4, 0.35 - (difficulty - 1) * 0.055 - (instability - 0.85) * 0.12)
   );
-  const calmHalfWidth = Math.min(0.48, baseCalm * compasBonus);
+  const calmHalfWidth = Math.min(0.5, baseCalm * compasBonus);
 
   const [needle, setNeedle] = useState(0.55); // -1..+1
   const [timeLeft, setTimeLeft] = useState(TOTAL_DURATION_SEC);
@@ -64,12 +72,12 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
       eventBus.emit('TENSION_RESOLVED', { success, margin, intent });
       window.setTimeout(() => {
         onResolve({ success, margin, intent });
-      }, 420);
+      }, 360);
     },
     [intent, onResolve]
   );
 
-  // Oscillate brass tension needle with organic multi-harmonic chaos scaled by class instability
+  // Oscillate brass tension needle with organic multi-harmonic sway scaled by class instability
   useEffect(() => {
     let rafId = 0;
     startTimeRef.current = performance.now();
@@ -82,7 +90,7 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
 
       if (elapsed >= nextBeatRef.current) {
         soundEngine.playHeartbeat();
-        nextBeatRef.current = elapsed + Math.max(0.45, 0.95 - elapsed * 0.08);
+        nextBeatRef.current = elapsed + Math.max(0.45, 0.9 - elapsed * 0.08);
       }
 
       if (remaining <= 0) {
@@ -90,11 +98,11 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
         return;
       }
 
-      const baseFreq = (1.6 + difficulty * 0.55) * instability;
+      const baseFreq = (1.55 + difficulty * 0.5) * instability;
       const primary = Math.sin(elapsed * baseFreq * 2.1);
-      const jitter = Math.sin(elapsed * baseFreq * 4.7 + 1.3) * 0.36 * instability;
-      const gust = Math.cos(elapsed * 3.1 * instability) * 0.22;
-      const raw = Math.max(-1, Math.min(1, (primary + jitter + gust) / (1 + 0.36 * instability)));
+      const jitter = Math.sin(elapsed * baseFreq * 4.7 + 1.3) * 0.34 * instability;
+      const gust = Math.cos(elapsed * 3.1 * instability) * 0.2;
+      const raw = Math.max(-1, Math.min(1, (primary + jitter + gust) / (1 + 0.34 * instability)));
 
       needleRef.current = raw;
       setNeedle(raw);
@@ -115,19 +123,31 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
+        e.stopPropagation();
         handleLock();
       } else if (e.code === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         if (!resolvedRef.current) onCancel();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [handleLock, onCancel]);
 
-  // Convert needle [-1, 1] to angle [-65deg, +65deg]
+  useEffect(() => {
+    return subscribeGamepadButtons((button) => {
+      if (resolvedRef.current) return;
+      if (button === 'A') {
+        handleLock();
+      } else if (button === 'B') {
+        onCancel();
+      }
+    });
+  }, [handleLock, onCancel]);
+
   const needleDeg = needle * 65;
   const calmHalfDeg = calmHalfWidth * 65;
 
@@ -152,17 +172,15 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
             Épreuve de Sang-Froid · {INTENT_LABELS[intent]}
           </span>
         </div>
-        <span className="font-sans text-xs font-semibold text-parchment/80">
+        <span className="font-sans text-xs font-semibold text-parchment/80 tabular-nums">
           {timeLeft.toFixed(1)}s
         </span>
       </div>
 
       <p className="text-xs italic text-parchment/85 line-clamp-2">&laquo; {label} &raquo;</p>
 
-      {/* Inked Brass Tension Balance Gauge */}
       <div className="flex flex-col items-center">
         <svg viewBox="0 0 320 135" className="w-full max-w-[300px] h-[112px] overflow-visible">
-          {/* Outer dark brass arc */}
           <path
             d={`M ${leftEdge.x} ${leftEdge.y} A 92 92 0 0 1 ${rightEdge.x} ${rightEdge.y}`}
             fill="none"
@@ -170,7 +188,6 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
             strokeWidth="16"
             strokeLinecap="round"
           />
-          {/* Tension crimson track */}
           <path
             d={`M ${leftEdge.x} ${leftEdge.y} A 92 92 0 0 1 ${rightEdge.x} ${rightEdge.y}`}
             fill="none"
@@ -178,7 +195,6 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
             strokeWidth="10"
             strokeLinecap="round"
           />
-          {/* Golden Calm Zone */}
           <path
             d={`M ${calmStart.x} ${calmStart.y} A 92 92 0 0 1 ${calmEnd.x} ${calmEnd.y}`}
             fill="none"
@@ -186,10 +202,7 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
             strokeWidth="11"
             strokeLinecap="round"
           />
-          {/* Center tick */}
           <line x1="160" y1="22" x2="160" y2="38" stroke="#e7dcc8" strokeWidth="2" />
-
-          {/* Oscillating Brass Needle */}
           <line
             x1="160"
             y1="124"
@@ -199,10 +212,10 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
               resolved === 'success'
                 ? '#4cf2df'
                 : resolved === 'fail'
-                ? '#ef4444'
-                : inZone
-                ? '#f2a93b'
-                : '#e7dcc8'
+                  ? '#ef4444'
+                  : inZone
+                    ? '#f2a93b'
+                    : '#e7dcc8'
             }
             strokeWidth="3.5"
             strokeLinecap="round"
@@ -217,7 +230,6 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
         )}
       </div>
 
-      {/* Controls */}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -227,15 +239,15 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
             resolved === 'success'
               ? 'bg-annwnCyan text-granite-950'
               : resolved === 'fail'
-              ? 'bg-red-700 text-parchment'
-              : 'bg-amberLantern hover:bg-amber-400 text-granite-950'
+                ? 'bg-red-700 text-parchment'
+                : 'bg-amberLantern hover:bg-amber-400 text-granite-950'
           }`}
         >
           {resolved === 'success'
             ? 'Sang-Froid Maîtrisé !'
             : resolved === 'fail'
-            ? 'Hésitation trahie !'
-            : 'Placer sa réplique [Espace]'}
+              ? 'Hésitation trahie !'
+              : 'Placer sa réplique [Espace / A]'}
         </button>
 
         {!resolved && (
@@ -243,7 +255,7 @@ export const SangFroidQte: React.FC<SangFroidQteProps> = ({
             type="button"
             onClick={onCancel}
             className="bd-button px-3 py-2.5 bg-granite-800 hover:bg-granite-700 text-parchment/80 text-xs font-sans uppercase"
-            title="Annuler l'épreuve"
+            title="Annuler l'épreuve [Échap / B]"
           >
             <ShieldAlert className="w-4 h-4" />
           </button>

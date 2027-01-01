@@ -1,0 +1,184 @@
+{
+  "id": "yann_tavern",
+  "kind": "interior",
+  "palette": [
+    "#1c1714",
+    "#4d3c2d",
+    "#8d745a",
+    "#f2a649",
+    "#5c7587"
+  ],
+  "weather": "rain_glass",
+  "base": "base.webp",
+  "fxMask": "fx_mask.webp",
+  "lights": [
+    {
+      "x": 0.81,
+      "y": 0.5,
+      "color": "#ff9038",
+      "radius": 0.24,
+      "flicker": 0.35
+    },
+    {
+      "x": 0.46,
+      "y": 0.47,
+      "color": "#ffc266",
+      "radius": 0.14,
+      "flicker": 0.3
+    },
+    {
+      "x": 0.69,
+      "y": 0.63,
+      "color": "#f6b24d",
+      "radius": 0.14,
+      "flicker": 0.25
+    },
+    {
+      "x": 0.28,
+      "y": 0.38,
+      "color": "#f6b24d",
+      "radius": 0.1,
+      "flicker": 0.25
+    }
+  ],
+  "hotspots": [
+    {
+      "id": "npc:gwenole",
+      "label": "Gwenole l'Aubergiste",
+      "poly": [
+        [
+          0.49,
+          0.33
+        ],
+        [
+          0.59,
+          0.33
+        ],
+        [
+          0.59,
+          0.48
+        ],
+        [
+          0.49,
+          0.48
+        ]
+      ],
+      "action": "npc:gwenole"
+    },
+    {
+      "id": "npc:loic",
+      "label": "Loïc le Sonneur-Ivre",
+      "poly": [
+        [
+          0.04,
+          0.4
+        ],
+        [
+          0.27,
+          0.4
+        ],
+        [
+          0.27,
+          0.68
+        ],
+        [
+          0.04,
+          0.68
+        ]
+      ],
+      "action": "npc:loic"
+    },
+    {
+      "id": "service:contracts",
+      "label": "Tableau des Contrats",
+      "poly": [
+        [
+          0.38,
+          0.24
+        ],
+        [
+          0.48,
+          0.24
+        ],
+        [
+          0.48,
+          0.43
+        ],
+        [
+          0.38,
+          0.43
+        ]
+      ],
+      "action": "service:contracts"
+    },
+    {
+      "id": "service:forge",
+      "label": "Âtre & Enclume",
+      "poly": [
+        [
+          0.73,
+          0.33
+        ],
+        [
+          0.91,
+          0.33
+        ],
+        [
+          0.91,
+          0.63
+        ],
+        [
+          0.73,
+          0.63
+        ]
+      ],
+      "action": "service:forge"
+    },
+    {
+      "id": "service:chart",
+      "label": "Table des Cartes",
+      "poly": [
+        [
+          0.44,
+          0.61
+        ],
+        [
+          0.68,
+          0.61
+        ],
+        [
+          0.68,
+          0.77
+        ],
+        [
+          0.44,
+          0.77
+        ]
+      ],
+      "action": "service:chart"
+    },
+    {
+      "id": "exit:crozon_rade",
+      "label": "Sortir vers Havre de Ker-Ys",
+      "poly": [
+        [
+          0.11,
+          0.16
+        ],
+        [
+          0.26,
+          0.16
+        ],
+        [
+          0.26,
+          0.43
+        ],
+        [
+          0.11,
+          0.43
+        ]
+      ],
+      "action": "exit:crozon_rade"
+    }
+  ]
+}

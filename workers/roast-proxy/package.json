@@ -1,0 +1,14 @@
+{
+  "name": "penn-ar-bed-roast-proxy",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Zero-dependency Cloudflare Worker proxy for Penn-ar-Bed Gemini roast banter batches",
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy",
+    "deploy:dry-run": "npx wrangler deploy --dry-run",
+    "secret:gemini": "npx wrangler secret put GEMINI_API_KEY",
+    "check": "npx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM,DOM.Iterable --skipLibCheck src/index.ts"
+  }
+}

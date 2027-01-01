@@ -1,8 +1,9 @@
-import { getTerrainHeight, type Vec3Tuple, type WorldRegionId } from './crozonWorld';
+import type { WorldRegionId, ZoneId } from './worldContract';
 
 // ============================================================================
-// BRETON REGIONAL FORAGING MATERIALS & DETERMINISTIC HARVEST NODES (V15)
-// Pure TypeScript config (zero Three.js runtime deps).
+// BRETON REGIONAL FORAGING MATERIALS & DETERMINISTIC HARVEST NODES (V2 HD-2D)
+// Pure TypeScript config (zero Three.js / zero DEM runtime deps).
+// Coordinates are 2D (x, z) inside each zone's [0..160] metric space.
 // ============================================================================
 
 export type ForageMaterialId =
@@ -39,9 +40,15 @@ export interface EssenceYsMetaDef {
   secondaryColor: string;
 }
 
+export interface Vec2Tuple {
+  x: number;
+  z: number;
+}
+
 export interface ForageNodeDef {
   id: string;
   materialId: ForageMaterialId;
+  zoneId: ZoneId;
   regionId: WorldRegionId;
   label: string;
   x: number;
@@ -57,9 +64,9 @@ export const ESSENCE_YS_META: EssenceYsMetaDef = {
   name: "Essence d'Ys",
   shortLabel: 'Essence',
   description:
-    "Lueur d'airain et d'écume condensée issue des failles de la cité engloutie. Indispensable à la trempe runique des armes et aux élixirs consacrés.",
+    "Lueur d'airain et d'écume condensée issue des failles de la cité engloutie. Indispensable à la trempe runique des armes et aux améliorations du Havre.",
   sourceHint:
-    'Pierres maudites purifiées, sanctuaires du Finistère, épaves en mer et secrets anciens.',
+    'Pierres maudites purifiées, épaves en rade, secrets anciens et Sonneur Englouti.',
   accentColor: '#56e8dc',
   secondaryColor: '#e5b84b',
 };
@@ -73,7 +80,7 @@ export const FORAGE_MATERIALS: Record<ForageMaterialId, ForageMaterialDef> = {
       'Brins pourpres et résineux arrachés aux landes battues par le suroît. Base aromatique des huiles et infusions du veilleur.',
     loreHint:
       'Les anciens faisaient brûler la bruyère sèche devant les seuils pour éloigner le froid du Voile.',
-    regionHint: 'Landes de Crozon, Pointe de Pen-Hir & crêtes des Arrée',
+    regionHint: 'Havre de Ker-Ys & Promontoire du Menhir',
     accentColor: '#b565a7',
     secondaryColor: '#596b4d',
   },
@@ -82,10 +89,10 @@ export const FORAGE_MATERIALS: Record<ForageMaterialId, ForageMaterialDef> = {
     name: 'Tourbe Noire',
     shortLabel: 'Tourbe',
     description:
-      'Motte dense et sombre découpée sur les berges fermes du Yeun Elez et des versants de Brasparts. Absorbe le sel et lie les baumes.',
+      'Motte dense et sombre découpée sur les revers humides du promontoire et du Yeun Elez. Absorbe le sel et lie les baumes.',
     loreHint:
       'Séchée près de l’âtre, elle dégage une fumée âcre qui apaise les brûlures d’Iroise.',
-    regionHint: 'Berges du Yeun Elez & versants de Brasparts',
+    regionHint: 'Promontoire du Menhir & berges du Yeun Elez',
     accentColor: '#4c7a67',
     secondaryColor: '#2d2824',
   },
@@ -94,10 +101,10 @@ export const FORAGE_MATERIALS: Record<ForageMaterialId, ForageMaterialDef> = {
     name: "Sel d'Iroise",
     shortLabel: 'Sel brut',
     description:
-      'Cristaux gris-blancs déposés par les embruns sur les grèves et corniches de granit. Trempe l’acier et fend les carapaces spectrales.',
+      'Cristaux gris-blancs déposés par les embruns sur les grèves et cales de granit. Trempe l’acier et fend les carapaces spectrales.',
     loreHint:
-      'Récolté à marée basse dans les vasques de Crozon et de Pen-Hir avant que la brume ne le dissolve.',
-    regionHint: 'Grèves de la Crique, Anse Est & falaises de Pen-Hir',
+      'Récolté à marée basse sur les roches du Menhir et de la Chapelle avant que la brume ne le dissolve.',
+    regionHint: 'Promontoire du Menhir, Îlot de la Chapelle & Pen-Hir',
     accentColor: '#c8dce8',
     secondaryColor: '#769cb5',
   },
@@ -106,10 +113,10 @@ export const FORAGE_MATERIALS: Record<ForageMaterialId, ForageMaterialDef> = {
     name: 'Pommes de Ker-Ys',
     shortLabel: 'Pommes',
     description:
-      'Petites pommes sauvages à peau rousse cueillies aux vieux vergers du hameau et du vallon. Pressées en cidre vigoureux.',
+      'Petites pommes sauvages à peau rousse cueillies au vieux verger du havre. Pressées en cidre vigoureux par Katell.',
     loreHint:
       'Leur jus âpre réchauffe le sang des guetteurs même sous les grains de novembre.',
-    regionHint: 'Hameau de Ker-Ys, Vallon du Ruisseau & Tumulus',
+    regionHint: 'Havre de Ker-Ys & Venelle du Lavoir',
     accentColor: '#d97a3a',
     secondaryColor: '#8f3928',
   },
@@ -129,362 +136,166 @@ export const FORAGE_MATERIAL_LIST: ReadonlyArray<ForageMaterialDef> = [
   FORAGE_MATERIALS.pommes_ker_ys,
 ];
 
-/**
- * 28 deterministic Breton harvest nodes distributed across all 5 major Finistère zones:
- * - Hamlet / Creek / Barrow (7)
- * - Crozon Cove & Anse Est (6)
- * - Pointe de Pen-Hir (5)
- * - Marais du Yeun Elez dry margins (5)
- * - Mont Saint-Michel de Brasparts & Roc'h Ruz (5)
- *
- * Every coordinate is verified against public/world/finistere_dem.bin, finistere_masks.png,
- * water tables (Ocean 0.0m, Creek 6.75m, Yeun Elez 22.0m), and worldColliders.ts.
- */
 export const FORAGE_NODES: ReadonlyArray<ForageNodeDef> = [
-  // --- Hameau de Ker-Ys, Ruisseau & Tumulus (7) ---
+  // --- Havre de Ker-Ys (SW shore, crozon_rade) ---
   {
-    id: 'fg_hamlet_orchard_se',
+    id: 'fg_ker_ys_apples',
     materialId: 'pommes_ker_ys',
+    zoneId: 'crozon_rade',
     regionId: 'hamlet',
-    label: 'Pommier du Verger Sud',
-    x: 11.2,
-    z: 105.5,
+    label: 'Pommier du Verger de Ker-Ys',
+    x: 18,
+    z: 132,
     yieldQty: 2,
-    interactRadius: 2.5,
-    visualScale: 1.08,
+    interactRadius: 5,
+    visualScale: 1.05,
     seed: 101,
   },
   {
-    id: 'fg_hamlet_orchard_nw',
-    materialId: 'pommes_ker_ys',
+    id: 'fg_ker_ys_heather',
+    materialId: 'bruyere_crozon',
+    zoneId: 'crozon_rade',
     regionId: 'hamlet',
-    label: 'Pommier de la Haie Ouest',
-    x: -14.2,
-    z: 84.5,
-    yieldQty: 1,
-    interactRadius: 2.4,
-    visualScale: 0.96,
+    label: 'Bruyère du Talus de Ker-Ys',
+    x: 28,
+    z: 142,
+    yieldQty: 2,
+    interactRadius: 5,
+    visualScale: 1.02,
     seed: 109,
   },
   {
-    id: 'fg_hamlet_west_lane_apples',
+    id: 'fg_creek_apples',
     materialId: 'pommes_ker_ys',
-    regionId: 'hamlet',
-    label: 'Verger Sauvage du Chemin',
-    x: -54.0,
-    z: 122.0,
+    zoneId: 'crozon_rade',
+    regionId: 'creek',
+    label: 'Verger de la Venelle',
+    x: 34,
+    z: 102,
     yieldQty: 2,
-    interactRadius: 2.5,
-    visualScale: 1.12,
+    interactRadius: 5,
+    visualScale: 1.0,
     seed: 117,
   },
+  // --- Îlot de la Chapelle (NE island, crozon_rade) ---
   {
-    id: 'fg_creek_south_apples',
-    materialId: 'pommes_ker_ys',
-    regionId: 'creek',
-    label: 'Pommes du Talus Sud',
-    x: 3.4,
-    z: 82.4,
-    yieldQty: 2,
-    interactRadius: 2.4,
-    visualScale: 1.0,
-    seed: 125,
-  },
-  {
-    id: 'fg_creek_north_apples',
-    materialId: 'pommes_ker_ys',
-    regionId: 'creek',
-    label: 'Pommier de la Berge Nord',
-    x: 3.0,
-    z: 67.2,
-    yieldQty: 1,
-    interactRadius: 2.4,
-    visualScale: 0.98,
-    seed: 133,
-  },
-  {
-    id: 'fg_barrow_apples_w',
-    materialId: 'pommes_ker_ys',
-    regionId: 'barrow',
-    label: 'Pommier du Tertre Ouest',
-    x: -24.5,
-    z: 62.5,
-    yieldQty: 2,
-    interactRadius: 2.5,
-    visualScale: 1.06,
-    seed: 141,
-  },
-  {
-    id: 'fg_barrow_heather_e',
-    materialId: 'bruyere_crozon',
-    regionId: 'barrow',
-    label: 'Bruyère des Landes Hautes',
-    x: 2.8,
-    z: 48.0,
-    yieldQty: 2,
-    interactRadius: 2.4,
-    visualScale: 1.04,
-    seed: 149,
-  },
-
-  // --- Crique de Crozon & Anse Est (6) ---
-  {
-    id: 'fg_cove_salt_shore',
+    id: 'fg_chapel_salt',
     materialId: 'sel_iroise',
+    zoneId: 'crozon_rade',
     regionId: 'cove',
-    label: 'Vasque de Sel de la Grève',
-    x: -10.0,
-    z: 26.0,
+    label: "Croûte Saline de l'Îlot",
+    x: 114,
+    z: 58,
     yieldQty: 2,
-    interactRadius: 2.5,
-    visualScale: 1.0,
+    interactRadius: 5,
+    visualScale: 0.98,
     seed: 201,
   },
   {
-    id: 'fg_cove_salt_chapel',
-    materialId: 'sel_iroise',
+    id: 'fg_chapel_heather',
+    materialId: 'bruyere_crozon',
+    zoneId: 'crozon_rade',
     regionId: 'cove',
-    label: "Croûte Saline de l'Îlot",
-    x: 18.2,
-    z: -18.2,
+    label: 'Bruyère du Fanal',
+    x: 136,
+    z: 34,
     yieldQty: 2,
-    interactRadius: 2.5,
-    visualScale: 0.95,
+    interactRadius: 5,
+    visualScale: 1.08,
     seed: 209,
   },
+  // --- Promontoire du Menhir (NW bluff, crozon_rade) ---
   {
-    id: 'fg_cove_heather_overlook',
-    materialId: 'bruyere_crozon',
-    regionId: 'cove',
-    label: 'Bruyère du Belvédère',
-    x: -16.8,
-    z: 32.8,
+    id: 'fg_menhir_peat',
+    materialId: 'tourbe_noire',
+    zoneId: 'crozon_rade',
+    regionId: 'barrow',
+    label: 'Veine de Tourbe du Promontoire',
+    x: 18,
+    z: 48,
     yieldQty: 2,
-    interactRadius: 2.4,
-    visualScale: 1.1,
+    interactRadius: 5,
+    visualScale: 1.06,
     seed: 217,
   },
   {
-    id: 'fg_cove_heather_menhir',
-    materialId: 'bruyere_crozon',
-    regionId: 'cove',
-    label: 'Bruyère du Cap Menhir',
-    x: -28.0,
-    z: 8.0,
+    id: 'fg_menhir_salt',
+    materialId: 'sel_iroise',
+    zoneId: 'crozon_rade',
+    regionId: 'barrow',
+    label: 'Vasque de Sel du Cap Menhir',
+    x: 50,
+    z: 44,
     yieldQty: 2,
-    interactRadius: 2.4,
-    visualScale: 1.05,
+    interactRadius: 5,
+    visualScale: 1.04,
     seed: 225,
   },
+  // --- Pointe de Pen-Hir (playable zone) ---
   {
-    id: 'fg_east_cove_salt_1',
+    id: 'forage_pen_hir_salt',
     materialId: 'sel_iroise',
-    regionId: 'cove',
-    label: "Cristaux de l'Anse Est",
-    x: 214.0,
-    z: -17.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.08,
-    seed: 233,
-  },
-  {
-    id: 'fg_east_cove_salt_2',
-    materialId: 'sel_iroise',
-    regionId: 'cove',
-    label: 'Corniche Salée de Morgat',
-    x: 222.0,
-    z: -4.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.02,
-    seed: 241,
-  },
-
-  // --- Pointe de Pen-Hir (5) ---
-  {
-    id: 'fg_penhir_salt_ramp',
-    materialId: 'sel_iroise',
+    zoneId: 'pen_hir',
     regionId: 'pen_hir',
     label: 'Sel de la Cale de Pen-Hir',
-    x: -254.0,
-    z: -18.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.06,
+    x: 126,
+    z: 142,
+    yieldQty: 3,
+    interactRadius: 5,
+    visualScale: 1.1,
     seed: 301,
   },
   {
-    id: 'fg_penhir_salt_shelf',
-    materialId: 'sel_iroise',
+    id: 'forage_pen_hir_heather',
+    materialId: 'bruyere_crozon',
+    zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    label: 'Dépôt Salin du Promontoire',
-    x: -192.0,
-    z: 18.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.12,
+    label: 'Bruyère de Pen-Hir',
+    x: 90,
+    z: 26,
+    yieldQty: 3,
+    interactRadius: 5,
+    visualScale: 1.1,
     seed: 309,
   },
   {
-    id: 'fg_penhir_heather_east',
-    materialId: 'bruyere_crozon',
+    id: 'forage_pen_hir_peat',
+    materialId: 'tourbe_noire',
+    zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    label: 'Lande Pourpre de Pen-Hir',
-    x: -164.0,
-    z: 84.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.14,
+    label: 'Tourbe de la Falaise',
+    x: 58,
+    z: 14,
+    yieldQty: 3,
+    interactRadius: 5,
+    visualScale: 1.08,
     seed: 317,
   },
   {
-    id: 'fg_penhir_heather_ridge',
-    materialId: 'bruyere_crozon',
-    regionId: 'pen_hir',
-    label: 'Bruyère du Vent de Suroît',
-    x: -222.0,
-    z: 68.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.08,
-    seed: 325,
-  },
-  {
-    id: 'fg_penhir_heather_headland',
-    materialId: 'bruyere_crozon',
-    regionId: 'pen_hir',
-    label: 'Touffe du Plateau de Pen-Hir',
-    x: -260.0,
-    z: 60.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.18,
-    seed: 333,
-  },
-
-  // --- Marais du Yeun Elez (5) ---
-  {
-    id: 'fg_yeun_peat_west_n',
+    id: 'fg_yeun_peat',
     materialId: 'tourbe_noire',
+    zoneId: 'yeun_elez',
     regionId: 'yeun_elez',
-    label: 'Veine de Tourbe Ouest',
-    x: 142.0,
-    z: 436.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.1,
+    label: 'Tourbe Noire du Youdig',
+    x: 76,
+    z: 88,
+    yieldQty: 3,
+    interactRadius: 5,
+    visualScale: 1.12,
     seed: 401,
   },
   {
-    id: 'fg_yeun_peat_west_s',
-    materialId: 'tourbe_noire',
-    regionId: 'yeun_elez',
-    label: 'Berge Sombre du Yeun',
-    x: 132.0,
-    z: 468.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.04,
-    seed: 409,
-  },
-  {
-    id: 'fg_yeun_peat_north',
-    materialId: 'tourbe_noire',
-    regionId: 'yeun_elez',
-    label: 'Tourbière du Seuil Nord',
-    x: 225.0,
-    z: 390.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.12,
-    seed: 417,
-  },
-  {
-    id: 'fg_yeun_peat_youdig',
-    materialId: 'tourbe_noire',
-    regionId: 'yeun_elez',
-    label: 'Tourbe Noire du Youdig',
-    x: 269.0,
-    z: 527.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.0,
-    seed: 425,
-  },
-  {
-    id: 'fg_yeun_peat_east',
-    materialId: 'tourbe_noire',
-    regionId: 'yeun_elez',
-    label: 'Talus Tourbeux Est',
-    x: 385.0,
-    z: 402.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.15,
-    seed: 433,
-  },
-
-  // --- Mont Saint-Michel de Brasparts & Roc'h Ruz (5) ---
-  {
-    id: 'fg_brasparts_apples_trail',
-    materialId: 'pommes_ker_ys',
-    regionId: 'brasparts',
-    label: 'Pommier de la Croisée',
-    x: 112.0,
-    z: 206.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.08,
-    seed: 501,
-  },
-  {
-    id: 'fg_brasparts_peat_west',
-    materialId: 'tourbe_noire',
-    regionId: 'brasparts',
-    label: 'Tourbe du Vallon de Brasparts',
-    x: 124.0,
-    z: 318.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.05,
-    seed: 509,
-  },
-  {
-    id: 'fg_brasparts_peat_south',
-    materialId: 'tourbe_noire',
-    regionId: 'brasparts',
-    label: 'Veine du Versant Sud',
-    x: 266.0,
-    z: 308.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.12,
-    seed: 517,
-  },
-  {
-    id: 'fg_arree_heather_trevezel',
+    id: 'fg_roch_ruz_heather',
     materialId: 'bruyere_crozon',
-    regionId: 'roch_ruz',
-    label: 'Bruyère des Crêtes de Trévézel',
-    x: 452.0,
-    z: 310.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.1,
-    seed: 525,
-  },
-  {
-    id: 'fg_arree_heather_roch_ruz',
-    materialId: 'bruyere_crozon',
+    zoneId: 'roch_ruz',
     regionId: 'roch_ruz',
     label: "Lande Haute de Roc'h Ruz",
-    x: 498.0,
-    z: 390.0,
-    yieldQty: 2,
-    interactRadius: 2.6,
-    visualScale: 1.16,
-    seed: 533,
+    x: 92,
+    z: 62,
+    yieldQty: 3,
+    interactRadius: 5,
+    visualScale: 1.14,
+    seed: 501,
   },
 ];
 
@@ -492,12 +303,8 @@ function clampMaterialQty(n: number): number {
   return Math.max(0, Math.min(MATERIAL_MAX_STACK, Math.floor(n)));
 }
 
-export function getForageNodePosition(node: Pick<ForageNodeDef, 'x' | 'z'>): Vec3Tuple {
-  return {
-    x: node.x,
-    y: getTerrainHeight(node.x, node.z),
-    z: node.z,
-  };
+export function getForageNodePosition(node: Pick<ForageNodeDef, 'x' | 'z'>): Vec2Tuple {
+  return { x: node.x, z: node.z };
 }
 
 export function getForageNodeById(id: string): ForageNodeDef | undefined {
@@ -506,6 +313,10 @@ export function getForageNodeById(id: string): ForageNodeDef | undefined {
 
 export function getForageNodesByRegion(regionId: WorldRegionId): ForageNodeDef[] {
   return FORAGE_NODES.filter((node) => node.regionId === regionId);
+}
+
+export function getForageNodesByZone(zoneId: ZoneId): ForageNodeDef[] {
+  return FORAGE_NODES.filter((node) => node.zoneId === zoneId);
 }
 
 export function createEmptyMaterialInventory(): MaterialInventory {

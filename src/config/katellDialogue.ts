@@ -1,6 +1,6 @@
 import { countFinistereSeals } from './bounties';
 import { ClassId } from './classes';
-import { WaysideSiteId } from './crozonWorld';
+import type { WaysideSiteId } from './worldContract';
 import { RelicId } from './relics';
 
 export type KatellNodeId =

@@ -125,7 +125,7 @@ export const MenhirQteOverlay: React.FC = () => {
   const handleQuit = useCallback(() => {
     if (completedRef.current) return;
     soundEngine.playUiClick();
-    setMode('FOOT');
+    setMode('EXPLORATION_FOOT');
   }, [setMode]);
 
   useEffect(() => {
@@ -170,9 +170,9 @@ export const MenhirQteOverlay: React.FC = () => {
           <span>Échap</span>
         </button>
 
-        <div className="text-center space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-[10.5px] font-sans uppercase tracking-[0.22em] text-[#5ccbc2]">
-            <Sparkles className="w-3.5 h-3.5" />
+        <div className="text-center space-y-1 pt-6 px-2">
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-sans uppercase tracking-[0.18em] text-[#5ccbc2]">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>Rituel du Promontoire de Crozon</span>
           </div>
           <h2 className="font-serif text-xl font-bold text-[#e6dcc8]">

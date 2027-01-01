@@ -12,22 +12,16 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          // Preserve V11 async DEM bootstrap invariant:
-          // Keep Vite preload-helper, LoadingScreen, and finistereDem strictly isolated in `boot`
-          // so `dist/assets/index-*.js` NEVER statically imports gameStore / worldColliders before
-          // `await loadFinistereWorldData()` completes.
+          // Keep Vite preload-helper and LoadingScreen isolated in `boot`
+          // so the initial entry bundle paints instantly before App loads.
           if (
             id.includes('preload-helper') ||
-            id.includes('/src/config/finistereDem') ||
             id.includes('/src/ui/LoadingScreen')
           ) {
             return 'boot';
           }
           if (id.includes('node_modules')) {
             if (id.includes('/three/')) return 'vendor-three';
-            if (id.includes('@react-three/fiber') || id.includes('@react-three/drei')) {
-              return 'vendor-r3f';
-            }
             if (
               id.includes('/react/') ||
               id.includes('/react-dom/') ||
@@ -38,31 +32,14 @@ export default defineConfig({
             }
             return undefined;
           }
+          if (
+            id.includes('/src/engine/render/') ||
+            id.includes('/src/engine/world/')
+          ) {
+            return 'game-render';
+          }
+          if (id.includes('/src/engine/battle/')) return 'game-battle';
           if (id.includes('/src/ui/')) return 'game-ui';
-          if (
-            id.includes('/src/engine/battle/') ||
-            id.includes('/src/scene/BattleVfxStage') ||
-            id.includes('/src/scene/WraithEntities')
-          ) {
-            return 'game-battle';
-          }
-          if (
-            id.includes('/src/scene/CrozonCountryside') ||
-            id.includes('/src/scene/CrozonCove') ||
-            id.includes('/src/scene/CrozonFloraAndRocks') ||
-            id.includes('/src/scene/Finistere') ||
-            id.includes('/src/scene/BretonWildlife')
-          ) {
-            return 'game-world';
-          }
-          if (
-            id.includes('/src/scene/characterMeshes') ||
-            id.includes('/src/scene/characterTextures') ||
-            id.includes('/src/scene/characterLoader') ||
-            id.includes('/src/scene/PlayerRig')
-          ) {
-            return 'game-characters';
-          }
           if (
             id.includes('/src/engine/audio/') ||
             id.includes('/src/ai/') ||

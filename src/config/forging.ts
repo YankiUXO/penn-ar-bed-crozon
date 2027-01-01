@@ -155,7 +155,7 @@ export const WEAPON_UPGRADE_TIERS: Record<WeaponUpgradeTier, WeaponUpgradeTierDe
       "L'arme est trempée dans la saumure d'Iroise et l'Essence d'Ys ; de fines veines pâles s'éveillent le long du fer.",
     atkBonus: 6,
     breakBonus: 8,
-    atkMultiplierBonus: 0.12,
+    atkMultiplierBonus: 0.15,
     runicGlowIntensity: 0.45,
     runicPulseSpeed: 1.4,
     costs: {
@@ -175,7 +175,7 @@ export const WEAPON_UPGRADE_TIERS: Record<WeaponUpgradeTier, WeaponUpgradeTierDe
       'Des entailles oghamiques noircies à la tourbe retiennent la clarté du Voile, alourdissant chaque frappe et chaque brisure.',
     atkBonus: 13,
     breakBonus: 16,
-    atkMultiplierBonus: 0.25,
+    atkMultiplierBonus: 0.3,
     runicGlowIntensity: 0.95,
     runicPulseSpeed: 2.1,
     costs: {
@@ -196,7 +196,7 @@ export const WEAPON_UPGRADE_TIERS: Record<WeaponUpgradeTier, WeaponUpgradeTierDe
       "Trempe suprême scellée par l'Essence d'Ys et les essences des cinq terres du Finistère. L'arme rayonne d'une aura runique vive qui fend le glas.",
     atkBonus: 22,
     breakBonus: 26,
-    atkMultiplierBonus: 0.4,
+    atkMultiplierBonus: 0.45,
     runicGlowIntensity: 1.55,
     runicPulseSpeed: 3.0,
     costs: {

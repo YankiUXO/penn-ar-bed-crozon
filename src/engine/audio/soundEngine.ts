@@ -1,10 +1,4 @@
-import {
-  WORLD_LANDMARKS,
-  getCoastProximity,
-  getCreekCenterZ,
-  isInsideYeunBasin,
-} from '../../config/crozonWorld';
-import { TAVERN_HEARTH_WORLD, isInsideBraspartsChapel } from '../../config/worldColliders';
+import type { AmbienceProfile } from '../../config/worldContract';
 import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
 import { musicEngine } from './musicEngine';
@@ -25,11 +19,6 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function smoothstep01(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
-}
-
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -47,11 +36,15 @@ class SoundEngine {
   private thunderTimer: number | null = null;
   private emberTimer: number | null = null;
   private wildlifeTimer: number | null = null;
-  private lastSpatialX = WORLD_LANDMARKS.playerSpawn.x as number;
-  private lastSpatialZ = WORLD_LANDMARKS.playerSpawn.z as number;
-  private insideTavern = false;
+  private lastAmbience: AmbienceProfile = {
+    hearth: 0.58,
+    creek: 0.12,
+    coast: 0.42,
+    bog: 0.0,
+    insideShelter: false,
+  };
   private insideShelter = false;
-  private hearthLevel = 0.72;
+  private hearthLevel = 0.58;
   private muted = false;
   private volume = 0.75;
   private inBattle = false;
@@ -98,6 +91,11 @@ class SoundEngine {
     eventBus.on('RANK_UP', () => this.playRankUpFanfare());
     eventBus.on('CONSUMABLE_USED', ({ id }) => this.playConsumableUse(id));
     eventBus.on('WAYSIDE_PURIFIED', () => this.playWaysidePurified());
+    eventBus.on('EXTRACTION_BANKED', () => this.playExtractionChime());
+    eventBus.on('SHIPWRECKED', () => this.playHullCrack());
+    eventBus.on('ROAST_DUEL_ENDED', ({ result }) =>
+      this.playCrowdReaction(result === 'win' ? 'cheer' : 'groan')
+    );
   }
 
   private bindStoreAndGestures(): void {
@@ -107,7 +105,7 @@ class SoundEngine {
     const initial = useGameStore.getState();
     this.muted = initial.audioMuted;
     this.volume = Math.max(0, Math.min(1, initial.sfxVolume));
-    this.inBattle = initial.mode === 'BATTLE';
+    this.inBattle = initial.mode === 'BATTLE_25D';
 
     useGameStore.subscribe((state, prevState) => {
       if (state.audioMuted !== prevState.audioMuted) {
@@ -117,7 +115,7 @@ class SoundEngine {
         this.setVolume(state.sfxVolume);
       }
       if (state.mode !== prevState.mode) {
-        this.setBattleAmbientDuck(state.mode === 'BATTLE');
+        this.setBattleAmbientDuck(state.mode === 'BATTLE_25D');
       }
     });
 
@@ -166,17 +164,17 @@ class SoundEngine {
       this.rainFilter.connect(this.rainBusGain);
       this.rainBusGain.connect(this.ambientGain);
 
-      // Spatial biome sub-buses driven by updateSpatialAmbience(x, z, insideTavern)
+      // Spatial biome sub-buses driven by setAmbienceMix(profile)
       this.coastalGain = this.ctx.createGain();
-      this.coastalGain.gain.value = 0.14;
+      this.coastalGain.gain.value = 0.42;
       this.coastalGain.connect(this.ambientGain);
 
       this.hearthGain = this.ctx.createGain();
-      this.hearthGain.gain.value = 0.72;
+      this.hearthGain.gain.value = 0.58;
       this.hearthGain.connect(this.ambientGain);
 
       this.creekGain = this.ctx.createGain();
-      this.creekGain.gain.value = 0.0;
+      this.creekGain.gain.value = 0.12;
       this.creekGain.connect(this.ambientGain);
 
       this.bogGain = this.ctx.createGain();
@@ -203,7 +201,7 @@ class SoundEngine {
       this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 5.0);
 
       this.startAmbientLoops();
-      this.updateSpatialAmbience(this.lastSpatialX, this.lastSpatialZ, this.insideTavern);
+      this.setAmbienceMix(this.lastAmbience);
       this.scheduleDistantThunder();
       this.scheduleEmberCrackle();
       this.scheduleWildlifeCalls();
@@ -671,88 +669,29 @@ class SoundEngine {
   }
 
   /**
-   * Smoothly mixes inland hearth fire (hamlet & L'Ancre d'Ys tavern), highland creek brook,
-   * muffled indoor rain lowpass (Tavern & Brasparts chapel), Pen-Hir Atlantic gale,
-   * Yeun Elez hushed bog drone, and Monts d'Arrée highland breeze based on live player coords.
-   * Zero per-call allocations!
+   * Smoothly mixes inland hearth fire, highland creek brook, Atlantic surf/gale,
+   * Yeun Elez peat-bog drone, and muffled indoor rain from a declarative AmbienceProfile.
+   * Zero world-coordinate math or allocations.
    */
-  public updateSpatialAmbience(x: number, z: number, insideTavern = false): void {
-    this.lastSpatialX = x;
-    this.lastSpatialZ = z;
-    this.insideTavern = insideTavern;
-    const insideBrasparts = !insideTavern && isInsideBraspartsChapel(x, z);
-    const insideShelter = insideTavern || insideBrasparts;
-    this.insideShelter = insideShelter;
+  public setAmbienceMix(profile: AmbienceProfile): void {
+    const insideShelter = Boolean(profile.insideShelter);
+    const targetHearth = clamp01(profile.hearth);
+    const targetCreek = insideShelter ? 0.0 : clamp01(profile.creek);
+    const targetCoast = insideShelter ? clamp01(profile.coast) * 0.35 : Math.max(0, Math.min(1.4, profile.coast));
+    const targetBog = insideShelter ? 0.0 : clamp01(profile.bog);
 
-    // 1. Hearth Fire: strictly Hamlet cauldron fire or L'Ancre d'Ys tavern fireplace
-    const hx = x - WORLD_LANDMARKS.hamletHearth.x;
-    const hz = z - WORLD_LANDMARKS.hamletHearth.z;
-    const thx = x - TAVERN_HEARTH_WORLD.x;
-    const thz = z - TAVERN_HEARTH_WORLD.z;
-    const hearthDist = Math.min(Math.hypot(hx, hz), Math.hypot(thx, thz));
-    const hearthNear = 1 - smoothstep01(4.0, 14.5, hearthDist) * 0.45;
-    const hearthTail = 1 - smoothstep01(14.0, 22.0, hearthDist);
-    const targetHearth = insideTavern
-      ? 1.0
-      : hearthDist >= 22.0
-        ? 0.0
-        : clamp01(hearthNear * hearthTail);
+    this.lastAmbience = {
+      hearth: targetHearth,
+      creek: targetCreek,
+      coast: targetCoast,
+      bog: targetBog,
+      insideShelter,
+    };
+    this.insideShelter = insideShelter;
     this.hearthLevel = targetHearth;
 
-    // 2. Babbling Highland Creek: restricted to Ker-Ys valley so Pen-Hir & Arrée don't hear it
-    const creekZ = getCreekCenterZ(x);
-    const creekDist = Math.abs(z - creekZ);
-    const creekXMask = 1 - smoothstep01(45.0, 70.0, Math.abs(x + 4.0));
-    const bridgeBoost =
-      1 +
-      (1 -
-        smoothstep01(
-          3.5,
-          11.0,
-          Math.hypot(x - WORLD_LANDMARKS.creekBridge.x, z - WORLD_LANDMARKS.creekBridge.z)
-        )) *
-        0.25;
-    const targetCreek = insideShelter
-      ? 0.0
-      : clamp01((1 - smoothstep01(1.5, 14.5, creekDist)) * bridgeBoost * creekXMask);
-
-    // 3. Regional biome weights across Finistère (all zero inside V10 core!)
-    const penHirWeight =
-      (1 - smoothstep01(-240.0, -165.0, x)) * (1 - smoothstep01(95.0, 170.0, z));
-    const yeunRaw = isInsideYeunBasin(x, z) ? 1.0 : 0.0;
-    const yeunEdge =
-      Math.min(
-        smoothstep01(105.0, 145.0, x),
-        1 - smoothstep01(415.0, 460.0, x),
-        smoothstep01(365.0, 405.0, z),
-        1 - smoothstep01(675.0, 720.0, z)
-      );
-    const yeunWeight = Math.max(yeunRaw * 0.85, yeunEdge);
-    const highlandWeight =
-      smoothstep01(145.0, 210.0, x) * smoothstep01(55.0, 120.0, z) * (1 - yeunWeight);
-
-    // 4. Atlantic Surf & Coastal Gale:
-    // - V10 core: 0.14 inland (z >= 75) -> 1.0 cove (z <= 34)
-    // - Pen-Hir headland: strong Atlantic gale & crashing surf (up to 1.28x)
-    // - Yeun Elez peat bog: eerie hushed ambience (coastal surf damped to ~0.07x)
-    // - Monts d'Arrée highlands: windswept ridge breeze (coastal surf moderated ~0.36x)
-    const coastProx = getCoastProximity(x, z);
-    let outdoorCoast = 0.14 + 0.86 * (coastProx * coastProx * (3 - 2 * coastProx));
-    outdoorCoast = outdoorCoast * (1 - penHirWeight) + Math.max(outdoorCoast, 1.28) * penHirWeight;
-    outdoorCoast = outdoorCoast * (1 - highlandWeight) + 0.36 * highlandWeight;
-    outdoorCoast = outdoorCoast * (1 - yeunWeight) + 0.07 * yeunWeight;
-
-    const targetCoast = insideTavern
-      ? outdoorCoast * 0.35
-      : insideBrasparts
-        ? outdoorCoast * 0.42
-        : outdoorCoast;
-
-    const targetBog = insideShelter ? 0.0 : yeunWeight * 0.92;
-
-    // 5. Dedicated rain bus muffling inside Tavern / Brasparts Chapel, subtle hush over Yeun Elez
-    const outdoorRainFreq = yeunWeight > 0.01 ? 12000 - yeunWeight * 5600 : 12000;
-    const outdoorRainGain = yeunWeight > 0.01 ? 1.0 - yeunWeight * 0.18 : 1.0;
+    const outdoorRainFreq = targetBog > 0.01 ? 12000 - targetBog * 5600 : 12000;
+    const outdoorRainGain = targetBog > 0.01 ? 1.0 - targetBog * 0.18 : 1.0;
     const targetRainFreq = insideShelter ? 480 : outdoorRainFreq;
     const targetRainGain = insideShelter ? 0.28 : outdoorRainGain;
 
@@ -773,8 +712,8 @@ class SoundEngine {
 
   /**
    * Subtle distant Finistère bird calls every 8-15s when outdoors and unmuted:
-   * - Inland (coastProx < 0.5): misty 2-pulse Breton crow caw (bandpass sweep 780 -> 540 Hz)
-   * - Coastal (coastProx >= 0.5): distant Atlantic seagull cry (1420 -> 1780 -> 1120 Hz)
+   * - Inland (coast < 0.5): misty 2-pulse Breton crow caw (bandpass sweep 780 -> 540 Hz)
+   * - Coastal (coast >= 0.5): distant Atlantic seagull cry (1420 -> 1780 -> 1120 Hz)
    */
   private scheduleWildlifeCalls(): void {
     if (typeof window === 'undefined') return;
@@ -793,7 +732,7 @@ class SoundEngine {
     if (!this.ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
     if (this.ctx.state !== 'running' || this.muted || this.insideShelter || this.inBattle) return;
 
-    const coastProx = getCoastProximity(this.lastSpatialX, this.lastSpatialZ);
+    const coastProx = this.lastAmbience.coast;
     const now = this.ctx.currentTime;
 
     if (coastProx < 0.5) {
@@ -2848,6 +2787,239 @@ class SoundEngine {
     g.connect(this.sfxGain);
     sub.start(now);
     sub.stop(now + 0.24);
+  }
+
+  /**
+   * BD Roast Duel ink-stamp impact:
+   * - 'touche': sharp wooden mug slam + brass ring
+   * - 'parade': crisp dry woodblock tap + harmonic ping
+   * - 'bide': dull comical low trombone-like drop
+   */
+  public playRoastImpact(kind: 'touche' | 'parade' | 'bide'): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    if (kind === 'touche') {
+      const slam = ctx.createOscillator();
+      slam.type = 'triangle';
+      slam.frequency.setValueAtTime(190, now);
+      slam.frequency.exponentialRampToValueAtTime(58, now + 0.14);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.0005, now);
+      sg.gain.linearRampToValueAtTime(0.32, now + 0.006);
+      sg.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+      slam.connect(sg);
+      sg.connect(this.sfxGain);
+      slam.start(now);
+      slam.stop(now + 0.2);
+
+      [587.33, 880.0].forEach((freq, i) => {
+        const o = ctx.createOscillator();
+        o.type = i === 0 ? 'triangle' : 'sine';
+        o.frequency.setValueAtTime(freq, now + 0.02);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0005, now + 0.02);
+        g.gain.linearRampToValueAtTime(i === 0 ? 0.15 : 0.09, now + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0005, now + 0.34);
+        o.connect(g);
+        g.connect(this.sfxGain!);
+        if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+        o.start(now + 0.02);
+        o.stop(now + 0.36);
+      });
+      return;
+    }
+
+    if (kind === 'parade') {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(440, now);
+      o.frequency.exponentialRampToValueAtTime(523.25, now + 0.08);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, now);
+      g.gain.linearRampToValueAtTime(0.18, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.2);
+      return;
+    }
+
+    const flop = ctx.createOscillator();
+    flop.type = 'sawtooth';
+    flop.frequency.setValueAtTime(165, now);
+    flop.frequency.exponentialRampToValueAtTime(78, now + 0.28);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 420;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.32);
+    flop.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxGain);
+    flop.start(now);
+    flop.stop(now + 0.35);
+  }
+
+  /**
+   * Stylized tavern crowd burst (cheer vs groan) synthesized from filtered pink noise.
+   */
+  public playCrowdReaction(kind: 'cheer' | 'groan'): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = kind === 'cheer' ? 1.8 : 2.6;
+    bp.frequency.setValueAtTime(kind === 'cheer' ? 540 : 380, now);
+    bp.frequency.exponentialRampToValueAtTime(kind === 'cheer' ? 980 : 190, now + 0.42);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(kind === 'cheer' ? 0.22 : 0.16, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.56);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+    src.start(now, Math.random() * 1.5);
+    src.stop(now + 0.6);
+  }
+
+  /**
+   * Warm golden chime played when banking an expedition haul safely at Havre de Ker-Ys.
+   */
+  public playExtractionChime(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, idx) => {
+      const t = now + idx * 0.085;
+      const o = ctx.createOscillator();
+      o.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      o.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.85);
+      o.connect(g);
+      g.connect(this.sfxGain!);
+      if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
+      o.start(t);
+      o.stop(t + 0.9);
+    });
+  }
+
+  /**
+   * Crisp parchment rustle when opening Portolan map, logbook, or entering a 2.5D scene plate.
+   */
+  public playPageTurn(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(1600, now);
+    bp.frequency.exponentialRampToValueAtTime(3400, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(1200, now + 0.16);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.17);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now, Math.random());
+    src.stop(now + 0.19);
+  }
+
+  /**
+   * Timber crunch & low water-slap when boat hull strikes a reef or suffers shipwreck.
+   */
+  public playHullCrack(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(128, now);
+    thud.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.0005, now);
+    tg.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    tg.gain.exponentialRampToValueAtTime(0.0005, now + 0.28);
+    thud.connect(tg);
+    tg.connect(this.sfxGain);
+    thud.start(now);
+    thud.stop(now + 0.3);
+
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920, now);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.18);
+    bp.Q.value = 1.6;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.0005, now);
+    cg.gain.linearRampToValueAtTime(0.24, now + 0.005);
+    cg.gain.exponentialRampToValueAtTime(0.0005, now + 0.22);
+    crack.connect(bp);
+    bp.connect(cg);
+    cg.connect(this.sfxGain);
+    crack.start(now, 0.2);
+    crack.stop(now + 0.24);
+  }
+
+  /**
+   * Dramatic crisp ink-frame snap + sub punch for 2.5D BD battle impact frames.
+   */
+  public playImpactFrame(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(155, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.14);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0005, now);
+    sg.gain.linearRampToValueAtTime(0.36, now + 0.004);
+    sg.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+    sub.connect(sg);
+    sg.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.2);
+
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 1800;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0005, now);
+    ng.gain.linearRampToValueAtTime(0.18, now + 0.003);
+    ng.gain.exponentialRampToValueAtTime(0.0005, now + 0.075);
+    snap.connect(hp);
+    hp.connect(ng);
+    ng.connect(this.sfxGain);
+    snap.start(now, 0.1);
+    snap.stop(now + 0.09);
   }
 }
 

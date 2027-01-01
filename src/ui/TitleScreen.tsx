@@ -12,10 +12,10 @@ import {
 } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
 import {
-  getWorldRegion,
-  WAYSIDE_SITES,
+  ENCOUNTER_SITES,
   WORLD_REGIONS,
-} from '../config/crozonWorld';
+  getWorldRegion,
+} from '../config/worldContract';
 import { DifficultyId, getDifficultyConfig } from '../config/difficulty';
 import { RELIC_LIST } from '../config/relics';
 import { soundEngine } from '../engine/audio/soundEngine';
@@ -62,12 +62,12 @@ export const TitleScreen: React.FC = () => {
     if (!summary) return null;
     const data = loadSavedExpedition();
     const pos = data
-      ? data.mode === 'BOAT'
+      ? data.mode === 'EXPLORATION_BOAT'
         ? data.boat
         : data.player
       : null;
     const regionTitle = pos
-      ? WORLD_REGIONS[getWorldRegion(pos.x, pos.z)].title
+      ? getWorldRegion(data?.zoneId ?? 'crozon_rade', pos.x, pos.z).title
       : WORLD_REGIONS.hamlet.title;
     return { summary, regionTitle };
   });
@@ -80,12 +80,12 @@ export const TitleScreen: React.FC = () => {
     }
     const data = loadSavedExpedition();
     const pos = data
-      ? data.mode === 'BOAT'
+      ? data.mode === 'EXPLORATION_BOAT'
         ? data.boat
         : data.player
       : null;
     const regionTitle = pos
-      ? WORLD_REGIONS[getWorldRegion(pos.x, pos.z)].title
+      ? getWorldRegion(data?.zoneId ?? 'crozon_rade', pos.x, pos.z).title
       : WORLD_REGIONS.hamlet.title;
     setSaveInfo({ summary, regionTitle });
   }, [lastSavedAt, settingsOpen]);
@@ -204,7 +204,7 @@ export const TitleScreen: React.FC = () => {
         </div>
 
         <div className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 bg-[#080b0d]/80 border border-[#3a4246]/80 text-[10px] font-sans uppercase tracking-[0.18em] text-[#d6ccb8]/70">
-          <span>Édition V15</span>
+          <span>V2 HD-2D · La Veille de Crozon</span>
           <span className="text-[#c89b4b]">·</span>
           <span>100% Hors-Ligne</span>
         </div>
@@ -288,7 +288,7 @@ export const TitleScreen: React.FC = () => {
                   </span>
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-sans text-[#9ce3dc] tabular-nums">
                     <Sparkles className="w-3 h-3 text-[#a78bfa]" />
-                    Pierres {saveInfo.summary.purifiedWaysidesCount}/{WAYSIDE_SITES.length}
+                    Pierres {saveInfo.summary.purifiedWaysidesCount}/{ENCOUNTER_SITES.length}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-sans text-[#ded5c3]/80 tabular-nums">
                     <Gem className="w-3 h-3 text-[#c89b4b]" />
