@@ -29,7 +29,10 @@ npm run preview      # http://localhost:4173
 npm run build:itch   # builds dist/ and writes /tmp/penn-ar-bed-crozon-v2-hd2d-itch.zip
 ```
 
-**Optional build-time Worker URL bake-in:**
+**Deployed Cloudflare Worker URL (baked as `DEFAULT_ROAST_PROXY_URL` fallback, `offline` still default):**
+- `https://penn-ar-bed-roast-proxy.yann-kergourlay.workers.dev` (`GEMINI_API_KEY` stored as Cloudflare `secret_text`)
+
+**Optional build-time Worker URL override:**
 ```bash
 VITE_ROAST_PROXY_URL="https://penn-ar-bed-roast-proxy.<compte>.workers.dev" npm run build
 ```

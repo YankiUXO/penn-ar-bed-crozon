@@ -59,7 +59,8 @@ const MAX_CONFIG_MODEL_LEN = 120;
 
 export const DEFAULT_ROAST_PROXY_URL: string = sanitizeHttpUrl(
   (import.meta as { env?: Record<string, string | undefined> }).env
-    ?.VITE_ROAST_PROXY_URL?.trim() || '',
+    ?.VITE_ROAST_PROXY_URL?.trim() ||
+    'https://penn-ar-bed-roast-proxy.yann-kergourlay.workers.dev',
 );
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
