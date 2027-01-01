@@ -21,10 +21,14 @@ import {
   runtimeState,
   useGameStore,
   type GraphicsQuality,
+  type ScreenPhase,
 } from '../../state/gameStore';
 import { assetCache } from '../world/assetCache';
 import {
+  BUILDING_3D_IDS,
   SEA_LEVEL_Y,
+  SEA_PROP_IDS,
+  SOLID_PROP_RADII,
   buildMapTerrainGroup,
   getElevationHeightM,
   resolveCanonicalForageId,
@@ -36,21 +40,29 @@ import {
   type PropsAtlasJson,
   type TerrainBuildResult,
 } from '../world/tiledLoader';
+import {
+  build3dBuildings,
+  type Building3dCollection,
+  type BuildingsTrimMetaJson,
+} from './Building3dFactory';
 import { WorldAtmosphereFx } from './WorldAtmosphereFx';
-import { WorldLivingActors, type LivingNpcRef } from './WorldLivingActors';
+import {
+  WorldLivingActors,
+  sampleSeaWaveY,
+  type LivingNpcRef,
+} from './WorldLivingActors';
 
 // ============================================================================
-// PENN-AR-BED V2 — HD-2D OBLIQUE EXPLORATION WORLD SCENE
-//   - Narrow-FOV oblique camera (`fov: 28°`, pitch `42°`, NO pointer-lock)
-//   - Dual InstancedMesh biome props (`props_atlas` + `props_ext_atlas`) with
-//     gusting wind sway, matching `customDepthMaterial`, and ordered 4x4 Bayer
-//     dither occlusion fade behind buildings/trees
-//   - Native 3D Breton stormy sea plane with depth-based shoreline foam,
-//     dual-vortex whirlpools, and drifting hazard fog-bank cards
-//   - Dynamic pooled PointLights (hero/prow lantern + hearths/forges/fanal/runes)
-//     modulated by live day/night cycle (`WorldAtmosphereFx`)
-//   - Animated directional 4-hero overworld sheets, waterline-anchored 4-way
-//     rowboat, living NPCs, seagulls & sea shadows (`WorldLivingActors`)
+// PENN-AR-BED V2 — HD-2D OBLIQUE EXPLORATION WORLD SCENE (PASS 2 BD OVERHAUL)
+//   - Open oblique framing (`fov: 29°`, pitch `37.5°`, `48/50/56m`, NO pointer-lock)
+//   - Merged low-poly 3D Breton buildings + EdgesGeometry ink lines (Building3dFactory)
+//   - Remaining biome props InstancedMesh with Bayer occlusion for hero & NPC focus
+//   - Analytic-normal Breton sea shader with Schlick Fresnel, sky/sun/moon reflections,
+//     inkCrestLine (`#0d1114`), tightened 0–4m SDF shore foam, FBM inked whirlpools,
+//     and broken uLantern / harbor beacon night water reflections
+//   - Physical PointLights (`decay = 2.0`, daytime floor `0.08`, heroLantern `15m`)
+//   - Universal Contact AO InstancedMesh + amber doorway spill ground decals
+//   - Crisp bd_markers_sheet inked quads (all hidden during `title` & `class_select`)
 // ============================================================================
 
 export type WorldPickKind =
@@ -91,7 +103,9 @@ export interface WorldPickTarget {
 }
 
 const TILT_RAD = -18 * (Math.PI / 180);
-const CAMERA_PITCH_RAD = 42 * (Math.PI / 180);
+const CAMERA_PITCH_DEG = 37.5;
+const CAMERA_PITCH_RAD = THREE.MathUtils.degToRad(CAMERA_PITCH_DEG);
+const CAMERA_TAN_PITCH = Math.tan(CAMERA_PITCH_RAD); // ~0.7673 matching Building3dFactory
 
 const SWAPPABLE_PROPS = new Set<string>([
   'cairn_intact',
@@ -100,22 +114,21 @@ const SWAPPABLE_PROPS = new Set<string>([
   'sea_buoy',
 ]);
 
-// Base-atlas occluders (props_ext_atlas also sets entry.occluder in JSON)
+const SKIP_AO_PROPS = new Set<string>([
+  'heather_clump',
+  'fern_cluster',
+  'sea_grass',
+  'wild_flowers',
+  'grass_tuft',
+  'pebbles',
+  'driftwood_small',
+  'rope_coil',
+]);
+
 const OCCLUDER_PROP_IDS = new Set<string>([
-  'tavern',
-  'cottage',
-  'chapel',
-  'fanal',
   'oak',
   'menhir',
   'dolmen',
-  'longere_slate',
-  'fisherman_house_tall',
-  'cottage_gable',
-  'boathouse_shed',
-  'wreck_hull_shelter',
-  'forge_awning',
-  'ruined_watchtower',
   'calvaire_breton',
   'maritime_pine',
   'gnarled_apple_tree',
@@ -131,6 +144,35 @@ interface CutoutShaderUniforms {
   windDirUniform: { value: THREE.Vector2 };
   heroPosUniform: { value: THREE.Vector3 };
   heroOccludeActiveUniform: { value: number };
+  npcFocusPosUniform: { value: THREE.Vector3 };
+  npcOccludeActiveUniform: { value: number };
+}
+
+function makeMarkerCellGeom(
+  col: number,
+  row: number,
+  cols = 4,
+  rows = 2,
+  inset = 0.008,
+  opts?: { flat?: boolean; pivotBottom?: boolean }
+): THREE.PlaneGeometry {
+  const geom = new THREE.PlaneGeometry(1, 1);
+  if (opts?.pivotBottom) geom.translate(0, 0.5, 0);
+  const uv = geom.attributes.uv as THREE.BufferAttribute;
+  const u0 = col / cols + inset;
+  const u1 = (col + 1) / cols - inset;
+  const vTop = row / rows + inset;
+  const vBot = (row + 1) / rows - inset;
+  // PlaneGeometry(1,1) vertices: TL(0), TR(1), BL(2), BR(3); flipY = false
+  uv.setXY(0, u0, vTop);
+  uv.setXY(1, u1, vTop);
+  uv.setXY(2, u0, vBot);
+  uv.setXY(3, u1, vBot);
+  uv.needsUpdate = true;
+  if (opts?.flat) {
+    geom.rotateX(-Math.PI / 2);
+  }
+  return geom;
 }
 
 function makeCutoutAtlasShaderPatch(
@@ -145,6 +187,8 @@ function makeCutoutAtlasShaderPatch(
     if (!isDepth) {
       shader.uniforms.uHeroPos = u.heroPosUniform;
       shader.uniforms.uHeroOccludeActive = u.heroOccludeActiveUniform;
+      shader.uniforms.uNpcFocusPos = u.npcFocusPosUniform;
+      shader.uniforms.uNpcOccludeActive = u.npcOccludeActiveUniform;
     }
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -167,9 +211,7 @@ function makeCutoutAtlasShaderPatch(
       '#include <begin_vertex>',
       /* glsl */ `
       #include <begin_vertex>
-      // Pivot offset so sprite bottom-center grounds cleanly at elevationHeightM
       transformed.y -= aMeta.w;
-      // Gusting coastal wind sway weighted toward top of trees/heather/clotheslines
       float swayAmp = aMeta.y * (0.35 + uWindStrength * 1.45);
       float swayWave = sin(uTime * (1.75 + uWindStrength * 1.5) + aMeta.z + transformed.y * 1.9);
       float gust = 0.65 + 0.35 * sin(uTime * 0.55 + aMeta.z * 0.7);
@@ -199,7 +241,6 @@ function makeCutoutAtlasShaderPatch(
         /* glsl */ `
         #include <uv_vertex>
         float localU = mix(uv.x, 1.0 - uv.x, aMeta.x);
-        // flipY = false contract: top of sprite is aUvRect.y, bottom is aUvRect.y + aUvRect.w
         float localV = aUvRect.y + (1.0 - uv.y) * aUvRect.w;
         vAtlasUv = vec2(aUvRect.x + localU * aUvRect.z, localV);
         #ifdef USE_MAP
@@ -219,6 +260,8 @@ function makeCutoutAtlasShaderPatch(
         #include <common>
         uniform vec3 uHeroPos;
         uniform float uHeroOccludeActive;
+        uniform vec3 uNpcFocusPos;
+        uniform float uNpcOccludeActive;
         varying vec2 vAtlasUv;
         varying vec3 vWorldPos;
         varying float vOccluder;
@@ -234,27 +277,37 @@ function makeCutoutAtlasShaderPatch(
           else if (idx == 12) m = 15.0; else if (idx == 13) m = 7.0; else if (idx == 14) m = 13.0; else m = 5.0;
           return (m + 0.5) / 16.0;
         }
+
+        float occludeVisFor(vec3 targetPos, vec3 fragPos) {
+          float occDz = fragPos.z - targetPos.z;
+          if (occDz > 0.5 && occDz < 12.0) {
+            float rayY = (targetPos.y + 1.15) + occDz * ${CAMERA_TAN_PITCH.toFixed(4)};
+            float occDx = abs(fragPos.x - targetPos.x);
+            float occDy = abs(fragPos.y - rayY);
+            if (occDx < 2.25 && occDy < 2.1) {
+              float radial = length(vec2(occDx / 2.25, occDy / 2.1));
+              float zFade = smoothstep(0.5, 1.6, occDz) * (1.0 - smoothstep(8.5, 12.0, occDz));
+              float mask = (1.0 - smoothstep(0.36, 1.0, radial)) * zFade;
+              return mix(1.0, 0.10, mask);
+            }
+          }
+          return 1.0;
+        }
         `
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <alphatest_fragment>',
         /* glsl */ `
         #include <alphatest_fragment>
-        if (uHeroOccludeActive > 0.5 && vOccluder > 0.5) {
-          float occDz = vWorldPos.z - uHeroPos.z;
-          if (occDz > 0.6 && occDz < 10.5) {
-            // Follow the exact 42° oblique camera sightline (tan(42°) ≈ 0.9004)
-            float rayY = (uHeroPos.y + 1.2) + occDz * 0.9004;
-            float occDx = abs(vWorldPos.x - uHeroPos.x);
-            float occDy = abs(vWorldPos.y - rayY);
-            if (occDx < 1.95 && occDy < 1.9) {
-              float radial = length(vec2(occDx / 1.95, occDy / 1.9));
-              float zFade = smoothstep(0.6, 1.8, occDz) * (1.0 - smoothstep(7.2, 10.5, occDz));
-              float mask = (1.0 - smoothstep(0.42, 1.0, radial)) * zFade;
-              float fadeVis = mix(1.0, 0.26, mask);
-              if (bayer4x4(gl_FragCoord.xy) > fadeVis) discard;
-            }
+        if (vOccluder > 0.5) {
+          float fadeVis = 1.0;
+          if (uHeroOccludeActive > 0.5) {
+            fadeVis = min(fadeVis, occludeVisFor(uHeroPos, vWorldPos));
           }
+          if (uNpcOccludeActive > 0.5) {
+            fadeVis = min(fadeVis, occludeVisFor(uNpcFocusPos, vWorldPos));
+          }
+          if (fadeVis < 0.999 && bayer4x4(gl_FragCoord.xy) > fadeVis) discard;
         }
         `
       );
@@ -281,10 +334,22 @@ function makeSeaShaderMaterial(
       uCrestColor: { value: new THREE.Color(isPenHir ? '#2d5c6e' : '#32616a') },
       uFoamColor: { value: new THREE.Color(isPenHir ? '#c4d8e0' : '#bdd2d6') },
       uFogColor: { value: new THREE.Color(isPenHir ? '#21313f' : '#26343d') },
-      uFogDensity: { value: isPenHir ? 0.0092 : 0.0085 },
+      uSkyColor: { value: new THREE.Color('#7d9db8') },
+      uSunColor: { value: new THREE.Color('#fff2de') },
+      uSunDir: { value: new THREE.Vector3(0.3, 0.72, 0.55).normalize() },
+      uNightFactor: { value: 0 },
+      uFogDensity: { value: isPenHir ? 0.0056 : 0.0044 },
       uLanternPos: { value: new THREE.Vector3(70, 2, 116) },
       uLanternIntensity: { value: 1.0 },
-      uWaveScale: { value: isPenHir ? 1.12 : 1.0 },
+      uBeacons: {
+        value: [
+          new THREE.Vector4(0, 0, 0, 0),
+          new THREE.Vector4(0, 0, 0, 0),
+          new THREE.Vector4(0, 0, 0, 0),
+          new THREE.Vector4(0, 0, 0, 0),
+        ],
+      },
+      uWaveScale: { value: isPenHir ? 1.45 : 1.0 },
       uWhirlpools: {
         value: [
           new THREE.Vector4(0, 0, 14, 0),
@@ -295,27 +360,48 @@ function makeSeaShaderMaterial(
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uWaveScale;
+      uniform vec2 uWorldSize;
+      uniform sampler2D uWaterMask;
       uniform vec4 uWhirlpools[2];
       varying vec3 vWorldPos;
+      varying vec2 vWaveGrad;
       varying float vWaveHeight;
       varying float vFogDepth;
 
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        float swellA = sin(worldPos.x * 0.14 + worldPos.z * 0.09 + uTime * 1.15) * 0.13;
-        float swellB = cos(worldPos.x * 0.22 - worldPos.z * 0.19 - uTime * 0.88) * 0.08;
-        float chop = sin(worldPos.x * 0.55 + worldPos.z * 0.42 + uTime * 2.1) * 0.025;
-        float wpFlatten = 1.0;
+        float px = worldPos.x;
+        float pz = worldPos.z;
+
+        float phA = px * 0.14 + pz * 0.09 + uTime * 1.15;
+        float phB = px * 0.22 - pz * 0.19 - uTime * 0.88;
+        float phC = px * 0.55 + pz * 0.42 + uTime * 2.1;
+
+        float swellA = sin(phA) * 0.13;
+        float swellB = cos(phB) * 0.08;
+        float chop = sin(phC) * 0.025;
+
+        // Analytic derivatives matching vertex displacement
+        float dHx = cos(phA) * 0.13 * 0.14 - sin(phB) * 0.08 * 0.22 + cos(phC) * 0.025 * 0.55;
+        float dHz = cos(phA) * 0.13 * 0.09 + sin(phB) * 0.08 * 0.19 + cos(phC) * 0.025 * 0.42;
+
+        // Shallow shore flattening so swells never pierce piers/slipways
+        vec2 maskUv = clamp(worldPos.xz / uWorldSize, vec2(0.0), vec2(1.0));
+        float shoreDist = texture2D(uWaterMask, maskUv).g; // 0 at land, 1 at >=2.5 tiles (5m)
+        float wpFlatten = mix(0.22, 1.0, smoothstep(0.0, 0.44, shoreDist));
+
         for (int i = 0; i < 2; i++) {
           if (uWhirlpools[i].w > 0.5) {
             float wpDist = length(worldPos.xz - uWhirlpools[i].xy);
             wpFlatten *= smoothstep(uWhirlpools[i].z * 0.45, uWhirlpools[i].z * 1.35, wpDist);
           }
         }
-        float h = (swellA + swellB + chop) * uWaveScale * wpFlatten;
+        float scale = uWaveScale * wpFlatten;
+        float h = (swellA + swellB + chop) * scale;
         worldPos.y += h;
         vWorldPos = worldPos.xyz;
         vWaveHeight = h;
+        vWaveGrad = vec2(dHx, dHz) * scale;
 
         vec4 mvPos = viewMatrix * worldPos;
         vFogDepth = -mvPos.z;
@@ -332,11 +418,17 @@ function makeSeaShaderMaterial(
       uniform vec3 uCrestColor;
       uniform vec3 uFoamColor;
       uniform vec3 uFogColor;
+      uniform vec3 uSkyColor;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform float uNightFactor;
       uniform float uFogDensity;
       uniform vec3 uLanternPos;
       uniform float uLanternIntensity;
+      uniform vec4 uBeacons[4];
 
       varying vec3 vWorldPos;
+      varying vec2 vWaveGrad;
       varying float vWaveHeight;
       varying float vFogDepth;
 
@@ -372,44 +464,93 @@ function makeSeaShaderMaterial(
       void main() {
         vec2 maskUv = clamp(vWorldPos.xz / uWorldSize, vec2(0.0), vec2(1.0));
         vec3 mask = texture2D(uWaterMask, maskUv).rgb;
-        float shoreDist = mask.g; // 0 at land, 1 in deep water
+        float shoreDist = mask.g; // 2.5-tile (5.0m) SDF normalized 0..1
 
-        vec2 p = vWorldPos.xz * 0.12;
-        float n1 = fbm(p + vec2(uTime * 0.16, uTime * 0.09));
-        float n2 = fbm(p * 1.9 - vec2(uTime * 0.12, -uTime * 0.14));
-        float n3 = fbm(vWorldPos.xz * 0.34 + vec2(-uTime * 0.08, uTime * 0.11));
-        float ripple = n1 * 0.5 + n2 * 0.35 + n3 * 0.15;
+        vec2 p = vWorldPos.xz * 0.14;
+        float n1 = fbm(p + vec2(uTime * 0.15, uTime * 0.08));
+        float n2 = fbm(p * 2.1 - vec2(uTime * 0.11, -uTime * 0.13));
+        float n3 = fbm(vWorldPos.xz * 0.42 + vec2(-uTime * 0.09, uTime * 0.12));
+        float ripple = n1 * 0.48 + n2 * 0.34 + n3 * 0.18;
 
-        // Depth-tinted Atlantic water palette (darkens slightly toward Glas tier)
-        float depthFactor = smoothstep(0.06, 0.58, shoreDist);
-        vec3 col = mix(uMidColor, uDeepColor, depthFactor);
-        vec3 tealTint = vec3(0.08, 0.28, 0.30);
-        col = mix(col, tealTint, uVeil * 0.26);
+        // Analytic wave normal + high-freq FBM chop normal
+        float dxR = fbm(p + vec2(0.08 + uTime * 0.15, uTime * 0.08)) - n1;
+        float dzR = fbm(p + vec2(uTime * 0.15, 0.08 + uTime * 0.08)) - n1;
+        vec3 N = normalize(vec3(
+          -(vWaveGrad.x * 2.8 + dxR * 1.45),
+          1.0,
+          -(vWaveGrad.y * 2.8 + dzR * 1.45)
+        ));
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+        vec3 H = normalize(L + V);
 
-        // Hand-inked BD wave crest bands (pure continuous fbm — zero tile seams)
-        float crest = smoothstep(0.03, 0.20, vWaveHeight + (ripple - 0.48) * 0.24);
-        col = mix(col, uCrestColor, crest * 0.68);
-        float inkCrestLine = smoothstep(0.66, 0.75, ripple) * (1.0 - smoothstep(0.75, 0.86, ripple));
-        col = mix(col, uFoamColor * 0.84, inkCrestLine * 0.22);
+        // Schlick Fresnel (water F0 ≈ 0.02)
+        float ndotv = max(dot(N, V), 0.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
 
-        // Subtle organic shoreline foam lapping around islands & piers (softened, noise-broken)
-        float noisyDist = shoreDist + (n2 - 0.5) * 0.11 + (n3 - 0.5) * 0.05;
-        float surfPhase = sin(noisyDist * 26.0 - uTime * 2.5 + n1 * 5.0);
-        float shoreBand = 1.0 - smoothstep(0.02, 0.30, noisyDist);
-        float foamEdge = (1.0 - smoothstep(0.01, 0.15, noisyDist)) * 0.52 * (0.68 + 0.32 * n3);
-        float foamLace = shoreBand * smoothstep(0.32, 0.78, surfPhase * 0.5 + 0.5 + (n2 - 0.45) * 0.62) * 0.46;
-        float foam = clamp(max(foamEdge, foamLace), 0.0, 0.58);
-        col = mix(col, uFoamColor * 0.88, foam);
+        // Depth-tinted Atlantic water palette
+        float depthFactor = smoothstep(0.08, 0.72, shoreDist);
+        vec3 baseCol = mix(uMidColor, uDeepColor, depthFactor);
+        baseCol = mix(baseCol, vec3(0.07, 0.24, 0.26), uVeil * 0.25);
 
-        // Warm amber reflection from player/prow lantern on the black chop
-        float lDist = length(vWorldPos.xz - uLanternPos.xz);
-        float lanternGlow = (1.0 - smoothstep(1.5, 22.0, lDist)) * uLanternIntensity;
-        float specMask = smoothstep(0.42, 0.78, ripple + vWaveHeight * 0.9);
-        col += vec3(0.95, 0.62, 0.24) * lanternGlow * specMask * 0.38;
+        // Sky / moon / horizon reflection modulated by Fresnel
+        vec3 reflTint = mix(uFogColor, uSkyColor, smoothstep(0.0, 0.65, N.y) * 0.55);
+        vec3 col = mix(baseCol, reflTint, clamp(fresnel * 0.78, 0.0, 0.58));
+
+        // Sun / moon directional ripple specular trail
+        float specPow = mix(44.0, 88.0, uNightFactor);
+        float sunSpec = pow(max(dot(N, H), 0.0), specPow);
+        float specStrength = mix(0.45, 0.62, uNightFactor) * (0.65 + 0.35 * n3);
+        col += uSunColor * sunSpec * specStrength;
+
+        // Subtle crest highlight & Franco-Belgian inkCrestLine (0.58 threshold, #0d1114)
+        float crest = smoothstep(0.04, 0.22, vWaveHeight + (ripple - 0.48) * 0.26);
+        col = mix(col, uCrestColor, crest * 0.55);
+        float inkCrestLine = smoothstep(0.55, 0.58, ripple) * (1.0 - smoothstep(0.58, 0.625, ripple));
+        col = mix(col, vec3(0.051, 0.067, 0.078), inkCrestLine * 0.42);
+        float whitecap = smoothstep(0.76, 0.84, ripple + vWaveHeight * 0.45) * (1.0 - uNightFactor * 0.52);
+        col = mix(col, uFoamColor * 0.86, whitecap * 0.22);
+
+        // Tightened 0–4m shore foam driven by 2.5-tile (5.0m) SDF (0.78 ≈ 3.9m)
+        float noisyDist = shoreDist + (n2 - 0.5) * 0.14 + (n3 - 0.5) * 0.06;
+        float shoreBand = 1.0 - smoothstep(0.02, 0.72, noisyDist);
+        float surfPhase = sin(noisyDist * 18.0 - uTime * 2.4 + n1 * 4.5);
+        float foamEdge = (1.0 - smoothstep(0.01, 0.22, noisyDist)) * 0.60 * (0.65 + 0.35 * n3);
+        float foamLace = shoreBand * smoothstep(0.38, 0.82, surfPhase * 0.5 + 0.5 + (n2 - 0.44) * 0.58) * 0.52;
+        float foam = clamp(max(foamEdge, foamLace), 0.0, 0.62);
+        col = mix(col, uFoamColor * mix(0.88, 0.52, uNightFactor), foam);
+
+        // Delicate sparkling water reflections around boat lantern & beacons (dusk/night only)
+        vec3 warmAmber = vec3(1.0, 0.66, 0.26);
+        float rippleScan = sin(vWorldPos.z * 7.2 - uTime * 3.1 + n1 * 6.5) * 0.5 + 0.5;
+        float glintNoise = vnoise(vec2(vWorldPos.x * 2.6 + uTime * 0.45, vWorldPos.z * 7.8 - uTime * 2.4));
+        float glint = pow(clamp(rippleScan * glintNoise * 1.32, 0.0, 1.0), 3.4);
+        float nightReflectGate = smoothstep(0.18, 0.82, uNightFactor);
+
+        if (uLanternIntensity > 0.005 && nightReflectGate > 0.005) {
+          vec2 toL = vWorldPos.xz - uLanternPos.xz;
+          // Slightly elongate reflection along the view/Z axis like real ripples toward camera
+          float lDist = length(vec2(toL.x * 1.35, toL.y * 0.82));
+          float lFalloff = exp(-lDist * 0.36) * (1.0 - smoothstep(6.0, 10.5, lDist));
+          float softPool = exp(-lDist * 0.62) * 0.22;
+          col += warmAmber * lFalloff * (softPool + glint * 0.85) * uLanternIntensity * nightReflectGate;
+        }
+
+        // Tight harbor beacon / fanal reflections on dark night chop
+        if (nightReflectGate > 0.005) {
+          for (int i = 0; i < 4; i++) {
+            vec4 bc = uBeacons[i];
+            if (bc.w <= 0.005) continue;
+            vec2 toB = vWorldPos.xz - bc.xz;
+            float bDist = length(vec2(toB.x * 1.25, toB.y * 0.82));
+            float bFalloff = exp(-bDist * 0.30) * (1.0 - smoothstep(6.5, 11.5, bDist));
+            col += warmAmber * bFalloff * (0.12 + glint * 0.72) * bc.w * nightReflectGate * 0.65;
+          }
+        }
 
         // Subtle ghostly cyan sheen under deep Glas veil
         float glassGlow = uVeil * smoothstep(0.62, 0.88, n2) * depthFactor;
-        col += vec3(0.14, 0.58, 0.56) * glassGlow * 0.24;
+        col += vec3(0.12, 0.48, 0.48) * glassGlow * 0.20;
 
         // Exponential squared fog matching scene.fog
         float fogAmt = 1.0 - exp(-(vFogDepth * uFogDensity) * (vFogDepth * uFogDensity));
@@ -428,6 +569,8 @@ function makeWhirlpoolMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
+      uFogColor: { value: new THREE.Color('#22323e') },
+      uNightFactor: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -438,19 +581,62 @@ function makeWhirlpoolMaterial(): THREE.ShaderMaterial {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform vec3 uFogColor;
+      uniform float uNightFactor;
       varying vec2 vUv;
+
+      float h21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vn(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x),
+          mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 3; i++) {
+          v += a * vn(p);
+          p = p * 2.06 + vec2(3.7, -2.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
         vec2 c = vUv * 2.0 - 1.0;
         float r = length(c);
         if (r > 1.0) discard;
+
         float ang = atan(c.y, c.x);
-        float spiral = sin(ang * 5.0 - r * 14.0 + uTime * 3.8);
-        float arms = smoothstep(0.22, 0.85, spiral * 0.5 + 0.5);
-        float ringFade = smoothstep(0.08, 0.28, r) * (1.0 - smoothstep(0.55, 0.98, r));
-        float eyeDark = 1.0 - smoothstep(0.0, 0.20, r);
-        vec3 col = mix(vec3(0.05, 0.16, 0.22), vec3(0.38, 0.78, 0.80), arms * 0.78);
-        col = mix(col, vec3(0.02, 0.06, 0.09), eyeDark * 0.9);
-        float alpha = clamp(ringFade * (0.36 + 0.42 * arms) + eyeDark * 0.65, 0.0, 0.82);
+        float warp = fbm(c * 3.4 + vec2(cos(ang) * 0.6, uTime * 0.45));
+        float spiralRaw = sin(ang * 4.0 - r * 15.0 + warp * 4.2 + uTime * 2.8);
+        float foamStreak = smoothstep(0.35, 0.88, spiralRaw * 0.5 + 0.5);
+        float inkLine = smoothstep(0.18, 0.24, abs(spiralRaw)) * (1.0 - smoothstep(0.24, 0.34, abs(spiralRaw)));
+
+        float outerSoft = 1.0 - smoothstep(0.45, 0.98, r);
+        float innerEye = 1.0 - smoothstep(0.0, 0.26, r);
+        float bodyMask = smoothstep(0.05, 0.28, r) * outerSoft;
+
+        vec3 inkCol = vec3(0.051, 0.067, 0.078);
+        vec3 deepCol = mix(vec3(0.06, 0.14, 0.18), uFogColor * 0.45, 0.35);
+        vec3 foamCol = mix(vec3(0.46, 0.66, 0.69), vec3(0.26, 0.42, 0.48), uNightFactor);
+
+        vec3 col = mix(deepCol, foamCol, foamStreak * 0.65);
+        col = mix(col, inkCol, clamp(inkLine * 0.72 + innerEye * 0.65, 0.0, 0.9));
+
+        float alpha = clamp((bodyMask * (0.16 + foamStreak * 0.28 + inkLine * 0.18) + innerEye * 0.24), 0.0, 0.42);
+        if (alpha < 0.015) discard;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -468,7 +654,6 @@ function makeWakeFoamTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, size, size);
-    // Soft feathered V-chevron wake expanding aft (+Y in UV -> stern direction)
     const cx = size * 0.5;
     for (let i = 0; i < 3; i++) {
       const grad = ctx.createLinearGradient(cx, 12, cx, size - 10);
@@ -506,9 +691,9 @@ function makeFogCardTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, size, size);
     const g = ctx.createRadialGradient(128, 128, 16, 128, 128, 122);
-    g.addColorStop(0, 'rgba(176, 198, 206, 0.52)');
-    g.addColorStop(0.55, 'rgba(128, 152, 164, 0.24)');
-    g.addColorStop(1, 'rgba(92, 118, 130, 0.0)');
+    g.addColorStop(0, 'rgba(202, 208, 214, 0.48)');
+    g.addColorStop(0.55, 'rgba(154, 164, 172, 0.22)');
+    g.addColorStop(1, 'rgba(116, 126, 134, 0.0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
   }
@@ -518,39 +703,22 @@ function makeFogCardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeNpcGlyphTexture(symbol: string, accent: string): THREE.CanvasTexture {
+function makeDoorSpillTexture(): THREE.CanvasTexture {
+  const size = 128;
   const canvas = document.createElement('canvas');
-  canvas.width = 96;
-  canvas.height = 96;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 96, 96);
-    // Crisp BD ink speech lozenge (diamond/bubble)
-    ctx.fillStyle = '#0c1216';
-    ctx.beginPath();
-    ctx.arc(48, 42, 30, 0, Math.PI * 2);
-    ctx.moveTo(40, 68);
-    ctx.lineTo(48, 86);
-    ctx.lineTo(56, 68);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#1b262e';
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(48, 42, 24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 34px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(symbol, 48, 43);
+    ctx.clearRect(0, 0, size, size);
+    const g = ctx.createRadialGradient(64, 42, 4, 64, 60, 58);
+    g.addColorStop(0.0, 'rgba(255, 206, 118, 0.85)');
+    g.addColorStop(0.45, 'rgba(255, 162, 62, 0.34)');
+    g.addColorStop(1.0, 'rgba(255, 112, 24, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.flipY = true;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -570,11 +738,10 @@ interface CutoutSpriteActor {
 interface NpcVisualEntry {
   npcId: NpcId;
   actor: CutoutSpriteActor;
-  badgeSprite: THREE.Sprite;
-  badgeReadyTex: THREE.CanvasTexture;
-  badgeDoneTex: THREE.CanvasTexture;
-  badgeActiveTex: 'ready' | 'done';
+  badgeMesh: THREE.Mesh;
+  badgeActiveState: 'ready' | 'done';
   pickTarget: WorldPickTarget | null;
+  aoIndex: number;
   x: number;
   z: number;
   y: number;
@@ -596,25 +763,34 @@ export class Hd2dWorldScene {
   private readonly windDirUniform = { value: new THREE.Vector2(-0.92, 0.35) };
   private readonly heroPosUniform = { value: new THREE.Vector3(0, 0, 0) };
   private readonly heroOccludeActiveUniform = { value: 1.0 };
+  private readonly npcFocusPosUniform = { value: new THREE.Vector3(0, 0, 0) };
+  private readonly npcOccludeActiveUniform = { value: 0.0 };
   private readonly cutoutUniforms: CutoutShaderUniforms;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndcTmp = new THREE.Vector2();
   private readonly camTarget = new THREE.Vector3();
   private readonly camDesiredPos = new THREE.Vector3();
+  private camDist = 48;
   private readonly tmpMatrix = new THREE.Matrix4();
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpIdentityQuat = new THREE.Quaternion();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpScale = new THREE.Vector3();
   private readonly tmpEuler = new THREE.Euler(TILT_RAD, 0, 0);
+  private readonly tmpFogColor = new THREE.Color();
+  private readonly tmpLanternPos = new THREE.Vector3();
+  private readonly tmpNpcFocusVec = new THREE.Vector3();
 
   private readonly isPenHir: boolean;
   private terrainBuild: TerrainBuildResult;
+  private buildings3d: Building3dCollection | null = null;
   private hemiLight: THREE.HemisphereLight;
   private moonLight: THREE.DirectionalLight;
   private heroLantern: THREE.PointLight;
   private pooledLights: PooledLight[] = [];
   private lightCandidates: ParsedLightFx[] = [];
+  private waterBeaconCandidates: ParsedLightFx[] = [];
   private lightBestDist: Float32Array = new Float32Array(8);
   private lightBestIdx: Int32Array = new Int32Array(8);
 
@@ -639,21 +815,41 @@ export class Hd2dWorldScene {
   private propExtMat: THREE.MeshStandardMaterial | null = null;
   private propExtDepthMat: THREE.MeshDepthMaterial | null = null;
 
-  private wakeMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; x: number; z: number; yaw: number }> = [];
+  // Universal Contact AO InstancedMesh + Doorway amber decals
+  private contactAoInstanced: THREE.InstancedMesh | null = null;
+  private heroAoIndex = -1;
+  private boatAoIndex = -1;
+  private npcAoStartIndex = -1;
+  private doorDecalMats: THREE.MeshBasicMaterial[] = [];
+
+  private wakeMeshes: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    life: number;
+    x: number;
+    z: number;
+    yaw: number;
+  }> = [];
   private wakeSpawnAcc = 0;
 
+  // Markers from bd_markers_sheet.webp
+  private markersTex: THREE.Texture | null = null;
+  private npcReadyGeom: THREE.PlaneGeometry | null = null;
+  private npcDoneGeom: THREE.PlaneGeometry | null = null;
   private npcVisuals: NpcVisualEntry[] = [];
   private cairnActors: Array<{ secretId: string; actor: CutoutSpriteActor; isRubble: boolean }> = [];
   private cairnAtlasEntry: { intact: PropAtlasEntry; rubble: PropAtlasEntry } | null = null;
 
-  private spectralCacheActors = new Map<string, { actor: CutoutSpriteActor; lanternRevealRadius: number }>();
+  private spectralCacheActors = new Map<
+    string,
+    { actor: CutoutSpriteActor; lanternRevealRadius: number }
+  >();
   private salvageActors = new Map<string, CutoutSpriteActor>();
   private buoyActors: CutoutSpriteActor[] = [];
   private exitBeaconGroups: Array<{
     group: THREE.Group;
-    outerRing: THREE.Mesh;
-    innerRing: THREE.Mesh;
-    diamond: THREE.Mesh;
+    runeRing: THREE.Mesh;
+    buoyQuad: THREE.Mesh;
     baseY: number;
     phase: number;
   }> = [];
@@ -666,9 +862,11 @@ export class Hd2dWorldScene {
     baseY: number;
     phase: number;
   }> = [];
+  private encounterRuneMeshes: THREE.Mesh[] = [];
   private forageMarkers = new Map<string, THREE.Mesh>();
 
   private interactRing: THREE.Mesh;
+  private interactChevron: THREE.Mesh;
   private spellRing: THREE.Mesh;
   private spellRingMat: THREE.MeshBasicMaterial;
 
@@ -679,6 +877,8 @@ export class Hd2dWorldScene {
   private pickProxyMeshes: THREE.Mesh[] = [];
   private disposables: Array<{ dispose: () => void }> = [];
   private hoveredTargetId: string | null = null;
+  private uiPhase: ScreenPhase = useGameStore.getState().screenPhase;
+  private monolithPoints: Array<{ x: number; z: number }> = [];
   private propsAtlas: PropsAtlasJson;
   private propsExtAtlas: PropsAtlasJson | null;
   private propsAtlasTex: THREE.Texture;
@@ -695,6 +895,11 @@ export class Hd2dWorldScene {
     propsExtAtlasTex: THREE.Texture | null,
     propsExtNormalTex: THREE.Texture | null,
     fxSheetTex: THREE.Texture | null,
+    buildingsTrimMeta: BuildingsTrimMetaJson | null,
+    buildingsAlbedoTex: THREE.Texture | null,
+    buildingsNormalTex: THREE.Texture | null,
+    buildingsEmissiveTex: THREE.Texture | null,
+    markersTex: THREE.Texture | null,
     quality: GraphicsQuality
   ) {
     this.map = map;
@@ -702,36 +907,40 @@ export class Hd2dWorldScene {
     this.propsAtlas = propsAtlas;
     this.propsExtAtlas = propsExtAtlas;
     this.propsAtlasTex = propsAtlasTex;
+    this.markersTex = markersTex;
     this.cutoutUniforms = {
       timeUniform: this.timeUniform,
       windStrengthUniform: this.windStrengthUniform,
       windDirUniform: this.windDirUniform,
       heroPosUniform: this.heroPosUniform,
       heroOccludeActiveUniform: this.heroOccludeActiveUniform,
+      npcFocusPosUniform: this.npcFocusPosUniform,
+      npcOccludeActiveUniform: this.npcOccludeActiveUniform,
     };
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(this.isPenHir ? '#8699a4' : '#92a7b2');
+    this.scene.background = new THREE.Color(this.isPenHir ? '#7d8a9c' : '#8ea3b0');
     this.scene.fog = new THREE.FogExp2(
-      this.isPenHir ? '#8699a4' : '#92a7b2',
-      this.isPenHir ? 0.0052 : 0.0044
+      this.isPenHir ? '#7d8a9c' : '#8ea3b0',
+      this.isPenHir ? 0.0044 : 0.0038
     );
 
-    this.camera = new THREE.PerspectiveCamera(28, 16 / 9, 1.0, 420);
+    // Opened oblique framing: fov 29°, pitch 37.5°
+    this.camera = new THREE.PerspectiveCamera(29, 16 / 9, 1.0, 480);
     this.tmpQuat.setFromEuler(this.tmpEuler);
 
     // Lighting (driven dynamically each frame by WorldAtmosphereFx)
-    this.hemiLight = new THREE.HemisphereLight('#bdd0da', '#58645c', 1.05);
+    this.hemiLight = new THREE.HemisphereLight('#8cb0cf', '#3e4a4f', 0.88);
     this.scene.add(this.hemiLight);
 
-    this.moonLight = new THREE.DirectionalLight('#eef3f6', 1.45);
+    this.moonLight = new THREE.DirectionalLight('#fff2de', 1.38);
     this.moonLight.position.set(60, 68, 86);
     this.moonLight.castShadow = true;
     const shadowSize = quality === 'low' ? 1024 : 2048;
     this.moonLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.moonLight.shadow.camera.near = 10;
-    this.moonLight.shadow.camera.far = 210;
-    const half = 50;
+    this.moonLight.shadow.camera.far = 240;
+    const half = 56;
     this.moonLight.shadow.camera.left = -half;
     this.moonLight.shadow.camera.right = half;
     this.moonLight.shadow.camera.top = half;
@@ -741,14 +950,13 @@ export class Hd2dWorldScene {
     this.scene.add(this.moonLight);
     this.scene.add(this.moonLight.target);
 
-    // Hero / Prow Lantern PointLight (scaled dynamically by lanternOil & nightFactor)
-    this.heroLantern = new THREE.PointLight('#ffb652', 2.4, 24, 1.45);
+    // P0-4 Physical PointLights: decay = 2.0, heroLantern distance = 15m
+    this.heroLantern = new THREE.PointLight('#ffaa44', 0.8, 15, 2.0);
     this.heroLantern.position.set(runtimeState.player.x, 4.0, runtimeState.player.z);
     this.scene.add(this.heroLantern);
 
-    // Pool of 8 dynamic PointLights for nearest TMJ lights_fx
     for (let i = 0; i < 8; i++) {
-      const pl = new THREE.PointLight('#f2ad4f', 0, 16, 1.5);
+      const pl = new THREE.PointLight('#f2ad4f', 0, 16, 2.0);
       pl.visible = false;
       this.scene.add(pl);
       this.pooledLights.push({ light: pl, assignedId: null, source: null });
@@ -756,13 +964,35 @@ export class Hd2dWorldScene {
     this.lightCandidates = map.lightsFx.filter(
       (l) => l.kind === 'lantern' || l.kind === 'hearth' || l.kind === 'rune'
     );
+    this.waterBeaconCandidates = map.lightsFx.filter(
+      (l) => l.kind === 'lantern' || l.kind === 'hearth'
+    );
 
-    // Terrain + stepped granite cliff skirts + rain wetness shader
+    // Monolith / fanal framing points for 50m camera distance
+    for (const p of map.props) {
+      if (p.propId === 'fanal' || p.propId === 'menhir' || p.propId === 'dolmen') {
+        this.monolithPoints.push({ x: p.x, z: p.z });
+      }
+    }
+
+    // Terrain + beveled granite cliff skirts + shader v5
     this.terrainBuild = buildMapTerrainGroup(map, tilesAlbedoTex, tilesNormalTex);
     this.scene.add(this.terrainBuild.group);
 
-    // Native 3D Breton sea plane expanded cleanly beneath 360° horizon rings
-    const seaGeom = new THREE.PlaneGeometry(map.widthM + 160, map.heightM + 160, 100, 100);
+    // Low-poly 3D Breton buildings + EdgesGeometry ink outlines
+    if (buildingsTrimMeta && buildingsAlbedoTex && buildingsNormalTex && buildingsEmissiveTex) {
+      this.buildings3d = build3dBuildings(
+        map,
+        buildingsTrimMeta,
+        buildingsAlbedoTex,
+        buildingsNormalTex,
+        buildingsEmissiveTex
+      );
+      this.scene.add(this.buildings3d.group);
+    }
+
+    // Expanded sea plane beneath 360° horizon ring
+    const seaGeom = new THREE.PlaneGeometry(map.widthM + 320, map.heightM + 320, 128, 128);
     seaGeom.rotateX(-Math.PI / 2);
     this.seaMat = makeSeaShaderMaterial(map.waterMaskTexture, map.widthM, map.heightM, map.zoneId);
     this.seaMesh = new THREE.Mesh(seaGeom, this.seaMat);
@@ -777,7 +1007,7 @@ export class Hd2dWorldScene {
     this.disposables.push(this.fogCardTex);
     this.buildSeaHazards();
 
-    // Unit bottom-center quad for InstancedMesh & dynamic cutouts
+    // Unit bottom-center quad for remaining InstancedMesh cutouts
     this.propUnitGeom = new THREE.PlaneGeometry(1, 1);
     this.propUnitGeom.translate(0, 0.5, 0);
     this.disposables.push(this.propUnitGeom);
@@ -786,25 +1016,70 @@ export class Hd2dWorldScene {
     if (propsExtAtlas && propsExtAtlasTex && propsExtNormalTex) {
       this.buildInstancedProps(propsExtAtlas, propsExtAtlasTex, propsExtNormalTex, 'ext');
     }
-    this.buildPickTargetsAndSpecialProps();
 
-    // Contextual thin angular ring (muted gold/teal, zero neon bulk!)
-    const ringGeom = new THREE.RingGeometry(0.96, 1.04, 16);
-    ringGeom.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#d8b264',
-      transparent: true,
-      opacity: 0.48,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.interactRing = new THREE.Mesh(ringGeom, ringMat);
+    // Shared marker cell geometries from bd_markers_sheet.webp
+    if (this.markersTex) {
+      this.npcReadyGeom = makeMarkerCellGeom(0, 0, 4, 2, 0.01);
+      this.npcDoneGeom = makeMarkerCellGeom(1, 0, 4, 2, 0.01);
+      this.disposables.push(this.npcReadyGeom, this.npcDoneGeom);
+    }
+
+    this.buildPickTargetsAndSpecialProps();
+    this.buildDoorDecals();
+
+    // Contextual inked interact marker (subtle rune ring + hovering diamond V-chevron)
+    if (this.markersTex) {
+      const ringGeom = makeMarkerCellGeom(2, 0, 4, 2, 0.008, { flat: true });
+      const ringMat = new THREE.MeshBasicMaterial({
+        map: this.markersTex,
+        color: '#e6c87a',
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.interactRing = new THREE.Mesh(ringGeom, ringMat);
+
+      const chevGeom = makeMarkerCellGeom(1, 1, 4, 2, 0.008);
+      const chevMat = new THREE.MeshBasicMaterial({
+        map: this.markersTex,
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.interactChevron = new THREE.Mesh(chevGeom, chevMat);
+      this.disposables.push(ringGeom, ringMat, chevGeom, chevMat);
+    } else {
+      const ringGeom = new THREE.RingGeometry(0.96, 1.04, 16);
+      ringGeom.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#d8b264',
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.interactRing = new THREE.Mesh(ringGeom, ringMat);
+      const chevGeom = new THREE.PlaneGeometry(0.8, 0.8);
+      const chevMat = new THREE.MeshBasicMaterial({
+        color: '#f4c462',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.interactChevron = new THREE.Mesh(chevGeom, chevMat);
+      this.disposables.push(ringGeom, ringMat, chevGeom, chevMat);
+    }
     this.interactRing.visible = false;
     this.interactRing.renderOrder = 8;
-    this.scene.add(this.interactRing);
-    this.disposables.push(ringGeom, ringMat);
+    this.interactChevron.visible = false;
+    this.interactChevron.rotation.x = TILT_RAD;
+    this.interactChevron.renderOrder = 10;
+    this.scene.add(this.interactRing, this.interactChevron);
 
-    // Angular 12-sided overworld [R] spell shockwave ring (zero SphereGeometry!)
+    // Angular 12-sided overworld [R] spell shockwave ring
     const spellGeom = new THREE.RingGeometry(0.88, 1.0, 12);
     spellGeom.rotateX(-Math.PI / 2);
     this.spellRingMat = new THREE.MeshBasicMaterial({
@@ -820,7 +1095,7 @@ export class Hd2dWorldScene {
     this.scene.add(this.spellRing);
     this.disposables.push(spellGeom, this.spellRingMat);
 
-    // Pre-build 6 reusable boat wake chevrons with soft feathered foam CanvasTexture
+    // Pre-build 6 reusable boat wake chevrons
     const wakeTex = makeWakeFoamTexture();
     const wakeGeom = new THREE.PlaneGeometry(2.6, 3.0);
     wakeGeom.rotateX(-Math.PI / 2);
@@ -842,7 +1117,7 @@ export class Hd2dWorldScene {
       this.disposables.push(wm);
     }
 
-    // Living Atmosphere & Weather FX (day/night cycle, rain, mist, horizon, fires, windows, smoke, beams, surf)
+    // Living Atmosphere & Weather FX (PMREM, terrain uniforms, GPU rain, mist, smoke, embers, beams, surf)
     this.atmosphereFx = new WorldAtmosphereFx({
       scene: this.scene,
       map: this.map,
@@ -852,19 +1127,26 @@ export class Hd2dWorldScene {
       seaMat: this.seaMat,
       fxSheetTex,
       getAtlasEntry: (propId) => this.getAtlasEntry(propId),
+      building3dAnchors: this.buildings3d
+        ? {
+            chimneyAnchors: this.buildings3d.chimneyAnchors,
+            beaconAnchors: this.buildings3d.beaconAnchors,
+          }
+        : undefined,
       quality,
     });
 
-    // Living Actors & Wildlife (4-hero directional sheets, waterline-locked boat, NPCs, gulls, sea shadows)
+    // Living Actors & Wildlife (composite boat_parts, calibrated hero, NPCs, ping-pong gulls, sea shadows)
     this.livingActors = new WorldLivingActors({
       scene: this.scene,
       map: this.map,
       fxSheetTex,
+      markersTex,
       getAtlasEntry: (propId) => this.getAtlasEntry(propId),
     });
 
-    // Snap camera immediately to hero or boat position (preserving valid saved/fast-travel coords)
-    this.camera.fov = 28;
+    // Snap camera immediately to hero or boat position with 37.5° / 29° framing
+    this.camera.fov = 29;
     this.camera.updateProjectionMatrix();
     const sp =
       map.findFirstGameplayObject('spawn') ??
@@ -882,12 +1164,12 @@ export class Hd2dWorldScene {
     const fx = isBoatMode ? runtimeState.boat.x : sx;
     const fz = isBoatMode ? runtimeState.boat.z : sz - 2.0;
     const fy = isBoatMode ? SEA_LEVEL_Y + 0.5 : sy;
-    const dist = isBoatMode ? 50 : 44;
+    this.camDist = this.resolveTargetCamDist(isBoatMode, fx, fz);
     this.camTarget.set(fx, fy + 1.2, fz);
     this.camera.position.set(
       fx,
-      fy + 1.2 + Math.sin(CAMERA_PITCH_RAD) * dist,
-      fz + Math.cos(CAMERA_PITCH_RAD) * dist
+      fy + 1.2 + Math.sin(CAMERA_PITCH_RAD) * this.camDist,
+      fz + Math.cos(CAMERA_PITCH_RAD) * this.camDist
     );
     this.camera.lookAt(this.camTarget);
   }
@@ -906,6 +1188,11 @@ export class Hd2dWorldScene {
       propsExtAtlasTex,
       propsExtNormalTex,
       fxSheetTex,
+      buildingsTrimMeta,
+      buildingsAlbedoTex,
+      buildingsNormalTex,
+      buildingsEmissiveTex,
+      markersTex,
     ] = await Promise.all([
       assetCache.loadTexture('biomes/crozon_coast/tiles_albedo.webp', {
         colorKind: 'srgb',
@@ -951,6 +1238,37 @@ export class Hd2dWorldScene {
           pin: true,
         })
         .catch(() => null),
+      assetCache
+        .loadJson<BuildingsTrimMetaJson>('biomes/crozon_coast/buildings_trim_meta.json')
+        .catch(() => null),
+      assetCache
+        .loadTexture('biomes/crozon_coast/buildings_bd_albedo.webp', {
+          colorKind: 'srgb',
+          anisotropy: 4,
+          pin: true,
+        })
+        .catch(() => null),
+      assetCache
+        .loadTexture('biomes/crozon_coast/buildings_bd_normal.webp', {
+          colorKind: 'linear',
+          anisotropy: 4,
+          pin: true,
+        })
+        .catch(() => null),
+      assetCache
+        .loadTexture('biomes/crozon_coast/buildings_bd_emissive.webp', {
+          colorKind: 'srgb',
+          anisotropy: 4,
+          pin: true,
+        })
+        .catch(() => null),
+      assetCache
+        .loadTexture('biomes/crozon_coast/bd_markers_sheet.webp', {
+          colorKind: 'srgb',
+          anisotropy: 4,
+          pin: true,
+        })
+        .catch(() => null),
     ]);
 
     const world = new Hd2dWorldScene(
@@ -964,14 +1282,120 @@ export class Hd2dWorldScene {
       propsExtAtlasTex,
       propsExtNormalTex,
       fxSheetTex,
+      buildingsTrimMeta,
+      buildingsAlbedoTex,
+      buildingsNormalTex,
+      buildingsEmissiveTex,
+      markersTex,
       quality
     );
     await world.loadDynamicTokens();
     return world;
   }
 
+  private resolveTargetCamDist(isBoat: boolean, fx: number, fz: number): number {
+    if (isBoat) return 56;
+    for (let i = 0; i < this.monolithPoints.length; i++) {
+      const m = this.monolithPoints[i];
+      if (Math.hypot(fx - m.x, fz - m.z) < 22) {
+        return 50;
+      }
+    }
+    return 48;
+  }
+
+  private buildDoorDecals(): void {
+    if (!this.buildings3d || this.buildings3d.doorAnchors.length === 0) return;
+    const tex = makeDoorSpillTexture();
+    const geom = new THREE.PlaneGeometry(4.0, 2.2);
+    geom.rotateX(-Math.PI / 2);
+    this.disposables.push(tex, geom);
+
+    for (const d of this.buildings3d.doorAnchors) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        color: '#ffb658',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.position.set(d.x, d.y + 0.045, d.z);
+      mesh.renderOrder = 3;
+      this.scene.add(mesh);
+      this.doorDecalMats.push(mat);
+      this.disposables.push(mat);
+    }
+  }
+
+  private buildUniversalContactAo(npcCount: number): void {
+    if (!this.markersTex) return;
+
+    const staticAoEntries: Array<{ x: number; y: number; z: number; rx: number; rz: number }> = [];
+    for (const p of this.map.props) {
+      if (this.buildings3d && BUILDING_3D_IDS.has(p.propId)) continue;
+      if (SEA_PROP_IDS.has(p.propId) || SKIP_AO_PROPS.has(p.propId)) continue;
+      if (p.propId === 'spectral_cache' || p.propId === 'salvage_chest') continue;
+      const entry = this.getAtlasEntry(p.propId);
+      if (!entry) continue;
+      const solidR = SOLID_PROP_RADII[p.propId];
+      const baseW = solidR
+        ? solidR * 2.25
+        : Math.max(0.85, entry.sizeM[0] * 0.82 * p.scale);
+      if (baseW < 0.72) continue;
+      const depthScale = p.propId === 'beached_skiff' ? 0.58 : 0.72;
+      staticAoEntries.push({
+        x: p.x,
+        y: p.y + 0.032,
+        z: p.z,
+        rx: baseW,
+        rz: Math.max(0.75, baseW * depthScale),
+      });
+    }
+
+    const totalCount = staticAoEntries.length + 2 + npcCount; // hero + boat + NPCs
+    const aoGeom = makeMarkerCellGeom(3, 1, 4, 2, 0.006, { flat: true });
+    const aoMat = new THREE.MeshBasicMaterial({
+      map: this.markersTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const inst = new THREE.InstancedMesh(aoGeom, aoMat, totalCount);
+    inst.frustumCulled = false;
+    inst.renderOrder = 2;
+    inst.name = 'universal_contact_ao';
+
+    for (let i = 0; i < staticAoEntries.length; i++) {
+      const a = staticAoEntries[i];
+      this.tmpPos.set(a.x, a.y, a.z);
+      this.tmpScale.set(a.rx, 1, a.rz);
+      this.tmpMatrix.compose(this.tmpPos, new THREE.Quaternion(), this.tmpScale);
+      inst.setMatrixAt(i, this.tmpMatrix);
+    }
+
+    this.heroAoIndex = staticAoEntries.length;
+    this.boatAoIndex = staticAoEntries.length + 1;
+    this.npcAoStartIndex = staticAoEntries.length + 2;
+
+    // Zero dynamic slots until first update
+    this.tmpScale.set(0, 0, 0);
+    this.tmpMatrix.compose(this.tmpPos.set(0, -50, 0), new THREE.Quaternion(), this.tmpScale);
+    for (let i = staticAoEntries.length; i < totalCount; i++) {
+      inst.setMatrixAt(i, this.tmpMatrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+
+    this.scene.add(inst);
+    this.contactAoInstanced = inst;
+    this.disposables.push(aoGeom, aoMat);
+  }
+
   private buildSeaHazards(): void {
-    // Whirlpools from TMJ lights_fx + zone-filtered SEA_HAZARDS fallback
     const wpGeom = new THREE.PlaneGeometry(1, 1);
     wpGeom.rotateX(-Math.PI / 2);
     this.disposables.push(wpGeom);
@@ -1035,9 +1459,9 @@ export class Hd2dWorldScene {
       for (let layer = 0; layer < 4; layer++) {
         const mat = new THREE.MeshBasicMaterial({
           map: this.fogCardTex,
-          color: this.isPenHir ? '#86a2b4' : '#8ca5af',
+          color: this.isPenHir ? '#7d8a9c' : '#8ea3b0',
           transparent: true,
-          opacity: 0.36 - layer * 0.04,
+          opacity: 0.30 - layer * 0.04,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
@@ -1081,7 +1505,11 @@ export class Hd2dWorldScene {
   ): void {
     const staticProps = this.map.props.filter((p) => {
       if (SWAPPABLE_PROPS.has(p.propId)) return false;
-      const inBase = Boolean(this.propsAtlas[p.propId] && typeof this.propsAtlas[p.propId] !== 'string');
+      // Filter out 3D buildings so no building appears twice!
+      if (this.buildings3d && BUILDING_3D_IDS.has(p.propId)) return false;
+      const inBase = Boolean(
+        this.propsAtlas[p.propId] && typeof this.propsAtlas[p.propId] !== 'string'
+      );
       if (atlasKind === 'base') return inBase;
       if (inBase) return false;
       const extEntry = atlas[p.propId];
@@ -1126,11 +1554,11 @@ export class Hd2dWorldScene {
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
-    mat.customProgramCacheKey = () => 'hd2d-instanced-prop-v4';
+    mat.customProgramCacheKey = () => 'hd2d-instanced-prop-v5';
     mat.onBeforeCompile = makeCutoutAtlasShaderPatch(
       this.cutoutUniforms,
       false,
-      'hd2d-prop-color-v4'
+      'hd2d-prop-color-v5'
     );
 
     const depthMat = new THREE.MeshDepthMaterial({
@@ -1139,11 +1567,11 @@ export class Hd2dWorldScene {
       alphaTest: 0.5,
       side: THREE.DoubleSide,
     });
-    depthMat.customProgramCacheKey = () => 'hd2d-instanced-prop-depth-v4';
+    depthMat.customProgramCacheKey = () => 'hd2d-instanced-prop-depth-v5';
     depthMat.onBeforeCompile = makeCutoutAtlasShaderPatch(
       this.cutoutUniforms,
       true,
-      'hd2d-prop-depth-v4'
+      'hd2d-prop-depth-v5'
     );
 
     const inst = new THREE.InstancedMesh(geom, mat, count);
@@ -1218,11 +1646,11 @@ export class Hd2dWorldScene {
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
-    mat.customProgramCacheKey = () => 'hd2d-single-atlas-prop-v4';
+    mat.customProgramCacheKey = () => 'hd2d-single-atlas-prop-v5';
     mat.onBeforeCompile = makeCutoutAtlasShaderPatch(
       this.cutoutUniforms,
       false,
-      'hd2d-sprop-c-v4'
+      'hd2d-sprop-c-v5'
     );
 
     const depthMat = new THREE.MeshDepthMaterial({
@@ -1231,11 +1659,11 @@ export class Hd2dWorldScene {
       alphaTest: 0.5,
       side: THREE.DoubleSide,
     });
-    depthMat.customProgramCacheKey = () => 'hd2d-single-atlas-prop-depth-v4';
+    depthMat.customProgramCacheKey = () => 'hd2d-single-atlas-prop-depth-v5';
     depthMat.onBeforeCompile = makeCutoutAtlasShaderPatch(
       this.cutoutUniforms,
       true,
-      'hd2d-sprop-d-v4'
+      'hd2d-sprop-d-v5'
     );
 
     const mesh = new THREE.Mesh(geom, mat);
@@ -1278,13 +1706,13 @@ export class Hd2dWorldScene {
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
-    //flipY = false: build token quad with top row at v=0, bottom row at v=1
     const geom = new THREE.PlaneGeometry(1, 1);
     geom.translate(0, 0.5, 0);
     const uv = geom.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) {
-      uv.setY(i, 1.0 - uv.getY(i));
-    }
+    uv.setXY(0, 0, 0);
+    uv.setXY(1, 1, 0);
+    uv.setXY(2, 0, 1);
+    uv.setXY(3, 1, 1);
     uv.needsUpdate = true;
 
     const depthMat = new THREE.MeshDepthMaterial({
@@ -1350,7 +1778,6 @@ export class Hd2dWorldScene {
       return best;
     };
 
-    // 1. Dynamic swappable props (`cairn_intact`, `spectral_cache`, `salvage_chest`, `sea_buoy`)
     const intactEntry = this.getAtlasEntry('cairn_intact');
     const rubbleEntry = this.getAtlasEntry('cairn_rubble');
     if (intactEntry && rubbleEntry) {
@@ -1408,28 +1835,27 @@ export class Hd2dWorldScene {
       }
     }
 
-    // Subtle thin muted ring markers for unharvested forage nodes
-    const forageGeom = new THREE.RingGeometry(0.62, 0.70, 12);
-    forageGeom.rotateX(-Math.PI / 2);
-    this.disposables.push(forageGeom);
-
-    // Shared geometries for exit_zone beacon buoy & stele runic shimmer
-    const beaconOuterGeom = new THREE.RingGeometry(2.3, 2.65, 16);
-    beaconOuterGeom.rotateX(-Math.PI / 2);
-    const beaconInnerGeom = new THREE.RingGeometry(1.15, 1.45, 12);
-    beaconInnerGeom.rotateX(-Math.PI / 2);
-    const beaconDiamondGeom = new THREE.OctahedronGeometry(0.62, 0);
-    beaconDiamondGeom.scale(0.85, 1.5, 0.85);
-    const steleRingGeom = new THREE.RingGeometry(1.25, 1.45, 12);
-    steleRingGeom.rotateX(-Math.PI / 2);
-    const steleGlyphGeom = new THREE.PlaneGeometry(0.75, 1.1);
-    this.disposables.push(
-      beaconOuterGeom,
-      beaconInnerGeom,
-      beaconDiamondGeom,
-      steleRingGeom,
-      steleGlyphGeom
-    );
+    // Shared inked BD marker geometries (`bd_markers_sheet.webp`, top-left UVs)
+    const forageGeom = this.markersTex
+      ? makeMarkerCellGeom(0, 1, 4, 2, 0.01, { pivotBottom: true })
+      : new THREE.PlaneGeometry(0.9, 0.9);
+    const runeCyanGeom = this.markersTex
+      ? makeMarkerCellGeom(2, 0, 4, 2, 0.008, { flat: true })
+      : (() => {
+          const g = new THREE.RingGeometry(1.75, 1.88, 16);
+          g.rotateX(-Math.PI / 2);
+          return g;
+        })();
+    const runeBossGeom = this.markersTex
+      ? makeMarkerCellGeom(3, 0, 4, 2, 0.008, { flat: true })
+      : runeCyanGeom.clone();
+    const exitBuoyGeom = this.markersTex
+      ? makeMarkerCellGeom(2, 1, 4, 2, 0.008, { pivotBottom: true })
+      : new THREE.PlaneGeometry(1.8, 2.2);
+    const steleGlyphGeom = this.markersTex
+      ? makeMarkerCellGeom(1, 1, 4, 2, 0.01)
+      : new THREE.PlaneGeometry(0.75, 1.1);
+    this.disposables.push(forageGeom, runeCyanGeom, runeBossGeom, exitBuoyGeom, steleGlyphGeom);
 
     const pickGeom = new THREE.CylinderGeometry(1.8, 1.8, 4.4, 8);
     pickGeom.translate(0, 2.2, 0);
@@ -1465,7 +1891,6 @@ export class Hd2dWorldScene {
       if (o.type === 'npc' && typeof o.properties.npcId === 'string') {
         const npcId = o.properties.npcId as NpcId;
         const prof = NPC_PROFILES[npcId];
-        // Avoid duplicating katell_hearth + katell at exact same coord
         if (this.pickTargets.some((t) => t.kind === 'npc' && t.npcId === npcId)) continue;
         addPick({
           id: `npc:${npcId}`,
@@ -1495,45 +1920,42 @@ export class Hd2dWorldScene {
         const beaconGroup = new THREE.Group();
         beaconGroup.position.set(o.x, SEA_LEVEL_Y + 0.16, o.z);
 
-        const outerMat = new THREE.MeshBasicMaterial({
-          color: '#f2b84b',
-          transparent: true,
-          opacity: 0.72,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
-        const innerMat = new THREE.MeshBasicMaterial({
-          color: '#5bf2eb',
+        const ringMat = new THREE.MeshBasicMaterial({
+          map: this.markersTex ?? undefined,
+          color: this.markersTex ? '#f2d38a' : '#f2b84b',
           transparent: true,
           opacity: 0.78,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
-        const diamondMat = new THREE.MeshBasicMaterial({
-          color: '#ffd278',
+        const runeRing = new THREE.Mesh(runeCyanGeom, ringMat);
+        runeRing.scale.setScalar(5.0);
+        runeRing.renderOrder = 7;
+
+        const buoyMat = new THREE.MeshBasicMaterial({
+          map: this.markersTex ?? undefined,
+          color: this.markersTex ? '#ffffff' : '#ffd278',
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.96,
           depthWrite: false,
+          side: THREE.DoubleSide,
         });
-        const outerRing = new THREE.Mesh(beaconOuterGeom, outerMat);
-        outerRing.renderOrder = 7;
-        const innerRing = new THREE.Mesh(beaconInnerGeom, innerMat);
-        innerRing.position.y = 0.04;
-        innerRing.renderOrder = 7;
-        const diamond = new THREE.Mesh(beaconDiamondGeom, diamondMat);
-        diamond.position.y = 2.05;
-        diamond.renderOrder = 9;
-        beaconGroup.add(outerRing, innerRing, diamond);
+        const buoyQuad = new THREE.Mesh(exitBuoyGeom, buoyMat);
+        buoyQuad.scale.set(2.4, 2.8, 1);
+        buoyQuad.rotation.x = TILT_RAD;
+        buoyQuad.position.y = 0.08;
+        buoyQuad.renderOrder = 9;
+
+        beaconGroup.add(runeRing, buoyQuad);
         this.scene.add(beaconGroup);
         this.exitBeaconGroups.push({
           group: beaconGroup,
-          outerRing,
-          innerRing,
-          diamond,
+          runeRing,
+          buoyQuad,
           baseY: SEA_LEVEL_Y + 0.16,
           phase: (o.x * 0.11 + o.z * 0.07) % (Math.PI * 2),
         });
-        this.disposables.push(outerMat, innerMat, diamondMat);
+        this.disposables.push(ringMat, buoyMat);
 
         addPick({
           id: `exit_zone:${o.name}`,
@@ -1551,29 +1973,31 @@ export class Hd2dWorldScene {
         const steleId = String(o.properties.steleId ?? o.name) as LoreSteleId;
         const steleDef = LORE_STELES.find((st) => st.id === steleId);
         const sRingMat = new THREE.MeshBasicMaterial({
-          color: '#5bf2eb',
+          map: this.markersTex ?? undefined,
+          color: this.markersTex ? '#bdf7f2' : '#5bf2eb',
           transparent: true,
-          opacity: 0.52,
+          opacity: 0.62,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
-        const sRing = new THREE.Mesh(steleRingGeom, sRingMat);
-        sRing.position.set(o.x, y + 0.11, o.z);
+        const sRing = new THREE.Mesh(runeCyanGeom, sRingMat);
+        sRing.position.set(o.x, y + 0.09, o.z);
+        sRing.scale.setScalar(2.75);
         sRing.renderOrder = 6;
         this.scene.add(sRing);
 
         const sGlyphMat = new THREE.MeshBasicMaterial({
-          color: '#7bf7f0',
+          map: this.markersTex ?? undefined,
+          color: this.markersTex ? '#d4fffc' : '#7bf7f0',
           transparent: true,
-          opacity: 0.55,
+          opacity: 0.68,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
         const sGlyph = new THREE.Mesh(steleGlyphGeom, sGlyphMat);
-        sGlyph.position.set(o.x, y + 2.35, o.z);
-        sGlyph.rotation.z = Math.PI / 4;
-        sGlyph.rotation.x = TILT_RAD * 0.4;
-        sGlyph.scale.set(0.45, 0.45, 1);
+        sGlyph.position.set(o.x, y + 2.55, o.z);
+        sGlyph.rotation.x = TILT_RAD;
+        sGlyph.scale.set(0.75, 0.75, 1);
         sGlyph.renderOrder = 9;
         this.scene.add(sGlyph);
         this.steleMarkers.push({
@@ -1582,7 +2006,7 @@ export class Hd2dWorldScene {
           ringMat: sRingMat,
           glyph: sGlyph,
           glyphMat: sGlyphMat,
-          baseY: y + 2.35,
+          baseY: y + 2.55,
           phase: (o.x * 0.19 + o.z * 0.13) % (Math.PI * 2),
         });
         this.disposables.push(sRingMat, sGlyphMat);
@@ -1614,15 +2038,18 @@ export class Hd2dWorldScene {
         const forageId = resolveCanonicalForageId(o.name);
         const def = zoneForageNodes.find((f) => f.id === forageId);
         const mMat = new THREE.MeshBasicMaterial({
-          color: '#88c9b8',
+          map: this.markersTex ?? undefined,
+          color: this.markersTex ? '#ffffff' : '#88c9b8',
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.92,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
         const marker = new THREE.Mesh(forageGeom, mMat);
         marker.position.set(o.x, y + 0.08, o.z);
-        marker.renderOrder = 4;
+        marker.rotation.x = TILT_RAD;
+        marker.scale.set(1.15, 1.35, 1);
+        marker.renderOrder = 5;
         this.scene.add(marker);
         this.forageMarkers.set(forageId, marker);
         this.disposables.push(mMat);
@@ -1769,10 +2196,7 @@ export class Hd2dWorldScene {
       runtimeState.boat.y = SEA_LEVEL_Y;
     }
 
-    // Subtle thin rune marker ring on encounter/ritual spots
-    const runeDiscGeom = new THREE.RingGeometry(1.75, 1.88, 16);
-    runeDiscGeom.rotateX(-Math.PI / 2);
-    this.disposables.push(runeDiscGeom);
+    // Inked BD ground runes on encounter/ritual spots (`ground_rune_cyan` / `ground_rune_boss`)
     for (const t of this.pickTargets) {
       if (t.kind === 'encounter' || t.kind === 'plate') {
         const site = t.encounterId ? getEncounterSiteById(t.encounterId) : undefined;
@@ -1781,24 +2205,25 @@ export class Hd2dWorldScene {
           site?.tier === 'boss' ||
           site?.tier === 'shrine';
         const rMat = new THREE.MeshBasicMaterial({
-          color: isBoss ? '#d97648' : '#74b8b4',
+          map: this.markersTex ?? undefined,
+          color: this.markersTex ? '#ffffff' : isBoss ? '#d97648' : '#74b8b4',
           transparent: true,
-          opacity: 0.44,
+          opacity: isBoss ? 0.84 : 0.68,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
-        const disc = new THREE.Mesh(runeDiscGeom, rMat);
-        disc.position.set(t.x, t.y + 0.1, t.z);
-        disc.scale.setScalar(isBoss ? 1.35 : 1.0);
+        const disc = new THREE.Mesh(isBoss ? runeBossGeom : runeCyanGeom, rMat);
+        disc.position.set(t.x, t.y + 0.08, t.z);
+        disc.scale.setScalar(isBoss ? 4.6 : 3.6);
         disc.renderOrder = 4;
         this.scene.add(disc);
+        this.encounterRuneMeshes.push(disc);
         this.disposables.push(rMat);
       }
     }
   }
 
   private async loadDynamicTokens(): Promise<void> {
-    // Derive zone NPCs strictly from map.gameplayObjects (zero hardcoded Crozon list!)
     const npcPicks = this.pickTargets.filter(
       (t): t is WorldPickTarget & { npcId: NpcId } => t.kind === 'npc' && Boolean(t.npcId)
     );
@@ -1814,9 +2239,12 @@ export class Hd2dWorldScene {
 
     if (this.disposed) return;
 
-    const livingNpcRefs: LivingNpcRef[] = [];
+    // Build universal contact AO InstancedMesh sized for static props + hero + boat + NPCs
+    this.buildUniversalContactAo(npcPicks.length);
 
-    // Spawn all outdoor NPCs present in this TMJ map with live roast-available badge sprites
+    const livingNpcRefs: LivingNpcRef[] = [];
+    const hideUi = this.uiPhase === 'title' || this.uiPhase === 'class_select';
+
     for (let i = 0; i < npcPicks.length; i++) {
       const pick = npcPicks[i];
       const tex = npcTexList[i];
@@ -1825,28 +2253,43 @@ export class Hd2dWorldScene {
       const actor = this.createTokenActor(tex, pick.x, pick.y, pick.z, 1.75, 2.35, true);
       actor.mesh.name = `npc_token_${pick.npcId}`;
 
-      const readyTex = makeNpcGlyphTexture('!', '#f4bf54');
-      const doneTex = makeNpcGlyphTexture('…', '#7cd9d4');
-      const bMat = new THREE.SpriteMaterial({
-        map: readyTex,
-        transparent: true,
-        depthWrite: false,
-      });
-      const badge = new THREE.Sprite(bMat);
-      badge.scale.set(1.05, 1.05, 1);
-      badge.position.set(pick.x, pick.y + 3.05, pick.z);
-      badge.renderOrder = 9;
-      this.scene.add(badge);
-      this.disposables.push(readyTex, doneTex, bMat);
+      let badgeMesh: THREE.Mesh;
+      if (this.markersTex && this.npcReadyGeom) {
+        const bMat = new THREE.MeshBasicMaterial({
+          map: this.markersTex,
+          transparent: true,
+          opacity: 0.96,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        badgeMesh = new THREE.Mesh(this.npcReadyGeom, bMat);
+        this.disposables.push(bMat);
+      } else {
+        const bGeom = new THREE.PlaneGeometry(0.9, 0.9);
+        const bMat = new THREE.MeshBasicMaterial({
+          color: '#f4bf54',
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        badgeMesh = new THREE.Mesh(bGeom, bMat);
+        this.disposables.push(bGeom, bMat);
+      }
+      badgeMesh.scale.set(0.98, 0.98, 1);
+      badgeMesh.rotation.x = TILT_RAD;
+      badgeMesh.position.set(pick.x, pick.y + 3.05, pick.z);
+      badgeMesh.visible = !hideUi;
+      badgeMesh.renderOrder = 9;
+      this.scene.add(badgeMesh);
 
       const nv: NpcVisualEntry = {
         npcId: pick.npcId,
         actor,
-        badgeSprite: badge,
-        badgeReadyTex: readyTex,
-        badgeDoneTex: doneTex,
-        badgeActiveTex: 'ready',
+        badgeMesh,
+        badgeActiveState: 'ready',
         pickTarget: pick,
+        aoIndex: this.npcAoStartIndex >= 0 ? this.npcAoStartIndex + livingNpcRefs.length : -1,
         x: pick.x,
         z: pick.z,
         y: pick.y,
@@ -1855,7 +2298,7 @@ export class Hd2dWorldScene {
       livingNpcRefs.push({
         npcId: pick.npcId,
         actor: nv.actor,
-        badgeSprite: badge,
+        badgeObject: badgeMesh,
         pickTarget: pick,
         x: pick.x,
         y: pick.y,
@@ -1864,6 +2307,14 @@ export class Hd2dWorldScene {
     }
 
     this.livingActors.registerNpcs(livingNpcRefs);
+  }
+
+  public setUiMode(phase: ScreenPhase): void {
+    this.uiPhase = phase;
+  }
+
+  public syncEnvironment(renderer: THREE.WebGLRenderer, elapsedSec: number): void {
+    this.atmosphereFx.syncEnvironment(renderer, elapsedSec);
   }
 
   public notifyThunder(): void {
@@ -1930,6 +2381,8 @@ export class Hd2dWorldScene {
 
   public update(dt: number, elapsedSec: number, activePromptTargetId: string | null): void {
     const store = useGameStore.getState();
+    this.uiPhase = store.screenPhase;
+    const hideUiMarkers = this.uiPhase === 'title' || this.uiPhase === 'class_select';
     const isBoat = store.mode === 'EXPLORATION_BOAT';
     const veilNorm = Math.max(0, Math.min(1, store.veilPressure / 100));
     const oilRatio = store.lanternOn ? Math.max(0, Math.min(1, store.lanternOil / 100)) : 0;
@@ -1939,7 +2392,13 @@ export class Hd2dWorldScene {
     const focusZ = isBoat ? runtimeState.boat.z : runtimeState.player.z;
     const focusY = isBoat ? SEA_LEVEL_Y + 0.5 : runtimeState.player.y;
 
-    // 1. Live day/night cycle, weather lighting, rain, mist, horizon, fires, windows, smoke, beams & surf
+    // 1. Live lantern world pos (real swinging boat prow flame when rowing!)
+    const hasBoatLantern = isBoat && this.livingActors.getBoatLanternWorldPos(this.tmpLanternPos);
+    if (!hasBoatLantern) {
+      this.tmpLanternPos.set(focusX, focusY + (isBoat ? 2.4 : 2.15), focusZ + 0.7);
+    }
+
+    // 2. Live day/night cycle, weather lighting, PMREM-ready state, GPU rain, mist, smoke, embers
     const atmo = this.atmosphereFx.update(
       dt,
       elapsedSec,
@@ -1948,10 +2407,39 @@ export class Hd2dWorldScene {
       this.camTarget.z,
       veilNorm,
       oilRatio,
-      store.havreUpgrades.lighthouseLit
+      store.havreUpgrades.lighthouseLit,
+      this.tmpLanternPos
     );
+    this.tmpFogColor.set(atmo.fogColorHex);
+    const fog = this.scene.fog as THREE.FogExp2;
+    const effectiveWaveScale = this.seaMat.uniforms.uWaveScale.value as number;
+    const wpUniforms = this.seaMat.uniforms.uWhirlpools.value as THREE.Vector4[];
 
-    // 2. Push live wind & hero occlusion uniforms to instanced cutout props
+    // 3. Find NPC focus target for dual Bayer occlusion (dialogue target OR closest NPC within 10m)
+    let hasNpcFocus = false;
+    if (!isBoat) {
+      if (store.activeNpcId) {
+        const nv = this.npcVisuals.find((n) => n.npcId === store.activeNpcId);
+        if (nv) {
+          this.tmpNpcFocusVec.set(nv.x, nv.y, nv.z);
+          hasNpcFocus = true;
+        }
+      }
+      if (!hasNpcFocus) {
+        let bestD = 10.5;
+        for (let i = 0; i < this.npcVisuals.length; i++) {
+          const nv = this.npcVisuals[i];
+          const d = Math.hypot(nv.x - runtimeState.player.x, nv.z - runtimeState.player.z);
+          if (d < bestD) {
+            bestD = d;
+            this.tmpNpcFocusVec.set(nv.x, nv.y, nv.z);
+            hasNpcFocus = true;
+          }
+        }
+      }
+    }
+
+    // Push live wind + dual hero/NPC occlusion uniforms to props & 3D buildings
     this.windStrengthUniform.value = atmo.windStrength;
     this.heroPosUniform.value.set(
       runtimeState.player.x,
@@ -1959,11 +2447,77 @@ export class Hd2dWorldScene {
       runtimeState.player.z
     );
     this.heroOccludeActiveUniform.value = isBoat ? 0.0 : 1.0;
+    this.npcFocusPosUniform.value.copy(this.tmpNpcFocusVec);
+    this.npcOccludeActiveUniform.value = hasNpcFocus ? 1.0 : 0.0;
 
-    // 3. Living hero directional sprite, waterline-anchored boat, NPC craft/strolls, seagulls & sea shadows
-    this.livingActors.update(dt, elapsedSec, isBoat, atmo);
+    if (this.buildings3d) {
+      this.buildings3d.update({
+        windowGlow: atmo.windowGlow,
+        heroPos: this.heroPosUniform.value,
+        heroOccludeActive: !isBoat,
+        npcFocusPos: hasNpcFocus ? this.tmpNpcFocusVec : null,
+        fogColor: this.tmpFogColor,
+        fogDensity: fog.density,
+        fogHeightFalloff: atmo.fogHeightFalloff,
+        fogHeightBase: 0,
+      });
+    }
 
-    // 4. Boat wake chevrons
+    // Warm golden doorway spill ground decals beneath 3D building doorAnchors
+    const spillOp = Math.max(0, (atmo.windowGlow - 0.22) / 0.78) * 0.27;
+    for (let i = 0; i < this.doorDecalMats.length; i++) {
+      this.doorDecalMats[i].opacity = spillOp;
+    }
+
+    // 4. Living hero, composite rigged boat, NPC strolls/craft, gulls & sea shadows
+    this.livingActors.update(dt, elapsedSec, isBoat, atmo, effectiveWaveScale, wpUniforms);
+
+    // Sync dynamic contact AO slots (hero, boat, strolling NPCs)
+    if (this.contactAoInstanced) {
+      if (this.heroAoIndex >= 0) {
+        if (isBoat) {
+          this.tmpMatrix.compose(this.tmpPos.set(0, -50, 0), this.tmpIdentityQuat, this.tmpScale.set(0, 0, 0));
+        } else {
+          this.tmpMatrix.compose(
+            this.tmpPos.set(runtimeState.player.x, runtimeState.player.y + 0.035, runtimeState.player.z),
+            this.tmpIdentityQuat,
+            this.tmpScale.set(1.85, 1.35, 1)
+          );
+        }
+        this.contactAoInstanced.setMatrixAt(this.heroAoIndex, this.tmpMatrix);
+      }
+      if (this.boatAoIndex >= 0) {
+        const b = runtimeState.boat;
+        const bWave = sampleSeaWaveY(b.x, b.z, elapsedSec, effectiveWaveScale, this.map, wpUniforms);
+        this.tmpMatrix.compose(
+          this.tmpPos.set(b.x, SEA_LEVEL_Y + bWave + 0.04, b.z),
+          this.tmpIdentityQuat,
+          this.tmpScale.set(4.5, 2.3, 1)
+        );
+        this.contactAoInstanced.setMatrixAt(this.boatAoIndex, this.tmpMatrix);
+      }
+      const npcCoords = this.livingActors.getNpcPositions();
+      for (let i = 0; i < npcCoords.length; i++) {
+        const nc = npcCoords[i];
+        const nv = this.npcVisuals[i];
+        if (nv) {
+          nv.x = nc.x;
+          nv.y = nc.y;
+          nv.z = nc.z;
+          if (nv.aoIndex >= 0) {
+            this.tmpMatrix.compose(
+              this.tmpPos.set(nc.x, nc.y + 0.035, nc.z),
+              this.tmpIdentityQuat,
+              this.tmpScale.set(1.75, 1.28, 1)
+            );
+            this.contactAoInstanced.setMatrixAt(nv.aoIndex, this.tmpMatrix);
+          }
+        }
+      }
+      this.contactAoInstanced.instanceMatrix.needsUpdate = true;
+    }
+
+    // 5. Boat wake chevrons raised above wave crest (`+0.16`, zero z-fighting!)
     if (isBoat) {
       const b = runtimeState.boat;
       const speed = Math.hypot(b.vx, b.vz);
@@ -1991,21 +2545,24 @@ export class Hd2dWorldScene {
         w.mesh.visible = false;
         continue;
       }
-      w.mesh.position.set(w.x, SEA_LEVEL_Y + 0.10, w.z);
+      const wWave = sampleSeaWaveY(w.x, w.z, elapsedSec, effectiveWaveScale, this.map, wpUniforms);
+      w.mesh.position.set(w.x, SEA_LEVEL_Y + wWave + 0.16, w.z);
       w.mesh.rotation.y = w.yaw;
       const spread = 0.85 + (1.0 - w.life) * 1.35;
       w.mesh.scale.set(spread, 1, spread);
-      w.mat.opacity = w.life * w.life * 0.62;
+      w.mat.opacity = w.life * w.life * (0.58 - atmo.nightFactor * 0.18);
     }
 
-    // 5. Hero / Prow Lantern dynamic light scaled by `lanternOil` & nightFactor
+    // 6. P0-4 Physical heroLantern (`decay = 2.0`, daytime floor `0.08`, distance `15m`)
     const flicker = 1.0 + Math.sin(elapsedSec * 7.3) * 0.06 + Math.cos(elapsedSec * 12.1) * 0.03;
-    const nightBoost = 0.52 + atmo.nightFactor * 0.88;
-    this.heroLantern.position.set(focusX, focusY + (isBoat ? 2.6 : 2.3), focusZ + 0.8);
-    this.heroLantern.intensity = oilRatio > 0 ? (1.5 + oilRatio * 2.8) * nightBoost * flicker : 0;
-    this.heroLantern.distance = 8 + oilRatio * 20;
+    const heroDayNight = 0.08 + atmo.nightFactor * 1.15;
+    this.heroLantern.position.copy(this.tmpLanternPos);
+    this.heroLantern.color.set(atmo.nightFactor > 0.35 ? '#ffaa44' : '#ffbe6b');
+    this.heroLantern.intensity =
+      oilRatio > 0 ? (3.6 + oilRatio * 3.8) * heroDayNight * flicker : 0;
+    this.heroLantern.distance = 15;
 
-    // 6. Assign pooled dynamic PointLights to 8 nearest TMJ lights_fx (modulated by day/night glow)
+    // 7. Assign pooled dynamic PointLights (`decay = 2.0`, daytime floor `0.08`)
     this.updatePooledLights(
       focusX,
       focusZ,
@@ -2014,14 +2571,39 @@ export class Hd2dWorldScene {
       atmo.windowGlow
     );
 
-    // 7. Sea shader time & lantern glint, whirlpool rotation & zone-linked drifting fog-bank hazards
+    // 8. Sea shader uniforms (strictly 0.0 in daylight; smooth dusk/night reflection gate)
     this.seaMat.uniforms.uTime.value = elapsedSec;
-    this.seaMat.uniforms.uLanternPos.value.copy(this.heroLantern.position);
-    this.seaMat.uniforms.uLanternIntensity.value = oilRatio * flicker * (0.45 + atmo.windowGlow * 0.95);
+    this.seaMat.uniforms.uLanternPos.value.copy(this.tmpLanternPos);
+    const duskGlowGate = THREE.MathUtils.smoothstep(atmo.windowGlow, 0.18, 0.75);
+    this.seaMat.uniforms.uLanternIntensity.value = oilRatio * flicker * duskGlowGate * 0.72;
+
+    const beaconUniforms = this.seaMat.uniforms.uBeacons.value as THREE.Vector4[];
+    for (let k = 0; k < 4; k++) beaconUniforms[k].set(0, 0, 0, 0);
+    if (duskGlowGate > 0.01) {
+      let bIdx = 0;
+      const sorted = this.waterBeaconCandidates
+        .map((c) => ({ c, d2: (c.x - focusX) ** 2 + (c.z - focusZ) ** 2 }))
+        .sort((a, b) => a.d2 - b.d2);
+      for (let i = 0; i < sorted.length && bIdx < 4; i++) {
+        const s = sorted[i];
+        if (s.d2 > 80 * 80) break;
+        const elev = this.map.getTileElevation(s.c.x, s.c.z);
+        const by = elev === 0 ? SEA_LEVEL_Y + 2.8 : getElevationHeightM(elev) + 2.2;
+        beaconUniforms[bIdx].set(
+          s.c.x,
+          by,
+          s.c.z,
+          Math.min(0.95, s.c.intensity * duskGlowGate * 0.65)
+        );
+        bIdx += 1;
+      }
+    }
 
     for (let i = 0; i < this.whirlpoolMeshes.length; i++) {
       const wp = this.whirlpoolMeshes[i];
       wp.mat.uniforms.uTime.value = elapsedSec;
+      wp.mat.uniforms.uFogColor.value.copy(this.tmpFogColor);
+      wp.mat.uniforms.uNightFactor.value = atmo.nightFactor;
       wp.mesh.rotation.y += dt * 0.55 * wp.spinDir;
     }
 
@@ -2038,25 +2620,29 @@ export class Hd2dWorldScene {
       const dHero = Math.hypot(fc.mesh.position.x - focusX, fc.mesh.position.z - focusZ);
       const lanternClear = (1.0 - Math.min(1, dHero / 20)) * oilRatio * 0.18;
       const mat = fc.mesh.material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.max(0.08, 0.28 + veilNorm * 0.14 - lanternClear);
+      // Tint fog cards strictly by live fogColorTmp & damp at night so they never glow cyan
+      mat.color.copy(this.tmpFogColor);
+      mat.opacity = Math.max(
+        0.06,
+        (0.24 + veilNorm * 0.14 - lanternClear) * (1.0 - atmo.nightFactor * 0.35)
+      );
     }
 
-    // 8. NPC roast-duel-available badge sync (positions & animations handled by WorldLivingActors)
+    // 9. NPC BD badges (hidden completely on title & class_select!)
     for (let i = 0; i < this.npcVisuals.length; i++) {
       const nv = this.npcVisuals[i];
+      nv.badgeMesh.visible = !hideUiMarkers;
+      if (hideUiMarkers) continue;
       const npcState = store.npcs[nv.npcId];
       const ready = npcState ? npcState.lastDuelCycle !== store.expeditionCycle : false;
       const wantKey = ready ? 'ready' : 'done';
-      if (nv.badgeActiveTex !== wantKey) {
-        nv.badgeActiveTex = wantKey;
-        (nv.badgeSprite.material as THREE.SpriteMaterial).map = ready
-          ? nv.badgeReadyTex
-          : nv.badgeDoneTex;
-        (nv.badgeSprite.material as THREE.SpriteMaterial).needsUpdate = true;
+      if (nv.badgeActiveState !== wantKey && this.npcReadyGeom && this.npcDoneGeom) {
+        nv.badgeActiveState = wantKey;
+        nv.badgeMesh.geometry = ready ? this.npcReadyGeom : this.npcDoneGeom;
       }
     }
 
-    // 9. Dynamic swappable props (all zone cairns, spectral caches, salvage chests, sea buoys, forage, beacons, steles)
+    // 10. Dynamic swappable props & inked markers (hidden during title & class_select)
     for (let i = 0; i < this.cairnActors.length; i++) {
       const entry = this.cairnActors[i];
       if (!entry.isRubble && store.unlockedSecretIds.includes(entry.secretId)) {
@@ -2085,63 +2671,80 @@ export class Hd2dWorldScene {
       buoy.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 1.9 + 1.1 + i) * 0.18;
       buoy.mesh.rotation.z = Math.sin(elapsedSec * 1.5 + i) * 0.09;
     }
+
     for (let i = 0; i < this.exitBeaconGroups.length; i++) {
       const bg = this.exitBeaconGroups[i];
+      bg.group.visible = !hideUiMarkers;
+      if (hideUiMarkers) continue;
       const bob = Math.sin(elapsedSec * 2.0 + bg.phase) * 0.14;
       bg.group.position.y = bg.baseY + bob;
-      bg.outerRing.rotation.z = elapsedSec * 0.45;
-      bg.outerRing.scale.setScalar(1.0 + Math.sin(elapsedSec * 2.4 + bg.phase) * 0.08);
-      bg.innerRing.rotation.z = -elapsedSec * 0.72;
-      bg.innerRing.scale.setScalar(1.0 + Math.cos(elapsedSec * 3.1 + bg.phase) * 0.1);
-      bg.diamond.rotation.y = elapsedSec * 1.1;
-      bg.diamond.position.y = 2.05 + Math.sin(elapsedSec * 2.7 + bg.phase) * 0.2;
+      bg.runeRing.rotation.y = elapsedSec * 0.35;
+      bg.runeRing.scale.setScalar(4.8 + Math.sin(elapsedSec * 2.4 + bg.phase) * 0.32);
+      bg.buoyQuad.rotation.z = Math.sin(elapsedSec * 1.6 + bg.phase) * 0.07;
     }
     for (let i = 0; i < this.steleMarkers.length; i++) {
       const sm = this.steleMarkers[i];
+      sm.ring.visible = !hideUiMarkers;
+      sm.glyph.visible = !hideUiMarkers;
+      if (hideUiMarkers) continue;
       const read = store.readSteles.includes(sm.steleId);
-      const pulse = 0.75 + Math.sin(elapsedSec * 2.6 + sm.phase) * 0.25;
-      sm.ring.rotation.z = elapsedSec * 0.28;
-      sm.ringMat.opacity = read ? 0.20 : 0.48 * pulse;
+      const pulse = 0.78 + Math.sin(elapsedSec * 2.6 + sm.phase) * 0.22;
+      sm.ring.rotation.y = elapsedSec * 0.25;
+      sm.ringMat.opacity = read ? 0.24 : 0.62 * pulse;
       sm.glyph.position.y = sm.baseY + Math.sin(elapsedSec * 2.1 + sm.phase) * 0.14;
-      sm.glyph.rotation.y = elapsedSec * 0.8;
-      sm.glyphMat.opacity = read ? 0.16 : 0.58 * pulse;
+      sm.glyphMat.opacity = read ? 0.22 : 0.72 * pulse;
+    }
+    for (let i = 0; i < this.encounterRuneMeshes.length; i++) {
+      const em = this.encounterRuneMeshes[i];
+      em.visible = !hideUiMarkers;
+      if (!hideUiMarkers) {
+        em.rotation.y = elapsedSec * 0.18 + i * 0.7;
+      }
     }
     this.forageMarkers.forEach((mesh, id) => {
       const harvested = store.harvestedForageIds.includes(id);
-      mesh.visible = !harvested;
-      if (!harvested) {
-        const s = 0.92 + Math.sin(elapsedSec * 3.2) * 0.12;
-        mesh.scale.set(s, 1, s);
+      mesh.visible = !hideUiMarkers && !harvested;
+      if (mesh.visible) {
+        mesh.rotation.z = Math.sin(elapsedSec * 2.4) * 0.06;
       }
     });
 
-    // 10. Contextual angular highlight ring (hover OR nearest [E] target)
-    const ringTargetId = this.hoveredTargetId ?? activePromptTargetId;
+    // 11. Contextual inked diamond chevron & rune ring (hidden on title & class_select)
+    const ringTargetId = hideUiMarkers ? null : this.hoveredTargetId ?? activePromptTargetId;
     const rt = ringTargetId ? this.pickTargets.find((t) => t.id === ringTargetId) : null;
     if (rt) {
       this.interactRing.visible = true;
-      this.interactRing.position.set(rt.x, rt.y + 0.14, rt.z);
-      const pulse = 1.0 + Math.sin(elapsedSec * 5.0) * 0.08;
+      this.interactRing.position.set(rt.x, rt.y + 0.12, rt.z);
+      const pulse = 1.0 + Math.sin(elapsedSec * 5.0) * 0.07;
       const baseR =
         rt.kind === 'exit_zone'
-          ? 2.8
+          ? 5.2
           : rt.kind === 'encounter' || rt.kind === 'plate'
-            ? 2.1
-            : 1.3;
+            ? 3.8
+            : 2.5;
       this.interactRing.scale.setScalar(baseR * pulse);
-      this.interactRing.rotation.y = elapsedSec * 0.9;
+      this.interactRing.rotation.y = elapsedSec * 0.85;
       (this.interactRing.material as THREE.MeshBasicMaterial).color.set(
         rt.kind === 'encounter'
-          ? '#d98448'
+          ? '#e88e52'
           : rt.kind === 'secret' || rt.kind === 'vista' || rt.kind === 'stele'
-            ? '#69c2be'
-            : '#d8b264'
+            ? '#8ce8e2'
+            : '#f2cb72'
       );
+
+      this.interactChevron.visible = true;
+      this.interactChevron.position.set(
+        rt.x,
+        rt.y + (rt.kind === 'npc' ? 4.15 : 2.65) + Math.sin(elapsedSec * 4.2) * 0.18,
+        rt.z
+      );
+      this.interactChevron.scale.setScalar(0.95 + Math.sin(elapsedSec * 4.2) * 0.08);
     } else {
       this.interactRing.visible = false;
+      this.interactChevron.visible = false;
     }
 
-    // 11. Angular 12-sided overworld [R] spell shockwave ring
+    // 12. Angular 12-sided overworld [R] spell shockwave ring
     if (runtimeState.overworldSpellPulseTimer > 0) {
       runtimeState.overworldSpellPulseTimer = Math.max(
         0,
@@ -2171,8 +2774,9 @@ export class Hd2dWorldScene {
       this.spellRing.visible = false;
     }
 
-    // 12. Narrow-FOV oblique HD-2D camera follow (NO pointer-lock!)
-    const dist = isBoat ? 50 : 44;
+    // 13. Open oblique HD-2D camera follow: 48m foot / 50m monoliths & fanal / 56m boat
+    const desiredDist = this.resolveTargetCamDist(isBoat, focusX, focusZ);
+    this.camDist += (desiredDist - this.camDist) * Math.min(1, dt * 3.0);
     const targetZ = focusZ - (isBoat ? 0 : 2.0);
     this.camTarget.x += (focusX - this.camTarget.x) * Math.min(1, dt * 6.5);
     this.camTarget.y += (focusY + 1.15 - this.camTarget.y) * Math.min(1, dt * 5.0);
@@ -2185,8 +2789,8 @@ export class Hd2dWorldScene {
 
     this.camDesiredPos.set(
       this.camTarget.x + sx,
-      this.camTarget.y + Math.sin(CAMERA_PITCH_RAD) * dist + sy,
-      this.camTarget.z + Math.cos(CAMERA_PITCH_RAD) * dist
+      this.camTarget.y + Math.sin(CAMERA_PITCH_RAD) * this.camDist + sy,
+      this.camTarget.z + Math.cos(CAMERA_PITCH_RAD) * this.camDist
     );
     this.camera.position.lerp(this.camDesiredPos, Math.min(1, dt * 8.0));
     this.camera.lookAt(this.camTarget);
@@ -2223,7 +2827,8 @@ export class Hd2dWorldScene {
       this.lightBestIdx[insertAt] = i;
     }
 
-    const lampDayNightMult = 0.42 + windowGlow * 1.18;
+    // Physical decay = 2.0 with subtle daytime floor 0.08 and warm golden night pools
+    const lampDayNightMult = 0.08 + windowGlow * 1.25;
     for (let i = 0; i < kMax; i++) {
       const slot = this.pooledLights[i];
       const candIdx = this.lightBestIdx[i];
@@ -2240,17 +2845,20 @@ export class Hd2dWorldScene {
       const elev = this.map.getTileElevation(src.x, src.z);
       const baseY =
         elev === 0 || src.name === 'buoy_lantern'
-          ? SEA_LEVEL_Y + 3.2
-          : getElevationHeightM(elev) + 2.6;
+          ? SEA_LEVEL_Y + 3.0
+          : getElevationHeightM(elev) + 2.45;
       slot.light.position.set(src.x, baseY, src.z);
       slot.light.color.set(src.color);
       const isFanal = src.name === 'fanal_beacon_fire' || src.name === 'fanal_nolwenn_fire';
-      const bonus = isFanal && lighthouseLit ? 1.65 : 1.0;
-      const kindMult = src.kind === 'rune' ? 0.85 + windowGlow * 0.55 : lampDayNightMult;
+      const basePower = isFanal && lighthouseLit ? 12.5 : 8.2;
+      const kindMult = src.kind === 'rune' ? 0.10 + windowGlow * 0.85 : lampDayNightMult;
       const flick =
-        1.0 + Math.sin(elapsedSec * (src.kind === 'rune' ? 2.4 : 6.1) + i * 1.9) * src.flicker * 0.5;
-      slot.light.intensity = src.intensity * 2.3 * bonus * kindMult * flick;
-      slot.light.distance = src.radius * (isFanal && lighthouseLit ? 1.65 : 1.25);
+        1.0 +
+        Math.sin(elapsedSec * (src.kind === 'rune' ? 2.4 : 6.1) + i * 1.9) *
+          src.flicker *
+          0.45;
+      slot.light.intensity = src.intensity * basePower * kindMult * flick;
+      slot.light.distance = Math.min(24, Math.max(10, src.radius * (isFanal && lighthouseLit ? 1.55 : 1.15)));
     }
   }
 
@@ -2259,6 +2867,8 @@ export class Hd2dWorldScene {
     for (let i = 0; i < this.npcVisuals.length; i++) {
       assetCache.pinTexture(`npcs/${this.npcVisuals[i].npcId}/token.webp`, false, 'srgb', true);
     }
+    this.buildings3d?.dispose();
+    this.buildings3d = null;
     this.atmosphereFx.dispose();
     this.livingActors.dispose();
     this.moonLight.shadow.map?.dispose();
@@ -2269,18 +2879,22 @@ export class Hd2dWorldScene {
       this.disposables[i].dispose();
     }
     this.disposables = [];
+    this.doorDecalMats = [];
     this.cairnActors = [];
     this.spectralCacheActors.clear();
     this.salvageActors.clear();
     this.buoyActors = [];
     this.exitBeaconGroups = [];
     this.steleMarkers = [];
+    this.encounterRuneMeshes = [];
     this.forageMarkers.clear();
     this.npcVisuals = [];
     this.pickProxyMeshes = [];
     this.lightCandidates = [];
+    this.waterBeaconCandidates = [];
     this.propInstanced = null;
     this.propExtInstanced = null;
+    this.contactAoInstanced = null;
     this.propMat = null;
     this.propDepthMat = null;
     this.propExtMat = null;

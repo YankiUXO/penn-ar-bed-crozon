@@ -10,24 +10,26 @@ import {
 } from '../../state/gameStore';
 import { soundEngine } from '../audio/soundEngine';
 import {
+  BUILDING_3D_IDS,
   SEA_LEVEL_Y,
   type ParsedMapData,
   type PropAtlasEntry,
   type TerrainBuildResult,
 } from '../world/tiledLoader';
+import type { BuildingAnchor } from './Building3dFactory';
 
 // ============================================================================
-// PENN-AR-BED V2 — LIVING WORLD ATMOSPHERE & WEATHER FX
+// PENN-AR-BED V2 — LIVING WORLD ATMOSPHERE & WEATHER FX (PASS 2 BD OVERHAUL)
 //   - Evaluates live day/night cycle + Breton weather curves each frame
-//   - Drives sun/moon directional light, HemisphereLight, FogExp2, sea uniforms,
-//     terrain rain wetness, and throttled ambient audio modulation
-//   - 360° layered Breton headland/island horizon silhouettes + distant beacon
-//   - Wind-driven rain streaks, low coastal mist ribbons, distant lightning flash
-//   - Animated fx_anim_sheet.webp flames (hearth/fanal/lantern/forge) + embers
-//   - Warm additive glowing night windows & tavern/beacon lamps
-//   - Downwind drifting chimney smoke puffs
-//   - Rotating additive fanal lighthouse beams (boosted by lighthouseLit)
-//   - Looping breaking sea-foam surf rings around sea_arch/needle/stack/reef
+//   - Procedural dynamic PMREM sky/cloud/sun/moon environment (`128×64` canvas,
+//     throttled cleanly on phase/weather/color change)
+//   - Drives terrainBuild.setAtmosphereUniforms (cloud shadows, puddles, height fog)
+//   - 360° layered Breton headland silhouettes sized cleanly for 48–56m camera
+//   - 2-layer camera-aligned GPU InstancedMesh rain with night lantern specular glints
+//   - World-space coastal mist ribbons tinted strictly by live fogColor (no cyan night glow)
+//   - Chimney smoke anchored on building3d.chimneyAnchors (×0.4 night opacity, ash-slate)
+//   - Hearth/brazier ShaderMaterial ember fade ramp (gold -> ember red -> 0)
+//   - Legacy window glow quads stripped from BUILDING_3D_IDS (native trimsheet emissives)
 // ============================================================================
 
 const TILT_RAD = -18 * (Math.PI / 180);
@@ -41,47 +43,10 @@ interface PropFxAnchor {
   beacon?: { xNorm: number; yNorm: number; isFanal: boolean };
 }
 
-// Pixel-grid-verified against props_atlas.webp & props_ext_atlas.webp (origin bottom-center)
+// Keep anchors for non-3D emissives (street_lantern, hearth_fire, forge_anvil, cardinal_beacon)
+// and fallback flame/beacon offsets on fanal & forge_awning.
 const PROP_FX_ANCHORS: Record<string, PropFxAnchor> = {
-  tavern: {
-    chimneys: [[0.22, 0.94]],
-    windows: [
-      [0.06, 0.21, 0.96, 1.18, false], // lower-left lit window
-      [0.27, 0.30, 0.96, 1.18, false], // lower-right lit window
-      [0.20, 0.50, 0.80, 1.02, false], // upper dormer lit window
-      [-0.34, 0.28, 0.62, 0.68, true], // hanging tavern lantern
-    ],
-  },
-  cottage: {
-    chimneys: [[0.24, 0.94]],
-    windows: [[0.29, 0.34, 0.78, 0.98, false]],
-  },
-  longere_slate: {
-    chimneys: [[0.08, 0.87]],
-    windows: [
-      [0.115, 0.36, 0.84, 1.00, false], // lower-mid lit window
-      [0.38, 0.51, 0.64, 0.76, false], // far-right lit window
-    ],
-  },
-  fisherman_house_tall: {
-    chimneys: [
-      [-0.22, 0.92],
-      [0.18, 0.82],
-    ],
-    windows: [[-0.07, 0.21, 0.66, 0.84, false]], // lower-left lit window beside door
-  },
-  cottage_gable: {
-    chimneys: [[-0.21, 0.95]],
-    windows: [[-0.105, 0.275, 0.74, 0.88, false]], // left stone wall lit window
-  },
-  boathouse_shed: {
-    windows: [
-      [0.335, 0.44, 0.62, 0.74, false], // side wall lit window
-      [0.16, 0.35, 0.50, 0.58, true], // hanging lantern beside corner
-    ],
-  },
   forge_awning: {
-    chimneys: [[0.25, 0.90]],
     flame: { xNorm: 0.145, yNorm: 0.37, row: 1, w: 1.05, h: 1.25, alwaysOn: true },
   },
   hearth_fire: {
@@ -134,7 +99,11 @@ function makeSheetFrameGeom(
   return geom;
 }
 
-function makeRadialGlowTexture(innerRgba: string, midRgba: string, outerRgba: string): THREE.CanvasTexture {
+function makeRadialGlowTexture(
+  innerRgba: string,
+  midRgba: string,
+  outerRgba: string
+): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -198,9 +167,9 @@ function makeSmokePuffTexture(): THREE.CanvasTexture {
     ];
     for (const [bx, by, br, ba] of blobs) {
       const g = ctx.createRadialGradient(bx, by, 4, bx, by, br);
-      g.addColorStop(0, `rgba(176, 188, 196, ${ba})`);
-      g.addColorStop(0.6, `rgba(128, 142, 152, ${ba * 0.45})`);
-      g.addColorStop(1, 'rgba(98, 112, 122, 0.0)');
+      g.addColorStop(0, `rgba(192, 190, 188, ${ba})`);
+      g.addColorStop(0.6, `rgba(136, 138, 140, ${ba * 0.45})`);
+      g.addColorStop(1, 'rgba(98, 102, 106, 0.0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, size, size);
     }
@@ -221,18 +190,18 @@ function makeMistRibbonTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
     const blobs: ReadonlyArray<[number, number, number, number, number]> = [
-      [128, 66, 98, 42, 0.36],
-      [78, 72, 68, 32, 0.26],
-      [182, 62, 66, 30, 0.24],
+      [128, 66, 98, 42, 0.34],
+      [78, 72, 68, 32, 0.24],
+      [182, 62, 66, 30, 0.22],
     ];
     for (const [cx, cy, rx, ry, a] of blobs) {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(1, ry / rx);
       const g = ctx.createRadialGradient(0, 0, 8, 0, 0, rx);
-      g.addColorStop(0, `rgba(196, 212, 220, ${a})`);
-      g.addColorStop(0.55, `rgba(148, 170, 182, ${a * 0.42})`);
-      g.addColorStop(1, 'rgba(118, 138, 150, 0.0)');
+      g.addColorStop(0, `rgba(218, 224, 228, ${a})`);
+      g.addColorStop(0.55, `rgba(170, 180, 186, ${a * 0.42})`);
+      g.addColorStop(1, 'rgba(130, 142, 150, 0.0)');
       ctx.fillStyle = g;
       ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
       ctx.restore();
@@ -253,7 +222,6 @@ function makeLighthouseBeamTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
-    // Horizontal fan widening from left (lantern origin x=0) to right (far edge x=w)
     const g = ctx.createLinearGradient(0, 0, w, 0);
     g.addColorStop(0.0, 'rgba(255, 228, 162, 0.56)');
     g.addColorStop(0.18, 'rgba(255, 208, 128, 0.28)');
@@ -274,7 +242,12 @@ function makeLighthouseBeamTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeHorizonRidgeTexture(seed: number, peaks: number, heightBase: number, heightAmp: number): THREE.CanvasTexture {
+function makeHorizonRidgeTexture(
+  seed: number,
+  peaks: number,
+  heightBase: number,
+  heightAmp: number
+): THREE.CanvasTexture {
   const w = 1024;
   const h = 128;
   const canvas = document.createElement('canvas');
@@ -291,15 +264,18 @@ function makeHorizonRidgeTexture(seed: number, peaks: number, heightBase: number
       const ridgeC = Math.cos(t * (peaks * 4 - 1) + seed * 2.3) * 0.14;
       const headland = Math.max(0, Math.sin(t * 3 + seed * 0.9)) * 0.35;
       const crag = Math.sin(t * 19 + seed * 3.1) * 0.06;
-      const normH = Math.max(0.06, Math.min(0.95, heightBase + (ridgeA + ridgeB + ridgeC + headland + crag) * heightAmp));
+      const normH = Math.max(
+        0.06,
+        Math.min(0.95, heightBase + (ridgeA + ridgeB + ridgeC + headland + crag) * heightAmp)
+      );
       pts.push(normH);
     }
 
     const grad = ctx.createLinearGradient(0, h * 0.15, 0, h);
-    grad.addColorStop(0.0, 'rgba(206, 218, 228, 0.96)');
-    grad.addColorStop(0.62, 'rgba(176, 192, 206, 0.92)');
-    grad.addColorStop(0.86, 'rgba(148, 166, 180, 0.65)');
-    grad.addColorStop(1.0, 'rgba(148, 166, 180, 0.0)');
+    grad.addColorStop(0.0, 'rgba(218, 224, 230, 0.96)');
+    grad.addColorStop(0.62, 'rgba(182, 192, 202, 0.90)');
+    grad.addColorStop(0.86, 'rgba(148, 160, 170, 0.58)');
+    grad.addColorStop(1.0, 'rgba(148, 160, 170, 0.0)');
 
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -317,6 +293,140 @@ function makeHorizonRidgeTexture(seed: number, peaks: number, heightBase: number
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+function makeRainLayer(
+  count: number,
+  seedOffset: number,
+  boxW: number,
+  boxH: number,
+  boxD: number,
+  dropLen: number,
+  dropWidth: number,
+  speedMult: number,
+  baseOpacity: number
+): { mesh: THREE.InstancedMesh; mat: THREE.ShaderMaterial; geom: THREE.InstancedBufferGeometry } {
+  const baseQuad = new THREE.PlaneGeometry(1, 1);
+  const geom = new THREE.InstancedBufferGeometry();
+  geom.index = baseQuad.index;
+  geom.attributes.position = baseQuad.attributes.position;
+  geom.attributes.uv = baseQuad.attributes.uv;
+  geom.instanceCount = count;
+
+  const seeds = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const h1 = Math.sin((i + seedOffset) * 12.9898) * 43758.5453;
+    const h2 = Math.sin((i + seedOffset) * 78.233) * 43758.5453;
+    const h3 = Math.sin((i + seedOffset) * 39.425) * 43758.5453;
+    const h4 = Math.sin((i + seedOffset) * 93.117) * 43758.5453;
+    seeds[i * 4 + 0] = h1 - Math.floor(h1);
+    seeds[i * 4 + 1] = h2 - Math.floor(h2);
+    seeds[i * 4 + 2] = h3 - Math.floor(h3);
+    seeds[i * 4 + 3] = h4 - Math.floor(h4);
+  }
+  geom.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+  baseQuad.dispose();
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uFocusPos: { value: new THREE.Vector3(80, 2, 120) },
+      uBoxSize: { value: new THREE.Vector3(boxW, boxH, boxD) },
+      uRainIntensity: { value: 0 },
+      uWindStrength: { value: 0.4 },
+      uDropSize: { value: new THREE.Vector2(dropWidth, dropLen) },
+      uSpeedMult: { value: speedMult },
+      uBaseOpacity: { value: baseOpacity },
+      uBaseColor: { value: new THREE.Color('#c6d8e8') },
+      uLanternPos: { value: new THREE.Vector3(80, 2, 120) },
+      uLanternIntensity: { value: 0 },
+      uNightFactor: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      uniform float uTime;
+      uniform vec3 uFocusPos;
+      uniform vec3 uBoxSize;
+      uniform float uRainIntensity;
+      uniform float uWindStrength;
+      uniform vec2 uDropSize;
+      uniform float uSpeedMult;
+
+      varying vec2 vUv;
+      varying float vLanternFactor;
+      varying vec3 vWorldPos;
+      varying float vAlphaJitter;
+
+      void main() {
+        vUv = uv;
+        float speedY = (20.0 + uRainIntensity * 18.0 + uWindStrength * 8.0) * uSpeedMult * (0.82 + aSeed.w * 0.36);
+        float windX = -(3.2 + uWindStrength * 14.5) * uSpeedMult;
+        float windZ = (0.8 + uWindStrength * 2.8) * uSpeedMult;
+
+        vec3 rel;
+        rel.x = mod(aSeed.x * uBoxSize.x + windX * uTime, uBoxSize.x) - uBoxSize.x * 0.5;
+        rel.y = mod(aSeed.y * uBoxSize.y - speedY * uTime, uBoxSize.y) - 4.0;
+        rel.z = mod(aSeed.z * uBoxSize.z + windZ * uTime, uBoxSize.z) - uBoxSize.z * 0.5;
+
+        vec3 center = uFocusPos + rel;
+        vec3 velDir = normalize(vec3(windX, -speedY, windZ));
+        vec3 toCam = normalize(cameraPosition - center);
+        vec3 side = normalize(cross(velDir, toCam));
+
+        float w = uDropSize.x * (0.85 + aSeed.w * 0.35);
+        float len = uDropSize.y * (0.72 + uRainIntensity * 0.55) * (0.82 + aSeed.w * 0.36);
+        vec3 worldPos = center + side * (position.x * w) + velDir * (position.y * len);
+
+        vWorldPos = worldPos;
+        vAlphaJitter = 0.65 + 0.35 * aSeed.w;
+        vLanternFactor = 0.0;
+
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uRainIntensity;
+      uniform float uBaseOpacity;
+      uniform vec3 uBaseColor;
+      uniform vec3 uLanternPos;
+      uniform float uLanternIntensity;
+      uniform float uNightFactor;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying float vAlphaJitter;
+
+      void main() {
+        float xDist = abs(vUv.x - 0.5) * 2.0;
+        float core = 1.0 - smoothstep(0.18, 0.95, xDist);
+        float taper = smoothstep(0.0, 0.32, vUv.y) * (1.0 - smoothstep(0.75, 1.0, vUv.y));
+        float shape = core * taper;
+        if (shape < 0.02) discard;
+
+        // Stronger warm golden highlight around boat/hero lantern at night
+        float lDist = length(vWorldPos - uLanternPos);
+        float lanternProx = (1.0 - smoothstep(1.5, 16.0, lDist)) * uLanternIntensity;
+        float nightBoost = 0.45 + uNightFactor * 0.95;
+        vec3 warmGold = vec3(1.0, 0.78, 0.42);
+        vec3 col = mix(uBaseColor * (1.0 - uNightFactor * 0.38), warmGold, clamp(lanternProx * 0.85, 0.0, 0.85));
+
+        float alpha = shape * vAlphaJitter * uBaseOpacity * (0.35 + uRainIntensity * 0.65);
+        alpha += shape * lanternProx * nightBoost * 0.28;
+        gl_FragColor = vec4(col * clamp(alpha, 0.0, 0.68), clamp(alpha, 0.0, 0.68));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+
+  const mesh = new THREE.InstancedMesh(geom, mat, count);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 14;
+  mesh.visible = false;
+  return { mesh, mat, geom };
 }
 
 interface FlameEntry {
@@ -370,11 +480,9 @@ interface SurfEntry {
 interface MistRibbonEntry {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
-  offsetX: number;
-  offsetZ: number;
+  baseX: number;
+  baseZ: number;
   baseY: number;
-  baseScaleX: number;
-  baseScaleY: number;
   phase: number;
   speed: number;
 }
@@ -388,6 +496,10 @@ export interface WorldAtmosphereFxOptions {
   seaMat: THREE.ShaderMaterial;
   fxSheetTex: THREE.Texture | null;
   getAtlasEntry: (propId: string) => PropAtlasEntry | null;
+  building3dAnchors?: {
+    chimneyAnchors: BuildingAnchor[];
+    beaconAnchors: BuildingAnchor[];
+  };
   quality: GraphicsQuality;
 }
 
@@ -410,8 +522,10 @@ export class WorldAtmosphereFx {
   private readonly seaMidTmp = new THREE.Color();
   private readonly seaCrestTmp = new THREE.Color();
   private readonly seaFoamTmp = new THREE.Color();
+  private readonly sunDirTmp = new THREE.Vector3();
   private readonly horizonInnerBase = new THREE.Color('#273644');
   private readonly horizonOuterBase = new THREE.Color('#3e5060');
+  private readonly smokeAshBase = new THREE.Color('#807f7d');
   private readonly lightningTint = new THREE.Color('#c8e2ff');
 
   private lastSample: AtmosphereSample;
@@ -419,16 +533,26 @@ export class WorldAtmosphereFx {
   private audioSyncAcc = 0;
   private thunderQueue: number[] = [];
 
+  // Procedural dynamic PMREM
+  private pmremGenerator: THREE.PMREMGenerator | null = null;
+  private pmremCanvas: HTMLCanvasElement;
+  private pmremCtx: CanvasRenderingContext2D | null;
+  private pmremCanvasTex: THREE.CanvasTexture;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private lastEnvKey = '';
+  private lastEnvTimeSec = -99;
+  private lastEnvFogHex = '';
+
   // Horizon silhouettes + distant lighthouse beacon
   private horizonInnerMat: THREE.MeshBasicMaterial;
   private horizonOuterMat: THREE.MeshBasicMaterial;
   private distantBeaconMat: THREE.SpriteMaterial;
 
-  // Dynamic rain & mist
-  private rainLines: THREE.LineSegments;
-  private rainMat: THREE.LineBasicMaterial;
-  private rainPositions: Float32Array;
-  private rainCount: number;
+  // Multi-layer GPU camera-aligned rain
+  private rainNear: { mesh: THREE.InstancedMesh; mat: THREE.ShaderMaterial; geom: THREE.InstancedBufferGeometry };
+  private rainFar: { mesh: THREE.InstancedMesh; mat: THREE.ShaderMaterial; geom: THREE.InstancedBufferGeometry };
+  private rainNearCap: number;
+  private rainFarCap: number;
   private mistRibbons: MistRibbonEntry[] = [];
 
   // fx_anim_sheet.webp frame geometry pools (4 frames per row, flipY=false)
@@ -443,8 +567,9 @@ export class WorldAtmosphereFx {
   private surfRings: SurfEntry[] = [];
   private surfMat: THREE.MeshBasicMaterial | null = null;
 
-  // Rising amber ember points
+  // Rising amber ember sparks (ShaderMaterial fade ramp)
   private emberPoints: THREE.Points | null = null;
+  private emberMat: THREE.ShaderMaterial | null = null;
   private emberPositions: Float32Array = new Float32Array(0);
   private emberOrigins: Float32Array = new Float32Array(0);
   private emberAges: Float32Array = new Float32Array(0);
@@ -472,13 +597,25 @@ export class WorldAtmosphereFx {
     });
     this.smoothedWetness = this.lastSample.rainIntensity * 0.65;
 
-    // 1. 360° layered Breton headland silhouettes + distant blinking coastal beacon
+    // 0. Compact 128×64 procedural sky canvas for dynamic PMREM
+    this.pmremCanvas = document.createElement('canvas');
+    this.pmremCanvas.width = 128;
+    this.pmremCanvas.height = 64;
+    this.pmremCtx = this.pmremCanvas.getContext('2d');
+    this.pmremCanvasTex = new THREE.CanvasTexture(this.pmremCanvas);
+    this.pmremCanvasTex.mapping = THREE.EquirectangularReflectionMapping;
+    this.pmremCanvasTex.colorSpace = THREE.SRGBColorSpace;
+    this.pmremCanvasTex.minFilter = THREE.LinearFilter;
+    this.pmremCanvasTex.magFilter = THREE.LinearFilter;
+    this.disposables.push(this.pmremCanvasTex);
+
+    // 1. 360° layered Breton headland silhouettes expanded cleanly for 48–56m camera
     const cx = this.map.widthM * 0.5;
     const cz = this.map.heightM * 0.5;
     const innerTex = makeHorizonRidgeTexture(this.isPenHir ? 1.4 : 0.3, 5, 0.34, 0.42);
     const outerTex = makeHorizonRidgeTexture(this.isPenHir ? 2.9 : 1.8, 3, 0.48, 0.46);
-    const innerGeom = new THREE.CylinderGeometry(114, 114, 34, 64, 1, true);
-    const outerGeom = new THREE.CylinderGeometry(132, 132, 46, 64, 1, true);
+    const innerGeom = new THREE.CylinderGeometry(168, 168, 42, 64, 1, true);
+    const outerGeom = new THREE.CylinderGeometry(194, 194, 56, 64, 1, true);
 
     this.horizonInnerMat = new THREE.MeshBasicMaterial({
       map: innerTex,
@@ -493,19 +630,19 @@ export class WorldAtmosphereFx {
       map: outerTex,
       color: this.horizonOuterBase.clone(),
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.54,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
     });
 
     const innerMesh = new THREE.Mesh(innerGeom, this.horizonInnerMat);
-    innerMesh.position.set(cx, SEA_LEVEL_Y + 12, cz);
+    innerMesh.position.set(cx, SEA_LEVEL_Y + 14, cz);
     innerMesh.renderOrder = -2;
     innerMesh.name = 'horizon_headlands_inner';
 
     const outerMesh = new THREE.Mesh(outerGeom, this.horizonOuterMat);
-    outerMesh.position.set(cx, SEA_LEVEL_Y + 16, cz);
+    outerMesh.position.set(cx, SEA_LEVEL_Y + 19, cz);
     outerMesh.renderOrder = -3;
     outerMesh.name = 'horizon_headlands_outer';
     this.scene.add(outerMesh, innerMesh);
@@ -527,43 +664,25 @@ export class WorldAtmosphereFx {
     });
     const beaconSprite = new THREE.Sprite(this.distantBeaconMat);
     const bAng = this.isPenHir ? -2.05 : -2.32;
-    beaconSprite.position.set(cx + Math.cos(bAng) * 111, SEA_LEVEL_Y + 11.5, cz + Math.sin(bAng) * 111);
-    beaconSprite.scale.set(4.8, 4.8, 1);
+    beaconSprite.position.set(
+      cx + Math.cos(bAng) * 164,
+      SEA_LEVEL_Y + 14.5,
+      cz + Math.sin(bAng) * 164
+    );
+    beaconSprite.scale.set(6.5, 6.5, 1);
     beaconSprite.renderOrder = -1;
     this.scene.add(beaconSprite);
     this.disposables.push(beaconTex, this.distantBeaconMat);
 
-    // 2. Wind-driven rain streaks
-    this.rainCount = opts.quality === 'low' ? 160 : opts.quality === 'medium' ? 320 : 480;
-    this.rainPositions = new Float32Array(this.rainCount * 2 * 3);
-    for (let i = 0; i < this.rainCount; i++) {
-      const rx = cx + (Math.random() - 0.5) * 76;
-      const ry = Math.random() * 34;
-      const rz = cz + (Math.random() - 0.5) * 76;
-      const idx = i * 6;
-      this.rainPositions[idx + 0] = rx;
-      this.rainPositions[idx + 1] = ry;
-      this.rainPositions[idx + 2] = rz;
-      this.rainPositions[idx + 3] = rx - 0.5;
-      this.rainPositions[idx + 4] = ry - 2.0;
-      this.rainPositions[idx + 5] = rz + 0.16;
-    }
-    const rainGeom = new THREE.BufferGeometry();
-    rainGeom.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
-    this.rainMat = new THREE.LineBasicMaterial({
-      color: this.isPenHir ? '#9dc1d6' : '#a8c6d4',
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-    });
-    this.rainLines = new THREE.LineSegments(rainGeom, this.rainMat);
-    this.rainLines.renderOrder = 14;
-    this.rainLines.frustumCulled = false;
-    this.rainLines.visible = false;
-    this.scene.add(this.rainLines);
-    this.disposables.push(rainGeom, this.rainMat);
+    // 2. Multi-layer camera-aligned InstancedMesh rain (2 parallax depth layers)
+    this.rainNearCap = 560;
+    this.rainFarCap = 440;
+    this.rainNear = makeRainLayer(this.rainNearCap, 1.7, 46, 26, 38, 3.25, 0.115, 1.18, 0.50);
+    this.rainFar = makeRainLayer(this.rainFarCap, 41.3, 64, 34, 52, 2.35, 0.075, 0.80, 0.32);
+    this.scene.add(this.rainFar.mesh, this.rainNear.mesh);
+    this.disposables.push(this.rainNear.geom, this.rainNear.mat, this.rainFar.geom, this.rainFar.mat);
 
-    // 3. Low drifting coastal mist ribbons (thickening in brume / aube / high Veil)
+    // 3. Subtle world-space coastal mist ribbons drifting across the bay & shore
     const mistTex = makeMistRibbonTexture();
     const mistGeom = new THREE.PlaneGeometry(1, 1);
     const mistCount = opts.quality === 'low' ? 10 : 18;
@@ -571,36 +690,34 @@ export class WorldAtmosphereFx {
     for (let i = 0; i < mistCount; i++) {
       const mat = new THREE.MeshBasicMaterial({
         map: mistTex,
-        color: '#b4c8d2',
+        color: '#9aa4ac',
         transparent: true,
         opacity: 0.0,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(mistGeom, mat);
-      const sx = 18 + (i % 4) * 7.5;
-      const sy = 5.5 + (i % 3) * 1.6;
+      const sx = 22 + (i % 4) * 8.5;
+      const sy = 5.2 + (i % 3) * 1.6;
       mesh.scale.set(sx, sy, 1);
-      mesh.rotation.x = TILT_RAD * 1.4;
+      mesh.rotation.x = TILT_RAD * 1.45;
       mesh.renderOrder = 9;
       this.scene.add(mesh);
       const ang = (i / mistCount) * Math.PI * 2;
-      const dist = 10 + (i % 5) * 9.5;
+      const dist = 24 + (i % 4) * 16;
       this.mistRibbons.push({
         mesh,
         mat,
-        offsetX: Math.cos(ang) * dist,
-        offsetZ: Math.sin(ang) * dist,
-        baseY: SEA_LEVEL_Y + 1.4 + (i % 4) * 0.9,
-        baseScaleX: sx,
-        baseScaleY: sy,
+        baseX: cx + Math.cos(ang) * dist,
+        baseZ: cz + Math.sin(ang) * dist,
+        baseY: SEA_LEVEL_Y + 1.5 + (i % 4) * 0.85,
         phase: i * 1.17,
         speed: 0.55 + (i % 3) * 0.25,
       });
       this.disposables.push(mat);
     }
 
-    // 4. Shared assets for props FX: animated flames, glowing windows, smoke, lighthouse beam, surf
+    // 4. Shared assets for props FX: animated flames, lantern glows, smoke, lighthouse beam, surf
     if (opts.fxSheetTex) {
       for (let c = 0; c < 4; c++) {
         this.flameRow0Geoms.push(makeSheetFrameGeom(c, 0, 4, 4, 0.006, true));
@@ -616,13 +733,8 @@ export class WorldAtmosphereFx {
     const smokeGeom = new THREE.PlaneGeometry(1, 1);
     const beamTex = makeLighthouseBeamTexture();
     const beamGeom = new THREE.PlaneGeometry(1, 1);
-    beamGeom.translate(0.5, 0, 0); // pivot at lighthouse lantern origin
-    const emberTex = makeRadialGlowTexture(
-      'rgba(255, 232, 162, 1.0)',
-      'rgba(255, 146, 48, 0.72)',
-      'rgba(255, 86, 20, 0.0)'
-    );
-    this.disposables.push(windowTex, windowGeom, smokeTex, smokeGeom, beamTex, beamGeom, emberTex);
+    beamGeom.translate(0.5, 0, 0);
+    this.disposables.push(windowTex, windowGeom, smokeTex, smokeGeom, beamTex, beamGeom);
 
     const flameMat = opts.fxSheetTex
       ? new THREE.MeshBasicMaterial({
@@ -649,6 +761,13 @@ export class WorldAtmosphereFx {
     if (surfMat) this.disposables.push(surfMat);
 
     const emberSources: Array<[number, number, number]> = [];
+    const has3dChimneys = Boolean(
+      opts.building3dAnchors && opts.building3dAnchors.chimneyAnchors.length > 0
+    );
+    const has3dBeacons = Boolean(
+      opts.building3dAnchors && opts.building3dAnchors.beaconAnchors.length > 0
+    );
+
     const propLocalToWorld = (
       p: { x: number; y: number; z: number; scale: number; flipX: boolean },
       entry: PropAtlasEntry,
@@ -665,15 +784,93 @@ export class WorldAtmosphereFx {
       ];
     };
 
+    const spawnBeam = (bx: number, by: number, bz: number, phase: number) => {
+      const beamGroup = new THREE.Group();
+      beamGroup.position.set(bx, by, bz);
+      const matA = new THREE.MeshBasicMaterial({
+        map: beamTex,
+        color: '#ffd68a',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const matB = matA.clone();
+      const coneA = new THREE.Mesh(beamGeom, matA);
+      coneA.rotation.x = -Math.PI * 0.5;
+      coneA.rotation.z = 0;
+      coneA.renderOrder = 10;
+      const coneB = new THREE.Mesh(beamGeom, matB);
+      coneB.rotation.x = -Math.PI * 0.5;
+      coneB.rotation.z = Math.PI;
+      coneB.renderOrder = 10;
+      const vertA = new THREE.Mesh(beamGeom, matA);
+      vertA.rotation.z = 0;
+      vertA.renderOrder = 10;
+      beamGroup.add(coneA, coneB, vertA);
+      this.scene.add(beamGroup);
+      this.fanalBeams.push({
+        group: beamGroup,
+        mats: [matA, matB],
+        baseY: by,
+        phase,
+        isFanal: true,
+      });
+      this.disposables.push(matA, matB);
+    };
+
+    if (has3dBeacons && opts.building3dAnchors) {
+      opts.building3dAnchors.beaconAnchors.forEach((ba, idx) => {
+        spawnBeam(ba.x, ba.y, ba.z, idx * 1.9);
+        emberSources.push([ba.x, ba.y + 0.15, ba.z]);
+      });
+    }
+
+    // Chimney smoke puffs anchored directly on building3d.chimneyAnchors
+    if (has3dChimneys && opts.building3dAnchors) {
+      const puffsPerChimney = opts.quality === 'low' ? 2 : 3;
+      opts.building3dAnchors.chimneyAnchors.forEach((ch, ci) => {
+        for (let pi = 0; pi < puffsPerChimney; pi++) {
+          const mat = new THREE.MeshBasicMaterial({
+            map: smokeTex,
+            color: '#888a8c',
+            transparent: true,
+            opacity: 0.0,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          const mesh = new THREE.Mesh(smokeGeom, mat);
+          mesh.rotation.x = TILT_RAD;
+          mesh.renderOrder = 7;
+          this.scene.add(mesh);
+          const maxAge = 4.8 + (pi % 3) * 0.85 + (ci % 4) * 0.25;
+          this.chimneyPuffs.push({
+            mesh,
+            mat,
+            ox: ch.x,
+            oy: ch.y,
+            oz: ch.z,
+            age: (pi / puffsPerChimney) * maxAge,
+            maxAge,
+            speedY: 1.05 + (pi % 2) * 0.26,
+            phase: ci * 1.37 + pi * 2.2,
+          });
+          this.disposables.push(mat);
+        }
+      });
+    }
+
     for (let i = 0; i < this.map.props.length; i++) {
       const p = this.map.props[i];
       const entry = opts.getAtlasEntry(p.propId);
       if (!entry) continue;
 
+      const is3dBuilding = BUILDING_3D_IDS.has(p.propId);
       const fx = PROP_FX_ANCHORS[p.propId];
       if (fx) {
-        // Warm night window glows (tightly aligned to painted amber panes)
-        if (fx.windows) {
+        // Keep floating glows strictly for non-3D lamps/beacons (3D buildings use native emissive trimsheet)
+        if (fx.windows && !is3dBuilding) {
           for (let wi = 0; wi < fx.windows.length; wi++) {
             const [xn, yn, wM, hM, isLantern] = fx.windows[wi];
             const [wx, wy, wz] = propLocalToWorld(p, entry, xn, yn, 0.12);
@@ -704,107 +901,45 @@ export class WorldAtmosphereFx {
           }
         }
 
-        // Animated fire quads
+        // Animated fire quads (skip building-attached 2D flames when 3D emissive fanal/forge already handles it,
+        // except keep small animated flame tips on hearth_fire, street_lantern, forge_anvil & fanal brazier)
         if (fx.flame && flameMat && this.flameRow0Geoms.length > 0) {
-          const [fxX, fxY, fxZ] = propLocalToWorld(p, entry, fx.flame.xNorm, fx.flame.yNorm, 0.22);
-          const geoms = fx.flame.row === 0 ? this.flameRow0Geoms : this.flameRow1Geoms;
-          const mesh = new THREE.Mesh(geoms[i % 4], flameMat);
-          mesh.position.set(fxX, fxY, fxZ);
-          mesh.rotation.x = TILT_RAD;
-          const w = fx.flame.w * p.scale;
-          const h = fx.flame.h * p.scale;
-          mesh.scale.set(w, h, 1);
-          mesh.renderOrder = 9;
-          this.scene.add(mesh);
-          this.flames.push({
-            mesh,
-            row: fx.flame.row,
-            baseW: w,
-            baseH: h,
-            phase: i * 0.91,
-            fps: fx.flame.row === 0 ? 8.5 : 10.0,
-            alwaysOn: fx.flame.alwaysOn,
-            lastFrame: i % 4,
-          });
-          if (fx.flame.alwaysOn && (p.propId === 'hearth_fire' || p.propId === 'fanal' || p.propId === 'forge_awning')) {
-            emberSources.push([fxX, fxY + h * 0.35, fxZ]);
-          }
-        }
-
-        // Drifting chimney smoke puffs (3 staggered puffs per chimney)
-        if (fx.chimneys) {
-          for (let ci = 0; ci < fx.chimneys.length; ci++) {
-            const [xn, yn] = fx.chimneys[ci];
-            const [sx, sy, sz] = propLocalToWorld(p, entry, xn, yn, 0.05);
-            const puffsPerChimney = opts.quality === 'low' ? 2 : 3;
-            for (let pi = 0; pi < puffsPerChimney; pi++) {
-              const mat = new THREE.MeshBasicMaterial({
-                map: smokeTex,
-                color: '#aab8c2',
-                transparent: true,
-                opacity: 0.0,
-                depthWrite: false,
-                side: THREE.DoubleSide,
-              });
-              const mesh = new THREE.Mesh(smokeGeom, mat);
-              mesh.rotation.x = TILT_RAD;
-              mesh.renderOrder = 7;
-              this.scene.add(mesh);
-              const maxAge = 4.6 + (pi % 3) * 0.8 + (ci * 0.4);
-              this.chimneyPuffs.push({
-                mesh,
-                mat,
-                ox: sx,
-                oy: sy,
-                oz: sz,
-                age: (pi / puffsPerChimney) * maxAge,
-                maxAge,
-                speedY: 1.05 + (pi % 2) * 0.25,
-                phase: i * 1.4 + pi * 2.2,
-              });
-              this.disposables.push(mat);
+          if (!is3dBuilding || (p.propId === 'fanal' && !has3dBeacons)) {
+            const [fxX, fxY, fxZ] = propLocalToWorld(p, entry, fx.flame.xNorm, fx.flame.yNorm, 0.22);
+            const geoms = fx.flame.row === 0 ? this.flameRow0Geoms : this.flameRow1Geoms;
+            const mesh = new THREE.Mesh(geoms[i % 4], flameMat);
+            mesh.position.set(fxX, fxY, fxZ);
+            mesh.rotation.x = TILT_RAD;
+            const w = fx.flame.w * p.scale;
+            const h = fx.flame.h * p.scale;
+            mesh.scale.set(w, h, 1);
+            mesh.renderOrder = 9;
+            this.scene.add(mesh);
+            this.flames.push({
+              mesh,
+              row: fx.flame.row,
+              baseW: w,
+              baseH: h,
+              phase: i * 0.91,
+              fps: fx.flame.row === 0 ? 8.5 : 10.0,
+              alwaysOn: fx.flame.alwaysOn,
+              lastFrame: i % 4,
+            });
+            if (fx.flame.alwaysOn && (p.propId === 'hearth_fire' || p.propId === 'fanal')) {
+              emberSources.push([fxX, fxY + h * 0.35, fxZ]);
             }
+          } else if (p.propId === 'forge_awning') {
+            emberSources.push([p.x, p.y + 1.15, p.z + 0.5]);
           }
         }
 
-        // Rotating fanal lighthouse beam / cardinal beacon pulse
+        // Beacon pulse for cardinal_beacon (and fallback fanal if no 3D beacon anchor)
         if (fx.beacon) {
-          const [bx, by, bz] = propLocalToWorld(p, entry, fx.beacon.xNorm, fx.beacon.yNorm, 0.14);
-          if (fx.beacon.isFanal) {
-            const beamGroup = new THREE.Group();
-            beamGroup.position.set(bx, by, bz);
-            const matA = new THREE.MeshBasicMaterial({
-              map: beamTex,
-              color: '#ffd68a',
-              transparent: true,
-              opacity: 0,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending,
-              side: THREE.DoubleSide,
-            });
-            const matB = matA.clone();
-            const coneA = new THREE.Mesh(beamGeom, matA);
-            coneA.rotation.x = -Math.PI * 0.5;
-            coneA.rotation.z = 0;
-            coneA.renderOrder = 10;
-            const coneB = new THREE.Mesh(beamGeom, matB);
-            coneB.rotation.x = -Math.PI * 0.5;
-            coneB.rotation.z = Math.PI;
-            coneB.renderOrder = 10;
-            const vertA = new THREE.Mesh(beamGeom, matA);
-            vertA.rotation.z = 0;
-            vertA.renderOrder = 10;
-            beamGroup.add(coneA, coneB, vertA);
-            this.scene.add(beamGroup);
-            this.fanalBeams.push({
-              group: beamGroup,
-              mats: [matA, matB],
-              baseY: by,
-              phase: i * 1.9,
-              isFanal: true,
-            });
-            this.disposables.push(matA, matB);
-          } else {
+          if (fx.beacon.isFanal && !has3dBeacons) {
+            const [bx, by, bz] = propLocalToWorld(p, entry, fx.beacon.xNorm, fx.beacon.yNorm, 0.14);
+            spawnBeam(bx, by, bz, i * 1.9);
+          } else if (!fx.beacon.isFanal) {
+            const [bx, by, bz] = propLocalToWorld(p, entry, fx.beacon.xNorm, fx.beacon.yNorm, 0.14);
             const mat = new THREE.MeshBasicMaterial({
               map: windowTex,
               color: '#ffbe66',
@@ -852,9 +987,33 @@ export class WorldAtmosphereFx {
       }
     }
 
-    // 5. Rising amber ember sparks above hearths, fanals, and forge awnings
+    // Also add embers on 3D fanal beacon if present
+    if (has3dBeacons && opts.building3dAnchors) {
+      opts.building3dAnchors.beaconAnchors.forEach((ba, idx) => {
+        if (flameMat && this.flameRow1Geoms.length > 0) {
+          const mesh = new THREE.Mesh(this.flameRow1Geoms[idx % 4], flameMat);
+          mesh.position.set(ba.x, ba.y - 0.55, ba.z + 0.12);
+          mesh.rotation.x = TILT_RAD;
+          mesh.scale.set(1.45, 1.8, 1);
+          mesh.renderOrder = 9;
+          this.scene.add(mesh);
+          this.flames.push({
+            mesh,
+            row: 1,
+            baseW: 1.45,
+            baseH: 1.8,
+            phase: idx * 1.3,
+            fps: 10.0,
+            alwaysOn: true,
+            lastFrame: idx % 4,
+          });
+        }
+      });
+    }
+
+    // 5. Rising amber embers with ShaderMaterial color/alpha fade ramp (gold -> ember red -> zero)
     if (emberSources.length > 0) {
-      const perSrc = opts.quality === 'low' ? 4 : 7;
+      const perSrc = opts.quality === 'low' ? 6 : 9;
       this.emberCount = emberSources.length * perSrc;
       this.emberPositions = new Float32Array(this.emberCount * 3);
       this.emberOrigins = new Float32Array(this.emberCount * 3);
@@ -874,20 +1033,52 @@ export class WorldAtmosphereFx {
       }
       const emberGeom = new THREE.BufferGeometry();
       emberGeom.setAttribute('position', new THREE.BufferAttribute(this.emberPositions, 3));
-      const emberMat = new THREE.PointsMaterial({
-        map: emberTex,
-        size: 0.42,
+      emberGeom.setAttribute('aAge', new THREE.BufferAttribute(this.emberAges, 1));
+      this.emberMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uPixelRatio: { value: Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1) },
+        },
+        vertexShader: /* glsl */ `
+          attribute float aAge;
+          uniform float uPixelRatio;
+          varying float vAge;
+          void main() {
+            vAge = aAge;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            float shrink = mix(1.0, 0.35, aAge);
+            gl_PointSize = clamp((195.0 * shrink * uPixelRatio) / max(1.0, -mvPosition.z), 2.0, 14.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying float vAge;
+          void main() {
+            vec2 c = gl_PointCoord - vec2(0.5);
+            float d = length(c) * 2.0;
+            if (d > 1.0) discard;
+            float soft = (1.0 - smoothstep(0.15, 1.0, d));
+            // Bright orange-gold -> ember red -> zero alpha
+            vec3 gold = vec3(1.0, 0.86, 0.42);
+            vec3 orange = vec3(1.0, 0.48, 0.14);
+            vec3 red = vec3(0.76, 0.14, 0.05);
+            vec3 col = vAge < 0.38
+              ? mix(gold, orange, vAge / 0.38)
+              : mix(orange, red, (vAge - 0.38) / 0.62);
+            float env = smoothstep(0.0, 0.10, vAge) * (1.0 - smoothstep(0.55, 1.0, vAge));
+            float alpha = soft * env * 0.96;
+            gl_FragColor = vec4(col * (1.15 - vAge * 0.5), alpha);
+          }
+        `,
         transparent: true,
-        opacity: 0.88,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        sizeAttenuation: true,
+        toneMapped: false,
       });
-      this.emberPoints = new THREE.Points(emberGeom, emberMat);
+      this.emberPoints = new THREE.Points(emberGeom, this.emberMat);
       this.emberPoints.frustumCulled = false;
       this.emberPoints.renderOrder = 11;
       this.scene.add(this.emberPoints);
-      this.disposables.push(emberGeom, emberMat);
+      this.disposables.push(emberGeom, this.emberMat);
     }
   }
 
@@ -896,7 +1087,6 @@ export class WorldAtmosphereFx {
   }
 
   public notifyThunder(): void {
-    // 0.4..1.4s light-to-sound storm lag before distant thunder cracks
     this.thunderQueue.push(0.4 + Math.random() * 1.0);
   }
 
@@ -908,6 +1098,81 @@ export class WorldAtmosphereFx {
     return this.smoothedWetness;
   }
 
+  /**
+   * Throttled procedural PMREM generator (128×64 equirectangular canvas -> scene.environment).
+   * Only regenerates when phase changes, color drifts materially, or weather transitions.
+   */
+  public syncEnvironment(renderer: THREE.WebGLRenderer, elapsedSec: number): void {
+    const ctx = this.pmremCtx;
+    if (!ctx) return;
+
+    const atmo = this.lastSample;
+    const rt = runtimeState.atmosphere;
+    const wBucket = Math.round(atmo.rainIntensity * 4);
+    const key = `${atmo.phase}|${atmo.hemiSkyHex}|${atmo.fogColorHex}|${wBucket}|${rt.lightningFlash > 0.15 ? 1 : 0}`;
+    const timeDelta = elapsedSec - this.lastEnvTimeSec;
+    if (key === this.lastEnvKey && timeDelta < 4.0) return;
+    if (this.lastEnvKey !== '' && this.lastEnvFogHex === atmo.fogColorHex && timeDelta < 0.75) return;
+
+    this.lastEnvKey = key;
+    this.lastEnvTimeSec = elapsedSec;
+    this.lastEnvFogHex = atmo.fogColorHex;
+
+    if (!this.pmremGenerator) {
+      this.pmremGenerator = new THREE.PMREMGenerator(renderer);
+      this.pmremGenerator.compileEquirectangularShader();
+    }
+
+    const W = this.pmremCanvas.width;
+    const H = this.pmremCanvas.height;
+
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+    skyGrad.addColorStop(0.0, atmo.hemiSkyHex);
+    skyGrad.addColorStop(0.42, atmo.fogColorHex);
+    skyGrad.addColorStop(0.54, atmo.fogColorHex);
+    skyGrad.addColorStop(1.0, atmo.hemiGroundHex);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle overcast cloud veil band across upper sky
+    const cloudAlpha = Math.max(0.06, (1.0 - atmo.nightFactor * 0.55) * (0.14 + atmo.rainIntensity * 0.25));
+    ctx.fillStyle = atmo.nightFactor > 0.5
+      ? `rgba(48, 66, 92, ${cloudAlpha.toFixed(2)})`
+      : `rgba(210, 218, 224, ${cloudAlpha.toFixed(2)})`;
+    ctx.fillRect(0, Math.round(H * 0.18), W, Math.round(H * 0.24));
+
+    // Soft sun/moon directional lobe matching dirPositionOffset
+    const ox = atmo.dirPositionOffset[0];
+    const oy = atmo.dirPositionOffset[1];
+    const oz = atmo.dirPositionOffset[2];
+    const len = Math.max(1e-3, Math.hypot(ox, oy, oz));
+    const u = Math.atan2(oz, ox) / (Math.PI * 2) + 0.5;
+    const v = 0.5 - Math.asin(Math.max(-1, Math.min(1, oy / len))) / Math.PI;
+    const sx = u * W;
+    const sy = v * H;
+    const discR = atmo.nightFactor > 0.5 ? 10 : 14;
+    const rad = ctx.createRadialGradient(sx, sy, 1, sx, sy, discR);
+    rad.addColorStop(0.0, atmo.dirColorHex);
+    rad.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = atmo.nightFactor > 0.5 ? 0.55 : 0.72 * (1.0 - atmo.rainIntensity * 0.5);
+    ctx.fillStyle = rad;
+    ctx.beginPath();
+    ctx.arc(sx, sy, discR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+
+    this.pmremCanvasTex.needsUpdate = true;
+    const nextEnvRT = this.pmremGenerator.fromEquirectangular(this.pmremCanvasTex);
+    const prevEnvRT = this.envRT;
+    this.envRT = nextEnvRT;
+    this.scene.environment = nextEnvRT.texture;
+    if ('environmentIntensity' in this.scene) {
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+        0.34 + (1.0 - atmo.nightFactor) * 0.26;
+    }
+    prevEnvRT?.dispose();
+  }
+
   public update(
     dt: number,
     elapsedSec: number,
@@ -916,7 +1181,8 @@ export class WorldAtmosphereFx {
     focusZ: number,
     veilNorm: number,
     oilRatio: number,
-    lighthouseLit: boolean
+    lighthouseLit: boolean,
+    lanternPos?: THREE.Vector3
   ): AtmosphereSample {
     const rt = runtimeState.atmosphere;
     const atmo = evaluateAtmosphere({
@@ -955,25 +1221,49 @@ export class WorldAtmosphereFx {
       focusZ + atmo.dirPositionOffset[2]
     );
 
-    // 2. Smooth terrain rain wetness (ramps fast in rain, dries gently in clearing)
+    // 2. Smooth terrain rain wetness + full Pass 2 terrain atmosphere uniforms
     const wetTarget = Math.min(1.0, atmo.rainIntensity * 1.15);
     const wetRate = wetTarget > this.smoothedWetness ? 0.36 : 0.14;
     this.smoothedWetness += (wetTarget - this.smoothedWetness) * Math.min(1, dt * wetRate * 2.2);
-    this.terrainBuild.setRainWetness(this.smoothedWetness);
+    this.terrainBuild.setAtmosphereUniforms({
+      rainWetness: this.smoothedWetness,
+      timeSec: elapsedSec,
+      cloudStrength: atmo.cloudShadowStrength,
+      fogColor: this.fogColorTmp,
+      fogDensity: fog.density,
+      fogHeightFalloff: atmo.fogHeightFalloff,
+    });
 
-    // 3. Apply live sea shader uniforms
+    // 3. Apply live sea shader uniforms (including wave scale locked to Pen-Hir base 1.45)
+    const effectiveWaveScale = this.isPenHir ? Math.max(1.45, atmo.waveScale) : atmo.waveScale;
     this.seaDeepTmp.set(atmo.seaDeepHex);
     this.seaMidTmp.set(atmo.seaMidHex);
     this.seaCrestTmp.set(atmo.seaCrestHex);
     this.seaFoamTmp.set(atmo.seaFoamHex);
+    this.sunDirTmp
+      .set(atmo.dirPositionOffset[0], atmo.dirPositionOffset[1], atmo.dirPositionOffset[2])
+      .normalize();
+
     this.seaMat.uniforms.uDeepColor.value.copy(this.seaDeepTmp);
     this.seaMat.uniforms.uMidColor.value.copy(this.seaMidTmp);
     this.seaMat.uniforms.uCrestColor.value.copy(this.seaCrestTmp);
     this.seaMat.uniforms.uFoamColor.value.copy(this.seaFoamTmp);
     this.seaMat.uniforms.uFogColor.value.copy(this.fogColorTmp);
     this.seaMat.uniforms.uFogDensity.value = fog.density;
-    this.seaMat.uniforms.uWaveScale.value = atmo.waveScale;
+    this.seaMat.uniforms.uWaveScale.value = effectiveWaveScale;
     this.seaMat.uniforms.uVeil.value = veilNorm;
+    if (this.seaMat.uniforms.uSkyColor) {
+      this.seaMat.uniforms.uSkyColor.value.copy(this.hemiSkyTmp);
+    }
+    if (this.seaMat.uniforms.uSunColor) {
+      this.seaMat.uniforms.uSunColor.value.copy(this.dirColorTmp);
+    }
+    if (this.seaMat.uniforms.uSunDir) {
+      this.seaMat.uniforms.uSunDir.value.copy(this.sunDirTmp);
+    }
+    if (this.seaMat.uniforms.uNightFactor) {
+      this.seaMat.uniforms.uNightFactor.value = atmo.nightFactor;
+    }
 
     // 4. Delayed thunder dispatch & throttled ambient audio modulation
     if (this.thunderQueue.length > 0) {
@@ -997,10 +1287,10 @@ export class WorldAtmosphereFx {
       });
     }
 
-    // 5. Tint 360° distant headland silhouettes seamlessly into fog + distant lightning
+    // 5. Tint 360° distant headland silhouettes strictly into live fogColor + lightning only on flash
     const flash = rt.lightningFlash;
-    this.horizonInnerMat.color.copy(this.horizonInnerBase).lerp(this.fogColorTmp, 0.52);
-    this.horizonOuterMat.color.copy(this.horizonOuterBase).lerp(this.fogColorTmp, 0.72);
+    this.horizonInnerMat.color.copy(this.horizonInnerBase).lerp(this.fogColorTmp, 0.56);
+    this.horizonOuterMat.color.copy(this.horizonOuterBase).lerp(this.fogColorTmp, 0.74);
     if (flash > 0.02) {
       this.horizonInnerMat.color.lerp(this.lightningTint, flash * 0.28);
       this.horizonOuterMat.color.lerp(this.lightningTint, flash * 0.45);
@@ -1008,47 +1298,45 @@ export class WorldAtmosphereFx {
     const beaconPulse = Math.pow(Math.max(0, Math.sin(elapsedSec * 1.45)), 8);
     this.distantBeaconMat.opacity = Math.max(0, (atmo.windowGlow - 0.12) * 1.05 * beaconPulse);
 
-    // 6. Dynamic wind-driven rain streaks
+    // 6. Multi-layer GPU camera-aligned InstancedMesh rain
     if (atmo.rainIntensity < 0.02) {
-      this.rainLines.visible = false;
+      this.rainNear.mesh.visible = false;
+      this.rainFar.mesh.visible = false;
     } else {
-      this.rainLines.visible = true;
-      const rainSpeed = 22 + atmo.rainIntensity * 20 + atmo.windStrength * 10;
-      const slantX = -(0.28 + atmo.windStrength * 0.92);
-      const lenY = 1.4 + atmo.rainIntensity * 1.25;
-      const slantZ = 0.12 + atmo.windStrength * 0.24;
-      const driftX = -(2.5 + atmo.windStrength * 13.5) * dt;
-      const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
-      const activeCount = Math.max(
-        24,
-        Math.floor(this.rainCount * (0.28 + atmo.rainIntensity * 0.72))
-      );
-      this.rainLines.geometry.setDrawRange(0, activeCount * 2);
-      for (let i = 0; i < activeCount; i++) {
-        const idx = i * 6;
-        let y = this.rainPositions[idx + 1] - rainSpeed * dt;
-        let x = this.rainPositions[idx + 0] + driftX;
-        if (y < focusY - 4 || Math.abs(x - focusX) > 42) {
-          y = focusY + 24 + Math.random() * 10;
-          x = focusX + (Math.random() - 0.5) * 72 + atmo.windStrength * 8;
-          this.rainPositions[idx + 2] = focusZ + (Math.random() - 0.5) * 68;
-        }
-        this.rainPositions[idx + 0] = x;
-        this.rainPositions[idx + 1] = y;
-        this.rainPositions[idx + 3] = x + slantX;
-        this.rainPositions[idx + 4] = y - lenY;
-        this.rainPositions[idx + 5] = this.rainPositions[idx + 2] + slantZ;
+      const qFrac = this.quality === 'low' ? 0.34 : this.quality === 'medium' ? 0.68 : 1.0;
+      const densityScale = 0.28 + atmo.rainIntensity * 0.72;
+      const nearActive = Math.max(24, Math.floor(this.rainNearCap * qFrac * densityScale));
+      const farActive = Math.max(20, Math.floor(this.rainFarCap * qFrac * densityScale));
+
+      this.rainNear.mesh.visible = true;
+      this.rainFar.mesh.visible = true;
+      this.rainNear.geom.instanceCount = nearActive;
+      this.rainFar.geom.instanceCount = farActive;
+
+      const lx = lanternPos ? lanternPos.x : focusX;
+      const ly = lanternPos ? lanternPos.y : focusY + 2.2;
+      const lz = lanternPos ? lanternPos.z : focusZ + 0.6;
+      const lInt = oilRatio * (0.45 + atmo.windowGlow * 0.95);
+
+      for (const layer of [this.rainNear, this.rainFar]) {
+        layer.mat.uniforms.uTime.value = elapsedSec;
+        layer.mat.uniforms.uFocusPos.value.set(focusX, focusY, focusZ);
+        layer.mat.uniforms.uRainIntensity.value = atmo.rainIntensity;
+        layer.mat.uniforms.uWindStrength.value = atmo.windStrength;
+        layer.mat.uniforms.uLanternPos.value.set(lx, ly, lz);
+        layer.mat.uniforms.uLanternIntensity.value = lInt;
+        layer.mat.uniforms.uNightFactor.value = atmo.nightFactor;
       }
-      posAttr.needsUpdate = true;
-      const qScale = this.quality === 'low' ? 0.65 : 1.0;
-      this.rainMat.opacity = (0.08 + atmo.rainIntensity * 0.30 + veilNorm * 0.06) * qScale;
     }
 
-    // 7. Drifting low coastal mist ribbons (thickens in brume / aube / high Veil)
+    // 7. World-space coastal mist ribbons tinted strictly by live fogColor (no cyan night glow!)
     const mistStrength = Math.max(
       0,
-      Math.min(1, (fog.density - 0.0038) * 115 + veilNorm * 0.35 + (atmo.phase === 'aube' ? 0.22 : 0))
+      Math.min(1, (fog.density - 0.0038) * 108 + veilNorm * 0.30 + (atmo.phase === 'aube' ? 0.18 : 0))
     );
+    const mapCx = this.map.widthM * 0.5;
+    const mapCz = this.map.heightM * 0.5;
+    const wrapSpan = 148;
     for (let i = 0; i < this.mistRibbons.length; i++) {
       const mr = this.mistRibbons[i];
       if (mistStrength < 0.03) {
@@ -1056,16 +1344,24 @@ export class WorldAtmosphereFx {
         continue;
       }
       mr.mesh.visible = true;
-      const driftX = Math.sin(elapsedSec * 0.14 * mr.speed + mr.phase) * 9.0 - atmo.windStrength * ((elapsedSec * 1.4 + mr.phase * 5) % 24 - 12) * 0.45;
-      const driftZ = Math.cos(elapsedSec * 0.11 * mr.speed + mr.phase) * 5.0;
-      mr.mesh.position.set(focusX + mr.offsetX + driftX, mr.baseY, focusZ + mr.offsetZ + driftZ);
+      const driftX =
+        ((mr.baseX - mapCx - elapsedSec * (0.75 + atmo.windStrength * 2.2) * mr.speed) % wrapSpan +
+          wrapSpan * 1.5) %
+          wrapSpan -
+        wrapSpan * 0.5;
+      const driftZ = mr.baseZ + Math.cos(elapsedSec * 0.11 * mr.speed + mr.phase) * 5.0;
+      mr.mesh.position.set(mapCx + driftX, mr.baseY, driftZ);
       const dHero = Math.hypot(mr.mesh.position.x - focusX, mr.mesh.position.z - focusZ);
-      const lanternClear = (1.0 - Math.min(1, dHero / 18)) * oilRatio * 0.16;
-      mr.mat.color.copy(this.fogColorTmp).lerp(this.lightningTint, 0.22 + flash * 0.35);
-      mr.mat.opacity = Math.max(0.0, mistStrength * 0.22 - lanternClear);
+      const lanternClear = (1.0 - Math.min(1, dHero / 18)) * oilRatio * 0.14;
+      mr.mat.color.copy(this.fogColorTmp);
+      if (flash > 0.02) {
+        mr.mat.color.lerp(this.lightningTint, flash * 0.32);
+      }
+      const nightDim = 1.0 - atmo.nightFactor * 0.38;
+      mr.mat.opacity = Math.max(0.0, mistStrength * 0.20 * nightDim - lanternClear);
     }
 
-    // 8. Animated fire frames (hearth, fanal, forge, street lantern)
+    // 8. Animated fire frames (hearth, fanal, forge anvil, street lantern)
     for (let i = 0; i < this.flames.length; i++) {
       const fl = this.flames[i];
       if (!fl.alwaysOn && atmo.windowGlow < 0.18) {
@@ -1085,7 +1381,7 @@ export class WorldAtmosphereFx {
       fl.mesh.scale.set(fl.baseW * flickX * fanalScale, fl.baseH * flickY * fanalScale, 1);
     }
 
-    // 9. Warm glowing night windows
+    // 9. Warm glowing lantern halos (street lanterns & cardinal beacons only)
     const winBase = Math.max(0, (atmo.windowGlow - 0.1) / 0.9);
     for (let i = 0; i < this.windows.length; i++) {
       const win = this.windows[i];
@@ -1095,38 +1391,44 @@ export class WorldAtmosphereFx {
         continue;
       }
       win.mesh.visible = true;
-      const flick = 0.88 + Math.sin(elapsedSec * 4.3 + win.phase) * 0.08 + Math.cos(elapsedSec * 7.1 + win.phase * 1.3) * 0.04;
+      const flick =
+        0.88 +
+        Math.sin(elapsedSec * 4.3 + win.phase) * 0.08 +
+        Math.cos(elapsedSec * 7.1 + win.phase * 1.3) * 0.04;
       win.mat.opacity = Math.min(0.76, op * flick);
       const sFlick = 0.96 + flick * 0.06;
       win.mesh.scale.set(win.baseScaleX * sFlick, win.baseScaleY * sFlick, 1);
     }
 
-    // 10. Drifting downwind chimney smoke puffs
-    const smokeWindX = -(1.4 + atmo.windStrength * 5.2);
-    const smokeWindZ = 0.3 + atmo.windStrength * 1.1;
+    // 10. Drifting downwind chimney smoke puffs (ash-slate, ×0.4 opacity at night)
+    const smokeWindX = -(1.8 + atmo.windStrength * 5.6);
+    const smokeWindZ = 0.35 + atmo.windStrength * 1.1;
+    const smokeNightMult = 1.0 - atmo.nightFactor * 0.6; // ×0.4 at full night!
     for (let i = 0; i < this.chimneyPuffs.length; i++) {
       const sp = this.chimneyPuffs[i];
       sp.age += dt;
       if (sp.age >= sp.maxAge) sp.age -= sp.maxAge;
       const t = sp.age / sp.maxAge;
-      const curl = Math.sin(elapsedSec * 0.8 + sp.phase + t * 3.0) * 0.55 * t;
+      const curl = Math.sin(elapsedSec * 0.85 + sp.phase + t * 3.2) * 0.78 * t;
       sp.mesh.position.set(
         sp.ox + smokeWindX * t + curl,
-        sp.oy + sp.speedY * sp.age,
+        sp.oy + sp.speedY * sp.age * 1.12,
         sp.oz + smokeWindZ * t
       );
-      const scale = 0.85 + t * 2.9;
+      const scale = 0.92 + t * 2.85;
       sp.mesh.scale.setScalar(scale);
       const fade = Math.sin(t * Math.PI);
-      sp.mat.color.copy(this.fogColorTmp).lerp(this.lightningTint, 0.25);
-      sp.mat.opacity = fade * (0.28 + atmo.nightFactor * 0.06);
+      sp.mat.color.copy(this.smokeAshBase).lerp(this.fogColorTmp, 0.25);
+      sp.mat.opacity = fade * 0.42 * smokeNightMult;
     }
 
     // 11. Rotating fanal lighthouse beams
     for (let i = 0; i < this.fanalBeams.length; i++) {
       const fb = this.fanalBeams[i];
       const beamAlpha =
-        atmo.windowGlow > 0.2 ? ((atmo.windowGlow - 0.2) / 0.8) * (lighthouseLit ? 0.44 : 0.24) : 0;
+        atmo.windowGlow > 0.2
+          ? ((atmo.windowGlow - 0.2) / 0.8) * (lighthouseLit ? 0.44 : 0.24)
+          : 0;
       if (beamAlpha < 0.01) {
         fb.group.visible = false;
         continue;
@@ -1141,17 +1443,17 @@ export class WorldAtmosphereFx {
       }
     }
 
-    // 12. Animated sea-foam breaking surf rings (dimmed & cooled naturally at night)
+    // 12. Animated sea-foam breaking surf rings (dimmed naturally at night)
     if (this.surfMat) {
       const nf = atmo.nightFactor;
       this.surfMat.color.setRGB(
-        1.0 - nf * 0.58,
-        1.0 - nf * 0.49,
-        1.0 - nf * 0.36
+        1.0 - nf * 0.60,
+        1.0 - nf * 0.54,
+        1.0 - nf * 0.42
       );
-      this.surfMat.opacity = 0.78 - nf * 0.24;
+      this.surfMat.opacity = 0.76 - nf * 0.28;
     }
-    const surfScale = 0.86 + atmo.waveScale * 0.22;
+    const surfScale = 0.86 + effectiveWaveScale * 0.20;
     for (let i = 0; i < this.surfRings.length; i++) {
       const sr = this.surfRings[i];
       const frame = Math.floor(elapsedSec * 4.4 + sr.phase) % 4;
@@ -1163,29 +1465,36 @@ export class WorldAtmosphereFx {
       sr.mesh.scale.set(sr.baseW * surfScale * breathe, sr.baseH * surfScale, 1);
     }
 
-    // 13. Rising amber ember sparks
+    // 13. Rising amber ember sparks (ShaderMaterial fade ramp via aAge)
     if (this.emberPoints && this.emberCount > 0) {
-      const attr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
+      const posAttr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
+      const ageAttr = this.emberPoints.geometry.attributes.aAge as THREE.BufferAttribute;
       for (let i = 0; i < this.emberCount; i++) {
-        this.emberAges[i] += dt * (0.45 + (i % 3) * 0.14);
+        this.emberAges[i] += dt * (0.48 + (i % 3) * 0.16);
         if (this.emberAges[i] >= 1.0) this.emberAges[i] -= 1.0;
         const t = this.emberAges[i];
         const ox = this.emberOrigins[i * 3 + 0];
         const oy = this.emberOrigins[i * 3 + 1];
         const oz = this.emberOrigins[i * 3 + 2];
-        const swayX = Math.sin(elapsedSec * 2.8 + i * 1.7) * 0.45 - atmo.windStrength * t * 1.4;
-        const swayZ = Math.cos(elapsedSec * 2.3 + i * 1.3) * 0.3;
+        const swayX = Math.sin(elapsedSec * 2.8 + i * 1.7) * 0.45 - atmo.windStrength * t * 1.5;
+        const swayZ = Math.cos(elapsedSec * 2.3 + i * 1.3) * 0.30;
         this.emberPositions[i * 3 + 0] = ox + swayX;
-        this.emberPositions[i * 3 + 1] = oy + t * 3.8;
+        this.emberPositions[i * 3 + 1] = oy + t * 3.9;
         this.emberPositions[i * 3 + 2] = oz + swayZ;
       }
-      attr.needsUpdate = true;
+      posAttr.needsUpdate = true;
+      ageAttr.needsUpdate = true;
     }
 
     return atmo;
   }
 
   public dispose(): void {
+    this.envRT?.dispose();
+    this.envRT = null;
+    this.pmremGenerator?.dispose();
+    this.pmremGenerator = null;
+    this.scene.environment = null;
     for (let i = 0; i < this.disposables.length; i++) {
       this.disposables[i].dispose();
     }

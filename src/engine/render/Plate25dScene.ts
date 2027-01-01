@@ -121,6 +121,11 @@ const PLATE_FRAGMENT = /* glsl */ `
 
   void main() {
     vec4 mask = texture2D(tFxMask, clamp(vUv, vec2(0.002), vec2(0.998)));
+    // Interior rain_glass plates carry no cyan runes or ocean water; suppress stray R/B leakage
+    if (uWeatherKind < 0.5) {
+      mask.r = 0.0;
+      mask.b = 0.0;
+    }
     float swayMask = mask.a; // Alpha carries painted wind sway mask (0 = static walls)
     vec2 swayUv = vUv;
     swayUv.x += sin(uTime * 1.9 + vUv.y * 10.0) * 0.003 * max(0.0, mask.b * 0.35 + swayMask * 0.65);
@@ -234,11 +239,180 @@ function makeSlashGeometry(): THREE.BufferGeometry {
   return new THREE.ShapeGeometry(shape, 8);
 }
 
+function makeParryAuraTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+
+    // Soft radial luminous glow (muted gold center fading smoothly to spectral cyan halo)
+    const core = ctx.createRadialGradient(cx, cy, 12, cx, cy, 122);
+    core.addColorStop(0.0, 'rgba(244, 196, 98, 0.22)');
+    core.addColorStop(0.45, 'rgba(244, 196, 98, 0.12)');
+    core.addColorStop(0.68, 'rgba(104, 232, 224, 0.22)');
+    core.addColorStop(0.84, 'rgba(244, 196, 98, 0.08)');
+    core.addColorStop(1.0, 'rgba(104, 232, 224, 0.0)');
+    ctx.fillStyle = core;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle concentric hand-inked Celtic dashed arcs (no hard polygon edges)
+    const drawBrokenArc = (
+      baseR: number,
+      segments: number,
+      lineW: number,
+      color: string,
+      phase: number
+    ) => {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = color;
+      for (let i = 0; i < segments; i++) {
+        const a0 = (i / segments) * Math.PI * 2 + phase;
+        const arcLen = (Math.PI * 2 / segments) * (0.48 + 0.18 * Math.sin(i * 2.3 + phase));
+        const r = baseR + Math.sin(i * 3.1 + phase) * 2.2;
+        ctx.lineWidth = lineW * (0.78 + 0.36 * Math.cos(i * 1.9));
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, a0, a0 + arcLen);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    drawBrokenArc(82, 9, 5.5, 'rgba(244, 196, 98, 0.72)', 0.15);
+    drawBrokenArc(92, 7, 3.2, 'rgba(108, 238, 230, 0.62)', 0.62);
+    drawBrokenArc(64, 6, 2.4, 'rgba(248, 218, 138, 0.45)', -0.3);
+
+    // Hand-inked glyph dots & short ogham ticks orbiting softly
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + 0.08 * Math.sin(i * 4.7);
+      const rr = (i % 3 === 0 ? 101 : 74) + Math.cos(i * 2.1) * 2.5;
+      const gx = cx + Math.cos(a) * rr;
+      const gy = cy + Math.sin(a) * rr;
+      if (i % 3 === 0) {
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.rotate(a);
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(244, 196, 98, 0.78)' : 'rgba(104, 236, 228, 0.76)';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-4, 0);
+        ctx.lineTo(5, 0);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(104, 236, 228, 0.68)' : 'rgba(244, 196, 98, 0.64)';
+        ctx.beginPath();
+        ctx.arc(gx, gy, i % 4 === 1 ? 2.8 : 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const CUTOUT_VERTEX = /* glsl */ `
+  uniform float uTime;
+  uniform float uPhase;
+  uniform float uCapeSway;
+  varying vec2 vUv;
+  varying float vLocalY;
+  void main() {
+    vec3 pos = position;
+    // Anchor boots at local y = 0; gentle coastal breeze sway builds up toward cloak/shoulders
+    float upper = clamp(position.y, 0.0, 1.0);
+    float sway = (sin(uTime * 1.95 + uPhase) * 0.65 + sin(uTime * 3.7 + uPhase * 1.4) * 0.35);
+    pos.x += sway * 0.026 * (upper * upper) * uCapeSway;
+    vUv = uv;
+    vLocalY = upper;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  }
+`;
+
+const CUTOUT_FRAGMENT = /* glsl */ `
+  uniform sampler2D tMap;
+  uniform vec3 uColor;
+  uniform vec3 uRimColor;
+  uniform float uRimStrength;
+  uniform vec2 uRimOffset; // UV offset pointing toward the arena light & slightly up
+  uniform vec4 uUvBounds;  // uMin, vMin, uMax, vMax for current pose cell
+  varying vec2 vUv;
+  varying float vLocalY;
+
+  float sampleCellAlpha(vec2 uv) {
+    if (uv.x < uUvBounds.x || uv.x > uUvBounds.z || uv.y < uUvBounds.y || uv.y > uUvBounds.w) {
+      return 0.0;
+    }
+    return texture2D(tMap, uv).a;
+  }
+
+  void main() {
+    vec4 tex = texture2D(tMap, vUv);
+    if (tex.a < 0.5) discard;
+
+    vec3 col = tex.rgb * uColor;
+
+    // Silhouette rim-light facing the nearest arena cyan/amber light source
+    if (uRimStrength > 0.01) {
+      float aSide = sampleCellAlpha(vUv + vec2(uRimOffset.x, 0.0));
+      float aDiag = sampleCellAlpha(vUv + vec2(uRimOffset.x * 0.75, uRimOffset.y));
+      float aTop = sampleCellAlpha(vUv + vec2(0.0, uRimOffset.y * 0.8));
+      float edge = clamp(1.0 - min(min(aSide, aDiag), mix(1.0, aTop, 0.55)), 0.0, 1.0);
+      float bodyMask = smoothstep(0.10, 0.86, vLocalY);
+      col += uRimColor * edge * bodyMask * uRimStrength;
+    }
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function pickArenaRimColor(
+  lights: SceneLightDef[] | undefined,
+  slotNorm: [number, number],
+  fallbackHex: string
+): { color: THREE.Color; lightX: number } {
+  const out = new THREE.Color(fallbackHex);
+  if (!lights || lights.length === 0) {
+    return { color: out, lightX: 0.5 };
+  }
+  let best = lights[0];
+  let bestDist = Infinity;
+  for (let i = 0; i < lights.length; i++) {
+    const l = lights[i];
+    const dx = (l.x - slotNorm[0]) * 1.4;
+    const dy = l.y - slotNorm[1];
+    const d = dx * dx + dy * dy;
+    if (d < bestDist) {
+      bestDist = d;
+      best = l;
+    }
+  }
+  out.set(best.color);
+  return { color: out, lightX: best.x };
+}
+
+function easeOutCubic(t: number): number {
+  const c = 1 - Math.max(0, Math.min(1, t));
+  return 1 - c * c * c;
+}
+
+function easeOutQuart(t: number): number {
+  const c = 1 - Math.max(0, Math.min(1, t));
+  return 1 - c * c * c * c;
+}
+
 interface CombatCutoutUnit {
   id: string;
   mesh: THREE.Mesh;
   shadow: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
+  material: THREE.ShaderMaterial;
   geom: THREE.PlaneGeometry;
   manifest: CharacterManifestJson;
   currentPose: string;
@@ -247,6 +421,19 @@ interface CombatCutoutUnit {
   baseW: number;
   baseH: number;
   baseScaleSign: number;
+  isHero: boolean;
+  phase: number;
+  rimColor: THREE.Color;
+  rimDir: number;
+  poseTimer: number;
+  prevPose: string;
+  animOffsetX: number;
+  scaleXMult: number;
+  scaleYMult: number;
+  tiltZ: number;
+  hitStopTimer: number;
+  hitStopTriggeredForStrike: boolean;
+  prevHitFlash: number;
 }
 
 const PLATE_PLANE_W = 16.0;
@@ -362,10 +549,12 @@ export class Plate25dScene {
     this.combatGroup.add(this.slashMesh);
     this.disposables.push(slashGeom, this.slashMat);
 
-    // Angular 6-sided parry shield flash
-    const parryGeom = new THREE.RingGeometry(0.95, 1.38, 6);
+    // Soft hand-inked radial Celtic rune aura (replaces raw 6-sided RingGeometry)
+    const parryTex = makeParryAuraTexture();
+    const parryGeom = new THREE.PlaneGeometry(3.3, 3.3);
     this.parryRingMat = new THREE.MeshBasicMaterial({
-      color: '#f4c462',
+      map: parryTex,
+      color: '#ffffff',
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -375,7 +564,7 @@ export class Plate25dScene {
     this.parryRing.visible = false;
     this.parryRing.renderOrder = 11;
     this.combatGroup.add(this.parryRing);
-    this.disposables.push(parryGeom, this.parryRingMat);
+    this.disposables.push(parryTex, parryGeom, this.parryRingMat);
   }
 
   public setAspect(aspect: number): void {
@@ -523,6 +712,12 @@ export class Plate25dScene {
     uvAttr.setXY(2, u, v + h);
     uvAttr.setXY(3, u + w, v + h);
     uvAttr.needsUpdate = true;
+
+    const boundsU = unit.material.uniforms.uUvBounds.value as THREE.Vector4;
+    boundsU.set(u, v, u + w, v + h);
+    const rimOffU = unit.material.uniforms.uRimOffset.value as THREE.Vector2;
+    // -v moves upward toward head/shoulders under flipY=false
+    rimOffU.set(unit.rimDir * w * 0.022, -h * 0.015);
   }
 
   private createCutoutUnit(
@@ -535,14 +730,7 @@ export class Plate25dScene {
   ): CombatCutoutUnit {
     const geom = new THREE.PlaneGeometry(1, 1);
     geom.translate(0, 0.5, 0);
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
-      alphaTest: 0.5,
-      depthWrite: true,
-      transparent: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(geom, mat);
+
     const [w, h] = manifest.combatSizeM;
     const worldX = (slotNorm[0] - 0.5) * PLATE_PLANE_W;
     const worldY = (0.5 - slotNorm[1]) * PLATE_PLANE_H;
@@ -551,6 +739,35 @@ export class Plate25dScene {
       ? manifest.facing === 'right' ? 1 : -1
       : manifest.facing === 'left' ? 1 : -1;
 
+    const rimInfo = pickArenaRimColor(
+      this.currentDef?.lights,
+      slotNorm,
+      isHero ? '#ffb85a' : '#5ef4ed'
+    );
+    const lightWorldX = (rimInfo.lightX - 0.5) * PLATE_PLANE_W;
+    const rimDir = (lightWorldX >= worldX ? 1 : -1) * sign;
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        tMap: { value: tex },
+        uColor: { value: new THREE.Color('#ffffff') },
+        uRimColor: { value: rimInfo.color.clone() },
+        uRimStrength: { value: 0.44 },
+        uRimOffset: { value: new THREE.Vector2(rimDir * 0.008, -0.008) },
+        uUvBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+        uTime: { value: 0 },
+        uPhase: { value: isHero ? 0.0 : worldX * 0.73 + worldY * 0.41 },
+        uCapeSway: { value: 1.0 },
+      },
+      vertexShader: CUTOUT_VERTEX,
+      fragmentShader: CUTOUT_FRAGMENT,
+      depthWrite: true,
+      transparent: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+
+    const mesh = new THREE.Mesh(geom, mat);
     mesh.scale.set(w * sign, h, 1);
     mesh.position.set(worldX, worldY, isHero ? 0.65 : 0.45);
     mesh.renderOrder = renderOrder;
@@ -581,6 +798,19 @@ export class Plate25dScene {
       baseW: w,
       baseH: h,
       baseScaleSign: sign,
+      isHero,
+      phase: isHero ? 0.0 : worldX * 0.73 + worldY * 0.41,
+      rimColor: rimInfo.color,
+      rimDir,
+      poseTimer: 0,
+      prevPose: 'idle',
+      animOffsetX: 0,
+      scaleXMult: 1,
+      scaleYMult: 1,
+      tiltZ: 0,
+      hitStopTimer: 0,
+      hitStopTriggeredForStrike: false,
+      prevHitFlash: 0,
     };
     this.applyPoseUv(unit, 'idle');
     return unit;
@@ -792,38 +1022,218 @@ export class Plate25dScene {
     }
   }
 
+  private stepCutoutAnimation(
+    unit: CombatCutoutUnit,
+    pose: string,
+    cinFwd: number,
+    hitFlash: number,
+    isDead: boolean,
+    dt: number,
+    elapsedSec: number
+  ): { totalX: number; shakeX: number; shakeY: number; capeSway: number } {
+    const dir = unit.isHero ? 1 : -1;
+    const prevPose = unit.prevPose;
+
+    if (pose !== prevPose) {
+      unit.prevPose = pose;
+      unit.poseTimer = 0;
+      unit.hitStopTriggeredForStrike = false;
+      if (pose === 'hurt') {
+        unit.hitStopTimer = Math.max(unit.hitStopTimer, 0.06);
+      }
+    }
+    if (hitFlash > 0 && unit.prevHitFlash <= 0) {
+      unit.hitStopTimer = Math.max(unit.hitStopTimer, 0.06);
+    }
+    unit.prevHitFlash = hitFlash;
+
+    // 60 ms micro hit-stop freeze on peak impact / incoming hit
+    let frozen = false;
+    if (unit.hitStopTimer > 0) {
+      unit.hitStopTimer = Math.max(0, unit.hitStopTimer - dt);
+      frozen = true;
+    } else {
+      unit.poseTimer += dt;
+    }
+
+    const pt = unit.poseTimer;
+    // Scale down extra local lunge when battleController is already driving a big cinematic dash
+    const cinDamp = 1.0 - Math.min(1, Math.max(0, (Math.abs(cinFwd) - 0.5) / 2.0)) * 0.65;
+    const maxStrike = (unit.isHero ? 1.88 : 1.45) * cinDamp;
+
+    // Volume-preserving breathing & subtle coastal breeze sway
+    const breatheWave = Math.sin(elapsedSec * (unit.isHero ? 2.4 : 2.05) + unit.phase);
+    let targetX = 0;
+    let targetSX = 1.0 - breatheWave * 0.011;
+    let targetSY = 1.0 + breatheWave * 0.022;
+    let targetTilt =
+      Math.sin(elapsedSec * 1.75 + unit.phase) * 0.022 +
+      Math.sin(elapsedSec * 3.4 + unit.phase * 1.3) * 0.007;
+    let capeSway = 1.0;
+
+    if (isDead) {
+      targetSX = 1.06;
+      targetSY = 0.55;
+      targetTilt = -0.22 * dir;
+      capeSway = 0.15;
+    } else if (pose === 'strike' || pose === 'lunge') {
+      capeSway = 1.9;
+      if (pt < 0.08) {
+        // ~80 ms anticipation pullback & crouch coil
+        const e = easeOutCubic(pt / 0.08);
+        targetX = -0.52 * dir * e;
+        targetSX = 1.0 + 0.07 * e;
+        targetSY = 1.0 - 0.08 * e;
+        targetTilt = 0.095 * dir * e;
+      } else if (pt < 0.19) {
+        // Fast explosive lunge forward with stretch
+        const e = easeOutQuart((pt - 0.08) / 0.11);
+        targetX = (-0.52 + (0.52 + maxStrike) * e) * dir;
+        targetSX = 1.07 + 0.06 * Math.sin(e * Math.PI);
+        targetSY = 0.92 + 0.02 * e;
+        targetTilt = -0.145 * dir * (0.4 + 0.6 * e);
+      } else if (pt < 0.25) {
+        // Impact peak + trigger 60 ms micro hit-stop once
+        if (!unit.hitStopTriggeredForStrike) {
+          unit.hitStopTriggeredForStrike = true;
+          unit.hitStopTimer = Math.max(unit.hitStopTimer, 0.06);
+        }
+        targetX = maxStrike * dir;
+        targetSX = 1.09;
+        targetSY = 0.92;
+        targetTilt = -0.14 * dir;
+      } else {
+        // Squash/tilt follow-through settling into guard
+        const s = Math.min(1, (pt - 0.25) / 0.28);
+        const rebound = Math.sin(s * Math.PI) * (1 - s);
+        targetX = (maxStrike * (1 - 0.22 * easeOutCubic(s))) * dir;
+        targetSX = 1.0 - rebound * 0.06;
+        targetSY = 1.0 + rebound * 0.065;
+        targetTilt = -0.14 * dir * (1 - easeOutCubic(s)) + rebound * 0.045 * dir;
+      }
+    } else if (pose === 'dodge') {
+      const e = easeOutCubic(pt / 0.14);
+      targetX = -0.95 * dir * e;
+      targetSX = 1.04;
+      targetSY = 0.94;
+      targetTilt = 0.115 * dir * e;
+      capeSway = 2.1;
+    } else if (pose === 'hurt') {
+      const decay = Math.exp(-pt * 6.5);
+      targetX = -0.58 * dir * (0.45 + 0.55 * decay);
+      targetSX = 1.0 + 0.08 * decay;
+      targetSY = 1.0 - 0.09 * decay;
+      targetTilt = 0.135 * dir * (0.4 + 0.6 * decay);
+      capeSway = 1.6;
+    } else if (pose === 'parry') {
+      const e = easeOutCubic(pt / 0.10);
+      targetX = 0.26 * dir * e;
+      targetSX = 1.0 + 0.04 * e;
+      targetSY = 1.0 - 0.03 * e;
+      targetTilt = -0.055 * dir * e;
+      capeSway = 1.35;
+    } else if (pose === 'windup') {
+      const e = easeOutCubic(pt / 0.18);
+      targetX = -0.38 * dir * e;
+      targetSX = 1.0 + 0.06 * e;
+      targetSY = 1.0 - 0.07 * e;
+      targetTilt = 0.08 * dir * e + Math.sin(elapsedSec * 28.0) * 0.012;
+      capeSway = 1.65;
+    } else if (pose === 'stagger') {
+      targetX = -0.28 * dir;
+      targetSX = 1.04;
+      targetSY = 0.92 + Math.sin(elapsedSec * 5.2 + unit.phase) * 0.025;
+      targetTilt = 0.09 * dir + Math.sin(elapsedSec * 4.1 + unit.phase) * 0.03;
+      capeSway = 0.7;
+    } else if (pose === 'cast') {
+      const pulse = Math.sin(elapsedSec * 4.6 + unit.phase) * 0.02;
+      targetX = 0.14 * dir;
+      targetSX = 0.99;
+      targetSY = 1.03 + pulse;
+      targetTilt = -0.03 * dir;
+      capeSway = 1.8;
+    }
+
+    const blend = frozen ? 1.0 : Math.min(1, dt * (pose === 'strike' || pose === 'lunge' ? 28 : 14));
+    if (!frozen) {
+      unit.animOffsetX += (targetX - unit.animOffsetX) * blend;
+      unit.scaleXMult += (targetSX - unit.scaleXMult) * blend;
+      unit.scaleYMult += (targetSY - unit.scaleYMult) * blend;
+      unit.tiltZ += (targetTilt - unit.tiltZ) * blend;
+    } else {
+      unit.scaleXMult = targetSX;
+      unit.scaleYMult = targetSY;
+      unit.tiltZ = targetTilt;
+    }
+
+    const shakeAmp = frozen ? 0.048 : hitFlash > 0 ? 0.035 : 0;
+    const shakeX = shakeAmp > 0 ? Math.sin(elapsedSec * 97.0 + unit.phase) * shakeAmp : 0;
+    const shakeY = shakeAmp > 0 ? Math.cos(elapsedSec * 113.0 + unit.phase) * shakeAmp * 0.45 : 0;
+
+    return {
+      totalX: cinFwd * 1.15 * dir + unit.animOffsetX + shakeX,
+      shakeX,
+      shakeY,
+      capeSway,
+    };
+  }
+
   private updateCombatCutouts(dt: number, elapsedSec: number): void {
     const store = useGameStore.getState();
     const b = runtimeState.battle;
     const cin = b.cinematic;
 
     if (this.heroUnit) {
+      const hu = this.heroUnit;
       const pose = b.heroPose || 'idle';
-      this.applyPoseUv(this.heroUnit, pose);
-      const lungeX = (cin.heroOffsetFwd * 1.15) + (pose === 'strike' ? 1.85 : pose === 'dodge' ? -0.95 : pose === 'hurt' ? -0.55 : 0);
-      const breathe = 1.0 + Math.sin(elapsedSec * 2.5) * 0.018;
-      this.heroUnit.mesh.position.set(
-        this.heroUnit.baseX + lungeX,
-        this.heroUnit.baseY + cin.heroJumpY * 0.6,
+      this.applyPoseUv(hu, pose);
+      const anim = this.stepCutoutAnimation(hu, pose, cin.heroOffsetFwd, 0, false, dt, elapsedSec);
+
+      hu.mesh.position.set(
+        hu.baseX + anim.totalX,
+        hu.baseY + cin.heroJumpY * 0.6 + anim.shakeY,
         0.68
       );
-      this.heroUnit.mesh.scale.set(
-        this.heroUnit.baseW * this.heroUnit.baseScaleSign,
-        this.heroUnit.baseH * breathe,
+      hu.mesh.rotation.z = hu.tiltZ;
+      hu.mesh.scale.set(
+        hu.baseW * hu.baseScaleSign * hu.scaleXMult,
+        hu.baseH * hu.scaleYMult,
         1
       );
-      this.heroUnit.shadow.position.x = this.heroUnit.baseX + lungeX;
+      hu.shadow.position.x = hu.baseX + anim.totalX - anim.shakeX;
+      const shadowScale = 1.0 / (1.0 + Math.max(0, cin.heroJumpY) * 0.16);
+      hu.shadow.scale.set(hu.scaleXMult * shadowScale, shadowScale, 1);
+
+      const u = hu.material.uniforms;
+      u.uTime.value = elapsedSec;
+      u.uCapeSway.value = anim.capeSway;
+      const colU = u.uColor.value as THREE.Color;
+      const rimColU = u.uRimColor.value as THREE.Color;
 
       if (pose === 'hurt') {
-        this.heroUnit.material.color.set('#ff8f7c');
+        colU.set('#ff8f7c');
+        rimColU.set('#ff9d7a');
+        u.uRimStrength.value = 0.72;
+        this.parryRing.visible = false;
       } else if (pose === 'parry') {
-        this.heroUnit.material.color.set('#fff0b5');
+        colU.set('#fff0b5');
+        rimColU.set('#f4c462');
+        u.uRimStrength.value = 0.78;
         this.parryRing.visible = true;
-        this.parryRing.position.set(this.heroUnit.baseX + 1.05, this.heroUnit.baseY + 1.65, 0.9);
-        this.parryRing.rotation.z = elapsedSec * 3.8;
-        this.parryRingMat.opacity = 0.85;
+        this.parryRing.position.set(hu.baseX + anim.totalX + 0.92, hu.baseY + 1.62, 0.9);
+        this.parryRing.rotation.z = elapsedSec * 1.45;
+        const auraPulse = 0.94 + Math.sin(elapsedSec * 9.5) * 0.06;
+        this.parryRing.scale.setScalar(auraPulse);
+        this.parryRingMat.opacity = 0.80 + Math.sin(elapsedSec * 7.0) * 0.12;
+      } else if (pose === 'cast') {
+        colU.set('#eefcfb');
+        rimColU.set('#5ef4ed');
+        u.uRimStrength.value = 0.68;
+        this.parryRing.visible = false;
       } else {
-        this.heroUnit.material.color.set('#ffffff');
+        colU.set('#ffffff');
+        rimColU.copy(hu.rimColor);
+        u.uRimStrength.value = pose === 'strike' || pose === 'lunge' ? 0.62 : 0.44;
         this.parryRing.visible = false;
       }
     }
@@ -831,32 +1241,49 @@ export class Plate25dScene {
     for (let i = 0; i < this.enemyUnits.length; i++) {
       const eu = this.enemyUnits[i];
       const st = store.battle.enemies[i];
-      const pose = st && !st.alive ? 'death' : (b.enemyPoses[i] || 'idle');
+      const isDead = Boolean(st && !st.alive);
+      const pose = isDead ? 'death' : (b.enemyPoses[i] || 'idle');
       this.applyPoseUv(eu, pose);
 
       const isActiveEnemy = i === b.activeEnemyIndex;
-      const lungeX =
-        (isActiveEnemy ? -cin.enemyLungeFwd * 1.15 : 0) +
-        (pose === 'strike' ? -1.4 : pose === 'hurt' ? 0.55 : pose === 'stagger' ? 0.28 : 0);
-      const breathe = 1.0 + Math.sin(elapsedSec * 2.1 + i * 1.4) * 0.02;
-      eu.mesh.position.set(eu.baseX + lungeX, eu.baseY, 0.52 - i * 0.06);
+      const cinFwd = isActiveEnemy ? cin.enemyLungeFwd : 0;
+      const hitFlash = st ? st.hitFlash : 0;
+      const anim = this.stepCutoutAnimation(eu, pose, cinFwd, hitFlash, isDead, dt, elapsedSec);
+
+      eu.mesh.position.set(eu.baseX + anim.totalX, eu.baseY + anim.shakeY, 0.52 - i * 0.06);
+      eu.mesh.rotation.z = eu.tiltZ;
       eu.mesh.scale.set(
-        eu.baseW * eu.baseScaleSign,
-        eu.baseH * (st && !st.alive ? 0.55 : breathe),
+        eu.baseW * eu.baseScaleSign * eu.scaleXMult,
+        eu.baseH * eu.scaleYMult,
         1
       );
-      eu.shadow.position.x = eu.baseX + lungeX;
+      eu.shadow.position.x = eu.baseX + anim.totalX - anim.shakeX;
+      eu.shadow.scale.set(eu.scaleXMult, 1, 1);
       eu.mesh.visible = Boolean(st && (st.alive || pose === 'death'));
       eu.shadow.visible = eu.mesh.visible;
 
-      if (pose === 'hurt' || (st && st.hitFlash > 0)) {
-        eu.material.color.set('#ffe2c2');
+      const u = eu.material.uniforms;
+      u.uTime.value = elapsedSec;
+      u.uCapeSway.value = anim.capeSway;
+      const colU = u.uColor.value as THREE.Color;
+      const rimColU = u.uRimColor.value as THREE.Color;
+
+      if (pose === 'hurt' || hitFlash > 0) {
+        colU.set('#ffe2c2');
+        rimColU.set('#ffd08a');
+        u.uRimStrength.value = 0.78;
       } else if (pose === 'stagger' || st?.broken) {
-        eu.material.color.set('#84ece6');
+        colU.set('#84ece6');
+        rimColU.set('#5ef4ed');
+        u.uRimStrength.value = 0.72;
       } else if (pose === 'windup') {
-        eu.material.color.set('#ffb894');
+        colU.set('#ffb894');
+        rimColU.set('#ff9b5e');
+        u.uRimStrength.value = 0.68;
       } else {
-        eu.material.color.set('#ffffff');
+        colU.set('#ffffff');
+        rimColU.copy(eu.rimColor);
+        u.uRimStrength.value = pose === 'strike' ? 0.60 : 0.44;
       }
     }
 

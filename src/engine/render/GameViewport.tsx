@@ -495,19 +495,20 @@ export const GameViewport: React.FC<GameViewportProps> = ({
 
           const bloomStrength =
             currentQuality === 'low' ? 0.0 : currentQuality === 'medium' ? 0.24 : 0.34;
+          const dofStrength =
+            activeView === 'world' && (currentQuality === 'medium' || currentQuality === 'high')
+              ? 0.11
+              : 0;
           const impactFlash =
             activeView === 'plate' && runtimeState.battle.impactFrameTimer > 0
               ? Math.min(1, runtimeState.battle.impactFrameTimer / 0.09)
               : 0;
+          if (activeView === 'world') {
+            worldScene.syncEnvironment(renderer, elapsedSec);
+          }
           const atmo = worldScene.getLastAtmosphereSample();
           const dayTint: [number, number, number] =
-            activeView === 'world'
-              ? [
-                  1.0 + (atmo.plateTintRgb[0] - 1.0) * 0.42,
-                  1.0 + (atmo.plateTintRgb[1] - 1.0) * 0.42,
-                  1.0 + (atmo.plateTintRgb[2] - 1.0) * 0.42,
-                ]
-              : [1.0, 1.0, 1.0];
+            activeView === 'world' ? atmo.plateTintRgb : [1.0, 1.0, 1.0];
 
           postPass.render(
             renderer,
@@ -518,6 +519,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
               plateTransition: transitionMask,
               impactFlash,
               bloomStrength,
+              dofStrength,
               exposure: activeView === 'world' ? atmo.exposure : 1.08,
               dayTint,
               timeSec: elapsedSec,

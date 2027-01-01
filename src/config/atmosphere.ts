@@ -9,6 +9,8 @@ export interface AtmosphereSample {
   windowGlow: number;
   fogColorHex: string;
   fogDensity: number;
+  fogHeightFalloff: number;
+  cloudShadowStrength: number;
   hemiSkyHex: string;
   hemiGroundHex: string;
   hemiIntensity: number;
@@ -32,6 +34,8 @@ export interface PhasePreset {
   windowGlow: number;
   fogColorHex: string;
   fogDensity: number;
+  fogHeightFalloff: number;
+  cloudShadowStrength: number;
   hemiSkyHex: string;
   hemiGroundHex: string;
   hemiIntensity: number;
@@ -50,6 +54,8 @@ export interface WeatherPreset {
   rainIntensity: number;
   windStrength: number;
   fogDensityDelta: number;
+  fogHeightFalloffDelta: number;
+  cloudShadowMult: number;
   fogTintHex: string;
   fogTintMix: number;
   exposureDelta: number;
@@ -64,7 +70,7 @@ export interface WeatherPreset {
 /** 10 real minutes = 24 in-game hours */
 export const DAY_CYCLE_REAL_SECONDS = 600;
 
-/** 09h30 — bright pearl-grey Breton morning */
+/** 09h30 — crisp pearl-warm Breton morning */
 export const DEFAULT_START_HOUR = 9.5;
 
 export const WEATHER_IDS: ReadonlyArray<WeatherId> = [
@@ -90,65 +96,77 @@ export const WEATHER_LABELS_FR: Record<WeatherId, string> = {
 };
 
 export const PHASE_PRESETS: Record<DayPhaseId, PhasePreset> = {
+  // Cool misty rose-pearl morning with crisp cobblestone & shadow relief
   aube: {
-    nightFactor: 0.28,
-    windowGlow: 0.44,
-    fogColorHex: '#8d99a6',
-    fogDensity: 0.0056,
-    hemiSkyHex: '#a7b4c4',
-    hemiGroundHex: '#524b4e',
-    hemiIntensity: 0.80,
-    dirColorHex: '#efc4a4',
-    dirIntensity: 1.08,
-    seaDeepHex: '#1b3446',
-    seaMidHex: '#315266',
-    seaCrestHex: '#7d92a2',
-    seaFoamHex: '#e2d6ce',
-    exposure: 1.12,
-    plateTintRgb: [1.02, 0.97, 0.95],
+    nightFactor: 0.24,
+    windowGlow: 0.42,
+    fogColorHex: '#9ba8b8',
+    fogDensity: 0.0030,
+    fogHeightFalloff: 0.12,
+    cloudShadowStrength: 0.22,
+    hemiSkyHex: '#b4c0d6',
+    hemiGroundHex: '#474650',
+    hemiIntensity: 0.68,
+    dirColorHex: '#f0b89e',
+    dirIntensity: 1.14,
+    seaDeepHex: '#183044',
+    seaMidHex: '#2f5066',
+    seaCrestHex: '#8496a8',
+    seaFoamHex: '#e6d8d2',
+    exposure: 1.05,
+    plateTintRgb: [1.01, 0.96, 0.99],
     seagullActivity: 0.72,
   },
+  // Crisp pearl-warm overcast break (no milky haze wash over plaza stones)
   jour: {
     nightFactor: 0.0,
     windowGlow: 0.06,
-    fogColorHex: '#92a7b2',
-    fogDensity: 0.0040,
-    hemiSkyHex: '#bdd0da',
-    hemiGroundHex: '#58645c',
-    hemiIntensity: 1.08,
-    dirColorHex: '#eef3f6',
-    dirIntensity: 1.62,
-    seaDeepHex: '#193d4d',
-    seaMidHex: '#2f6675',
-    seaCrestHex: '#70a1ac',
-    seaFoamHex: '#dfe9ec',
-    exposure: 1.22,
-    plateTintRgb: [1.0, 1.0, 1.0],
+    fogColorHex: '#869cab',
+    fogDensity: 0.0020,
+    fogHeightFalloff: 0.07,
+    cloudShadowStrength: 0.42,
+    hemiSkyHex: '#8cb0cf',
+    hemiGroundHex: '#3e4a4f',
+    hemiIntensity: 0.80,
+    dirColorHex: '#fff2de',
+    dirIntensity: 1.46,
+    seaDeepHex: '#153647',
+    seaMidHex: '#285a6b',
+    seaCrestHex: '#6999a8',
+    seaFoamHex: '#dce6ea',
+    exposure: 1.08,
+    plateTintRgb: [1.0, 0.99, 0.97],
     seagullActivity: 1.0,
   },
+  // Distinct golden-slate raking hour: warm low sun vs cool steel-blue shadows
   apres_midi: {
-    nightFactor: 0.12,
-    windowGlow: 0.22,
-    fogColorHex: '#8a949d',
-    fogDensity: 0.0046,
-    hemiSkyHex: '#a9b6c2',
-    hemiGroundHex: '#565045',
-    hemiIntensity: 0.94,
-    dirColorHex: '#e2c09a',
-    dirIntensity: 1.40,
-    seaDeepHex: '#163344',
-    seaMidHex: '#295569',
-    seaCrestHex: '#6f8f9c',
-    seaFoamHex: '#dbd6ce',
-    exposure: 1.16,
-    plateTintRgb: [1.03, 0.99, 0.93],
-    seagullActivity: 0.86,
+    nightFactor: 0.14,
+    windowGlow: 0.28,
+    fogColorHex: '#7d8a9c',
+    fogDensity: 0.0024,
+    fogHeightFalloff: 0.09,
+    cloudShadowStrength: 0.34,
+    hemiSkyHex: '#5b7699',
+    hemiGroundHex: '#34363e',
+    hemiIntensity: 0.60,
+    dirColorHex: '#ffbe78',
+    dirIntensity: 1.44,
+    seaDeepHex: '#132a3d',
+    seaMidHex: '#244a62',
+    seaCrestHex: '#7c8d9e',
+    seaFoamHex: '#e3d5c4',
+    exposure: 1.06,
+    plateTintRgb: [1.05, 0.96, 0.89],
+    seagullActivity: 0.84,
   },
+  // Slate-indigo twilight with glowing amber hearths & fanals
   crepuscule: {
     nightFactor: 0.62,
-    windowGlow: 0.84,
+    windowGlow: 0.92,
     fogColorHex: '#3e4d62',
     fogDensity: 0.0062,
+    fogHeightFalloff: 0.20,
+    cloudShadowStrength: 0.12,
     hemiSkyHex: '#546682',
     hemiGroundHex: '#322b29',
     hemiIntensity: 0.60,
@@ -158,26 +176,29 @@ export const PHASE_PRESETS: Record<DayPhaseId, PhasePreset> = {
     seaMidHex: '#1c3a4f',
     seaCrestHex: '#4f6478',
     seaFoamHex: '#bcae9f',
-    exposure: 1.07,
+    exposure: 1.02,
     plateTintRgb: [0.91, 0.85, 0.88],
     seagullActivity: 0.28,
   },
+  // Crisp silver-blue moonlight (no muddy sepia)
   nuit: {
     nightFactor: 1.0,
     windowGlow: 1.0,
-    fogColorHex: '#1c2a3a',
-    fogDensity: 0.0072,
-    hemiSkyHex: '#344962',
-    hemiGroundHex: '#1b222a',
-    hemiIntensity: 0.40,
-    dirColorHex: '#8da9c9',
-    dirIntensity: 0.44,
-    seaDeepHex: '#091622',
-    seaMidHex: '#122638',
-    seaCrestHex: '#2e475d',
-    seaFoamHex: '#6f869a',
-    exposure: 1.0,
-    plateTintRgb: [0.66, 0.74, 0.88],
+    fogColorHex: '#1e2c40',
+    fogDensity: 0.0064,
+    fogHeightFalloff: 0.12,
+    cloudShadowStrength: 0.0,
+    hemiSkyHex: '#4f6d94',
+    hemiGroundHex: '#18212e',
+    hemiIntensity: 0.58,
+    dirColorHex: '#9bbce0',
+    dirIntensity: 0.72,
+    seaDeepHex: '#091624',
+    seaMidHex: '#13283f',
+    seaCrestHex: '#355270',
+    seaFoamHex: '#7d98b5',
+    exposure: 1.02,
+    plateTintRgb: [0.68, 0.78, 0.94],
     seagullActivity: 0.04,
   },
 };
@@ -186,58 +207,66 @@ export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
   eclaircie: {
     rainIntensity: 0.0,
     windStrength: 0.25,
-    fogDensityDelta: -0.0014,
-    fogTintHex: '#a8bcc6',
-    fogTintMix: 0.30,
-    exposureDelta: 0.08,
-    dirIntensityMult: 1.08,
-    hemiIntensityMult: 1.07,
+    fogDensityDelta: -0.0008,
+    fogHeightFalloffDelta: -0.02,
+    cloudShadowMult: 1.0,
+    fogTintHex: '#95adc0',
+    fogTintMix: 0.18,
+    exposureDelta: 0.04, // caps jour+eclaircie at 1.12 (never chalky 1.30)
+    dirIntensityMult: 1.06,
+    hemiIntensityMult: 0.96,
     waveScale: 0.90,
     seagullMult: 1.15,
-    plateTintMult: [1.05, 1.05, 1.03],
+    plateTintMult: [1.02, 1.01, 1.00],
     windowGlowAdd: 0.0,
   },
   brume: {
     rainIntensity: 0.05,
     windStrength: 0.18,
-    fogDensityDelta: 0.0072,
-    fogTintHex: '#8f9da6',
-    fogTintMix: 0.46,
+    fogDensityDelta: 0.0088, // keeps jour+brume dramatic at 0.0108
+    fogHeightFalloffDelta: 0.27, // stratified 0.34 shore mist during day
+    cloudShadowMult: 0.30,
+    fogTintHex: '#8d9ca8',
+    fogTintMix: 0.48,
     exposureDelta: -0.02,
-    dirIntensityMult: 0.86,
-    hemiIntensityMult: 0.97,
+    dirIntensityMult: 0.78,
+    hemiIntensityMult: 1.02,
     waveScale: 0.78,
     seagullMult: 0.65,
     plateTintMult: [0.95, 0.97, 0.99],
-    windowGlowAdd: 0.14,
+    windowGlowAdd: 0.16,
   },
   crachin: {
     rainIntensity: 0.48,
     windStrength: 0.50,
-    fogDensityDelta: 0.0009,
-    fogTintHex: '#7d919d',
+    fogDensityDelta: 0.0010,
+    fogHeightFalloffDelta: 0.04,
+    cloudShadowMult: 0.95,
+    fogTintHex: '#738796',
     fogTintMix: 0.22,
-    exposureDelta: -0.01,
-    dirIntensityMult: 0.95,
-    hemiIntensityMult: 0.96,
+    exposureDelta: -0.03,
+    dirIntensityMult: 0.88,
+    hemiIntensityMult: 0.94,
     waveScale: 1.05,
     seagullMult: 0.85,
-    plateTintMult: [0.96, 0.98, 1.01],
-    windowGlowAdd: 0.09,
+    plateTintMult: [0.95, 0.98, 1.01],
+    windowGlowAdd: 0.12,
   },
   grain: {
     rainIntensity: 1.0,
     windStrength: 1.0,
-    fogDensityDelta: 0.0036,
-    fogTintHex: '#3f505d',
-    fogTintMix: 0.44,
-    exposureDelta: -0.10,
-    dirIntensityMult: 0.72,
-    hemiIntensityMult: 0.82,
-    waveScale: 1.48,
+    fogDensityDelta: 0.0046,
+    fogHeightFalloffDelta: 0.08,
+    cloudShadowMult: 0.45,
+    fogTintHex: '#4f6170',
+    fogTintMix: 0.68,
+    exposureDelta: -0.22,
+    dirIntensityMult: 0.48,
+    hemiIntensityMult: 0.68,
+    waveScale: 2.03, // +0.55 heavy Atlantic squall swell
     seagullMult: 0.12,
-    plateTintMult: [0.80, 0.86, 0.92],
-    windowGlowAdd: 0.34,
+    plateTintMult: [0.76, 0.82, 0.90],
+    windowGlowAdd: 0.42,
   },
 };
 
@@ -424,20 +453,21 @@ function computeDirPositionOffset(
   hours: number,
   out: [number, number, number]
 ): void {
-  // Daylight arc from 05h30 to 20h45 (east -> high south-west -> west)
+  // Daylight arc from 05h30 to 20h45 (low East dawn -> high noon -> low West/SW raking afternoon)
   if (hours >= 5.5 && hours <= 20.75) {
     const p = (hours - 5.5) / (20.75 - 5.5); // 0..1
     const angle = p * Math.PI;
-    out[0] = Math.cos(angle) * 58; // +58 east dawn -> -58 west dusk
-    out[1] = 24 + Math.sin(angle) * 44; // elevated soft overcast angle
-    out[2] = 34 + Math.sin(angle) * 14;
+    const s = Math.sin(angle);
+    out[0] = Math.cos(angle) * 68; // +68 East dawn -> -68 West/SW dusk
+    out[1] = 14 + Math.pow(s, 3.2) * 44; // dramatic low raking angle at aube/apres_midi/dusk
+    out[2] = 10 + s * 26;
   } else {
     // Cool moon arc across slate-navy night sky
     const nightProgress = hours > 20.75 ? (hours - 20.75) / 8.75 : (hours + 3.25) / 8.75;
     const angle = Math.max(0, Math.min(1, nightProgress)) * Math.PI;
-    out[0] = -Math.cos(angle) * 46;
-    out[1] = 30 + Math.sin(angle) * 32;
-    out[2] = -32 + Math.cos(angle) * 10;
+    out[0] = -Math.cos(angle) * 50;
+    out[1] = 28 + Math.sin(angle) * 30;
+    out[2] = -28 + Math.cos(angle) * 12;
   }
 }
 
@@ -479,6 +509,8 @@ export function evaluateAtmosphere(params: {
   const wRain = lerpNum(wFrom.rainIntensity, wTo.rainIntensity, wb);
   const wWind = lerpNum(wFrom.windStrength, wTo.windStrength, wb);
   const wFogDelta = lerpNum(wFrom.fogDensityDelta, wTo.fogDensityDelta, wb);
+  const wFogHeightDelta = lerpNum(wFrom.fogHeightFalloffDelta, wTo.fogHeightFalloffDelta, wb);
+  const wCloudShadowMult = lerpNum(wFrom.cloudShadowMult, wTo.cloudShadowMult, wb);
   const wFogTintInt = lerpHexInt(
     PARSED_WEATHER_TINTS[params.weatherFrom] ?? PARSED_WEATHER_TINTS.crachin,
     PARSED_WEATHER_TINTS[params.weatherTo] ?? PARSED_WEATHER_TINTS.crachin,
@@ -508,14 +540,14 @@ export function evaluateAtmosphere(params: {
 
   // Colors with weather tint, subtle veil pressure, and lightning flash
   let fogInt = lerpHexInt(pA.fogColor, pB.fogColor, pt);
-  // Keep storm darkness grounded softly at night without over-brightening
-  const effectiveFogTintMix = wFogTintMix * (1.0 - nightFactor * 0.45);
+  // Keep night fog deep silver-navy so brighter daytime storm tints don't wash out midnight
+  const effectiveFogTintMix = wFogTintMix * (1.0 - nightFactor * 0.72);
   fogInt = lerpHexInt(fogInt, wFogTintInt, effectiveFogTintMix);
   if (veil > 0.01) {
     fogInt = lerpHexInt(fogInt, COL_VEIL_FOG, veil * 0.24);
   }
   if (flash > 0.005) {
-    fogInt = lerpHexInt(fogInt, COL_LIGHTNING_FOG, flash * 0.48);
+    fogInt = lerpHexInt(fogInt, COL_LIGHTNING_FOG, flash * 0.52);
   }
 
   let hemiSkyInt = lerpHexInt(pA.hemiSky, pB.hemiSky, pt);
@@ -524,29 +556,44 @@ export function evaluateAtmosphere(params: {
 
   let dirColInt = lerpHexInt(pA.dirColor, pB.dirColor, pt);
   if (flash > 0.005) {
-    dirColInt = lerpHexInt(dirColInt, COL_LIGHTNING_DIR, flash * 0.85);
+    dirColInt = lerpHexInt(dirColInt, COL_LIGHTNING_DIR, flash * 0.88);
   }
 
   // Sea colors deepen gently under storm / veil
-  const seaStormMix = Math.max(0, (wRain - 0.5) * 0.28 + veil * 0.14);
-  const seaDeepInt = lerpHexInt(lerpHexInt(pA.seaDeep, pB.seaDeep, pt), COL_VEIL_FOG, seaStormMix * 0.5);
-  const seaMidInt = lerpHexInt(lerpHexInt(pA.seaMid, pB.seaMid, pt), COL_VEIL_FOG, seaStormMix * 0.45);
+  const seaStormMix = Math.max(0, (wRain - 0.5) * 0.34 + veil * 0.14);
+  const seaDeepInt = lerpHexInt(lerpHexInt(pA.seaDeep, pB.seaDeep, pt), COL_VEIL_FOG, seaStormMix * 0.55);
+  const seaMidInt = lerpHexInt(lerpHexInt(pA.seaMid, pB.seaMid, pt), COL_VEIL_FOG, seaStormMix * 0.48);
   const seaCrestInt = lerpHexInt(lerpHexInt(pA.seaCrest, pB.seaCrest, pt), wFogTintInt, seaStormMix * 0.35);
   const seaFoamInt = lerpHexInt(pA.seaFoam, pB.seaFoam, pt);
 
   const fogDensity = Math.max(
-    0.0018,
+    0.0011,
     lerpNum(a.fogDensity, b.fogDensity, pt) + wFogDelta + veil * 0.0024 + headlandBoost * 0.0005
+  );
+  const fogHeightFalloff = Math.max(
+    0.05,
+    Math.min(0.65, lerpNum(a.fogHeightFalloff, b.fogHeightFalloff, pt) + wFogHeightDelta)
+  );
+  const cloudShadowStrength = Math.max(
+    0,
+    Math.min(
+      1,
+      lerpNum(a.cloudShadowStrength, b.cloudShadowStrength, pt) *
+        wCloudShadowMult *
+        Math.max(0, 1 - nightFactor * 1.15)
+    )
   );
 
   const hemiIntensity =
-    lerpNum(a.hemiIntensity, b.hemiIntensity, pt) * wHemiMult * (1 - veil * 0.08) + flash * 0.92;
+    lerpNum(a.hemiIntensity, b.hemiIntensity, pt) * wHemiMult * (1 - veil * 0.08) + flash * 1.15;
   const dirIntensity =
-    lerpNum(a.dirIntensity, b.dirIntensity, pt) * wDirMult * (1 - veil * 0.08) + flash * 2.5;
-  const exposure = Math.max(
-    0.85,
-    Math.min(1.65, lerpNum(a.exposure, b.exposure, pt) + wExpDelta - veil * 0.04 + flash * 0.42)
+    lerpNum(a.dirIntensity, b.dirIntensity, pt) * wDirMult * (1 - veil * 0.08) + flash * 3.1;
+  // Cap base non-flash exposure at 1.12 (never chalky under eclaircie) while keeping grain floor at 0.72
+  const baseExposure = Math.max(
+    0.72,
+    Math.min(1.12, lerpNum(a.exposure, b.exposure, pt) + wExpDelta - veil * 0.04)
   );
+  const exposure = Math.min(1.52, baseExposure + flash * 0.48);
 
   const dirPositionOffset: [number, number, number] = [0, 0, 0];
   computeDirPositionOffset(h, dirPositionOffset);
@@ -568,6 +615,8 @@ export function evaluateAtmosphere(params: {
     windowGlow,
     fogColorHex: intToHex(fogInt),
     fogDensity,
+    fogHeightFalloff,
+    cloudShadowStrength,
     hemiSkyHex: intToHex(hemiSkyInt),
     hemiGroundHex: intToHex(hemiGroundInt),
     hemiIntensity,

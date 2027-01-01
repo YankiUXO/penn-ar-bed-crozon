@@ -386,6 +386,44 @@ export class AssetCache {
         generateMipmaps: true,
       }).catch(() => null)
     );
+    queue.push(() =>
+      this.loadJson('biomes/crozon_coast/buildings_trim_meta.json').catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/buildings_bd_albedo.webp', {
+        colorKind: 'srgb',
+        anisotropy: 4,
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/buildings_bd_normal.webp', {
+        colorKind: 'linear',
+        anisotropy: 4,
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/buildings_bd_emissive.webp', {
+        colorKind: 'srgb',
+        anisotropy: 4,
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() =>
+      this.loadTexture('biomes/crozon_coast/bd_markers_sheet.webp', {
+        colorKind: 'srgb',
+        anisotropy: 4,
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
+    queue.push(() => this.loadJson('characters/boat/boat_parts_manifest.json').catch(() => null));
+    queue.push(() =>
+      this.loadTexture('characters/boat/boat_parts.webp', {
+        colorKind: 'srgb',
+        generateMipmaps: true,
+      }).catch(() => null)
+    );
     queue.push(() => this.loadJson('characters/boat/boat_manifest.json').catch(() => null));
     queue.push(() =>
       this.loadTexture('characters/boat/boat_sheet.webp', {

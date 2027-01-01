@@ -83,6 +83,7 @@ export class Hd2dController {
     const store = useGameStore.getState();
     this.prevMode = store.mode;
     this.prevZoneId = map.zoneId;
+    this.worldScene.setUiMode(store.screenPhase);
     this.bindInputs();
   }
 
@@ -487,6 +488,7 @@ export class Hd2dController {
 
   public update(dt: number, elapsedSec: number): void {
     const store = useGameStore.getState();
+    this.worldScene.setUiMode(store.screenPhase);
     const mode = store.mode;
     const isExploring = mode === 'EXPLORATION_FOOT' || mode === 'EXPLORATION_BOAT';
     const jumped =
