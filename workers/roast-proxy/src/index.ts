@@ -72,7 +72,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:4173',
 ];
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const MAX_BODY_BYTES = 16 * 1024; // 16 KB strict cap (headroom for 11-NPC UTF-8 batches + 60 card titles)
 const UPSTREAM_TIMEOUT_MS = 8000;
 const DEFAULT_RATE_LIMIT_MAX = 20;

@@ -490,7 +490,7 @@ export const SettingsModal: React.FC = () => {
                     onChange={(e) =>
                       setLlmDraft((prev) => ({ ...prev, model: e.target.value }))
                     }
-                    placeholder="gemini-2.5-flash"
+                    placeholder="gemini-3.5-flash-lite"
                     className="w-full px-2 py-1.5 bg-[#07090b] border border-[#343c40] text-[#e6dcc8] disabled:opacity-45"
                   />
                 </label>

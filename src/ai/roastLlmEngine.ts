@@ -67,13 +67,13 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   provider: 'offline',
   proxyUrl: DEFAULT_ROAST_PROXY_URL,
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.5-flash-lite',
 };
 
 export const DEFAULT_PROVIDER_MODELS: Record<LlmProvider, string> = {
   offline: '',
-  proxy: 'gemini-2.5-flash',
-  gemini: 'gemini-2.5-flash',
+  proxy: 'gemini-3.5-flash-lite',
+  gemini: 'gemini-3.5-flash-lite',
   openai_compatible: 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-latest',
   ollama: 'mistral:7b',
@@ -81,7 +81,7 @@ export const DEFAULT_PROVIDER_MODELS: Record<LlmProvider, string> = {
 
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_OLLAMA_BASE_URL = 'http://localhost:11434';
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 export interface ExpeditionSummaryInput {
   expeditionCycle: number;
