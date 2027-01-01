@@ -171,6 +171,31 @@ interface PropCollider {
   radius: number;
 }
 
+export interface BuildingCollider {
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+  propId: string;
+}
+
+/** Contract 3: Exact half-extents [halfW, halfD] (meters) for low-poly 3D Breton buildings. */
+export const BUILDING_AABB_HALVES: Readonly<Record<string, readonly [number, number]>> = {
+  tavern: [3.4, 2.5],
+  longere_slate: [3.6, 2.1],
+  fisherman_house_tall: [2.3, 2.0],
+  cottage: [2.5, 2.0],
+  cottage_gable: [2.3, 2.3],
+  boathouse_shed: [3.0, 2.2],
+  forge_awning: [2.2, 1.8],
+  chapel: [3.2, 2.6],
+  fanal: [1.8, 1.8],
+  ruined_watchtower: [2.0, 2.0],
+  wreck_hull_shelter: [2.8, 1.8],
+};
+
+export const BUILDING_3D_IDS: ReadonlySet<string> = new Set(Object.keys(BUILDING_AABB_HALVES));
+
 export const SOLID_PROP_RADII: Readonly<Record<string, number>> = {
   tavern: 2.1,
   longere_slate: 2.0,
@@ -186,14 +211,14 @@ export const SOLID_PROP_RADII: Readonly<Record<string, number>> = {
   menhir: 1.25,
   dolmen: 1.85,
   calvaire_breton: 0.7,
-  stone_well: 0.9,
+  stone_well: 1.15,
   village_cart: 0.8,
-  beached_skiff: 0.9,
-  fish_stall: 0.8,
+  beached_skiff: 1.25,
+  fish_stall: 1.35,
   woodpile_shed: 0.7,
   cliff_crag: 1.4,
   boulder: 1.2,
-  forge_anvil: 0.9,
+  forge_anvil: 0.78,
   hearth_fire: 0.95,
   sea_stack: 2.0,
   sea_arch: 2.4,
@@ -296,6 +321,9 @@ export class ParsedMapData {
   public readonly lightsFx: ParsedLightFx[];
   public readonly gameplayObjects: ParsedGameplayObject[];
   public readonly propColliders: PropCollider[];
+  public readonly buildingColliders: BuildingCollider[];
+  public readonly tileAtlasCols: number;
+  public readonly tileAtlasRows: number;
   public readonly shoreDistanceField: Float32Array;
   public readonly waterMaskTexture: THREE.DataTexture;
   public readonly groundDataTexture: THREE.DataTexture;
@@ -311,7 +339,9 @@ export class ParsedMapData {
     tileMetaByGid: Map<number, TileMetaEntry>,
     props: ParsedProp[],
     lightsFx: ParsedLightFx[],
-    gameplayObjects: ParsedGameplayObject[]
+    gameplayObjects: ParsedGameplayObject[],
+    tileAtlasCols = 8,
+    tileAtlasRows = 4
   ) {
     this.zoneId = zoneId;
     this.widthTiles = widthTiles;
@@ -326,12 +356,28 @@ export class ParsedMapData {
     this.props = props;
     this.lightsFx = lightsFx;
     this.gameplayObjects = gameplayObjects;
+    this.tileAtlasCols = Math.max(1, tileAtlasCols);
+    this.tileAtlasRows = Math.max(1, tileAtlasRows);
 
     this.propColliders = [];
+    this.buildingColliders = [];
     for (let i = 0; i < props.length; i++) {
       const p = props[i];
+      if (p.elevation < 1) continue;
+      const halves = BUILDING_AABB_HALVES[p.propId];
+      if (halves && BUILDING_3D_IDS.has(p.propId)) {
+        const k = Math.max(0.85, p.scale * 0.96);
+        this.buildingColliders.push({
+          x: p.x,
+          z: p.z,
+          halfW: halves[0] * k,
+          halfD: halves[1] * k,
+          propId: p.propId,
+        });
+        continue;
+      }
       const baseR = SOLID_PROP_RADII[p.propId];
-      if (baseR !== undefined && p.elevation >= 1) {
+      if (baseR !== undefined) {
         this.propColliders.push({ x: p.x, z: p.z, radius: baseR * Math.max(0.75, p.scale * 0.9) });
       }
     }
@@ -560,7 +606,15 @@ export class ParsedMapData {
       }
     }
 
-    // Keep hero outside solid large building footprints
+    // Keep hero and strolling NPCs cleanly outside 3D building AABB walls & roofs
+    for (let i = 0; i < this.buildingColliders.length; i++) {
+      const b = this.buildingColliders[i];
+      if (Math.abs(x - b.x) < b.halfW && Math.abs(z - b.z) < b.halfD) {
+        return false;
+      }
+    }
+
+    // Keep hero outside solid non-building prop footprints
     for (let i = 0; i < this.propColliders.length; i++) {
       const c = this.propColliders[i];
       const dx = x - c.x;
@@ -633,11 +687,44 @@ export class ParsedMapData {
   private buildWaterMaskTexture(): THREE.DataTexture {
     const w = this.widthTiles;
     const h = this.heightTiles;
-    const data = new Uint8Array(w * h * 4);
-    for (let i = 0; i < w * h; i++) {
+    const n = w * h;
+    // Two gentle separable 3-tap passes round sharp 90° tile-corner foam steps while keeping land anchored at 0
+    let src = new Float32Array(this.shoreDistanceField);
+    let tmp = new Float32Array(n);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let z = 0; z < h; z++) {
+        const row = z * w;
+        for (let x = 0; x < w; x++) {
+          const i = row + x;
+          if (this.elevationData[i] >= 1) {
+            tmp[i] = 0;
+            continue;
+          }
+          const l = x > 0 ? src[i - 1] : src[i];
+          const r = x < w - 1 ? src[i + 1] : src[i];
+          tmp[i] = l * 0.25 + src[i] * 0.5 + r * 0.25;
+        }
+      }
+      for (let z = 0; z < h; z++) {
+        const row = z * w;
+        for (let x = 0; x < w; x++) {
+          const i = row + x;
+          if (this.elevationData[i] >= 1) {
+            src[i] = 0;
+            continue;
+          }
+          const u = z > 0 ? tmp[i - w] : tmp[i];
+          const d = z < h - 1 ? tmp[i + w] : tmp[i];
+          src[i] = u * 0.25 + tmp[i] * 0.5 + d * 0.25;
+        }
+      }
+    }
+
+    const data = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
       const elevNorm = Math.max(0, Math.min(255, Math.round((this.elevationData[i] / 4) * 255)));
-      // Shore distance normalized across 0..5 tiles (0..20m)
-      const dNorm = Math.max(0, Math.min(255, Math.round((this.shoreDistanceField[i] / 4.5) * 255)));
+      // Shore distance normalized across 0..2.5 tiles (0..5.0m) so coastal foam hugs granite tightly
+      const dNorm = Math.max(0, Math.min(255, Math.round((src[i] / 2.5) * 255)));
       data[i * 4 + 0] = elevNorm;
       data[i * 4 + 1] = dNorm;
       data[i * 4 + 2] = 0;
@@ -813,7 +900,9 @@ export async function loadTiledMap(
     tileMetaByGid,
     props,
     lightsFx,
-    gameplayObjects
+    gameplayObjects,
+    tilesMeta.columns || 8,
+    tilesMeta.rows || 4
   );
 }
 
@@ -867,9 +956,19 @@ function pushQuad(
   idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
 }
 
+export interface TerrainAtmosphereParams {
+  rainWetness?: number;
+  timeSec?: number;
+  cloudStrength?: number;
+  fogColor?: THREE.Color;
+  fogDensity?: number;
+  fogHeightFalloff?: number;
+}
+
 export interface TerrainBuildResult {
   group: THREE.Group;
   setRainWetness: (w: number) => void;
+  setAtmosphereUniforms: (params: TerrainAtmosphereParams) => void;
   dispose: () => void;
 }
 
@@ -903,11 +1002,81 @@ export function buildMapTerrainGroup(
   const quayMeta = map.tileMetaByGid.get(GID_QUAY_GRANITE); // quay_granite (21)
   const plankMeta = map.tileMetaByGid.get(7); // pier_planks
 
-  // Inset tile UVs by ~0.5 texel so linear filtering never bleeds neighbor cells
-  const uvInset = 0.0024;
   const ts = map.tileSize;
   const w = map.widthTiles;
   const h = map.heightTiles;
+
+  const isHardMasonryOrSlopeAt = (qx: number, qz: number): boolean => {
+    const e = map.getElevationAtTile(qx, qz);
+    if (e === 0) return false;
+    const g = map.getGroundGidAtTile(qx, qz);
+    return (
+      g === 7 || g === 15 || g === GID_TIMBER_DECK ||
+      g === GID_QUAY_GRANITE || g === 4 || g === GID_SLIPWAY_COBBLE ||
+      g === GID_STONE_STAIRS_NS || g === GID_STONE_STAIRS_EW
+    );
+  };
+
+  // Watertight beveled cliff bottom offset keyed strictly by quantized world corner (ctx, ctz) and tier elevation
+  const computeBevelBottom = (
+    topPt: [number, number, number],
+    yBot: number,
+    elev: number
+  ): [number, number, number] => {
+    const drop = Math.max(0, topPt[1] - yBot);
+    if (drop <= 0.01) return [topPt[0], yBot, topPt[2]];
+    const ctx = Math.round(topPt[0] / ts);
+    const ctz = Math.round(topPt[2] / ts);
+
+    // Stay vertical/flush whenever a corner meets any pier, quay, cobble rim, or stair tile
+    if (
+      isHardMasonryOrSlopeAt(ctx - 1, ctz - 1) ||
+      isHardMasonryOrSlopeAt(ctx, ctz - 1) ||
+      isHardMasonryOrSlopeAt(ctx, ctz) ||
+      isHardMasonryOrSlopeAt(ctx - 1, ctz)
+    ) {
+      return [topPt[0], yBot, topPt[2]];
+    }
+
+    let sumX = 0;
+    let sumZ = 0;
+    if (map.getElevationAtTile(ctx - 1, ctz - 1) >= elev) { sumX += 1; sumZ += 1; }
+    if (map.getElevationAtTile(ctx, ctz - 1) >= elev) { sumX -= 1; sumZ += 1; }
+    if (map.getElevationAtTile(ctx, ctz) >= elev) { sumX -= 1; sumZ -= 1; }
+    if (map.getElevationAtTile(ctx - 1, ctz) >= elev) { sumX += 1; sumZ -= 1; }
+
+    const dirX = Math.max(-1, Math.min(1, sumX));
+    const dirZ = Math.max(-1, Math.min(1, sumZ));
+    const outward = Math.min(0.75, 0.26 * drop);
+    const jx = (deterministicHash(ctx, ctz, 71) - 0.5) * 0.20;
+    const jz = (deterministicHash(ctx, ctz, 97) - 0.5) * 0.20;
+    return [
+      topPt[0] + dirX * outward + jx,
+      yBot,
+      topPt[2] + dirZ * outward + jz,
+    ];
+  };
+
+  const computeQuadNormal = (
+    pTopL: [number, number, number],
+    pTopR: [number, number, number],
+    pBotL: [number, number, number],
+    fallback: [number, number, number]
+  ): [number, number, number] => {
+    // e1 = down along skirt (p3 - p0), e2 = right along top (p1 - p0)
+    const e1x = pBotL[0] - pTopL[0];
+    const e1y = pBotL[1] - pTopL[1];
+    const e1z = pBotL[2] - pTopL[2];
+    const e2x = pTopR[0] - pTopL[0];
+    const e2y = pTopR[1] - pTopL[1];
+    const e2z = pTopR[2] - pTopL[2];
+    const rx = e1y * e2z - e1z * e2y;
+    const ry = e1z * e2x - e1x * e2z;
+    const rz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(rx, ry, rz);
+    if (len < 1e-5) return fallback;
+    return [rx / len, ry / len, rz / len];
+  };
 
   for (let tz = 0; tz < h; tz++) {
     for (let tx = 0; tx < w; tx++) {
@@ -959,10 +1128,12 @@ export function buildMapTerrainGroup(
       const cSE = cornerShade(x1, z1);
       const cSW = cornerShade(x0, z1);
 
-      const u0 = meta.uv[0] + uvInset;
-      const v0 = meta.uv[1] + uvInset;
-      const u1 = meta.uv[0] + meta.uv[2] - uvInset;
-      const v1 = meta.uv[1] + meta.uv[3] - uvInset;
+      const uInset = meta.uv[2] * 0.02;
+      const vInset = meta.uv[3] * 0.02;
+      const u0 = meta.uv[0] + uInset;
+      const v0 = meta.uv[1] + vInset;
+      const u1 = meta.uv[0] + meta.uv[2] - uInset;
+      const v1 = meta.uv[1] + meta.uv[3] - vInset;
 
       // Top face (normal +Y or ramp normal): p0=NW, p1=NE, p2=SE, p3=SW -> CCW seen from above
       const topBase = pos.length / 3;
@@ -990,10 +1161,12 @@ export function buildMapTerrainGroup(
       if (decGid > 0 && !sloped && !CRISP_MASONRY_GIDS.has(gid)) {
         const dMeta = map.tileMetaByGid.get(decGid);
         if (dMeta) {
-          const du0 = dMeta.uv[0] + uvInset;
-          const dv0 = dMeta.uv[1] + uvInset;
-          const du1 = dMeta.uv[0] + dMeta.uv[2] - uvInset;
-          const dv1 = dMeta.uv[1] + dMeta.uv[3] - uvInset;
+          const duInset = dMeta.uv[2] * 0.02;
+          const dvInset = dMeta.uv[3] * 0.02;
+          const du0 = dMeta.uv[0] + duInset;
+          const dv0 = dMeta.uv[1] + dvInset;
+          const du1 = dMeta.uv[0] + dMeta.uv[2] - duInset;
+          const dv1 = dMeta.uv[1] + dMeta.uv[3] - dvInset;
           const dy = yNW + 0.025;
           pushQuad(
             dPos, dNorm, dUv, dCol, dIdx,
@@ -1024,22 +1197,21 @@ export function buildMapTerrainGroup(
         sm: TileMetaEntry,
         pTopL: [number, number, number],
         pTopR: [number, number, number],
-        yBotL: number,
-        yBotR: number,
+        pBotL: [number, number, number],
+        pBotR: [number, number, number],
         n: [number, number, number],
         topTint: [number, number, number],
         botTint: [number, number, number]
       ) => {
-        const su0 = sm.uv[0] + uvInset;
-        const sv0 = sm.uv[1] + uvInset;
-        const su1 = sm.uv[0] + sm.uv[2] - uvInset;
-        const sv1 = sm.uv[1] + sm.uv[3] - uvInset;
+        const suInset = sm.uv[2] * 0.02;
+        const svInset = sm.uv[3] * 0.02;
+        const su0 = sm.uv[0] + suInset;
+        const sv0 = sm.uv[1] + svInset;
+        const su1 = sm.uv[0] + sm.uv[2] - suInset;
+        const sv1 = sm.uv[1] + sm.uv[3] - svInset;
         pushQuad(
           pos, norm, uv, col, idx,
-          pTopL,
-          pTopR,
-          [pTopR[0], yBotR, pTopR[2]],
-          [pTopL[0], yBotL, pTopL[2]],
+          pTopL, pTopR, pBotR, pBotL,
           n,
           su0, sv0, su1, sv1,
           topTint, botTint
@@ -1075,7 +1247,10 @@ export function buildMapTerrainGroup(
 
         if (isPier && plankMeta) {
           pushSkirtBand(
-            plankMeta, pTopL, pTopR, botL, botR, n,
+            plankMeta,
+            pTopL, pTopR,
+            [pTopL[0], botL, pTopL[2]], [pTopR[0], botR, pTopR[2]],
+            n,
             [0.72 * shade, 0.65 * shade, 0.56 * shade],
             [0.36 * shade, 0.32 * shade, 0.28 * shade]
           );
@@ -1083,34 +1258,51 @@ export function buildMapTerrainGroup(
         }
         if (isQuay && quayMeta) {
           pushSkirtBand(
-            quayMeta, pTopL, pTopR, botL, botR, n,
+            quayMeta,
+            pTopL, pTopR,
+            [pTopL[0], botL, pTopL[2]], [pTopR[0], botR, pTopR[2]],
+            n,
             [0.88 * shade, 0.89 * shade, 0.90 * shade],
             [0.44 * shade, 0.47 * shade, 0.50 * shade]
           );
           return;
         }
 
+        // Exterior rock cliff skirt: bevel outward 15-25° with watertight shared-corner offsets
+        const pBotL = computeBevelBottom(pTopL, botL, elev);
+        const pBotR = computeBevelBottom(pTopR, botR, elev);
+        const tiltN = computeQuadNormal(pTopL, pTopR, pBotL, n);
+
         if (neighborElev === 0 && cliffKelpMeta) {
           const kelpTop = 0.72;
           if (Math.min(pTopL[1], pTopR[1]) > kelpTop + 0.35) {
-            // Two-tier coastal cliff face: wet barnacle/kelp waterline + stratified granite above
+            // Two-tier beveled coastal cliff face: wet barnacle/kelp waterline + stratified granite above
+            const tL = (pTopL[1] - kelpTop) / Math.max(0.01, pTopL[1] - botL);
+            const tR = (pTopR[1] - kelpTop) / Math.max(0.01, pTopR[1] - botR);
+            const pMidL: [number, number, number] = [
+              pTopL[0] + (pBotL[0] - pTopL[0]) * tL,
+              kelpTop,
+              pTopL[2] + (pBotL[2] - pTopL[2]) * tL,
+            ];
+            const pMidR: [number, number, number] = [
+              pTopR[0] + (pBotR[0] - pTopR[0]) * tR,
+              kelpTop,
+              pTopR[2] + (pBotR[2] - pTopR[2]) * tR,
+            ];
             const upperMeta = pickUpperCliffMeta(salt);
             pushSkirtBand(
-              upperMeta, pTopL, pTopR, kelpTop, kelpTop, n,
+              upperMeta, pTopL, pTopR, pMidL, pMidR, tiltN,
               [0.88 * shade, 0.90 * shade, 0.92 * shade],
               [0.64 * shade, 0.68 * shade, 0.72 * shade]
             );
             pushSkirtBand(
-              cliffKelpMeta,
-              [pTopL[0], kelpTop, pTopL[2]],
-              [pTopR[0], kelpTop, pTopR[2]],
-              botL, botR, n,
+              cliffKelpMeta, pMidL, pMidR, pBotL, pBotR, tiltN,
               [0.74 * shade, 0.80 * shade, 0.76 * shade],
               [0.32 * shade, 0.38 * shade, 0.36 * shade]
             );
           } else {
             pushSkirtBand(
-              cliffKelpMeta, pTopL, pTopR, botL, botR, n,
+              cliffKelpMeta, pTopL, pTopR, pBotL, pBotR, tiltN,
               [0.78 * shade, 0.82 * shade, 0.79 * shade],
               [0.34 * shade, 0.40 * shade, 0.38 * shade]
             );
@@ -1120,7 +1312,7 @@ export function buildMapTerrainGroup(
 
         const upperMeta = pickUpperCliffMeta(salt);
         pushSkirtBand(
-          upperMeta, pTopL, pTopR, botL, botR, n,
+          upperMeta, pTopL, pTopR, pBotL, pBotR, tiltN,
           [0.86 * shade, 0.89 * shade, 0.92 * shade],
           [0.45 * shade, 0.49 * shade, 0.55 * shade]
         );
@@ -1171,14 +1363,35 @@ export function buildMapTerrainGroup(
   });
 
   const wetnessUniform = { value: 0.0 };
+  const timeUniform = { value: 0.0 };
+  const cloudStrengthUniform = { value: 0.38 };
+  const fogHeightBaseUniform = { value: 0.0 };
+  const fogHeightFalloffUniform = { value: 0.22 };
+  const fogStrengthUniform = { value: 0.0 };
+  const fogColorUniform = {
+    value: new THREE.Color(map.zoneId === 'pen_hir' ? '#6c7882' : '#8ea3b0'),
+  };
+  const biomeTintVec =
+    map.zoneId === 'pen_hir'
+      ? new THREE.Vector3(1.04, 0.96, 0.88)
+      : new THREE.Vector3(0.96, 0.99, 1.03);
   const mapTilesVec = new THREE.Vector2(w, h);
+  const tileGridVec = new THREE.Vector2(map.tileAtlasCols, map.tileAtlasRows);
 
-  terrainMat.customProgramCacheKey = () => 'hd2d-terrain-splat-v4';
+  terrainMat.customProgramCacheKey = () => 'hd2d-terrain-splat-v5';
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms.uGroundTex = { value: map.groundDataTexture };
     shader.uniforms.uMapTiles = { value: mapTilesVec };
+    shader.uniforms.uTileGrid = { value: tileGridVec };
     shader.uniforms.uTileSize = { value: ts };
     shader.uniforms.uRainWetness = wetnessUniform;
+    shader.uniforms.uTime = timeUniform;
+    shader.uniforms.uCloudStrength = cloudStrengthUniform;
+    shader.uniforms.uFogHeightBase = fogHeightBaseUniform;
+    shader.uniforms.uFogHeightFalloff = fogHeightFalloffUniform;
+    shader.uniforms.uFogStrength = fogStrengthUniform;
+    shader.uniforms.uFogColor = fogColorUniform;
+    shader.uniforms.uBiomeTint = { value: biomeTintVec };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1204,8 +1417,16 @@ vTerrainTileCoord = aTileCoord;`
         `#include <common>
 uniform sampler2D uGroundTex;
 uniform vec2 uMapTiles;
+uniform vec2 uTileGrid;
 uniform float uTileSize;
 uniform float uRainWetness;
+uniform float uTime;
+uniform float uCloudStrength;
+uniform float uFogHeightBase;
+uniform float uFogHeightFalloff;
+uniform float uFogStrength;
+uniform vec3 uFogColor;
+uniform vec3 uBiomeTint;
 varying vec3 vTerrainWorldPos;
 varying vec3 vTerrainWorldNormal;
 varying vec2 vTerrainTileCoord;
@@ -1240,16 +1461,18 @@ float _tFbm2(vec2 p) {
   return v;
 }
 
-bool _isCrispTile(float g) {
+bool _isHardMasonryTile(float g) {
   return (
     abs(g - 7.0) < 0.5 ||
     abs(g - 15.0) < 0.5 ||
     abs(g - 19.0) < 0.5 ||
     abs(g - 20.0) < 0.5 ||
-    abs(g - 21.0) < 0.5 ||
-    abs(g - 22.0) < 0.5 ||
     abs(g - 31.0) < 0.5
   );
+}
+
+bool _isSoftQuayTile(float g) {
+  return abs(g - 21.0) < 0.5 || abs(g - 22.0) < 0.5;
 }
 
 bool _isSlopeTile(float g) {
@@ -1274,28 +1497,47 @@ vec4 _sampleGroundData(vec2 tileCoord) {
 }
 
 vec4 _sampleAtlasTile(sampler2D atlasTex, float gid, vec2 localUv, vec2 ddx, vec2 ddy) {
-  float idx = clamp(gid - 1.0, 0.0, 63.0);
-  float col = mod(idx, 8.0);
-  float row = floor(idx / 8.0);
-  float inset = 0.004;
-  float span = 0.125 - 2.0 * inset;
-  vec2 cellUv = vec2(col, row) * 0.125 + vec2(inset) + clamp(localUv, 0.0, 1.0) * span;
+  float maxIdx = max(0.0, uTileGrid.x * uTileGrid.y - 1.0);
+  float idx = clamp(gid - 1.0, 0.0, maxIdx);
+  float col = mod(idx, uTileGrid.x);
+  float row = floor(idx / uTileGrid.x);
+  vec2 cellSize = vec2(1.0) / uTileGrid;
+  vec2 inset = cellSize * 0.024;
+  vec2 span = cellSize - 2.0 * inset;
+  vec2 cellUv = vec2(col, row) * cellSize + inset + clamp(localUv, 0.0, 1.0) * span;
 #if __VERSION__ >= 300
   return textureGrad(atlasTex, cellUv, ddx, ddy);
 #else
   return texture2D(atlasTex, cellUv);
 #endif
+}
+
+vec2 _puddleRippleLayer(vec2 xz, float timeVal) {
+  vec2 cell = floor(xz);
+  vec2 local = fract(xz) - 0.5;
+  float h1 = _tHash21(cell);
+  float h2 = _tHash21(cell + vec2(37.2, 11.9));
+  vec2 jitter = (vec2(h1, h2) - 0.5) * 0.34;
+  vec2 dv = local - jitter;
+  float d = length(dv);
+  float phase = fract(timeVal * 0.55 + h1 * 1.7 + h2 * 0.9);
+  float ringPos = phase * 0.44;
+  float env = smoothstep(0.0, 0.08, phase) * (1.0 - phase);
+  float ring = sin((d - ringPos) * 44.0) * exp(-abs(d - ringPos) * 28.0) * env;
+  return (dv / max(d, 0.02)) * ring;
 }`
       )
       .replace(
         '#include <map_fragment>',
         `float _terrainWetAmt = 0.0;
+vec2 _terrainRippleGrad = vec2(0.0);
 #ifdef USE_MAP
   vec4 sampledDiffuseColor = texture2D(map, vMapUv);
   vec2 wp = vTerrainWorldPos.xz / uTileSize;
-  float spanScale = 0.125 - 0.008;
-  vec2 gradX = dFdx(wp) * spanScale;
-  vec2 gradY = dFdy(wp) * spanScale;
+  vec2 _cellSize = vec2(1.0) / uTileGrid;
+  vec2 _cellSpan = _cellSize * (1.0 - 0.048);
+  vec2 gradX = dFdx(wp) * _cellSpan;
+  vec2 gradY = dFdy(wp) * _cellSpan;
   if (vTerrainWorldNormal.y > 0.5) {
     vec2 baseTile = floor(vTerrainTileCoord + 0.5);
     vec2 localUv = clamp(wp - baseTile, 0.0, 1.0);
@@ -1303,12 +1545,15 @@ vec4 _sampleAtlasTile(sampler2D atlasTex, float gid, vec2 localUv, vec2 ddx, vec
     float baseGid = floor(baseData.r * 255.0 + 0.5);
     float baseElev = floor(baseData.b * 255.0 + 0.5);
 
-    if (baseGid >= 1.0 && !_isCrispTile(baseGid)) {
-      float n1 = _tFbm2(vTerrainWorldPos.xz * 0.42) - 0.5;
-      float n2 = _tFbm2(vTerrainWorldPos.xz * 0.42 + vec2(19.7, 7.3)) - 0.5;
-      vec2 shifted = wp + vec2(n1, n2) * 0.30 - 0.5;
+    if (baseGid >= 1.0 && !_isHardMasonryTile(baseGid)) {
+      bool isSoftQuay = _isSoftQuayTile(baseGid);
+      float n1 = _tFbm2(vTerrainWorldPos.xz * 0.36) - 0.5;
+      float n2 = _tFbm2(vTerrainWorldPos.xz * 0.36 + vec2(19.7, 7.3)) - 0.5;
+      float fine = _tNoise2(vTerrainWorldPos.xz * 1.15) - 0.5;
+      float warpAmp = isSoftQuay ? 0.24 : 0.42;
+      vec2 shifted = wp + vec2(n1, n2) * warpAmp + vec2(fine, -fine) * (isSoftQuay ? 0.05 : 0.08) - 0.5;
       vec2 t0 = floor(shifted);
-      vec2 f = smoothstep(0.16, 0.84, fract(shifted));
+      vec2 f = smoothstep(0.12, 0.88, fract(shifted));
 
       vec4 d00 = _sampleGroundData(t0);
       vec4 d10 = _sampleGroundData(t0 + vec2(1.0, 0.0));
@@ -1325,17 +1570,37 @@ vec4 _sampleAtlasTile(sampler2D atlasTex, float gid, vec2 localUv, vec2 ddx, vec
       float e01 = floor(d01.b * 255.0 + 0.5);
       float e11 = floor(d11.b * 255.0 + 0.5);
 
-      if (abs(e00 - baseElev) > 0.5 || _isCrispTile(g00) || g00 < 1.0) g00 = baseGid;
-      if (abs(e10 - baseElev) > 0.5 || _isCrispTile(g10) || g10 < 1.0) g10 = baseGid;
-      if (abs(e01 - baseElev) > 0.5 || _isCrispTile(g01) || g01 < 1.0) g01 = baseGid;
-      if (abs(e11 - baseElev) > 0.5 || _isCrispTile(g11) || g11 < 1.0) g11 = baseGid;
+      if (abs(e00 - baseElev) > 0.5 || _isHardMasonryTile(g00) || g00 < 1.0) g00 = baseGid;
+      if (abs(e10 - baseElev) > 0.5 || _isHardMasonryTile(g10) || g10 < 1.0) g10 = baseGid;
+      if (abs(e01 - baseElev) > 0.5 || _isHardMasonryTile(g01) || g01 < 1.0) g01 = baseGid;
+      if (abs(e11 - baseElev) > 0.5 || _isHardMasonryTile(g11) || g11 < 1.0) g11 = baseGid;
 
       vec4 c00 = _sampleAtlasTile(map, g00, localUv, gradX, gradY);
       vec4 c10 = (abs(g10 - g00) < 0.5) ? c00 : _sampleAtlasTile(map, g10, localUv, gradX, gradY);
       vec4 c01 = (abs(g01 - g00) < 0.5) ? c00 : ((abs(g01 - g10) < 0.5) ? c10 : _sampleAtlasTile(map, g01, localUv, gradX, gradY));
       vec4 c11 = (abs(g11 - g00) < 0.5) ? c00 : ((abs(g11 - g10) < 0.5) ? c10 : ((abs(g11 - g01) < 0.5) ? c01 : _sampleAtlasTile(map, g11, localUv, gradX, gradY)));
 
-      sampledDiffuseColor = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+      float l00 = dot(c00.rgb, vec3(0.299, 0.587, 0.114));
+      float l10 = dot(c10.rgb, vec3(0.299, 0.587, 0.114));
+      float l01 = dot(c01.rgb, vec3(0.299, 0.587, 0.114));
+      float l11 = dot(c11.rgb, vec3(0.299, 0.587, 0.114));
+
+      // Luminance/crevice-modulated splat weights let dirt & grass creep naturally into dark joints
+      float w00 = (1.0 - f.x) * (1.0 - f.y) * (0.72 + l00 * 0.56);
+      float w10 = f.x * (1.0 - f.y) * (0.72 + l10 * 0.56);
+      float w01 = (1.0 - f.x) * f.y * (0.72 + l01 * 0.56);
+      float w11 = f.x * f.y * (0.72 + l11 * 0.56);
+      float wSum = max(0.0001, w00 + w10 + w01 + w11);
+      vec4 splatted = (c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11) / wSum;
+
+      if (isSoftQuay) {
+        vec4 coreQuay = _sampleAtlasTile(map, baseGid, localUv, gradX, gradY);
+        float edgeDist = min(min(localUv.x, 1.0 - localUv.x), min(localUv.y, 1.0 - localUv.y));
+        float edgeCreep = (1.0 - smoothstep(0.0, 0.34, edgeDist)) * 0.62;
+        sampledDiffuseColor = mix(coreQuay, splatted, edgeCreep);
+      } else {
+        sampledDiffuseColor = splatted;
+      }
     } else if (baseGid >= 1.0) {
       sampledDiffuseColor = _sampleAtlasTile(map, baseGid, localUv, gradX, gradY);
     }
@@ -1375,24 +1640,56 @@ vec4 _sampleAtlasTile(sampler2D atlasTex, float gid, vec2 localUv, vec2 ddx, vec
       sampledDiffuseColor.rgb *= edgeAo;
     }
 
-    // Rain-slicked puddle modulation (stronger on cobbles/quays/sand/wood)
+    // Rain-slicked puddle modulation + expanding raindrop ripple rings
     float puddleNoise = _tFbm2(vTerrainWorldPos.xz * 0.34 + vec2(7.1, 2.9));
     float puddleMask = smoothstep(0.32, 0.74, puddleNoise);
     float hardSurface = _isHardWetTile(baseGid) ? 1.0 : 0.45;
     float innateWet = (abs(baseGid - 24.0) < 0.5 || abs(baseGid - 14.0) < 0.5) ? 0.55 * puddleMask : 0.0;
     _terrainWetAmt = clamp(max(innateWet, uRainWetness * (0.45 + 0.55 * puddleMask) * hardSurface), 0.0, 1.0);
     sampledDiffuseColor.rgb *= mix(1.0, 0.78, _terrainWetAmt * 0.75);
+
+    if (uRainWetness > 0.05 && _isHardWetTile(baseGid) && puddleMask > 0.25) {
+      float ripStrength = uRainWetness * smoothstep(0.25, 0.70, puddleMask);
+      vec2 r1 = _puddleRippleLayer(vTerrainWorldPos.xz * 0.92, uTime);
+      vec2 r2 = _puddleRippleLayer(vTerrainWorldPos.xz * 0.68 + vec2(4.3, 9.1), uTime + 0.43);
+      _terrainRippleGrad = (r1 + r2 * 0.75) * ripStrength;
+      sampledDiffuseColor.rgb += vec3(0.045, 0.052, 0.062) * max(0.0, length(_terrainRippleGrad) - 0.12);
+    }
   } else {
     _terrainWetAmt = uRainWetness * 0.35;
     sampledDiffuseColor.rgb *= mix(1.0, 0.80, _terrainWetAmt);
   }
+
+  // Subtle zone biome tint (cooler slate on crozon_rade, rust/dark ochre rock mood on pen_hir)
+  sampledDiffuseColor.rgb *= uBiomeTint;
+
+  // Moving cloud shadow gobos drifting gently over land
+  vec2 _cloudUv = vTerrainWorldPos.xz * 0.022 + vec2(uTime * 0.028, uTime * 0.015);
+  float _cloudVal = _tFbm2(_cloudUv);
+  float _cloudShade = mix(1.0, 0.72, smoothstep(0.36, 0.78, _cloudVal) * clamp(uCloudStrength, 0.0, 1.0));
+  sampledDiffuseColor.rgb *= _cloudShade;
+
   diffuseColor *= sampledDiffuseColor;
 #endif`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.24, _terrainWetAmt * 0.88);`
+roughnessFactor = mix(roughnessFactor, 0.20, _terrainWetAmt * 0.88);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+if (dot(_terrainRippleGrad, _terrainRippleGrad) > 1e-5) {
+  vec3 _ripView = mat3(viewMatrix) * vec3(_terrainRippleGrad.x * 0.18, 0.0, _terrainRippleGrad.y * 0.18);
+  normal = normalize(normal + _ripView);
+}`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `float _hFogAmt = exp(-max(0.0, vTerrainWorldPos.y - uFogHeightBase) * max(0.05, uFogHeightFalloff)) * clamp(uFogStrength, 0.0, 0.42);
+outgoingLight = mix(outgoingLight, uFogColor, _hFogAmt);
+#include <opaque_fragment>`
       );
   };
 
@@ -1433,10 +1730,33 @@ roughnessFactor = mix(roughnessFactor, 0.24, _terrainWetAmt * 0.88);`
     group.add(decalMesh);
   }
 
+  const setRainWetness = (wetness: number) => {
+    wetnessUniform.value = Math.max(0, Math.min(1, Number.isFinite(wetness) ? wetness : 0));
+  };
+
   return {
     group,
-    setRainWetness: (wetness: number) => {
-      wetnessUniform.value = Math.max(0, Math.min(1, Number.isFinite(wetness) ? wetness : 0));
+    setRainWetness,
+    setAtmosphereUniforms: (params: TerrainAtmosphereParams) => {
+      if (params.rainWetness !== undefined) {
+        setRainWetness(params.rainWetness);
+      }
+      if (params.timeSec !== undefined && Number.isFinite(params.timeSec)) {
+        timeUniform.value = params.timeSec;
+      }
+      if (params.cloudStrength !== undefined && Number.isFinite(params.cloudStrength)) {
+        cloudStrengthUniform.value = Math.max(0, Math.min(1, params.cloudStrength));
+      }
+      if (params.fogColor !== undefined) {
+        fogColorUniform.value.copy(params.fogColor);
+      }
+      if (params.fogDensity !== undefined && Number.isFinite(params.fogDensity)) {
+        const mapped = params.fogDensity <= 0.05 ? params.fogDensity * 38.0 : params.fogDensity;
+        fogStrengthUniform.value = Math.max(0, Math.min(0.42, mapped));
+      }
+      if (params.fogHeightFalloff !== undefined && Number.isFinite(params.fogHeightFalloff)) {
+        fogHeightFalloffUniform.value = Math.max(0.05, Math.min(1.5, params.fogHeightFalloff));
+      }
     },
     dispose: () => {
       terrainGeom.dispose();
