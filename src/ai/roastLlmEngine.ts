@@ -213,7 +213,7 @@ function getSafeStorage(): Storage | null {
  * Strips control chars, XML/HTML tags, and bracketed control directives such as
  * `[SUCCÈS_SANG_FROID]`, then collapses whitespace and clamps to `maxLen`.
  */
-function sanitizeText(raw: unknown, maxLen: number): string {
+export function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
   const cleaned = raw
     .replace(ASCII_CTRL_RE, ' ')
@@ -266,7 +266,7 @@ function sanitizeModelName(
   return SAFE_MODEL_RE.test(trimmed) ? trimmed : fallback;
 }
 
-function sanitizeErrorMessage(raw: unknown, apiKey: string): string {
+export function sanitizeErrorMessage(raw: unknown, apiKey: string): string {
   let msg =
     raw instanceof Error
       ? raw.message
@@ -403,7 +403,7 @@ function resolveOllamaEndpoint(rawBaseUrl: string): string {
   return `${base.replace(/\/+$/, '')}/api/chat`;
 }
 
-function sanitizeAngles(raw: unknown, fallback: RoastAngle[] = []): RoastAngle[] {
+export function sanitizeAngles(raw: unknown, fallback: RoastAngle[] = []): RoastAngle[] {
   const out: RoastAngle[] = [];
   if (Array.isArray(raw)) {
     for (const candidate of raw) {
@@ -517,7 +517,7 @@ function buildUserPrompt(
   ].join('\n');
 }
 
-function extractJsonObject(rawText: string): Record<string, unknown> | null {
+export function extractJsonObject(rawText: string): Record<string, unknown> | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
 
@@ -590,7 +590,7 @@ function validateAndSanitizeItem(
   };
 }
 
-function validateBanterPayload(
+export function validateBanterPayload(
   payload: unknown,
   requestedNpcs: BanterNpcContext[],
 ): Record<string, BanterBatchItem> {

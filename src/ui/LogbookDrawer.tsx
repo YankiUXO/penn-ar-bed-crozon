@@ -30,7 +30,12 @@ import {
   NPC_PROFILES,
   SLICE_NPC_IDS,
 } from '../config/npcProfiles';
-import { CLASS_MASTERIES, MAX_RANK, getRankProgress } from '../config/progression';
+import {
+  CLASS_MASTERIES,
+  CLASS_MASTERY_UNLOCK_RANK,
+  MAX_RANK,
+  getRankProgress,
+} from '../config/progression';
 import { RELIC_LIST } from '../config/relics';
 import { COMEBACK_DECK, getComebackCardById } from '../config/roastDeck';
 import {
@@ -211,7 +216,9 @@ export const LogbookDrawer: React.FC = () => {
                 </div>
                 <div className="text-[10px] font-sans text-parchment/65 flex justify-between">
                   <span>{weaponTitle} (+{Math.round(weaponStats.atkMultiplierBonus * 100)}%)</span>
-                  <span>Maîtrise R5 : {mastery.name}</span>
+                  <span>
+                    Maîtrise R{CLASS_MASTERY_UNLOCK_RANK} : {mastery.name}
+                  </span>
                 </div>
               </section>
 

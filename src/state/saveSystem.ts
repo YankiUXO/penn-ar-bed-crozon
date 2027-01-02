@@ -54,24 +54,60 @@ import {
   type WorldRegionId,
   ZONES,
   type ZoneId,
+  getWorldRegion,
 } from '../config/worldContract';
 import { WORLD_SECRETS } from '../config/worldSecrets';
 import type { KeyboardLayout } from '../engine/input/inputManager';
-import type {
-  GameStore,
-  HavreUpgradesState,
-  LogbookEntry,
-  StoryWeatherStage,
-  TutorialId,
-  runtimeState,
-} from './gameStore';
+import {
+  type GameStore,
+  type HavreUpgradesState,
+  type LogbookEntry,
+  type SaveSlotId,
+  type TutorialId,
+  type UnbankedHoldState,
+  createEmptyUnbankedHold,
+  getMaxHoldSlots,
+  type runtimeState,
+} from './slices/types';
 
+export type { SaveSlotId };
+
+/** Legacy single-slot key preserved for seamless V20 -> V21 migration. */
 export const SAVE_KEY = 'pab_v2_hd2d_save';
-export const SAVE_VERSION = 20;
+export const SAVE_VERSION = 21;
 
-export interface SaveDataV20 {
-  version: 20;
+export const SAVE_SLOT_IDS: readonly SaveSlotId[] = ['auto', 'slot-1', 'slot-2', 'slot-3'];
+export const MANUAL_SAVE_SLOT_IDS: readonly Exclude<SaveSlotId, 'auto'>[] = [
+  'slot-1',
+  'slot-2',
+  'slot-3',
+];
+
+export const SAVE_SLOT_LABELS: Record<SaveSlotId, string> = {
+  auto: 'Auto-Save',
+  'slot-1': 'Emplacement 1',
+  'slot-2': 'Emplacement 2',
+  'slot-3': 'Emplacement 3',
+};
+
+export function getSlotStorageKey(slotId: SaveSlotId): string {
+  switch (slotId) {
+    case 'auto':
+      return 'pab_v2_save_slot_auto';
+    case 'slot-1':
+      return 'pab_v2_save_slot_1';
+    case 'slot-2':
+      return 'pab_v2_save_slot_2';
+    case 'slot-3':
+      return 'pab_v2_save_slot_3';
+  }
+}
+
+export interface SaveDataV21 {
+  version: 21;
   savedAt: number;
+  act: number;
+  playTimeSec: number;
   classId: ClassId;
   difficulty: DifficultyId;
   lowestDifficultyUsed: DifficultyId;
@@ -98,6 +134,8 @@ export interface SaveDataV20 {
   consumables: ConsumableInventory;
   forageMaterials: MaterialInventory;
   essenceYs: number;
+  ecus: number;
+  unbankedHold: UnbankedHoldState;
   harvestedForageIds: string[];
   weaponUpgradeTier: WeaponUpgradeTier;
   purifiedWaysides: EncounterSiteId[];
@@ -106,7 +144,9 @@ export interface SaveDataV20 {
   discoveredCoveIds: HiddenCoveId[];
   seaGuardianCleared: boolean;
   unlockedSecretIds: string[];
-  // V2 Expedition state
+  revealedSecretIds: string[];
+  standingStoneProgress: Record<string, number[]>;
+  // Expedition state
   veilPressure: number;
   lanternOil: number;
   lanternOn: boolean;
@@ -125,13 +165,9 @@ export interface SaveDataV20 {
   revealedPortolanSecrets: string[];
   // Progression flags
   menhirActivated: boolean;
-  wraithsSpawned: boolean;
   banishedWraiths: boolean;
   skirmishDolmenCleared: boolean;
   bossDefeated: boolean;
-  arrivedByBoat: boolean;
-  waterloggedBoat: boolean;
-  openSeaUnlocked: boolean;
   breachCleared: boolean;
   barrowCleared: boolean;
   penHirCleared: boolean;
@@ -139,10 +175,8 @@ export interface SaveDataV20 {
   rochRuzCleared: boolean;
   bountyBoardRead: boolean;
   acceptedBounties: BountyId[];
-  hermitMet: boolean;
   braspartsBellRung: boolean;
   trueEndingArmed: boolean;
-  storyWeatherStage: StoryWeatherStage;
   worldTimeHours: number;
   weatherId: WeatherId;
   inventory: string[];
@@ -153,8 +187,16 @@ export interface SaveDataV20 {
   logbook: LogbookEntry[];
 }
 
+/** Backwards-compatible alias for code that previously typed against SaveDataV20. */
+export type SaveDataV20 = SaveDataV21;
+
 export interface SaveSummary {
+  slotId: SaveSlotId;
   savedAt: number;
+  act: number;
+  zoneId: ZoneId;
+  zoneName: string;
+  regionName: string;
   classId: ClassId;
   difficulty: DifficultyId;
   lowestDifficultyUsed: DifficultyId;
@@ -164,16 +206,31 @@ export interface SaveSummary {
   braspartsBellRung: boolean;
   bossDefeated: boolean;
   rank: number;
+  level: number;
   xp: number;
+  playTimeSec: number;
   purifiedWaysidesCount: number;
   weaponUpgradeTier: WeaponUpgradeTier;
   essenceYs: number;
+  ecus: number;
+  unbankedEssenceYs: number;
   unlockedSecretsCount: number;
   discoveredCovesCount: number;
   seaGuardianCleared: boolean;
   expeditionCycle: number;
   collectedComebackCount: number;
 }
+
+export interface SaveSlotEntry {
+  slotId: SaveSlotId;
+  label: string;
+  isAuto: boolean;
+  summary: SaveSummary | null;
+}
+
+export type ImportSaveResult =
+  | { ok: true; data: SaveDataV21; summary: SaveSummary; slotId: SaveSlotId }
+  | { ok: false; error: string };
 
 const VALID_CLASS_IDS = new Set<string>(Object.keys(CHARACTER_CLASSES));
 const VALID_ZONE_IDS = new Set<string>(Object.keys(ZONES));
@@ -202,7 +259,6 @@ const VALID_TUTORIAL_IDS = new Set<string>([
   'boat',
   'combat_defense',
 ]);
-const VALID_WEATHER_STAGES = new Set<string>(['drizzle', 'squall', 'storm_break']);
 const VALID_LOGBOOK_CATEGORIES = new Set<string>([
   'exploration',
   'ritual',
@@ -217,6 +273,21 @@ function isFiniteNumber(v: unknown): v is number {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function getStorage(injected?: Storage): Storage | null {
+  if (injected) return injected;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function filterUniqueEnum<T extends string>(raw: unknown, allowed: Set<string>): T[] {
@@ -293,6 +364,53 @@ function sanitizeHavreUpgrades(raw: unknown): HavreUpgradesState {
   };
 }
 
+function sanitizeUnbankedHold(
+  raw: unknown,
+  havreUpgrades: HavreUpgradesState
+): UnbankedHoldState {
+  const baseMaxSlots = getMaxHoldSlots(havreUpgrades);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createEmptyUnbankedHold(baseMaxSlots);
+  }
+  const obj = raw as Record<string, unknown>;
+  const maxSlots = isFiniteNumber(obj.maxSlots)
+    ? Math.max(baseMaxSlots, Math.min(64, Math.floor(obj.maxSlots)))
+    : baseMaxSlots;
+  return {
+    essenceYs: isFiniteNumber(obj.essenceYs)
+      ? Math.floor(clamp(obj.essenceYs, 0, ESSENCE_YS_MAX))
+      : 0,
+    materials: sanitizeMaterialInventory(obj.materials),
+    trophies: filterUniqueStrings(obj.trophies, 32),
+    maxSlots,
+  };
+}
+
+function sanitizeStandingStoneProgress(raw: unknown): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!VALID_WORLD_SECRET_IDS.has(key)) continue;
+    const arr = obj[key];
+    if (!Array.isArray(arr)) continue;
+    const clean: number[] = [];
+    for (const item of arr) {
+      if (isFiniteNumber(item)) {
+        const idx = Math.floor(item);
+        if (idx >= 0 && idx <= 2 && !clean.includes(idx)) {
+          clean.push(idx);
+        }
+      }
+      if (clean.length >= 3) break;
+    }
+    if (clean.length > 0) {
+      out[key] = clean;
+    }
+  }
+  return out;
+}
+
 function sanitizeNpcsMap(raw: unknown): Record<NpcId, NpcRuntimeState> {
   const out = createInitialNpcsMap();
   if (!raw || typeof raw !== 'object') return out;
@@ -323,7 +441,8 @@ function sanitizeNpcsMap(raw: unknown): Record<NpcId, NpcRuntimeState> {
         : 1.0,
       unlockedSecret: Boolean(r.unlockedSecret),
       cachedAiTaunt: typeof r.cachedAiTaunt === 'string' ? r.cachedAiTaunt.slice(0, 220) : undefined,
-      cachedCrowdHint: typeof r.cachedCrowdHint === 'string' ? r.cachedCrowdHint.slice(0, 120) : undefined,
+      cachedCrowdHint:
+        typeof r.cachedCrowdHint === 'string' ? r.cachedCrowdHint.slice(0, 120) : undefined,
     };
   }
   return out;
@@ -360,6 +479,19 @@ function sanitizeExpeditionSummary(raw: unknown): ExpeditionSummarySnapshot | nu
   };
 }
 
+export function deriveActFromProgress(data: {
+  braspartsBellRung?: boolean;
+  rochRuzCleared?: boolean;
+  yeunElezCleared?: boolean;
+  penHirCleared?: boolean;
+}): number {
+  if (data.braspartsBellRung) return 5;
+  if (data.rochRuzCleared) return 4;
+  if (data.yeunElezCleared) return 3;
+  if (data.penHirCleared) return 2;
+  return 1;
+}
+
 export function computeEffectiveMaxHp(
   classId: ClassId,
   relics: ReadonlyArray<RelicId>,
@@ -370,147 +502,33 @@ export function computeEffectiveMaxHp(
   return Math.round(base * getRankHpMultiplier(rank) * relicMult);
 }
 
-export function saveExpeditionToStorage(
-  store: GameStore,
-  runtime: typeof runtimeState
-): SaveDataV20 | null {
-  if (typeof window === 'undefined') return null;
-
-  const zoneId: ZoneId = VALID_ZONE_IDS.has(store.zoneId) ? store.zoneId : 'crozon_rade';
-  const bounds = ZONES[zoneId].bounds;
-  const defaultSpawn =
-    ZONES[zoneId].anchors[zoneId === 'pen_hir' ? 'spawn_pen_hir' : 'spawn_ker_ys'] ?? {
-      x: 34,
-      z: 122,
-    };
-  const defaultBoat =
-    ZONES[zoneId].anchors[zoneId === 'pen_hir' ? 'boat_start_pen_hir' : 'boat_start'] ?? {
-      x: 70,
-      z: 116,
-    };
-  const mode: 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT' =
-    store.mode === 'EXPLORATION_BOAT' ? 'EXPLORATION_BOAT' : 'EXPLORATION_FOOT';
-
-  const px = clamp(isFiniteNumber(runtime.player.x) ? runtime.player.x : defaultSpawn.x, bounds.minX, bounds.maxX);
-  const pz = clamp(isFiniteNumber(runtime.player.z) ? runtime.player.z : defaultSpawn.z, bounds.minZ, bounds.maxZ);
-  const bx = clamp(isFiniteNumber(runtime.boat.x) ? runtime.boat.x : defaultBoat.x, bounds.minX, bounds.maxX);
-  const bz = clamp(isFiniteNumber(runtime.boat.z) ? runtime.boat.z : defaultBoat.z, bounds.minZ, bounds.maxZ);
-
-  const xp = isFiniteNumber(store.xp) && store.xp > 0 ? Math.floor(store.xp) : 0;
-  const rank = computeRankFromXp(xp);
-  const maxHp = computeEffectiveMaxHp(store.classId, store.relics, rank);
-  const maxStamina = CHARACTER_CLASSES[store.classId].stats.maxStamina;
-  const maxHull = store.havreUpgrades.oakHull ? 5 : 3;
-
-  const payload: SaveDataV20 = {
-    version: SAVE_VERSION,
-    savedAt: Date.now(),
-    classId: store.classId,
-    difficulty: isDifficultyId(store.difficulty) ? store.difficulty : 'veilleur',
-    lowestDifficultyUsed: isDifficultyId(store.lowestDifficultyUsed)
-      ? pickLowerDifficulty(store.lowestDifficultyUsed, store.difficulty)
-      : store.difficulty,
-    keyboardLayout: store.keyboardLayout === 'qwerty' ? 'qwerty' : 'azerty',
-    seenTutorials: filterUniqueEnum<TutorialId>(store.seenTutorials, VALID_TUTORIAL_IDS),
-    zoneId,
-    mode,
-    player: {
-      x: px,
-      z: pz,
-      facing: isFiniteNumber(runtime.player.facing) ? runtime.player.facing : 0,
-    },
-    boat: {
-      x: bx,
-      z: bz,
-      facing: isFiniteNumber(runtime.boat.facing) ? runtime.boat.facing : 0,
-      waterLevel: clamp(isFiniteNumber(runtime.boat.waterLevel) ? runtime.boat.waterLevel : 0, 0, 100),
-    },
-    hp: Math.round(clamp(isFiniteNumber(store.hp) ? store.hp : maxHp, 1, maxHp)),
-    maxHp,
-    stamina: Math.round(clamp(isFiniteNumber(store.stamina) ? store.stamina : maxStamina, 0, maxStamina)),
-    xp,
-    rank,
-    consumables: sanitizeConsumables(store.consumables),
-    forageMaterials: sanitizeMaterialInventory(store.forageMaterials),
-    essenceYs: Math.floor(clamp(isFiniteNumber(store.essenceYs) ? store.essenceYs : 0, 0, ESSENCE_YS_MAX)),
-    harvestedForageIds: filterUniqueEnum<string>(store.harvestedForageIds, VALID_FORAGE_NODE_IDS),
-    weaponUpgradeTier: sanitizeWeaponUpgradeTier(store.weaponUpgradeTier),
-    purifiedWaysides: filterUniqueEnum<EncounterSiteId>(store.purifiedWaysides, VALID_ENCOUNTER_IDS),
-    xpClaimedBounties: filterUniqueEnum<BountyId>(store.xpClaimedBounties, VALID_BOUNTY_IDS),
-    claimedSeaSalvageIds: filterUniqueEnum<SeaSalvageId>(store.claimedSeaSalvageIds, VALID_SEA_SALVAGE_IDS),
-    discoveredCoveIds: filterUniqueEnum<HiddenCoveId>(store.discoveredCoveIds, VALID_HIDDEN_COVE_IDS),
-    seaGuardianCleared: Boolean(store.seaGuardianCleared),
-    unlockedSecretIds: filterUniqueEnum<string>(store.unlockedSecretIds, VALID_WORLD_SECRET_IDS),
-    veilPressure: Math.round(clamp(isFiniteNumber(store.veilPressure) ? store.veilPressure : 0, 0, 100)),
-    lanternOil: Math.round(clamp(isFiniteNumber(store.lanternOil) ? store.lanternOil : 100, 0, 100)),
-    lanternOn: Boolean(store.lanternOn),
-    boatHull: Math.round(clamp(isFiniteNumber(store.boatHull) ? store.boatHull : maxHull, 0, maxHull)),
-    boatBilge: Math.round(clamp(isFiniteNumber(store.boatBilge) ? store.boatBilge : 0, 0, 100)),
-    havreUpgrades: { ...store.havreUpgrades },
-    unlockedSeaLanes: filterUniqueEnum<ZoneId>(store.unlockedSeaLanes, VALID_ZONE_IDS),
-    expeditionCycle: Math.max(0, Math.floor(isFiniteNumber(store.expeditionCycle) ? store.expeditionCycle : 0)),
-    lastExpeditionSummary: store.lastExpeditionSummary ? { ...store.lastExpeditionSummary } : null,
-    npcs: sanitizeNpcsMap(store.npcs),
-    collectedComebackIds: filterUniqueStrings(store.collectedComebackIds, 64),
-    activeRoastBuff:
-      store.activeRoastBuff === 'verbe_tranchant' || store.activeRoastBuff === 'risee_du_port'
-        ? store.activeRoastBuff
-        : null,
-    salvageBonusPct: Math.max(0, Math.min(100, Math.round(store.salvageBonusPct || 0))),
-    breakBonusPct: Math.max(0, Math.min(100, Math.round(store.breakBonusPct || 0))),
-    revealedPortolanSecrets: filterUniqueStrings(store.revealedPortolanSecrets, 48),
-    menhirActivated: Boolean(store.menhirActivated),
-    wraithsSpawned: Boolean(store.wraithsSpawned),
-    banishedWraiths: Boolean(store.banishedWraiths),
-    skirmishDolmenCleared: Boolean(store.skirmishDolmenCleared),
-    bossDefeated: Boolean(store.bossDefeated),
-    arrivedByBoat: Boolean(store.arrivedByBoat),
-    waterloggedBoat: Boolean(store.waterloggedBoat),
-    openSeaUnlocked: Boolean(store.openSeaUnlocked),
-    breachCleared: Boolean(store.breachCleared),
-    barrowCleared: Boolean(store.barrowCleared),
-    penHirCleared: Boolean(store.penHirCleared),
-    yeunElezCleared: Boolean(store.yeunElezCleared),
-    rochRuzCleared: Boolean(store.rochRuzCleared),
-    bountyBoardRead: Boolean(store.bountyBoardRead),
-    acceptedBounties: filterUniqueEnum<BountyId>(store.acceptedBounties, VALID_BOUNTY_IDS),
-    hermitMet: Boolean(store.hermitMet),
-    braspartsBellRung: Boolean(store.braspartsBellRung),
-    trueEndingArmed: Boolean(store.trueEndingArmed),
-    storyWeatherStage: store.storyWeatherStage,
-    worldTimeHours: normalizeHours(
-      isFiniteNumber(runtime.atmosphere?.worldTimeHours)
-        ? runtime.atmosphere.worldTimeHours
-        : store.worldTimeHours
-    ),
-    weatherId: isWeatherId(runtime.atmosphere?.targetWeatherId)
-      ? runtime.atmosphere.targetWeatherId
-      : isWeatherId(store.weatherId)
-        ? store.weatherId
-        : 'crachin',
-    inventory: filterUniqueStrings(store.inventory, 64),
-    relics: filterUniqueEnum<RelicId>(store.relics, VALID_RELIC_IDS),
-    readSteles: filterUniqueEnum<LoreSteleId>(store.readSteles, VALID_STELE_IDS),
-    discoveredRegions: filterUniqueEnum<WorldRegionId>(store.discoveredRegions, VALID_REGION_IDS),
-    discoveredFastTravel: filterUniqueEnum<FastTravelId>(store.discoveredFastTravel, VALID_FAST_TRAVEL_IDS),
-    logbook: store.logbook.slice(0, 64),
-  };
-
+/**
+ * Versioned migration & strict sanitizer: upgrades V20 (legacy) and V21 payloads
+ * into a validated `SaveDataV21` object, or returns `null` for malformed/unsupported inputs.
+ */
+export function migrateSave(rawInput: unknown): SaveDataV21 | null {
   try {
-    window.localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
-    return payload;
-  } catch {
-    return null;
-  }
-}
+    let parsed: unknown = rawInput;
+    if (typeof parsed === 'string') {
+      const trimmed = parsed.trim();
+      if (!trimmed) return null;
+      parsed = JSON.parse(trimmed);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
 
-export function loadSavedExpedition(): SaveDataV20 | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const rawStr = window.localStorage.getItem(SAVE_KEY);
-    if (!rawStr) return null;
-    const raw = JSON.parse(rawStr) as Record<string, unknown> | null;
-    if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) return null;
+    let raw = parsed as Record<string, unknown>;
+    // Accept optional export envelope `{ save: { ... } }`
+    if (
+      raw.version === undefined &&
+      raw.save &&
+      typeof raw.save === 'object' &&
+      !Array.isArray(raw.save)
+    ) {
+      raw = raw.save as Record<string, unknown>;
+    }
+
+    const version = raw.version;
+    if (version !== 20 && version !== SAVE_VERSION) return null;
     if (typeof raw.classId !== 'string' || !VALID_CLASS_IDS.has(raw.classId)) return null;
     if (!isFiniteNumber(raw.savedAt) || raw.savedAt <= 0) return null;
 
@@ -532,8 +550,14 @@ export function loadSavedExpedition(): SaveDataV20 | null {
         z: 116,
       };
 
-    const rawPlayer = (raw.player ?? {}) as Record<string, unknown>;
-    const rawBoat = (raw.boat ?? {}) as Record<string, unknown>;
+    const rawPlayer = (raw.player && typeof raw.player === 'object' ? raw.player : {}) as Record<
+      string,
+      unknown
+    >;
+    const rawBoat = (raw.boat && typeof raw.boat === 'object' ? raw.boat : {}) as Record<
+      string,
+      unknown
+    >;
     const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
     const xp = isFiniteNumber(raw.xp) && raw.xp > 0 ? Math.floor(raw.xp) : 0;
     const rank = computeRankFromXp(xp);
@@ -570,9 +594,23 @@ export function loadSavedExpedition(): SaveDataV20 | null {
       }
     }
 
+    const penHirCleared = Boolean(raw.penHirCleared);
+    const yeunElezCleared = Boolean(raw.yeunElezCleared);
+    const rochRuzCleared = Boolean(raw.rochRuzCleared);
+    const braspartsBellRung = Boolean(raw.braspartsBellRung);
+    const derivedAct = deriveActFromProgress({
+      penHirCleared,
+      yeunElezCleared,
+      rochRuzCleared,
+      braspartsBellRung,
+    });
+    const act = isFiniteNumber(raw.act) ? Math.max(1, Math.min(5, Math.floor(raw.act))) : derivedAct;
+
     return {
       version: SAVE_VERSION,
       savedAt: raw.savedAt,
+      act,
+      playTimeSec: isFiniteNumber(raw.playTimeSec) ? Math.max(0, Math.floor(raw.playTimeSec)) : 0,
       classId,
       difficulty,
       lowestDifficultyUsed,
@@ -599,6 +637,8 @@ export function loadSavedExpedition(): SaveDataV20 | null {
       consumables: sanitizeConsumables(raw.consumables),
       forageMaterials: sanitizeMaterialInventory(raw.forageMaterials),
       essenceYs: Math.floor(clamp(isFiniteNumber(raw.essenceYs) ? raw.essenceYs : 0, 0, ESSENCE_YS_MAX)),
+      ecus: isFiniteNumber(raw.ecus) ? Math.max(0, Math.floor(raw.ecus)) : 0,
+      unbankedHold: sanitizeUnbankedHold(raw.unbankedHold, havreUpgrades),
       harvestedForageIds: filterUniqueEnum<string>(raw.harvestedForageIds, VALID_FORAGE_NODE_IDS),
       weaponUpgradeTier: sanitizeWeaponUpgradeTier(raw.weaponUpgradeTier),
       purifiedWaysides: filterUniqueEnum<EncounterSiteId>(raw.purifiedWaysides, VALID_ENCOUNTER_IDS),
@@ -607,6 +647,8 @@ export function loadSavedExpedition(): SaveDataV20 | null {
       discoveredCoveIds: filterUniqueEnum<HiddenCoveId>(raw.discoveredCoveIds, VALID_HIDDEN_COVE_IDS),
       seaGuardianCleared: Boolean(raw.seaGuardianCleared),
       unlockedSecretIds: filterUniqueEnum<string>(raw.unlockedSecretIds, VALID_WORLD_SECRET_IDS),
+      revealedSecretIds: filterUniqueEnum<string>(raw.revealedSecretIds, VALID_WORLD_SECRET_IDS),
+      standingStoneProgress: sanitizeStandingStoneProgress(raw.standingStoneProgress),
       veilPressure: Math.round(clamp(isFiniteNumber(raw.veilPressure) ? raw.veilPressure : 0, 0, 100)),
       lanternOil: Math.round(clamp(isFiniteNumber(raw.lanternOil) ? raw.lanternOil : 100, 0, 100)),
       lanternOn: raw.lanternOn !== false,
@@ -630,27 +672,18 @@ export function loadSavedExpedition(): SaveDataV20 | null {
         : 0,
       revealedPortolanSecrets: filterUniqueStrings(raw.revealedPortolanSecrets, 48),
       menhirActivated: Boolean(raw.menhirActivated),
-      wraithsSpawned: Boolean(raw.wraithsSpawned),
       banishedWraiths: Boolean(raw.banishedWraiths),
       skirmishDolmenCleared: Boolean(raw.skirmishDolmenCleared),
       bossDefeated: Boolean(raw.bossDefeated),
-      arrivedByBoat: Boolean(raw.arrivedByBoat),
-      waterloggedBoat: Boolean(raw.waterloggedBoat),
-      openSeaUnlocked: Boolean(raw.openSeaUnlocked),
       breachCleared: Boolean(raw.breachCleared),
       barrowCleared: Boolean(raw.barrowCleared),
-      penHirCleared: Boolean(raw.penHirCleared),
-      yeunElezCleared: Boolean(raw.yeunElezCleared),
-      rochRuzCleared: Boolean(raw.rochRuzCleared),
+      penHirCleared,
+      yeunElezCleared,
+      rochRuzCleared,
       bountyBoardRead: Boolean(raw.bountyBoardRead),
       acceptedBounties: filterUniqueEnum<BountyId>(raw.acceptedBounties, VALID_BOUNTY_IDS),
-      hermitMet: Boolean(raw.hermitMet),
-      braspartsBellRung: Boolean(raw.braspartsBellRung),
+      braspartsBellRung,
       trueEndingArmed: Boolean(raw.trueEndingArmed),
-      storyWeatherStage:
-        typeof raw.storyWeatherStage === 'string' && VALID_WEATHER_STAGES.has(raw.storyWeatherStage)
-          ? (raw.storyWeatherStage as StoryWeatherStage)
-          : 'drizzle',
       worldTimeHours: isFiniteNumber(raw.worldTimeHours)
         ? normalizeHours(raw.worldTimeHours)
         : DEFAULT_START_HOUR,
@@ -667,11 +700,79 @@ export function loadSavedExpedition(): SaveDataV20 | null {
   }
 }
 
-export function getSaveSummary(): SaveSummary | null {
-  const data = loadSavedExpedition();
-  if (!data) return null;
+/**
+ * Seamlessly migrates a legacy V20 save stored under `pab_v2_hd2d_save` into the
+ * `auto` slot on first read without data loss, then clears the legacy key.
+ */
+export function ensureLegacySaveMigrated(injectedStorage?: Storage): boolean {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return false;
+  try {
+    const legacyRaw = storage.getItem(SAVE_KEY);
+    if (!legacyRaw) return false;
+    const autoKey = getSlotStorageKey('auto');
+    if (storage.getItem(autoKey)) {
+      return false;
+    }
+    const migrated = migrateSave(legacyRaw);
+    if (!migrated) return false;
+    storage.setItem(autoKey, JSON.stringify(migrated));
+    storage.removeItem(SAVE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function buildSavePayloadFromStore(
+  store: GameStore,
+  runtime: typeof runtimeState
+): SaveDataV21 {
+  const worldTimeHours = normalizeHours(
+    isFiniteNumber(runtime.atmosphere?.worldTimeHours)
+      ? runtime.atmosphere.worldTimeHours
+      : store.worldTimeHours
+  );
+  const weatherId: WeatherId = isWeatherId(runtime.atmosphere?.targetWeatherId)
+    ? runtime.atmosphere.targetWeatherId
+    : isWeatherId(store.weatherId)
+      ? store.weatherId
+      : 'crachin';
+
+  const candidate = {
+    ...store,
+    version: SAVE_VERSION,
+    savedAt: Date.now(),
+    act: deriveActFromProgress(store),
+    mode: store.mode === 'EXPLORATION_BOAT' ? 'EXPLORATION_BOAT' : 'EXPLORATION_FOOT',
+    player: {
+      x: runtime.player.x,
+      z: runtime.player.z,
+      facing: runtime.player.facing,
+    },
+    boat: {
+      x: runtime.boat.x,
+      z: runtime.boat.z,
+      facing: runtime.boat.facing,
+      waterLevel: runtime.boat.waterLevel,
+    },
+    worldTimeHours,
+    weatherId,
+  };
+
+  return migrateSave(candidate)!;
+}
+
+export function buildSaveSummary(data: SaveDataV21, slotId: SaveSlotId): SaveSummary {
+  const pos = data.mode === 'EXPLORATION_BOAT' ? data.boat : data.player;
+  const region = getWorldRegion(data.zoneId, pos.x, pos.z);
   return {
+    slotId,
     savedAt: data.savedAt,
+    act: data.act,
+    zoneId: data.zoneId,
+    zoneName: ZONES[data.zoneId]?.title ?? data.zoneId,
+    regionName: region?.title ?? WORLD_REGIONS.hamlet.title,
     classId: data.classId,
     difficulty: data.difficulty,
     lowestDifficultyUsed: data.lowestDifficultyUsed,
@@ -681,10 +782,14 @@ export function getSaveSummary(): SaveSummary | null {
     braspartsBellRung: data.braspartsBellRung,
     bossDefeated: data.bossDefeated,
     rank: data.rank,
+    level: data.rank,
     xp: data.xp,
+    playTimeSec: data.playTimeSec,
     purifiedWaysidesCount: data.purifiedWaysides.length,
     weaponUpgradeTier: data.weaponUpgradeTier,
     essenceYs: data.essenceYs,
+    ecus: data.ecus,
+    unbankedEssenceYs: data.unbankedHold.essenceYs,
     unlockedSecretsCount: data.unlockedSecretIds.length,
     discoveredCovesCount: data.discoveredCoveIds.length,
     seaGuardianCleared: data.seaGuardianCleared,
@@ -693,13 +798,196 @@ export function getSaveSummary(): SaveSummary | null {
   };
 }
 
-export function clearSavedExpedition(): void {
-  if (typeof window === 'undefined') return;
+export function saveExpeditionToSlot(
+  slotId: SaveSlotId,
+  store: GameStore,
+  runtime: typeof runtimeState,
+  injectedStorage?: Storage
+): SaveDataV21 | null {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return null;
+  const payload = buildSavePayloadFromStore(store, runtime);
   try {
-    window.localStorage.removeItem(SAVE_KEY);
+    storage.setItem(getSlotStorageKey(slotId), JSON.stringify(payload));
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function saveExpeditionToStorage(
+  store: GameStore,
+  runtime: typeof runtimeState,
+  slotId: SaveSlotId = 'auto',
+  injectedStorage?: Storage
+): SaveDataV21 | null {
+  return saveExpeditionToSlot(slotId, store, runtime, injectedStorage);
+}
+
+function readSingleSlot(slotId: SaveSlotId, storage: Storage): SaveDataV21 | null {
+  try {
+    const rawStr = storage.getItem(getSlotStorageKey(slotId));
+    if (!rawStr) return null;
+    const migrated = migrateSave(rawStr);
+    if (!migrated) return null;
+    // Persist upgraded version silently if an older version was stored in a slot
+    try {
+      const parsed = JSON.parse(rawStr) as { version?: unknown };
+      if (parsed.version !== SAVE_VERSION) {
+        storage.setItem(getSlotStorageKey(slotId), JSON.stringify(migrated));
+      }
+    } catch {
+      // Non-fatal
+    }
+    return migrated;
+  } catch {
+    return null;
+  }
+}
+
+export function getMostRecentSaveSlot(injectedStorage?: Storage): SaveSlotId | null {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return null;
+  ensureLegacySaveMigrated(storage);
+
+  let bestSlot: SaveSlotId | null = null;
+  let bestSavedAt = -1;
+  for (const slotId of SAVE_SLOT_IDS) {
+    const data = readSingleSlot(slotId, storage);
+    if (data && data.savedAt > bestSavedAt) {
+      bestSavedAt = data.savedAt;
+      bestSlot = slotId;
+    }
+  }
+  return bestSlot;
+}
+
+export function loadSavedExpedition(
+  slotId?: SaveSlotId,
+  injectedStorage?: Storage
+): SaveDataV21 | null {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return null;
+  ensureLegacySaveMigrated(storage);
+
+  if (slotId) {
+    return readSingleSlot(slotId, storage);
+  }
+  const latest = getMostRecentSaveSlot(storage);
+  return latest ? readSingleSlot(latest, storage) : null;
+}
+
+export function listSaveSlots(injectedStorage?: Storage): SaveSlotEntry[] {
+  const storage = getStorage(injectedStorage);
+  if (storage) {
+    ensureLegacySaveMigrated(storage);
+  }
+  return SAVE_SLOT_IDS.map((slotId) => {
+    const data = storage ? readSingleSlot(slotId, storage) : null;
+    return {
+      slotId,
+      label: SAVE_SLOT_LABELS[slotId],
+      isAuto: slotId === 'auto',
+      summary: data ? buildSaveSummary(data, slotId) : null,
+    };
+  });
+}
+
+export function getSaveSummary(
+  slotId?: SaveSlotId,
+  injectedStorage?: Storage
+): SaveSummary | null {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return null;
+  ensureLegacySaveMigrated(storage);
+
+  const resolvedSlot = slotId ?? getMostRecentSaveSlot(storage);
+  if (!resolvedSlot) return null;
+  const data = readSingleSlot(resolvedSlot, storage);
+  return data ? buildSaveSummary(data, resolvedSlot) : null;
+}
+
+export function deleteSaveSlot(slotId: SaveSlotId, injectedStorage?: Storage): void {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return;
+  try {
+    storage.removeItem(getSlotStorageKey(slotId));
+    if (slotId === 'auto') {
+      storage.removeItem(SAVE_KEY);
+    }
   } catch {
     // Ignore storage quota/privacy mode failures
   }
+}
+
+export function clearSavedExpedition(slotId?: SaveSlotId, injectedStorage?: Storage): void {
+  if (slotId) {
+    deleteSaveSlot(slotId, injectedStorage);
+    return;
+  }
+  deleteSaveSlot('auto', injectedStorage);
+}
+
+export function clearAllSavedSlots(injectedStorage?: Storage): void {
+  const storage = getStorage(injectedStorage);
+  if (!storage) return;
+  try {
+    storage.removeItem(SAVE_KEY);
+    for (const slotId of SAVE_SLOT_IDS) {
+      storage.removeItem(getSlotStorageKey(slotId));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function exportSaveToJson(
+  slotId?: SaveSlotId,
+  injectedStorage?: Storage
+): string | null {
+  const data = loadSavedExpedition(slotId, injectedStorage);
+  if (!data) return null;
+  return JSON.stringify(data, null, 2);
+}
+
+export function exportStoreToJson(
+  store: GameStore,
+  runtime: typeof runtimeState
+): string {
+  const payload = buildSavePayloadFromStore(store, runtime);
+  return JSON.stringify(payload, null, 2);
+}
+
+export function importSaveFromJson(
+  jsonText: string,
+  targetSlot: SaveSlotId = 'slot-1',
+  injectedStorage?: Storage
+): ImportSaveResult {
+  if (typeof jsonText !== 'string' || !jsonText.trim()) {
+    return { ok: false, error: 'Fichier de sauvegarde vide.' };
+  }
+  const migrated = migrateSave(jsonText);
+  if (!migrated) {
+    return {
+      ok: false,
+      error: 'Sauvegarde JSON invalide ou version non prise en charge.',
+    };
+  }
+  const storage = getStorage(injectedStorage);
+  if (!storage) {
+    return { ok: false, error: 'Stockage local indisponible.' };
+  }
+  try {
+    storage.setItem(getSlotStorageKey(targetSlot), JSON.stringify(migrated));
+  } catch {
+    return { ok: false, error: "Impossible d'écrire dans le stockage local." };
+  }
+  return {
+    ok: true,
+    data: migrated,
+    summary: buildSaveSummary(migrated, targetSlot),
+    slotId: targetSlot,
+  };
 }
 
 export function formatSaveTimestamp(ms: number): string {
@@ -719,4 +1007,13 @@ export function formatSaveTimestamp(ms: number): string {
     const mi = String(d.getMinutes()).padStart(2, '0');
     return `${dd}/${mm} ${hh}:${mi}`;
   }
+}
+
+export function formatPlayTime(seconds: number): string {
+  if (!isFiniteNumber(seconds) || seconds < 0) return '0 min';
+  const totalMin = Math.floor(seconds / 60);
+  if (totalMin < 1) return '< 1 min';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`;
 }

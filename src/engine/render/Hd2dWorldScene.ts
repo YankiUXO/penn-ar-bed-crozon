@@ -3,9 +3,11 @@ import type { AtmosphereSample } from '../../config/atmosphere';
 import { FORAGE_NODES } from '../../config/foraging';
 import { NPC_PROFILES } from '../../config/npcProfiles';
 import {
+  HIDDEN_COVES,
   SEA_HAZARDS,
   SEA_SALVAGE_NODES,
   getFogBankPosition,
+  type HiddenCoveId,
   type SeaFogBankDef,
   type SeaSalvageId,
 } from '../../config/seaEvents';
@@ -16,7 +18,10 @@ import {
   type NpcId,
   type ZoneId,
 } from '../../config/worldContract';
-import { WORLD_SECRETS } from '../../config/worldSecrets';
+import {
+  WORLD_SECRETS,
+  type StandingStonesSecretDef,
+} from '../../config/worldSecrets';
 import {
   runtimeState,
   useGameStore,
@@ -98,6 +103,7 @@ export interface WorldPickTarget {
   service?: string;
   forageId?: string;
   secretId?: string;
+  stoneIndex?: 0 | 1 | 2;
   salvageId?: string;
   pickMesh?: THREE.Mesh;
 }
@@ -864,6 +870,22 @@ export class Hd2dWorldScene {
   }> = [];
   private encounterRuneMeshes: THREE.Mesh[] = [];
   private forageMarkers = new Map<string, THREE.Mesh>();
+  private standingStoneVisuals: Array<{
+    secretId: string;
+    stoneIndex: 0 | 1 | 2;
+    ring: THREE.Mesh;
+    ringMat: THREE.MeshBasicMaterial;
+    pillar: THREE.Mesh;
+    pillarMat: THREE.MeshStandardMaterial;
+    baseY: number;
+    phase: number;
+  }> = [];
+  private hiddenCoveBeacons: Array<{
+    coveId: HiddenCoveId;
+    ring: THREE.Mesh;
+    ringMat: THREE.MeshBasicMaterial;
+    phase: number;
+  }> = [];
 
   private interactRing: THREE.Mesh;
   private interactChevron: THREE.Mesh;
@@ -2071,20 +2093,24 @@ export class Hd2dWorldScene {
           typeof o.properties.secretId === 'string' ? o.properties.secretId : undefined
         );
         const secretDef = zoneSecrets.find((s) => s.id === secretId);
-        addPick({
-          id: `secret:${secretId}`,
-          kind: 'secret',
-          name: o.name,
-          label:
-            labelProp ??
-            secretDef?.title ??
-            (secretId.includes('cairn') ? 'Cairn Fendu [R]' : 'Cache Spectrale'),
-          x: o.x,
-          y,
-          z: o.z,
-          interactRadius: 6.8,
-          secretId,
-        });
+        if (secretDef?.kind === 'standing_stones') {
+          this.registerStandingStonesSecret(secretDef, o.x, o.z, runeCyanGeom, addPick);
+        } else {
+          addPick({
+            id: `secret:${secretId}`,
+            kind: 'secret',
+            name: o.name,
+            label:
+              labelProp ??
+              secretDef?.title ??
+              (secretId.includes('cairn') ? 'Cairn Fendu [R]' : 'Cache Spectrale'),
+            x: o.x,
+            y,
+            z: o.z,
+            interactRadius: 6.8,
+            secretId,
+          });
+        }
       } else if (o.type === 'salvage') {
         const salvageId = resolveCanonicalSalvageId(
           o.name,
@@ -2181,6 +2207,45 @@ export class Hd2dWorldScene {
       }
     }
 
+    // Ensure any zone standing_stones secrets not placed via TMJ still spawn cleanly
+    for (const secretDef of zoneSecrets) {
+      if (secretDef.kind !== 'standing_stones') continue;
+      if (!this.standingStoneVisuals.some((sv) => sv.secretId === secretDef.id)) {
+        this.registerStandingStonesSecret(
+          secretDef,
+          secretDef.x,
+          secretDef.z,
+          runeCyanGeom,
+          addPick
+        );
+      }
+    }
+
+    // Subtle sea shimmer beacons for undiscovered HIDDEN_COVES in this zone
+    for (const cove of HIDDEN_COVES) {
+      if (cove.zoneId !== this.map.zoneId) continue;
+      const cMat = new THREE.MeshBasicMaterial({
+        map: this.markersTex ?? undefined,
+        color: this.markersTex ? '#9df5ec' : '#5ccbc2',
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const cRing = new THREE.Mesh(runeCyanGeom, cMat);
+      cRing.position.set(cove.x, SEA_LEVEL_Y + 0.14, cove.z);
+      cRing.scale.setScalar(6.5);
+      cRing.renderOrder = 6;
+      this.scene.add(cRing);
+      this.hiddenCoveBeacons.push({
+        coveId: cove.id,
+        ring: cRing,
+        ringMat: cMat,
+        phase: (cove.x * 0.09 + cove.z * 0.13) % (Math.PI * 2),
+      });
+      this.disposables.push(cMat);
+    }
+
     // Ensure boat rests on navigable water inside this map
     const boatStartObj =
       this.map.findFirstGameplayObject('boat_spawn') ??
@@ -2220,6 +2285,81 @@ export class Hd2dWorldScene {
         this.encounterRuneMeshes.push(disc);
         this.disposables.push(rMat);
       }
+    }
+  }
+
+  private registerStandingStonesSecret(
+    secretDef: StandingStonesSecretDef,
+    centerX: number,
+    centerZ: number,
+    runeGeom: THREE.BufferGeometry,
+    addPick: (info: Omit<WorldPickTarget, 'pickMesh'>) => void
+  ): void {
+    const stoneGeom = new THREE.CylinderGeometry(0.42, 0.68, 2.8, 6);
+    stoneGeom.translate(0, 1.4, 0);
+    const inkEdgesGeom = new THREE.EdgesGeometry(stoneGeom, 24);
+    const inkMat = new THREE.LineBasicMaterial({ color: 0x0b0f12 });
+    this.disposables.push(stoneGeom, inkEdgesGeom, inkMat);
+
+    for (const stone of secretDef.stones) {
+      const sx = centerX + stone.dx;
+      const sz = centerZ + stone.dz;
+      const sy = this.map.getHeightM(sx, sz);
+
+      const pillarMat = new THREE.MeshStandardMaterial({
+        color: 0x4b555d,
+        roughness: 0.88,
+        metalness: 0.08,
+        emissive: new THREE.Color(0x10282c),
+        emissiveIntensity: 0.35,
+      });
+      const pillar = new THREE.Mesh(stoneGeom, pillarMat);
+      pillar.position.set(sx, sy, sz);
+      pillar.rotation.y = stone.index * 1.1 + 0.3;
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      const inkLines = new THREE.LineSegments(inkEdgesGeom, inkMat);
+      pillar.add(inkLines);
+      this.scene.add(pillar);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        map: this.markersTex ?? undefined,
+        color: 0x8ccad4,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(runeGeom, ringMat);
+      ring.position.set(sx, sy + 0.09, sz);
+      ring.scale.setScalar(2.4);
+      ring.renderOrder = 6;
+      this.scene.add(ring);
+
+      this.disposables.push(pillarMat, ringMat);
+      this.standingStoneVisuals.push({
+        secretId: secretDef.id,
+        stoneIndex: stone.index,
+        ring,
+        ringMat,
+        pillar,
+        pillarMat,
+        baseY: sy,
+        phase: stone.index * 2.1,
+      });
+
+      addPick({
+        id: `secret:${secretDef.id}:stone:${stone.index}`,
+        kind: 'secret',
+        name: `${secretDef.id}_stone_${stone.index}`,
+        label: `${stone.glyphName} (${stone.glyphSymbol})`,
+        x: sx,
+        y: sy,
+        z: sz,
+        interactRadius: 4.8,
+        secretId: secretDef.id,
+        stoneIndex: stone.index,
+      });
     }
   }
 
@@ -2666,6 +2806,40 @@ export class Hd2dWorldScene {
         actor.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 2.0) * 0.14;
       }
     });
+    for (let i = 0; i < this.standingStoneVisuals.length; i++) {
+      const sv = this.standingStoneVisuals[i];
+      const unlocked = store.unlockedSecretIds.includes(sv.secretId);
+      const progress = store.standingStoneProgress[sv.secretId] ?? [];
+      const attuned = progress.includes(sv.stoneIndex);
+      sv.ring.visible = !hideUiMarkers;
+      if (unlocked) {
+        sv.ringMat.color.setHex(0xf2c96d);
+        sv.ringMat.opacity = 0.5;
+        sv.pillarMat.emissive.setHex(0x6b4e16);
+        sv.pillarMat.emissiveIntensity = 0.65;
+      } else if (attuned) {
+        sv.ringMat.color.setHex(0x5bf2eb);
+        sv.ringMat.opacity = 0.8 + Math.sin(elapsedSec * 4.2 + sv.phase) * 0.15;
+        sv.pillarMat.emissive.setHex(0x1b7a78);
+        sv.pillarMat.emissiveIntensity = 0.95;
+      } else {
+        sv.ringMat.color.setHex(0x88aab5);
+        sv.ringMat.opacity = 0.36 + Math.sin(elapsedSec * 2.0 + sv.phase) * 0.1;
+        sv.pillarMat.emissive.setHex(0x0f2026);
+        sv.pillarMat.emissiveIntensity = 0.25;
+      }
+      sv.ring.rotation.y = elapsedSec * (attuned ? 0.55 : 0.18) + sv.phase;
+    }
+    for (let i = 0; i < this.hiddenCoveBeacons.length; i++) {
+      const cb = this.hiddenCoveBeacons[i];
+      const discovered = store.discoveredCoveIds.includes(cb.coveId);
+      cb.ring.visible = !hideUiMarkers && !discovered;
+      if (cb.ring.visible) {
+        cb.ring.rotation.y = elapsedSec * 0.24 + cb.phase;
+        cb.ring.scale.setScalar(6.2 + Math.sin(elapsedSec * 1.8 + cb.phase) * 0.55);
+        cb.ringMat.opacity = 0.42 + Math.sin(elapsedSec * 2.2 + cb.phase) * 0.14;
+      }
+    }
     for (let i = 0; i < this.buoyActors.length; i++) {
       const buoy = this.buoyActors[i];
       buoy.mesh.position.y = SEA_LEVEL_Y + Math.sin(elapsedSec * 1.9 + 1.1 + i) * 0.18;
@@ -2888,6 +3062,8 @@ export class Hd2dWorldScene {
     this.steleMarkers = [];
     this.encounterRuneMeshes = [];
     this.forageMarkers.clear();
+    this.standingStoneVisuals = [];
+    this.hiddenCoveBeacons = [];
     this.npcVisuals = [];
     this.pickProxyMeshes = [];
     this.lightCandidates = [];

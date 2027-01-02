@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { CHARACTER_CLASSES } from '../config/classes';
 import { soundEngine } from '../engine/audio/soundEngine';
-import { useGameStore } from '../state/gameStore';
+import { runtimeState, useGameStore } from '../state/gameStore';
 
 interface RingState {
   radius: number;
@@ -29,6 +29,7 @@ function normalizeAngleDiff(angle: number): number {
 export const MenhirQteOverlay: React.FC = () => {
   const classId = useGameStore((s) => s.classId);
   const completeMenhirRitual = useGameStore((s) => s.completeMenhirRitual);
+  const exitScenePlate = useGameStore((s) => s.exitScenePlate);
   const setMode = useGameStore((s) => s.setMode);
 
   const cls = CHARACTER_CLASSES[classId];
@@ -125,8 +126,11 @@ export const MenhirQteOverlay: React.FC = () => {
   const handleQuit = useCallback(() => {
     if (completedRef.current) return;
     soundEngine.playUiClick();
+    runtimeState.activePlateId = null;
+    exitScenePlate();
+    useGameStore.setState({ activePlateId: null });
     setMode('EXPLORATION_FOOT');
-  }, [setMode]);
+  }, [exitScenePlate, setMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

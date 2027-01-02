@@ -8,8 +8,11 @@ import {
   type PlateId,
   type ZoneId,
 } from '../../config/worldContract';
-import { getWorldSecretById } from '../../config/worldSecrets';
-import { evaluateSeaHazardsAt } from '../../config/seaEvents';
+import {
+  getWorldSecretById,
+  type StandingStonesSecretDef,
+} from '../../config/worldSecrets';
+import { HIDDEN_COVES, evaluateSeaHazardsAt } from '../../config/seaEvents';
 import { CHARACTER_CLASSES } from '../../config/classes';
 import { soundEngine } from '../audio/soundEngine';
 import {
@@ -347,7 +350,14 @@ export class Hd2dController {
       store.claimSeaSalvage(t.salvageId as never);
     } else if (t.kind === 'secret' && t.secretId) {
       const secretDef = getWorldSecretById(t.secretId);
-      if (secretDef?.kind === 'fractured_cairn' || t.secretId.includes('cairn')) {
+      if (secretDef?.kind === 'standing_stones') {
+        if (t.stoneIndex !== undefined) {
+          this.handleStandingStoneAttune(secretDef, t.stoneIndex);
+        } else {
+          soundEngine.playUiClick();
+          store.pushToast(secretDef.riddleHint, 'cyan');
+        }
+      } else if (secretDef?.kind === 'fractured_cairn' || t.secretId.includes('cairn')) {
         store.pushToast('Brisez ce cairn fissuré avec votre sort [R] !', 'amber');
       } else if (secretDef?.kind === 'spectral_cache' || t.secretId.includes('spectral_cache')) {
         const revealed = store.revealedSecretIds.includes(t.secretId);
@@ -382,6 +392,34 @@ export class Hd2dController {
     }
   }
 
+  private handleStandingStoneAttune(
+    secretDef: StandingStonesSecretDef,
+    stoneIndex: 0 | 1 | 2
+  ): void {
+    const store = useGameStore.getState();
+    const stone = secretDef.stones[stoneIndex];
+    const outcome = store.attuneStandingStone(secretDef.id, stoneIndex);
+    if (outcome === 'completed') {
+      soundEngine.playMenhirAwaken();
+      store.addLogbookEntry({
+        id: secretDef.loreEntry.id,
+        title: secretDef.loreEntry.title,
+        summary: secretDef.loreEntry.excerpt,
+        category: 'ritual',
+      });
+    } else if (outcome === 'progress') {
+      const step = useGameStore.getState().standingStoneProgress[secretDef.id]?.length ?? 1;
+      soundEngine.playRuneChime(step, true);
+      store.pushToast(
+        `Pierre accordée (${step}/${secretDef.attuneOrder.length}) : ${stone?.glyphName ?? 'Glyphe'} !`,
+        'cyan'
+      );
+    } else if (outcome === 'reset') {
+      soundEngine.playUiClick();
+      store.pushToast(`Dissonance ! L'ordre se réinitialise. ${secretDef.riddleHint}`, 'amber');
+    }
+  }
+
   private castOverworldSpell(): void {
     const store = useGameStore.getState();
     // Note: gameStore.triggerOverworldSpell() handles barde-tisseur Veil -12 calm (NO free HP heal!)
@@ -393,6 +431,7 @@ export class Hd2dController {
 
     const px = runtimeState.player.x;
     const pz = runtimeState.player.z;
+    let nearestStoneHit: { secretDef: StandingStonesSecretDef; stoneIndex: 0 | 1 | 2; d: number } | null = null;
 
     for (const t of this.worldScene.pickTargets) {
       if (t.kind !== 'secret' || !t.secretId) continue;
@@ -400,6 +439,14 @@ export class Hd2dController {
 
       const secretDef = getWorldSecretById(t.secretId);
       const d = Math.hypot(t.x - px, t.z - pz);
+
+      // 0. Attune nearest standing stone if within spell pulse radius
+      if (secretDef?.kind === 'standing_stones' && t.stoneIndex !== undefined && d <= 7.5) {
+        if (!nearestStoneHit || d < nearestStoneHit.d) {
+          nearestStoneHit = { secretDef, stoneIndex: t.stoneIndex, d };
+        }
+        continue;
+      }
 
       // 1. Shatter any nearby fractured cairn (`cairn_menhir`, `cairn_pen_hir`, etc.)
       if (secretDef?.kind === 'fractured_cairn' || t.secretId.includes('cairn')) {
@@ -436,6 +483,10 @@ export class Hd2dController {
           }
         }
       }
+    }
+
+    if (nearestStoneHit) {
+      this.handleStandingStoneAttune(nearestStoneHit.secretDef, nearestStoneHit.stoneIndex);
     }
   }
 
@@ -781,6 +832,24 @@ export class Hd2dController {
       soundEngine.setAmbienceMix(region.defaultAmbience);
     }
 
+    // 1b. Hidden cove proximity discovery (`HIDDEN_COVES`)
+    for (let i = 0; i < HIDDEN_COVES.length; i++) {
+      const cove = HIDDEN_COVES[i];
+      if (cove.zoneId !== this.map.zoneId) continue;
+      if (store.discoveredCoveIds.includes(cove.id)) continue;
+      if (Math.hypot(cove.x - px, cove.z - pz) <= cove.discoveryRadius) {
+        if (store.discoverHiddenCove(cove.id)) {
+          soundEngine.playArcaneDiscovery(true);
+          store.addLogbookEntry({
+            id: cove.loreEntry.id,
+            title: cove.loreEntry.title,
+            summary: cove.loreEntry.excerpt,
+            category: 'navigation',
+          });
+        }
+      }
+    }
+
     // 2. Veil pressure & lantern oil economy (nighttime halves sanctuary calm & deepens unlit darkness)
     const isNight = getDayPhase(runtimeState.atmosphere.worldTimeHours) === 'nuit';
     const inKerYs = this.map.zoneId === 'crozon_rade' && region.id === 'hamlet' && !isBoat;
@@ -851,7 +920,9 @@ export class Hd2dController {
                       : 'Lire la stèle'
                     : best.kind === 'exit'
                       ? 'Entrer'
-                      : undefined;
+                      : best.kind === 'secret' && best.stoneIndex !== undefined
+                        ? 'Accorder la pierre levée [E / R]'
+                        : undefined;
         const prompt: InteractPrompt = { id: best.id, label: best.label, sublabel: sub };
         store.setInteractPrompt(prompt);
       } else {

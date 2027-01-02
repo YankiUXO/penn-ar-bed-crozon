@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
   CloudDrizzle,
   Compass,
   Cpu,
+  Download,
+  FolderOpen,
   Gamepad2,
   HardDrive,
   Keyboard,
@@ -18,6 +20,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
   X,
@@ -47,18 +50,22 @@ import {
   DifficultyId,
   getDifficultyConfig,
 } from '../config/difficulty';
-import { RELIC_LIST } from '../config/relics';
-import { ENCOUNTER_SITES, WORLD_REGIONS } from '../config/worldContract';
 import { soundEngine } from '../engine/audio/soundEngine';
 import {
   KeyboardLayout,
   useInputPrompts,
 } from '../engine/input/inputManager';
-import { GraphicsQuality, useGameStore } from '../state/gameStore';
+import { GraphicsQuality, runtimeState, useGameStore } from '../state/gameStore';
 import {
-  SaveSummary,
+  MANUAL_SAVE_SLOT_IDS,
+  SAVE_SLOT_LABELS,
+  type SaveSlotEntry,
+  type SaveSlotId,
+  exportSaveToJson,
+  exportStoreToJson,
+  formatPlayTime,
   formatSaveTimestamp,
-  getSaveSummary,
+  listSaveSlots,
 } from '../state/saveSystem';
 
 type SettingsTabId = 'jeu' | 'image_son' | 'commandes' | 'avance';
@@ -98,6 +105,11 @@ export const SettingsModal: React.FC = () => {
   const pushToast = useGameStore((s) => s.pushToast);
   const lastSavedAt = useGameStore((s) => s.lastSavedAt);
   const saveExpedition = useGameStore((s) => s.saveExpedition);
+  const saveToSlot = useGameStore((s) => s.saveToSlot);
+  const loadFromSlot = useGameStore((s) => s.loadFromSlot);
+  const deleteSlot = useGameStore((s) => s.deleteSlot);
+  const importSaveJson = useGameStore((s) => s.importSaveJson);
+  const activeSaveSlot = useGameStore((s) => s.activeSaveSlot);
   const clearSaveAndReset = useGameStore((s) => s.clearSaveAndReset);
 
   const musicVolume = useGameStore((s) => s.musicVolume);
@@ -122,33 +134,84 @@ export const SettingsModal: React.FC = () => {
   const setTimeScale = useGameStore((s) => s.setTimeScale);
 
   const { isGamepad, gamepadConnected, layout } = useInputPrompts();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>('jeu');
   const [llmDraft, setLlmDraft] = useState<LlmConfig>(() => loadLlmConfig());
   const [testingLlm, setTestingLlm] = useState(false);
   const [llmTestNote, setLlmTestNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [saveSummary, setSaveSummary] = useState<SaveSummary | null>(() => getSaveSummary());
+  const [saveSlots, setSaveSlots] = useState<SaveSlotEntry[]>(() => listSaveSlots());
+  const [importTargetSlot, setImportTargetSlot] = useState<Exclude<SaveSlotId, 'auto'>>('slot-1');
+  const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<SaveSlotId | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     if (settingsOpen) {
       setLlmDraft(loadLlmConfig());
-      setSaveSummary(getSaveSummary());
+      setSaveSlots(listSaveSlots());
       setLlmTestNote(null);
     } else {
       setConfirmReset(false);
+      setConfirmDeleteSlot(null);
     }
   }, [settingsOpen, lastSavedAt]);
 
   useEffect(() => {
-    if (!confirmReset) return;
-    const t = window.setTimeout(() => setConfirmReset(false), 5000);
+    if (!confirmReset && !confirmDeleteSlot) return;
+    const t = window.setTimeout(() => {
+      setConfirmReset(false);
+      setConfirmDeleteSlot(null);
+    }, 5000);
     return () => window.clearTimeout(t);
-  }, [confirmReset]);
+  }, [confirmReset, confirmDeleteSlot]);
 
   if (!settingsOpen) return null;
 
   const isInExpedition = screenPhase === 'playing' || screenPhase === 'opening_pan';
+
+  const handleExportJson = (slotId?: SaveSlotId) => {
+    soundEngine.playUiClick();
+    const json =
+      slotId !== undefined
+        ? exportSaveToJson(slotId)
+        : screenPhase === 'playing'
+          ? exportStoreToJson(useGameStore.getState(), runtimeState)
+          : exportSaveToJson(activeSaveSlot);
+    if (!json) {
+      pushToast('Aucune sauvegarde à exporter.', 'amber');
+      return;
+    }
+    try {
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `penn-ar-bed-${slotId ?? activeSaveSlot}-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      pushToast('Sauvegarde JSON exportée.', 'cyan');
+    } catch {
+      pushToast("Impossible d'exporter le fichier JSON.", 'danger');
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = importSaveJson(text, importTargetSlot);
+      if (res.ok) {
+        setSaveSlots(listSaveSlots());
+      }
+    } catch {
+      pushToast('Impossible de lire le fichier JSON.', 'danger');
+    }
+  };
 
   const handleSaveLlm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -367,47 +430,171 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </section>
 
-              {/* Save Management (no raw storage key) */}
+              {/* Multi-Slot Save Management & Export / Import JSON */}
               <section className="pt-4 border-t border-parchment/15 space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-sans">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
                   <span className="uppercase tracking-wider text-[#c89b4b] font-semibold flex items-center gap-1.5">
                     <HardDrive className="w-4 h-4" />
-                    Sauvegarde locale
+                    Sauvegardes (3 Emplacements + Auto)
                   </span>
-                  {saveSummary && (
-                    <span className="text-[11px] text-[#e6c47c] tabular-nums">
-                      {formatSaveTimestamp(saveSummary.savedAt)}
-                    </span>
-                  )}
+                  <span className="text-[11px] text-[#9ce3dc] tabular-nums">
+                    Actif : {SAVE_SLOT_LABELS[activeSaveSlot]}
+                  </span>
                 </div>
 
-                <div className="bg-[#0a0d0f] border border-[#343c40] p-3.5 space-y-3">
-                  {saveSummary ? (
-                    <div className="text-xs font-sans text-parchment/80 space-y-1">
-                      <div className="font-serif font-bold text-[#f2e8d2]">
-                        {CHARACTER_CLASSES[saveSummary.classId].name} · Rang {saveSummary.rank} · Arme +{saveSummary.weaponUpgradeTier}
-                      </div>
-                      <div className="tabular-nums text-[11px] text-parchment/75">
-                        Cycle {saveSummary.expeditionCycle} · Cartes {saveSummary.collectedComebackCount} · Reliques {saveSummary.relicsCount}/{RELIC_LIST.length} · Épreuves {saveSummary.purifiedWaysidesCount}/{ENCOUNTER_SITES.length} · Régions {saveSummary.regionsCount}/{Object.keys(WORLD_REGIONS).length}
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs italic text-parchment/70">Aucune sauvegarde enregistrée.</p>
-                  )}
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
 
+                <div className="space-y-2">
+                  {saveSlots.map((entry) => {
+                    const s = entry.summary;
+                    const isCurrent = entry.slotId === activeSaveSlot;
+                    return (
+                      <div
+                        key={entry.slotId}
+                        className={`bg-[#0a0d0f] border p-2.5 space-y-2 ${
+                          isCurrent ? 'border-[#c89b4b]/65' : 'border-[#343c40]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-sans">
+                              <span
+                                className={`font-serif font-bold uppercase tracking-wide ${
+                                  entry.isAuto ? 'text-[#5ccbc2]' : 'text-[#f2e8d2]'
+                                }`}
+                              >
+                                {entry.label}
+                              </span>
+                              {s && (
+                                <span className="text-[10.5px] text-[#e6c47c] tabular-nums">
+                                  · {formatSaveTimestamp(s.savedAt)}
+                                </span>
+                              )}
+                            </div>
+                            {s ? (
+                              <div className="text-[11px] font-sans text-parchment/80 tabular-nums">
+                                Acte {s.act} · {s.zoneName} · {CHARACTER_CLASSES[s.classId].name} ·
+                                Rang {s.rank} · {s.essenceYs} Ess.
+                                {s.unbankedEssenceYs > 0 ? ` (+${s.unbankedEssenceYs} cale)` : ''} ·{' '}
+                                {formatPlayTime(s.playTimeSec)}
+                              </div>
+                            ) : (
+                              <div className="text-[11px] italic text-parchment/50">
+                                Emplacement vide
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {!entry.isAuto && (
+                              <button
+                                type="button"
+                                disabled={screenPhase !== 'playing'}
+                                onClick={() => {
+                                  soundEngine.playUiClick();
+                                  saveToSlot(entry.slotId);
+                                  setSaveSlots(listSaveSlots());
+                                }}
+                                className="bd-button px-2.5 py-1 bg-[#c89b4b] hover:bg-[#d8ac5e] !border-[#f0d388] text-[#090c0e] font-sans font-bold text-[10.5px] uppercase flex items-center gap-1 disabled:opacity-40"
+                              >
+                                <Save className="w-3 h-3" />
+                                <span>Sauver</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!s}
+                              onClick={() => {
+                                soundEngine.playUiClick();
+                                loadFromSlot(entry.slotId);
+                              }}
+                              className="bd-button px-2.5 py-1 bg-[#14252a] hover:bg-[#1c343b] !border-[#5ccbc2]/65 text-[#baf2ec] font-sans font-bold text-[10.5px] uppercase flex items-center gap-1 disabled:opacity-35"
+                            >
+                              <FolderOpen className="w-3 h-3" />
+                              <span>Charger</span>
+                            </button>
+                            {s &&
+                              (confirmDeleteSlot === entry.slotId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundEngine.playUiClick();
+                                    deleteSlot(entry.slotId);
+                                    setConfirmDeleteSlot(null);
+                                    setSaveSlots(listSaveSlots());
+                                  }}
+                                  className="bd-button px-2 py-1 bg-[#7a1e1e] hover:bg-[#912424] !border-[#d95b5b] text-red-100 font-sans font-bold text-[10.5px] uppercase"
+                                >
+                                  Confirmer
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  title={`Effacer ${entry.label}`}
+                                  onClick={() => {
+                                    soundEngine.playUiClick();
+                                    setConfirmDeleteSlot(entry.slotId);
+                                  }}
+                                  className="bd-button p-1 bg-[#171d20] hover:bg-[#231919] !border-[#5c3636] text-[#df7575]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Export / Import JSON + Quick Reset */}
+                <div className="bg-[#0a0d0f] border border-[#343c40] p-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={screenPhase !== 'playing'}
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        saveExpedition(true);
-                      }}
-                      className="bd-button px-3.5 py-1.5 bg-[#c89b4b] hover:bg-[#d8ac5e] !border-[#f0d388] text-[#090c0e] font-sans font-bold text-xs uppercase flex items-center gap-1.5 disabled:opacity-45"
+                      onClick={() => handleExportJson()}
+                      className="bd-button px-3 py-1.5 bg-[#12262b] hover:bg-[#19343b] !border-[#5ccbc2]/70 text-[#baf2ec] font-sans font-bold text-[11px] uppercase flex items-center gap-1.5"
                     >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>Sauvegarder</span>
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Exporter JSON</span>
                     </button>
+
+                    <div className="inline-flex items-center gap-1">
+                      <select
+                        aria-label="Emplacement cible pour l'import"
+                        value={importTargetSlot}
+                        onChange={(e) =>
+                          setImportTargetSlot(e.target.value as Exclude<SaveSlotId, 'auto'>)
+                        }
+                        className="px-2 py-1.5 bg-[#07090b] border border-[#343c40] text-[11px] font-sans text-[#e6dcc8]"
+                      >
+                        {MANUAL_SAVE_SLOT_IDS.map((id) => (
+                          <option key={id} value={id}>
+                            {SAVE_SLOT_LABELS[id]}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          importInputRef.current?.click();
+                        }}
+                        className="bd-button px-3 py-1.5 bg-[#1d180e] hover:bg-[#2a2214] !border-[#c89b4b]/70 text-[#f0d388] font-sans font-bold text-[11px] uppercase flex items-center gap-1.5"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Importer JSON</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
                     {confirmReset ? (
                       <>
                         <button
@@ -416,17 +603,17 @@ export const SettingsModal: React.FC = () => {
                             soundEngine.playUiClick();
                             clearSaveAndReset();
                             setConfirmReset(false);
+                            setSaveSlots(listSaveSlots());
                             toggleSettings(false);
                           }}
-                          className="bd-button px-3 py-1.5 bg-[#7a1e1e] hover:bg-[#912424] !border-[#d95b5b] text-red-100 font-sans font-bold text-xs uppercase flex items-center gap-1.5"
+                          className="bd-button px-2.5 py-1.5 bg-[#7a1e1e] hover:bg-[#912424] !border-[#d95b5b] text-red-100 font-sans font-bold text-[11px] uppercase"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Confirmer</span>
+                          Confirmer
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmReset(false)}
-                          className="bd-button px-3 py-1.5 bg-[#14191d] !border-[#3c464c] text-parchment/85 font-sans text-xs uppercase"
+                          className="bd-button px-2.5 py-1.5 bg-[#14191d] !border-[#3c464c] text-parchment/85 font-sans text-[11px] uppercase"
                         >
                           Annuler
                         </button>
@@ -435,10 +622,10 @@ export const SettingsModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setConfirmReset(true)}
-                        className="bd-button px-3 py-1.5 bg-[#171d20] hover:bg-[#231919] !border-[#6e3a3a] text-parchment/90 font-sans text-xs uppercase flex items-center gap-1.5"
+                        className="bd-button px-2.5 py-1.5 bg-[#171d20] hover:bg-[#231919] !border-[#6e3a3a] text-parchment/90 font-sans text-[11px] uppercase flex items-center gap-1"
                       >
                         <RotateCcw className="w-3.5 h-3.5 text-[#df7575]" />
-                        <span>Réinitialiser</span>
+                        <span>Réinit. Auto</span>
                       </button>
                     )}
                   </div>
