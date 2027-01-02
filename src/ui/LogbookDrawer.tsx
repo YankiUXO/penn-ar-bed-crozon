@@ -24,8 +24,13 @@ import {
 } from '../config/bounties';
 import { CHARACTER_CLASSES } from '../config/classes';
 import { CONSUMABLE_LIST, CONSUMABLE_MAX_CARRY } from '../config/consumables';
+import { getEquipmentById } from '../config/equipment';
 import { ESSENCE_YS_META, FORAGE_MATERIAL_LIST } from '../config/foraging';
-import { getClassWeaponTitle, getWeaponUpgradeStats } from '../config/forging';
+import {
+  GEAR_WEAPON_FORGE_TIERS,
+  getClassWeaponTitle,
+  getWeaponUpgradeStats,
+} from '../config/forging';
 import {
   NPC_PROFILES,
   SLICE_NPC_IDS,
@@ -33,8 +38,9 @@ import {
 import {
   CLASS_MASTERIES,
   CLASS_MASTERY_UNLOCK_RANK,
-  MAX_RANK,
-  getRankProgress,
+  MAX_LEVEL,
+  NG_PLUS_MAX_LEVEL,
+  getLevelProgress,
 } from '../config/progression';
 import { RELIC_LIST } from '../config/relics';
 import { COMEBACK_DECK, getComebackCardById } from '../config/roastDeck';
@@ -73,7 +79,11 @@ export const LogbookDrawer: React.FC = () => {
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
   const xp = useGameStore((s) => s.xp);
-  const rank = useGameStore((s) => s.rank);
+  const level = useGameStore((s) => s.level);
+  const ngPlusUnlocked = useGameStore((s) => s.ngPlusUnlocked);
+  const ecus = useGameStore((s) => s.ecus);
+  const equippedGear = useGameStore((s) => s.equippedGear);
+  const gearForgeLevels = useGameStore((s) => s.gearForgeLevels);
   const consumables = useGameStore((s) => s.consumables);
   const purifiedWaysides = useGameStore((s) => s.purifiedWaysides);
   const forageMaterials = useGameStore((s) => s.forageMaterials);
@@ -108,10 +118,18 @@ export const LogbookDrawer: React.FC = () => {
     braspartsBellRung,
   };
   const sealsCount = countFinistereSeals(bountyProgress);
-  const rankInfo = getRankProgress(xp);
+  const maxLevelCap = ngPlusUnlocked ? NG_PLUS_MAX_LEVEL : MAX_LEVEL;
+  const levelInfo = getLevelProgress(xp, maxLevelCap);
+  const displayLevel = Math.max(1, level || levelInfo.level);
   const cls = CHARACTER_CLASSES[classId];
-  const weaponTitle = getClassWeaponTitle(classId, weaponUpgradeTier);
-  const weaponStats = getWeaponUpgradeStats(weaponUpgradeTier);
+  const equippedWeapon = equippedGear.weapon ? getEquipmentById(equippedGear.weapon) : undefined;
+  const weaponForgeLvl = equippedWeapon ? (gearForgeLevels[equippedWeapon.id] ?? 0) : 0;
+  const weaponTitle = equippedWeapon
+    ? `${equippedWeapon.name}${weaponForgeLvl > 0 ? ` +${weaponForgeLvl}` : ''}`
+    : getClassWeaponTitle(classId, weaponUpgradeTier);
+  const weaponAtkBonusPct = equippedWeapon
+    ? Math.round((GEAR_WEAPON_FORGE_TIERS[weaponForgeLvl]?.atkMultiplierBonus ?? 0) * 100)
+    : Math.round(getWeaponUpgradeStats(weaponUpgradeTier).atkMultiplierBonus * 100);
   const mastery = CLASS_MASTERIES[classId];
   const canDrinkCidre =
     (mode === 'EXPLORATION_FOOT' || mode === 'SCENE_25D') &&
@@ -201,7 +219,7 @@ export const LogbookDrawer: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Award className="w-4 h-4 text-[#c89b4b]" />
                     <h3 className="font-serif text-sm font-bold text-[#ece3d0]">
-                      {cls.name} · Rang {rank}/{MAX_RANK}
+                      {cls.name} · Niv. {displayLevel}/{maxLevelCap}
                     </h3>
                   </div>
                   <span className="text-[10.5px] font-sans text-[#e6c47c] tabular-nums">
@@ -211,24 +229,30 @@ export const LogbookDrawer: React.FC = () => {
                 <div className="h-2 bg-[#07090b] border border-[#343c40] overflow-hidden">
                   <div
                     className="h-full bg-gradient-to-r from-[#8b6826] via-[#c89b4b] to-[#5ccbc2]"
-                    style={{ width: `${Math.max(4, Math.min(100, rankInfo.progressRatio * 100))}%` }}
+                    style={{ width: `${Math.max(4, Math.min(100, levelInfo.progressRatio * 100))}%` }}
                   />
                 </div>
-                <div className="text-[10px] font-sans text-parchment/65 flex justify-between">
-                  <span>{weaponTitle} (+{Math.round(weaponStats.atkMultiplierBonus * 100)}%)</span>
-                  <span>
+                <div className="text-[10px] font-sans text-parchment/65 flex justify-between gap-2">
+                  <span className="truncate">
+                    {weaponTitle}
+                    {weaponAtkBonusPct > 0 ? ` (+${weaponAtkBonusPct}%)` : ''}
+                  </span>
+                  <span className="shrink-0">
                     Maîtrise R{CLASS_MASTERY_UNLOCK_RANK} : {mastery.name}
                   </span>
                 </div>
               </section>
 
               <section className="p-3 border border-[#5ccbc2]/45 bg-[#0b1215]/90 space-y-2">
-                <div className="flex items-center justify-between text-xs font-sans">
+                <div className="flex items-center justify-between gap-2 text-xs font-sans">
                   <span className="uppercase tracking-wider text-[#e6c47c] font-bold">
                     Stock Banqué
                   </span>
-                  <span className="text-[#8cf3ea] font-bold tabular-nums">
-                    {essenceYs} {ESSENCE_YS_META.name}
+                  <span className="flex items-center gap-2.5 tabular-nums font-bold">
+                    <span className="text-[#f2d68d]">{ecus} Écus</span>
+                    <span className="text-[#8cf3ea]">
+                      {essenceYs} {ESSENCE_YS_META.shortLabel}
+                    </span>
                   </span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 text-center">

@@ -22,12 +22,16 @@ import {
 } from './state/gameStore';
 import { BattleHud } from './ui/BattleHud';
 import { BountyBoardModal } from './ui/BountyBoardModal';
+import { CharacterSheetModal } from './ui/CharacterSheetModal';
 import { ClassSelectScreen } from './ui/ClassSelectScreen';
+import { CodexModal } from './ui/CodexModal';
 import { DiegeticHud } from './ui/DiegeticHud';
+import { InventoryShopModal } from './ui/InventoryShopModal';
 import { LoadingScreen } from './ui/LoadingScreen';
 import { LogbookDrawer } from './ui/LogbookDrawer';
 import { MenhirQteOverlay } from './ui/MenhirQteOverlay';
 import { NpcDialogueModal } from './ui/NpcDialogueModal';
+import { QuestJournalModal } from './ui/QuestJournalModal';
 import { SanctuaryCraftModal } from './ui/SanctuaryCraftModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { TitleScreen } from './ui/TitleScreen';
@@ -242,6 +246,8 @@ export const App: React.FC = () => {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -255,27 +261,79 @@ export const App: React.FC = () => {
         state.mode === 'EXPLORATION_FOOT' ||
         state.mode === 'EXPLORATION_BOAT' ||
         state.mode === 'SCENE_25D';
-      const overlayBlocking =
+      const dialogueOrServiceBlocking =
         state.screenPhase !== 'playing' ||
+        state.settingsOpen ||
         state.bountyBoardOpen ||
         state.sanctuaryCraftOpen ||
         Boolean(state.activeNpcId);
+      const anyRpgModalOpen =
+        state.characterSheetOpen ||
+        state.inventoryShopOpen ||
+        state.questJournalOpen ||
+        state.codexOpen ||
+        state.worldMapOpen ||
+        state.logbookOpen;
 
-      if (e.code === 'Tab' && !isTyping && exploring && !overlayBlocking) {
+      // Phase 2 RPG Modal Hotkeys (outside combat, playing screen, non-typing)
+      if (!e.repeat && !isTyping && exploring && !dialogueOrServiceBlocking) {
+        if (e.code === 'KeyC') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleCharacterSheet();
+          return;
+        }
+        if (e.code === 'KeyI') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          if (state.inventoryShopOpen) {
+            state.closeInventoryShop();
+          } else {
+            if (state.characterSheetOpen) state.toggleCharacterSheet(false);
+            if (state.questJournalOpen) state.toggleQuestJournal(false);
+            if (state.codexOpen) state.toggleCodex(false);
+            if (state.worldMapOpen) state.toggleWorldMap(false);
+            if (state.logbookOpen) state.toggleLogbook(false);
+            state.openInventoryShop(null);
+          }
+          return;
+        }
+        if (e.code === 'KeyJ') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleQuestJournal();
+          return;
+        }
+        if (e.code === 'KeyK') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleCodex();
+          return;
+        }
+        if (e.code === 'KeyM') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleWorldMap();
+          return;
+        }
+      }
+
+      if (e.code === 'Tab' && !isTyping && exploring && !dialogueOrServiceBlocking) {
         e.preventDefault();
         soundEngine.playUiClick();
         state.toggleLogbook();
         return;
       }
 
-      if (e.code === 'KeyM' && !e.repeat && !isTyping && exploring && !overlayBlocking) {
-        e.preventDefault();
-        soundEngine.playUiClick();
-        state.toggleWorldMap();
-        return;
-      }
-
-      if (e.code === 'KeyF' && !e.repeat && !isTyping && exploring && !overlayBlocking && !state.settingsOpen) {
+      // Exploration-only gameplay shortcuts (strictly blocked whenever any RPG modal is open)
+      if (
+        e.code === 'KeyF' &&
+        !e.repeat &&
+        !isTyping &&
+        exploring &&
+        !dialogueOrServiceBlocking &&
+        !anyRpgModalOpen
+      ) {
         e.preventDefault();
         soundEngine.playUiClick();
         state.toggleLantern();
@@ -283,17 +341,25 @@ export const App: React.FC = () => {
       }
 
       if (
-        e.code === 'KeyC' &&
+        e.code === 'KeyH' &&
         !e.repeat &&
         !isTyping &&
         (state.mode === 'EXPLORATION_FOOT' || state.mode === 'SCENE_25D') &&
-        !overlayBlocking &&
-        !state.settingsOpen &&
-        !state.worldMapOpen &&
-        !state.logbookOpen
+        !dialogueOrServiceBlocking &&
+        !anyRpgModalOpen
       ) {
         e.preventDefault();
         state.useExplorationCidre();
+        return;
+      }
+
+      // Block overworld spell hotkey [R] while any Phase 2 modal is open
+      if (
+        e.code === 'KeyR' &&
+        !isTyping &&
+        (dialogueOrServiceBlocking || anyRpgModalOpen)
+      ) {
+        e.stopPropagation();
         return;
       }
 
@@ -306,6 +372,22 @@ export const App: React.FC = () => {
           e.preventDefault();
           soundEngine.playUiClick();
           state.closeSanctuaryCraft();
+        } else if (state.characterSheetOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleCharacterSheet(false);
+        } else if (state.inventoryShopOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.closeInventoryShop();
+        } else if (state.questJournalOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleQuestJournal(false);
+        } else if (state.codexOpen) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          state.toggleCodex(false);
         } else if (state.bountyBoardOpen) {
           e.preventDefault();
           soundEngine.playUiClick();
@@ -359,6 +441,10 @@ export const App: React.FC = () => {
       if (button === 'B') {
         if (state.settingsOpen) state.toggleSettings(false);
         else if (state.sanctuaryCraftOpen) state.closeSanctuaryCraft();
+        else if (state.characterSheetOpen) state.toggleCharacterSheet(false);
+        else if (state.inventoryShopOpen) state.closeInventoryShop();
+        else if (state.questJournalOpen) state.toggleQuestJournal(false);
+        else if (state.codexOpen) state.toggleCodex(false);
         else if (state.bountyBoardOpen) state.toggleBountyBoard(false);
         else if (state.worldMapOpen) state.toggleWorldMap(false);
         else if (state.logbookOpen) state.toggleLogbook(false);
@@ -376,6 +462,10 @@ export const App: React.FC = () => {
         state.screenPhase !== 'playing' ||
         state.bountyBoardOpen ||
         state.sanctuaryCraftOpen ||
+        state.characterSheetOpen ||
+        state.inventoryShopOpen ||
+        state.questJournalOpen ||
+        state.codexOpen ||
         state.settingsOpen ||
         Boolean(state.activeNpcId);
 
@@ -384,7 +474,7 @@ export const App: React.FC = () => {
         state.toggleWorldMap();
       } else if (button === 'DPAD_UP' && exploring && !overlayBlocking && !state.worldMapOpen) {
         soundEngine.playUiClick();
-        state.toggleLogbook();
+        state.toggleQuestJournal();
       }
     });
   }, []);
@@ -415,7 +505,11 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {/* Persistent Drawers & Modals */}
+      {/* Persistent Drawers & Modals (Phase 0 + Phase 2 RPG UX) */}
+      <CharacterSheetModal />
+      <InventoryShopModal />
+      <QuestJournalModal />
+      <CodexModal />
       <SanctuaryCraftModal />
       <BountyBoardModal />
       <WorldMapModal />

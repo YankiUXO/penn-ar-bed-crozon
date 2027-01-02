@@ -310,11 +310,12 @@ export const TitleScreen: React.FC = () => {
                   <span className="text-[#e6c47c] italic">{latestSummary.regionName}</span>
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-sans font-bold text-[#f0d388] tabular-nums">
                     <Award className="w-3 h-3 text-[#c89b4b]" />
-                    Rang {latestSummary.rank}
+                    Niv. {latestSummary.level}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-sans text-[#9ce3dc] tabular-nums">
                     <Sparkles className="w-3 h-3 text-[#a78bfa]" />
-                    {latestSummary.essenceYs} Ess. · {formatPlayTime(latestSummary.playTimeSec)}
+                    {latestSummary.ecus} Écus · {latestSummary.essenceYs} Ess. ·{' '}
+                    {formatPlayTime(latestSummary.playTimeSec)}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-sans text-[#ded5c3]/80 tabular-nums">
                     <Gem className="w-3 h-3 text-[#c89b4b]" />
@@ -405,7 +406,8 @@ export const TitleScreen: React.FC = () => {
                         </div>
                         {s ? (
                           <div className="text-[11px] font-sans text-[#cfc6b4]/80 tabular-nums truncate">
-                            {CHARACTER_CLASSES[s.classId].name} · Rang {s.rank} · {s.essenceYs} Ess.
+                            {CHARACTER_CLASSES[s.classId].name} · Niv. {s.level} · {s.ecus} Écus ·{' '}
+                            {s.essenceYs} Ess.
                             {s.unbankedEssenceYs > 0 ? ` (+${s.unbankedEssenceYs} cale)` : ''} ·{' '}
                             {formatPlayTime(s.playTimeSec)} · Pierres {s.purifiedWaysidesCount}/
                             {ENCOUNTER_SITES.length}

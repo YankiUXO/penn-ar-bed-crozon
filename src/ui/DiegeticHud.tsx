@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Anchor,
   ArrowLeft,
   Award,
+  Backpack,
   BookOpen,
   CloudDrizzle,
   CloudFog,
   CloudLightning,
   CloudSun,
+  Coins,
   Compass,
   Droplets,
   Flame,
@@ -17,6 +19,7 @@ import {
   MessageSquareQuote,
   Moon,
   Music,
+  Navigation,
   Package,
   ScrollText,
   Settings,
@@ -24,6 +27,8 @@ import {
   SunDim,
   Sunrise,
   Sunset,
+  User,
+  Utensils,
   Volume2,
   VolumeX,
   Waves,
@@ -36,7 +41,20 @@ import {
   getDayPhase,
 } from '../config/atmosphere';
 import { CHARACTER_CLASSES } from '../config/classes';
-import { getRankProgress, MAX_RANK } from '../config/progression';
+import {
+  MAX_LEVEL,
+  NG_PLUS_MAX_LEVEL,
+  getLevelProgress,
+} from '../config/progression';
+import {
+  type CardinalDirectionFr,
+  type CompassBearing,
+  QUESTS_CATALOG,
+  type QuestObjectiveMarker,
+  computeCompassBearing,
+  getPinnedQuestObjective,
+  getZoneLandmarkMarkers,
+} from '../config/quests';
 import {
   type NpcId,
   type PlateId,
@@ -61,6 +79,46 @@ interface SceneHotspotItem {
   action: string;
 }
 
+interface CompassRadarDot {
+  id: string;
+  label: string;
+  kind: QuestObjectiveMarker['kind'];
+  relX: number; // normalized [-1, 1] inside radar circle
+  relY: number; // normalized [-1, 1] inside radar circle
+  distance: number;
+}
+
+interface HudRadarSnapshot {
+  regionLabel: string;
+  headingCardinal: CardinalDirectionFr;
+  objective: QuestObjectiveMarker | null;
+  objectiveBearing: CompassBearing | null;
+  dots: CompassRadarDot[];
+  nearestLandmarkText: string | null;
+}
+
+const RADAR_MAX_RANGE_M = 85;
+
+const HEADING_CARDINALS: ReadonlyArray<CardinalDirectionFr> = [
+  'N',
+  'NE',
+  'E',
+  'SE',
+  'S',
+  'SO',
+  'O',
+  'NO',
+];
+
+function facingToCardinal(facingRad: number): CardinalDirectionFr {
+  // In world XZ space, facing = atan2(vx, vz); North is -Z (PI), East is +X (PI/2), South is +Z (0)
+  const vx = Math.sin(facingRad);
+  const vz = Math.cos(facingRad);
+  const bearing = computeCompassBearing(0, 0, vx, vz);
+  const idx = Math.floor(((bearing.angleDeg + 22.5) % 360) / 45) % 8;
+  return HEADING_CARDINALS[idx];
+}
+
 const TUTORIAL_TEXT: Record<TutorialId, { title: string; body: string }> = {
   movement: {
     title: 'Exploration',
@@ -72,7 +130,7 @@ const TUTORIAL_TEXT: Record<TutorialId, { title: string; body: string }> = {
   },
   cidre: {
     title: 'Cidre de Ker-Ys',
-    body: 'Pressez [C] pour boire un cidre et restaurer 45% de vos PV max.',
+    body: 'Pressez [H] pour boire un cidre et restaurer 45% de vos PV max.',
   },
   boat: {
     title: 'Navigation en Houle',
@@ -92,7 +150,14 @@ export const DiegeticHud: React.FC = () => {
   const hp = useGameStore((s) => s.hp);
   const maxHp = useGameStore((s) => s.maxHp);
   const xp = useGameStore((s) => s.xp);
-  const rank = useGameStore((s) => s.rank);
+  const level = useGameStore((s) => s.level);
+  const ngPlusUnlocked = useGameStore((s) => s.ngPlusUnlocked);
+  const statPoints = useGameStore((s) => s.statPoints);
+  const talentPoints = useGameStore((s) => s.talentPoints);
+  const ecus = useGameStore((s) => s.ecus);
+  const activeMealBuff = useGameStore((s) => s.activeMealBuff);
+  const quests = useGameStore((s) => s.quests);
+  const pinnedQuestId = useGameStore((s) => s.pinnedQuestId);
   const consumables = useGameStore((s) => s.consumables);
   const veilPressure = useGameStore((s) => s.veilPressure);
   const lanternOil = useGameStore((s) => s.lanternOil);
@@ -123,7 +188,10 @@ export const DiegeticHud: React.FC = () => {
 
   const toggleLantern = useGameStore((s) => s.toggleLantern);
   const useExplorationCidre = useGameStore((s) => s.useExplorationCidre);
-  const toggleLogbook = useGameStore((s) => s.toggleLogbook);
+  const toggleCharacterSheet = useGameStore((s) => s.toggleCharacterSheet);
+  const openInventoryShop = useGameStore((s) => s.openInventoryShop);
+  const toggleQuestJournal = useGameStore((s) => s.toggleQuestJournal);
+  const toggleCodex = useGameStore((s) => s.toggleCodex);
   const toggleWorldMap = useGameStore((s) => s.toggleWorldMap);
   const toggleSettings = useGameStore((s) => s.toggleSettings);
   const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
@@ -137,24 +205,93 @@ export const DiegeticHud: React.FC = () => {
 
   const { glyph } = useInputPrompts();
 
-  const [regionLabel, setRegionLabel] = useState<string>(ZONES[zoneId]?.title ?? 'Rade de Crozon');
+  const [radar, setRadar] = useState<HudRadarSnapshot>(() => ({
+    regionLabel: ZONES[zoneId]?.title ?? 'Rade de Crozon',
+    headingCardinal: 'N',
+    objective: null,
+    objectiveBearing: null,
+    dots: [],
+    nearestLandmarkText: null,
+  }));
   const [regionBannerVisible, setRegionBannerVisible] = useState(false);
   const [rankBannerVisible, setRankBannerVisible] = useState(false);
   const [plateHotspots, setPlateHotspots] = useState<SceneHotspotItem[]>([]);
 
-  // Poll region label gently (~2 Hz, zero React spam) and sync on zone switch
+  // Lightweight ~4.5 Hz compass/mini-map polling reading mutable runtimeState (zero 60fps re-renders)
   useEffect(() => {
-    const updateRegion = () => {
+    const sampleRadar = () => {
       const st = useGameStore.getState();
-      const x = st.mode === 'EXPLORATION_BOAT' ? runtimeState.boat.x : runtimeState.player.x;
-      const z = st.mode === 'EXPLORATION_BOAT' ? runtimeState.boat.z : runtimeState.player.z;
-      const nextTitle = getWorldRegion(st.zoneId, x, z).title;
-      setRegionLabel((prev) => (prev === nextTitle ? prev : nextTitle));
+      const isBoat = st.mode === 'EXPLORATION_BOAT';
+      const px = isBoat ? runtimeState.boat.x : runtimeState.player.x;
+      const pz = isBoat ? runtimeState.boat.z : runtimeState.player.z;
+      const facing = isBoat ? runtimeState.boat.facing : runtimeState.player.facing;
+
+      const regionLabel = getWorldRegion(st.zoneId, px, pz).title;
+      const headingCardinal = facingToCardinal(facing);
+      const objective = getPinnedQuestObjective(st.quests, st.pinnedQuestId, st.zoneId);
+      const objectiveBearing =
+        objective && objective.zoneId === st.zoneId
+          ? computeCompassBearing(px, pz, objective.x, objective.z)
+          : null;
+
+      const landmarks = getZoneLandmarkMarkers(st.zoneId);
+      const dots: CompassRadarDot[] = [];
+      let nearestLandmark: { label: string; dist: number } | null = null;
+
+      for (const lm of landmarks) {
+        const dx = lm.x - px;
+        const dz = lm.z - pz;
+        const dist = Math.hypot(dx, dz);
+        if (!nearestLandmark || dist < nearestLandmark.dist) {
+          nearestLandmark = { label: lm.label, dist };
+        }
+        const scale = Math.min(1, dist / RADAR_MAX_RANGE_M);
+        const norm = dist > 1e-4 ? scale / dist : 0;
+        dots.push({
+          id: `${lm.kind}_${lm.anchorId ?? lm.label}`,
+          label: lm.label,
+          kind: lm.kind,
+          relX: dx * norm,
+          relY: dz * norm,
+          distance: dist,
+        });
+      }
+
+      if (objective && objective.zoneId === st.zoneId) {
+        const dx = objective.x - px;
+        const dz = objective.z - pz;
+        const dist = Math.hypot(dx, dz);
+        const scale = Math.min(0.95, dist / RADAR_MAX_RANGE_M);
+        const norm = dist > 1e-4 ? scale / dist : 0;
+        dots.push({
+          id: 'pinned_objective',
+          label: objective.label,
+          kind: 'quest',
+          relX: dx * norm,
+          relY: dz * norm,
+          distance: dist,
+        });
+      }
+
+      const nearestLandmarkText =
+        nearestLandmark && nearestLandmark.dist <= 65
+          ? `${nearestLandmark.label} (${Math.round(nearestLandmark.dist)}m)`
+          : null;
+
+      setRadar({
+        regionLabel,
+        headingCardinal,
+        objective,
+        objectiveBearing,
+        dots,
+        nearestLandmarkText,
+      });
     };
-    updateRegion();
-    const id = window.setInterval(updateRegion, 500);
+
+    sampleRadar();
+    const id = window.setInterval(sampleRadar, 220);
     return () => window.clearInterval(id);
-  }, [zoneId]);
+  }, [zoneId, pinnedQuestId, quests]);
 
   // Load hotspots from public/scenes/<plateId>/scene.json when inside SCENE_25D
   useEffect(() => {
@@ -203,7 +340,7 @@ export const DiegeticHud: React.FC = () => {
     } else if (action === 'service:contracts') {
       toggleBountyBoard(true);
     } else if (action === 'service:forge' || action === 'service:brew') {
-      openSanctuaryCraft('tavern');
+      openSanctuaryCraft('tavern', action === 'service:forge' ? 'forge' : 'inn');
     } else if (action === 'service:chart') {
       toggleWorldMap(true);
     } else if (action.startsWith('exit:')) {
@@ -230,8 +367,26 @@ export const DiegeticHud: React.FC = () => {
     (mode === 'EXPLORATION_FOOT' || mode === 'SCENE_25D') &&
     hp < maxHp &&
     cidreCount > 0;
-  const rankInfo = getRankProgress(xp);
+  const levelInfo = getLevelProgress(xp, ngPlusUnlocked ? NG_PLUS_MAX_LEVEL : MAX_LEVEL);
+  const displayLevel = Math.max(1, level || levelInfo.level);
+  const pendingPoints = Math.max(0, (statPoints ?? 0) + (talentPoints ?? 0));
   const spellReady = spellReadyRatio >= 0.99;
+
+  const pinnedQuestSummary = useMemo(() => {
+    if (!pinnedQuestId) return null;
+    const def = QUESTS_CATALOG[pinnedQuestId];
+    const rt = quests[pinnedQuestId];
+    if (!def || !rt || rt.status !== 'active') return null;
+    const step = def.steps[rt.currentStepIndex] ?? def.steps[0];
+    if (!step) return null;
+    const target = Math.max(1, step.targetCount ?? 1);
+    const progress = Math.min(target, rt.stepProgress[step.id] ?? 0);
+    return {
+      questTitle: def.title,
+      stepTitle: step.title,
+      counterText: target > 1 ? `${progress}/${target}` : null,
+    };
+  }, [pinnedQuestId, quests]);
 
   const activeWeather =
     weatherOverride !== 'auto'
@@ -303,7 +458,7 @@ export const DiegeticHud: React.FC = () => {
   const locationSublabel =
     mode === 'SCENE_25D' && activePlateId
       ? plateSublabels[activePlateId]
-      : regionLabel === zoneTitle
+      : radar.regionLabel === zoneTitle
         ? modeWord
         : `${zoneTitle} · ${modeWord}`;
   const exitHotspot = plateHotspots.find((hs) => hs.action.startsWith('exit:'));
@@ -318,7 +473,7 @@ export const DiegeticHud: React.FC = () => {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3.5 select-none">
-      {/* TOP BAR: Compact Interior Header OR 2 Airy Exploration Micro-Clusters + Quick Action Icons */}
+      {/* TOP BAR: Exploration Clusters + Pinned Quest & Diegetic Compass + RPG Quick Access */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         {isSceneInterior && activePlateId ? (
           <div className="pointer-events-auto bd-panel-parchment px-2.5 py-1.5 flex items-center gap-2.5">
@@ -347,140 +502,356 @@ export const DiegeticHud: React.FC = () => {
             </button>
           </div>
         ) : (
-          /* Left Cluster: 2 Airy Micro-Clusters (Place/Clock/Weather + Veil/Lantern/Hold) */
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-            {/* Micro-cluster A: Compass/Region + Clock/Weather */}
-            <div className="bd-panel-parchment px-2.5 py-1.5 flex items-center gap-2.5">
-              <div className="flex items-center gap-1.5 pr-2 border-r border-parchment/15">
-                <Compass className="w-3.5 h-3.5 text-[#c89b4b] shrink-0" />
-                <div className="leading-tight">
-                  <div className="font-serif text-[11px] font-bold text-[#f2e8d2] whitespace-nowrap">
-                    {regionLabel}
+          /* Left Column: Compass/Region + Veil/Lantern/Hold + Pinned Quest Tracker */
+          <div className="pointer-events-auto flex flex-col items-start gap-1.5 max-w-full">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Micro-cluster A: Diegetic Mini-Map Compass + Region + Clock/Weather */}
+              <div className="bd-panel-parchment px-2.5 py-1.5 flex items-center gap-2.5">
+                {/* Circular Diegetic Radar Mini-Map */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    toggleWorldMap(true);
+                  }}
+                  className="relative w-11 h-11 rounded-full border-2 border-[#c89b4b]/80 bg-[#090e11] shrink-0 flex items-center justify-center hover:border-[#4cf2df] transition-colors"
+                  title={
+                    radar.nearestLandmarkText
+                      ? `Cap ${radar.headingCardinal} · Proche : ${radar.nearestLandmarkText}`
+                      : `Cap ${radar.headingCardinal} · Ouvrir le Portulan [M]`
+                  }
+                >
+                  <span className="absolute -top-1.5 text-[7.5px] font-sans font-extrabold text-[#e5bc5c] bg-[#090e11] px-0.5 leading-none">
+                    N
+                  </span>
+                  <svg viewBox="-22 -22 44 44" className="w-full h-full">
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="18"
+                      fill="none"
+                      stroke="rgba(200,155,75,0.22)"
+                      strokeWidth="0.8"
+                    />
+                    <line
+                      x1="-17"
+                      y1="0"
+                      x2="17"
+                      y2="0"
+                      stroke="rgba(200,155,75,0.14)"
+                      strokeWidth="0.6"
+                    />
+                    <line
+                      x1="0"
+                      y1="-17"
+                      x2="0"
+                      y2="17"
+                      stroke="rgba(200,155,75,0.14)"
+                      strokeWidth="0.6"
+                    />
+                    {radar.dots.map((dot) => {
+                      const cx = dot.relX * 16;
+                      const cy = dot.relY * 16;
+                      if (dot.kind === 'quest') {
+                        return (
+                          <polygon
+                            key={dot.id}
+                            points={`${cx},${cy - 3.2} ${cx + 3.2},${cy} ${cx},${cy + 3.2} ${cx - 3.2},${cy}`}
+                            fill="#4cf2df"
+                            stroke="#07090b"
+                            strokeWidth="0.8"
+                          />
+                        );
+                      }
+                      const fill =
+                        dot.kind === 'inn'
+                          ? '#f2a93b'
+                          : dot.kind === 'lighthouse'
+                            ? '#fef08a'
+                            : '#9ec5d6';
+                      return (
+                        <circle
+                          key={dot.id}
+                          cx={cx}
+                          cy={cy}
+                          r="2.1"
+                          fill={fill}
+                          stroke="#07090b"
+                          strokeWidth="0.6"
+                        />
+                      );
+                    })}
+                    {/* Player center marker */}
+                    <circle cx="0" cy="0" r="2.2" fill="#f5e9cf" stroke="#07090b" strokeWidth="0.8" />
+                  </svg>
+                </button>
+
+                <div className="flex items-center gap-1.5 pr-2 border-r border-parchment/15">
+                  <div className="leading-tight">
+                    <div className="font-serif text-[11.5px] font-bold text-[#f2e8d2] whitespace-nowrap flex items-center gap-1.5">
+                      <span>{radar.regionLabel}</span>
+                      <span className="px-1 py-[1px] bg-[#141a1e] border border-[#3e4a52] text-[8.5px] font-sans font-extrabold text-[#e5bc5c]">
+                        {radar.headingCardinal}
+                      </span>
+                    </div>
+                    <div className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/65 whitespace-nowrap">
+                      {locationSublabel}
+                    </div>
+                    {radar.nearestLandmarkText && (
+                      <div className="text-[9px] font-sans text-[#9ce3dc]/85 whitespace-nowrap">
+                        {radar.nearestLandmarkText}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[9.5px] font-sans uppercase tracking-wider text-parchment/65 whitespace-nowrap">
-                    {locationSublabel}
+                </div>
+
+                <div
+                  className="flex items-center gap-1.5"
+                  title={`${PHASE_LABELS_FR[dayPhase]} · ${WEATHER_LABELS_FR[activeWeather]}`}
+                >
+                  <PhaseIcon className={`w-3.5 h-3.5 shrink-0 ${phaseIconColor}`} />
+                  <div className="leading-tight">
+                    <div className="text-[10.5px] font-sans font-bold tabular-nums text-[#f2e8d2] whitespace-nowrap">
+                      {clockLabel}
+                    </div>
+                    <div className="flex items-center gap-1 text-[9.5px] font-sans text-parchment/75 whitespace-nowrap">
+                      <WeatherIcon className={`w-2.5 h-2.5 shrink-0 ${weatherIconColor}`} />
+                      <span>{WEATHER_LABELS_FR[activeWeather]}</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div
-                className="flex items-center gap-1.5"
-                title={`${PHASE_LABELS_FR[dayPhase]} · ${WEATHER_LABELS_FR[activeWeather]}`}
-              >
-                <PhaseIcon className={`w-3.5 h-3.5 shrink-0 ${phaseIconColor}`} />
-                <div className="leading-tight">
-                  <div className="text-[10.5px] font-sans font-bold tabular-nums text-[#f2e8d2] whitespace-nowrap">
-                    {clockLabel}
-                  </div>
-                  <div className="flex items-center gap-1 text-[9.5px] font-sans text-parchment/75 whitespace-nowrap">
-                    <WeatherIcon className={`w-2.5 h-2.5 shrink-0 ${weatherIconColor}`} />
-                    <span>{WEATHER_LABELS_FR[activeWeather]}</span>
+              {/* Micro-cluster B: Slim Veil Bar + Lantern Toggle + Hold + Roast/Meal Buffs */}
+              <div className="bd-panel px-2.5 py-1.5 flex items-center gap-2.5">
+                <div
+                  className="flex items-center gap-1.5"
+                  title="Pression du Voile d'Ys : Écume · Brisants · Glas"
+                >
+                  <div className="w-24 sm:w-28 space-y-0.5">
+                    <div className="flex items-center justify-between gap-1 text-[9px] font-sans leading-none">
+                      <span
+                        className={`px-1 py-[1px] border text-[8.5px] font-extrabold uppercase tracking-wider whitespace-nowrap ${veilBadgeMeta.cls}`}
+                      >
+                        Voile · {veilBadgeMeta.label}
+                      </span>
+                      <span className="tabular-nums font-bold text-parchment/85">
+                        {veilPressure}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          veilTier === 'glas'
+                            ? 'bg-[#e05252]'
+                            : veilTier === 'grain'
+                              ? 'bg-[#d99a4e]'
+                              : 'bg-[#5ccbc2]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, veilPressure))}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    toggleLantern();
+                  }}
+                  className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 hover:opacity-90"
+                  title="Allumer / éteindre la lanterne [F]"
+                >
+                  <Lamp
+                    className={`w-3.5 h-3.5 ${
+                      lanternOn && lanternOil > 0 ? 'text-[#f2a93b]' : 'text-parchment/45'
+                    }`}
+                  />
+                  <div className="w-12 sm:w-14 space-y-0.5">
+                    <div className="flex justify-between text-[9px] font-sans text-parchment/75 leading-none">
+                      <span>Huile</span>
+                      <span className="tabular-nums font-bold">{Math.round(lanternOil)}%</span>
+                    </div>
+                    <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          lanternOn ? 'bg-[#f2a93b]' : 'bg-[#555046]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, lanternOil))}%` }}
+                      />
+                    </div>
+                  </div>
+                </button>
+
+                <div
+                  className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 text-[10.5px] font-sans"
+                  title={`Cargaison en cale : ${unbankedHold.essenceYs} Essence d'Ys · En réserve au Havre : ${essenceYs}`}
+                >
+                  <Package
+                    className={`w-3.5 h-3.5 ${
+                      holdUsed >= holdMax ? 'text-[#e05252]' : 'text-[#c89b4b]'
+                    }`}
+                  />
+                  <div className="leading-tight">
+                    <div className="text-[9px] uppercase text-parchment/60">Cale</div>
+                    <div
+                      className={`font-bold tabular-nums ${
+                        holdUsed >= holdMax ? 'text-[#fca5a5]' : 'text-[#e6dcc8]'
+                      }`}
+                    >
+                      {holdUsed}/{holdMax}
+                    </div>
+                  </div>
+                </div>
+
+                {activeMealBuff && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      toggleCharacterSheet(true);
+                    }}
+                    className="px-2 py-0.5 border border-[#e5a93c]/80 bg-[#251a0a] text-[#f7dca0] text-[9.5px] font-sans font-extrabold inline-flex items-center gap-1 whitespace-nowrap hover:bg-[#33230d]"
+                    title={`Repas actif : ${activeMealBuff.name} (${activeMealBuff.remainingCombats} combat(s) restant(s))`}
+                  >
+                    <Utensils className="w-3 h-3 text-[#e5a93c]" />
+                    <span className="max-w-[110px] truncate">{activeMealBuff.name}</span>
+                    <span className="text-[#9ce3dc] tabular-nums">
+                      ({activeMealBuff.remainingCombats})
+                    </span>
+                  </button>
+                )}
+
+                {activeRoastBuff && (
+                  <span
+                    className={`px-2 py-0.5 border text-[9.5px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1 whitespace-nowrap ${
+                      activeRoastBuff === 'verbe_tranchant'
+                        ? 'bg-[#21190a] border-[#e6c47c] text-[#f5d88f]'
+                        : 'bg-[#2e1214] border-[#e05252] text-[#fca5a5]'
+                    }`}
+                  >
+                    <MessageSquareQuote className="w-3 h-3" />
+                    {activeRoastBuff === 'verbe_tranchant'
+                      ? 'Verbe Tranchant'
+                      : 'Risée du Port'}
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* Micro-cluster B: Slim Veil Bar + Lantern Toggle + Hold + Roast Buff */}
-            <div className="bd-panel px-2.5 py-1.5 flex items-center gap-2.5">
-              <div
-                className="flex items-center gap-1.5"
-                title="Pression du Voile d'Ys : Écume · Brisants · Glas"
-              >
-                <div className="w-24 sm:w-28 space-y-0.5">
-                  <div className="flex items-center justify-between gap-1 text-[9px] font-sans leading-none">
-                    <span
-                      className={`px-1 py-[1px] border text-[8.5px] font-extrabold uppercase tracking-wider whitespace-nowrap ${veilBadgeMeta.cls}`}
-                    >
-                      Voile · {veilBadgeMeta.label}
-                    </span>
-                    <span className="tabular-nums font-bold text-parchment/85">{veilPressure}%</span>
-                  </div>
-                  <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        veilTier === 'glas'
-                          ? 'bg-[#e05252]'
-                          : veilTier === 'grain'
-                            ? 'bg-[#d99a4e]'
-                            : 'bg-[#5ccbc2]'
-                      }`}
-                      style={{ width: `${Math.max(0, Math.min(100, veilPressure))}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
+            {/* Pinned Quest Tracker Card */}
+            {pinnedQuestSummary && (
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playUiClick();
-                  toggleLantern();
+                  toggleQuestJournal(true);
                 }}
-                className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 hover:opacity-90"
-                title="Allumer / éteindre la lanterne [F]"
+                className="bd-panel px-2.5 py-1.5 border-[#4cf2df]/55 hover:border-[#4cf2df] bg-[#0c1317]/92 text-left flex items-center gap-2.5 max-w-sm transition-colors"
+                title="Ouvrir le Journal de Quêtes [J]"
               >
-                <Lamp
-                  className={`w-3.5 h-3.5 ${
-                    lanternOn && lanternOil > 0 ? 'text-[#f2a93b]' : 'text-parchment/45'
-                  }`}
-                />
-                <div className="w-12 sm:w-14 space-y-0.5">
-                  <div className="flex justify-between text-[9px] font-sans text-parchment/75 leading-none">
-                    <span>Huile</span>
-                    <span className="tabular-nums font-bold">{Math.round(lanternOil)}%</span>
+                <div className="w-7 h-7 border border-[#4cf2df]/60 bg-[#081a1d] flex items-center justify-center shrink-0">
+                  <Navigation
+                    className="w-3.5 h-3.5 text-[#4cf2df] transition-transform duration-200"
+                    style={{
+                      transform: radar.objectiveBearing
+                        ? `rotate(${Math.round(radar.objectiveBearing.angleDeg)}deg)`
+                        : undefined,
+                    }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1 leading-tight">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-serif text-[11px] font-bold text-[#f4ead4] truncate">
+                      {pinnedQuestSummary.questTitle}
+                    </span>
+                    {radar.objectiveBearing && (
+                      <span className="text-[10px] font-sans font-extrabold tabular-nums text-[#4cf2df] shrink-0">
+                        {radar.objectiveBearing.arrived
+                          ? 'Ici'
+                          : `${radar.objectiveBearing.cardinal} · ${Math.round(radar.objectiveBearing.distance)}m`}
+                      </span>
+                    )}
                   </div>
-                  <div className="h-1.5 bg-[#06080a] border border-black overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-200 ${
-                        lanternOn ? 'bg-[#f2a93b]' : 'bg-[#555046]'
-                      }`}
-                      style={{ width: `${Math.max(0, Math.min(100, lanternOil))}%` }}
-                    />
+                  <div className="text-[10px] font-sans text-[#b8d4d8] truncate">
+                    {radar.objective?.inCurrentZone === false && radar.objective.destinationZoneId
+                      ? `Cap ${ZONES[radar.objective.destinationZoneId]?.title ?? radar.objective.destinationZoneId} · `
+                      : ''}
+                    {pinnedQuestSummary.stepTitle}
+                    {pinnedQuestSummary.counterText ? ` (${pinnedQuestSummary.counterText})` : ''}
                   </div>
                 </div>
               </button>
-
-              <div
-                className="flex items-center gap-1.5 pl-2 border-l border-parchment/15 text-[10.5px] font-sans"
-                title={`Cargaison en cale : ${unbankedHold.essenceYs} Essence d'Ys · En réserve au Havre : ${essenceYs}`}
-              >
-                <Package
-                  className={`w-3.5 h-3.5 ${
-                    holdUsed >= holdMax ? 'text-[#e05252]' : 'text-[#c89b4b]'
-                  }`}
-                />
-                <div className="leading-tight">
-                  <div className="text-[9px] uppercase text-parchment/60">Cale</div>
-                  <div
-                    className={`font-bold tabular-nums ${
-                      holdUsed >= holdMax ? 'text-[#fca5a5]' : 'text-[#e6dcc8]'
-                    }`}
-                  >
-                    {holdUsed}/{holdMax}
-                  </div>
-                </div>
-              </div>
-
-              {activeRoastBuff && (
-                <span
-                  className={`px-2 py-0.5 border text-[9.5px] font-sans font-extrabold uppercase tracking-wider inline-flex items-center gap-1 whitespace-nowrap ${
-                    activeRoastBuff === 'verbe_tranchant'
-                      ? 'bg-[#21190a] border-[#e6c47c] text-[#f5d88f]'
-                      : 'bg-[#2e1214] border-[#e05252] text-[#fca5a5]'
-                  }`}
-                >
-                  <MessageSquareQuote className="w-3 h-3" />
-                  {activeRoastBuff === 'verbe_tranchant'
-                    ? 'Verbe Tranchant'
-                    : 'Risée du Port'}
-                </span>
-              )}
-            </div>
+            )}
           </div>
         )}
 
-        {/* Right Cluster: Quick Action Icons (Map, Logbook, Audio, Settings) */}
-        <div className="pointer-events-auto flex items-center gap-1">
+        {/* Right Cluster: RPG Quick Action Icons (C, I, J, K, M) + Audio + Settings */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              toggleCharacterSheet();
+            }}
+            className={`bd-button relative px-2 py-1.5 text-[10.5px] font-sans font-semibold inline-flex items-center gap-1 ${
+              pendingPoints > 0
+                ? 'bg-[#251d0b] border-[#f2c86e] text-[#fae09e]'
+                : 'bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8]'
+            }`}
+            title="Fiche Personnage & Talents [C]"
+          >
+            <User className="w-3.5 h-3.5 text-[#e5bc5c]" />
+            <span className="hidden md:inline">Fiche</span>
+            <span className="text-[9.5px] opacity-80">(C)</span>
+            {pendingPoints > 0 && (
+              <span className="w-2 h-2 rounded-full bg-[#4cf2df] animate-pulse" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              openInventoryShop(null);
+            }}
+            className="bd-button px-2 py-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1"
+            title="Inventaire & Équipement [I]"
+          >
+            <Backpack className="w-3.5 h-3.5 text-[#d99a4e]" />
+            <span className="hidden md:inline">Sac</span>
+            <span className="text-[9.5px] opacity-80">(I)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              toggleQuestJournal();
+            }}
+            className="bd-button px-2 py-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1"
+            title="Journal de Quêtes & Factions [J]"
+          >
+            <ScrollText className="w-3.5 h-3.5 text-[#e6c47c]" />
+            <span className="hidden md:inline">Quêtes</span>
+            <span className="text-[9.5px] opacity-80">(J)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              toggleCodex();
+            }}
+            className="bd-button px-2 py-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1"
+            title="Codex · Bestiaire, Herbier, Lore & PNJ [K]"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#5ccbc2]" />
+            <span className="hidden md:inline">Codex</span>
+            <span className="text-[9.5px] opacity-80">(K)</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -491,20 +862,10 @@ export const DiegeticHud: React.FC = () => {
             title={`Portulan [${glyph('map')}]`}
           >
             <MapIcon className="w-3.5 h-3.5 text-[#c89b4b]" />
-            <span className="hidden sm:inline">{glyph('map')}</span>
+            <span className="hidden md:inline">Carte</span>
+            <span className="text-[9.5px] opacity-80">(M)</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              toggleLogbook();
-            }}
-            className="bd-button px-2 py-1.5 bg-[#0d1114]/90 hover:bg-[#1a2228] text-[#e6dcc8] text-[10.5px] font-sans font-semibold inline-flex items-center gap-1"
-            title={`Carnet [${glyph('logbook')}]`}
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#5ccbc2]" />
-            <span className="hidden sm:inline">{glyph('logbook')}</span>
-          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -617,49 +978,94 @@ export const DiegeticHud: React.FC = () => {
         </div>
       )}
 
-      {/* BOTTOM BAR: Hero Vitals / Compact Single-Row Interior Ribbon OR Boat Gauge + Quick Spell/Cidre */}
+      {/* BOTTOM BAR: Hero Vitals (Level/XP/Écus/Pts) + Center Ribbon/Boat + Quick Spell/Cidre */}
       <div
         className={`flex items-end justify-between gap-2 ${
           isSceneInterior ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap'
         }`}
       >
-        {/* Left: Hero Vitals with Inked token.webp Portrait */}
-        <div className="pointer-events-auto bd-panel px-2 py-1.5 flex items-center gap-2.5 min-w-[225px] shrink-0">
-          <div
-            className="w-12 h-12 border-2 border-[#07090b] ring-1 ring-[#c89b4b]/70 overflow-hidden shrink-0"
+        {/* Left: Hero Vitals with Level, XP Bar, Écus & Blinking Spendable Points Badge */}
+        <div className="pointer-events-auto bd-panel px-2.5 py-1.5 flex items-center gap-2.5 min-w-[260px] shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              toggleCharacterSheet(true);
+            }}
+            className="w-12 h-12 border-2 border-[#07090b] ring-1 ring-[#c89b4b]/70 hover:ring-[#4cf2df] overflow-hidden shrink-0 transition-all"
             style={{
               background:
                 'radial-gradient(ellipse at 50% 42%, rgba(200, 155, 75, 0.24) 0%, rgba(28, 38, 44, 0.65) 60%, rgba(9, 12, 14, 0.96) 100%)',
             }}
+            title="Ouvrir la Fiche Personnage [C]"
           >
             <img
               src={heroTokenUrl}
               alt={cls.name}
               className="w-full h-full object-contain scale-[1.65] translate-y-[22%]"
             />
-          </div>
+          </button>
+
           <div className="flex-1 min-w-0 space-y-1">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
               <span className="font-serif font-bold text-[#f2e8d2] truncate">
                 {cls.name}
               </span>
-              <span className="text-[#c89b4b] font-sans font-bold tabular-nums shrink-0">
-                R{rank}/{MAX_RANK}
-              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="px-1.5 py-[1px] bg-[#1a150c] border border-[#c89b4b]/75 text-[#f2d68d] font-sans text-[10px] font-extrabold tabular-nums">
+                  Niv. {displayLevel}
+                </span>
+                {pendingPoints > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      toggleCharacterSheet(true);
+                    }}
+                    className="px-1.5 py-[1px] bg-[#0e2a2d] border border-[#4cf2df] text-[#98fff4] font-sans text-[9.5px] font-extrabold tabular-nums animate-pulse"
+                    title={`${statPoints} pts d'attributs · ${talentPoints} pts de talent à dépenser`}
+                  >
+                    +{pendingPoints} pts
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* HP Bar */}
             <div className="relative h-2.5 bg-[#07090b] border border-black overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-[#7f1d1d] to-[#c94a4a] transition-all duration-150"
                 style={{ width: `${hpPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-[10px] font-sans text-parchment/80 tabular-nums">
+
+            {/* Slim XP Bar */}
+            <div
+              className="relative h-1 bg-[#07090b] border border-black/80 overflow-hidden"
+              title={`XP : ${xp} (${Math.round(levelInfo.progressRatio * 100)}% vers Niv. ${displayLevel + 1})`}
+            >
+              <div
+                className="h-full bg-gradient-to-r from-[#4cf2df] to-[#e5bc5c] transition-all duration-300"
+                style={{ width: `${Math.round(levelInfo.progressRatio * 100)}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[10px] font-sans text-parchment/85 tabular-nums">
               <span>
                 {Math.round(hp)}/{maxHp} PV
               </span>
-              <span className="text-[#9ce3dc]">
-                {essenceYs} Ess. · {Math.round(rankInfo.progressRatio * 100)}% XP
-              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  className="inline-flex items-center gap-0.5 text-[#f2d68d] font-bold"
+                  title="Écus de Bretagne"
+                >
+                  <Coins className="w-3 h-3 text-[#e5bc5c]" />
+                  {ecus}
+                </span>
+                <span className="text-[#9ce3dc]" title="Essence d'Ys en réserve">
+                  {essenceYs} Ess.
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -791,7 +1197,7 @@ export const DiegeticHud: React.FC = () => {
           )
         )}
 
-        {/* Right: Quick Spell [R] + Cidre [C] (hidden on boat where dead) */}
+        {/* Right: Quick Spell [R] + Cidre */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           {mode === 'EXPLORATION_FOOT' && (
             <button

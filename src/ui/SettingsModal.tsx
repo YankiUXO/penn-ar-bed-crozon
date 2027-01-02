@@ -267,7 +267,8 @@ export const SettingsModal: React.FC = () => {
     : [
         [moveKeysLabel, 'Marcher / Barrer'],
         ['E / Clic', 'Interagir (PNJ, Taverne, Récolte)'],
-        ['F / R / C', 'Lanterne / Sort / Cidre'],
+        ['F / R / H', 'Lanterne / Sort / Cidre'],
+        ['C / I / J / K', 'Fiche / Inventaire / Quêtes / Codex'],
         ['1 / 2–4 / G / L', 'Attaque / Compétences / Garde / Lanterne'],
         ['C / V / F (Combat)', 'Cidre / Provision / Retraite'],
         ['Espace / E (Défense)', 'Esquive / Parade Parfaite (Or)'],
@@ -480,7 +481,7 @@ export const SettingsModal: React.FC = () => {
                             {s ? (
                               <div className="text-[11px] font-sans text-parchment/80 tabular-nums">
                                 Acte {s.act} · {s.zoneName} · {CHARACTER_CLASSES[s.classId].name} ·
-                                Rang {s.rank} · {s.essenceYs} Ess.
+                                Niv. {s.level} · {s.ecus} Écus · {s.essenceYs} Ess.
                                 {s.unbankedEssenceYs > 0 ? ` (+${s.unbankedEssenceYs} cale)` : ''} ·{' '}
                                 {formatPlayTime(s.playTimeSec)}
                               </div>

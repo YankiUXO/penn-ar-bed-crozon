@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Anchor,
+  Award,
+  BookOpen,
+  CheckCircle2,
+  Coins,
   Compass,
   Crown,
+  Eye,
   Flame,
   FlaskConical,
   Hammer,
@@ -11,14 +17,12 @@ import {
   Shield,
   Skull,
   Sparkles,
+  Store,
   Swords,
+  UtensilsCrossed,
   Waves,
   Wrench,
   X,
-  Coins,
-  Eye,
-  Award,
-  AlertTriangle,
 } from 'lucide-react';
 import {
   NPC_PROFILES,
@@ -27,6 +31,10 @@ import {
   type RoastAngle,
   type RoastDuelStamp,
 } from '../config/npcProfiles';
+import {
+  QUEST_CATEGORY_LABELS_FR,
+  QUEST_LIST,
+} from '../config/quests';
 import {
   type ComebackCardDef,
   getEquippedComebackCards,
@@ -174,6 +182,8 @@ export const NpcDialogueModal: React.FC = () => {
   const collectedComebackIds = useGameStore((s) => s.collectedComebackIds);
   const expeditionCycle = useGameStore((s) => s.expeditionCycle);
   const roastDuel = useGameStore((s) => s.roastDuel);
+  const quests = useGameStore((s) => s.quests);
+  const pinnedQuestId = useGameStore((s) => s.pinnedQuestId);
 
   const closeNpcDialogue = useGameStore((s) => s.closeNpcDialogue);
   const startRoastDuel = useGameStore((s) => s.startRoastDuel);
@@ -182,9 +192,14 @@ export const NpcDialogueModal: React.FC = () => {
   const submitRoastCard = useGameStore((s) => s.submitRoastCard);
   const finishRoastDuel = useGameStore((s) => s.finishRoastDuel);
   const openSanctuaryCraft = useGameStore((s) => s.openSanctuaryCraft);
+  const openInventoryShop = useGameStore((s) => s.openInventoryShop);
   const repairBoatHull = useGameStore((s) => s.repairBoatHull);
   const toggleBountyBoard = useGameStore((s) => s.toggleBountyBoard);
   const toggleWorldMap = useGameStore((s) => s.toggleWorldMap);
+  const toggleCodex = useGameStore((s) => s.toggleCodex);
+  const toggleQuestJournal = useGameStore((s) => s.toggleQuestJournal);
+  const startQuest = useGameStore((s) => s.startQuest);
+  const pinQuest = useGameStore((s) => s.pinQuest);
 
   const { glyph, isGamepad } = useInputPrompts();
 
@@ -231,6 +246,24 @@ export const NpcDialogueModal: React.FC = () => {
     return getEquippedComebackCards(collectedComebackIds, profile, extras, 4);
   }, [collectedComebackIds, improvisedCard, profile]);
 
+  const npcLinkedQuests = useMemo(() => {
+    if (!activeNpcId) return [];
+    return QUEST_LIST.filter((def) => {
+      if (def.giverNpcId !== activeNpcId) return false;
+      const runtime = quests[def.id];
+      if (!runtime) return false;
+      return (
+        runtime.status === 'available' ||
+        runtime.status === 'active' ||
+        runtime.status === 'completed'
+      );
+    }).map((def) => ({ def, runtime: quests[def.id] }));
+  }, [activeNpcId, quests]);
+
+  const availableQuestCount = npcLinkedQuests.filter(
+    (q) => q.runtime.status === 'available'
+  ).length;
+
   const handlePlayCard = useCallback(
     (card: ComebackCardDef) => {
       if (!duelActiveForNpc || roastDuel.result || roastDuel.panachePending) return;
@@ -257,20 +290,37 @@ export const NpcDialogueModal: React.FC = () => {
       if (!activeNpcId) return;
       soundEngine.playUiClick();
       if (serviceId === 'sanctuary' || serviceId === 'brew') {
-        openSanctuaryCraft(activeNpcId === 'ronan' ? 'ronan' : 'katell');
-      } else if (serviceId === 'forge' || serviceId === 'boat_upgrade') {
-        openSanctuaryCraft('tavern');
+        closeNpcDialogue();
+        openSanctuaryCraft(
+          activeNpcId === 'ronan' ? 'ronan' : activeNpcId === 'gwenole' ? 'tavern' : 'katell',
+          serviceId === 'brew' ? 'alchemy' : 'inn'
+        );
+      } else if (serviceId === 'forge') {
+        closeNpcDialogue();
+        openSanctuaryCraft('erwan', 'forge');
+      } else if (serviceId === 'boat_upgrade') {
+        closeNpcDialogue();
+        openSanctuaryCraft('corentin', 'shipyard');
       } else if (serviceId === 'repair') {
         repairBoatHull(false);
       } else if (serviceId === 'contracts') {
+        closeNpcDialogue();
         toggleBountyBoard(true);
       } else if (serviceId === 'chart') {
+        closeNpcDialogue();
         toggleWorldMap(true);
       } else if (serviceId === 'rumors') {
         setActiveTab('entretien');
       }
     },
-    [activeNpcId, openSanctuaryCraft, repairBoatHull, toggleBountyBoard, toggleWorldMap]
+    [
+      activeNpcId,
+      closeNpcDialogue,
+      openSanctuaryCraft,
+      repairBoatHull,
+      toggleBountyBoard,
+      toggleWorldMap,
+    ]
   );
 
   // Keyboard bindings (Esc, 1-4 cards, P panache, Enter finish)
@@ -285,6 +335,10 @@ export const NpcDialogueModal: React.FC = () => {
         state.sanctuaryCraftOpen ||
         state.worldMapOpen ||
         state.bountyBoardOpen ||
+        state.characterSheetOpen ||
+        state.inventoryShopOpen ||
+        state.questJournalOpen ||
+        state.codexOpen ||
         state.roastDuel.panachePending
       ) {
         return;
@@ -367,6 +421,10 @@ export const NpcDialogueModal: React.FC = () => {
         state.sanctuaryCraftOpen ||
         state.worldMapOpen ||
         state.bountyBoardOpen ||
+        state.characterSheetOpen ||
+        state.inventoryShopOpen ||
+        state.questJournalOpen ||
+        state.codexOpen ||
         state.roastDuel.panachePending
       ) {
         return;
@@ -586,13 +644,155 @@ export const NpcDialogueModal: React.FC = () => {
           </div>
         </header>
 
-        {/* Dynamic Services Bar (redundant 'rumors' / Potins removed) */}
-        {actionServices.length > 0 && (
-          <div className="px-4 py-2 border-b border-parchment/15 bg-[#0f1316]/95 flex flex-wrap items-center gap-2 shrink-0">
-            <span className="text-[10px] font-sans uppercase tracking-widest text-parchment/70 mr-1">
-              Services
-            </span>
-            {actionServices.map((svcId) => {
+        {/* Dynamic Phase 2 Services Bar + Carnet Social (Codex) */}
+        <div className="px-4 py-2 border-b border-parchment/15 bg-[#0f1316]/95 flex flex-wrap items-center gap-2 shrink-0">
+          <span className="text-[10px] font-sans uppercase tracking-widest text-parchment/70 mr-1">
+            Services
+          </span>
+
+          {/* Dedicated Phase 2 NPC shortcuts */}
+          {activeNpcId === 'erwan' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeNpcDialogue();
+                  openSanctuaryCraft('erwan', 'forge');
+                }}
+                className="bd-button px-2.5 py-1 bg-[#102428] hover:bg-[#18363c] border-[#5ccbc2]/70 text-[#a5f2ea] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+              >
+                <Hammer className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                <span>Forge Runique (+1→+5 &amp; Runes)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeNpcDialogue();
+                  openInventoryShop('erwan');
+                }}
+                className="bd-button px-2.5 py-1 bg-[#22190d] hover:bg-[#312412] border-[#c89b4b]/70 text-[#f3d48c] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+              >
+                <Store className="w-3.5 h-3.5 text-[#e6c47c]" />
+                <span>Boutique d&apos;Armes &amp; Armures</span>
+              </button>
+            </>
+          )}
+
+          {activeNpcId === 'yann' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeNpcDialogue();
+                  openSanctuaryCraft('tavern', 'inn');
+                }}
+                className="bd-button px-2.5 py-1 bg-[#22190d] hover:bg-[#312412] border-[#d99a4e]/70 text-[#f3d48c] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+              >
+                <UtensilsCrossed className="w-3.5 h-3.5 text-[#e6c47c]" />
+                <span>Auberge, Cuisine &amp; Respec</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeNpcDialogue();
+                  openInventoryShop('yann');
+                }}
+                className="bd-button px-2.5 py-1 bg-[#102428] hover:bg-[#18363c] border-[#5ccbc2]/70 text-[#a5f2ea] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+              >
+                <Store className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                <span>Comptoir de la Taverne</span>
+              </button>
+            </>
+          )}
+
+          {activeNpcId === 'katell' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeNpcDialogue();
+                  openSanctuaryCraft('katell', 'inn');
+                }}
+                className="bd-button px-2.5 py-1 bg-[#22190d] hover:bg-[#312412] border-[#d99a4e]/70 text-[#f3d48c] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+              >
+                <UtensilsCrossed className="w-3.5 h-3.5 text-[#e6c47c]" />
+                <span>Cuisine &amp; Alchimie</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  closeNpcDialogue();
+                  openInventoryShop('katell');
+                }}
+                className="bd-button px-2.5 py-1 bg-[#102428] hover:bg-[#18363c] border-[#5ccbc2]/70 text-[#a5f2ea] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+              >
+                <Store className="w-3.5 h-3.5 text-[#5ccbc2]" />
+                <span>Provisions &amp; Herboristerie</span>
+              </button>
+            </>
+          )}
+
+          {activeNpcId === 'corentin' && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                closeNpcDialogue();
+                openSanctuaryCraft('corentin', 'shipyard');
+              }}
+              className="bd-button px-2.5 py-1 bg-[#102428] hover:bg-[#18363c] border-[#5ccbc2]/70 text-[#a5f2ea] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+            >
+              <Anchor className="w-3.5 h-3.5 text-[#7de0d8]" />
+              <span>Chantier Naval</span>
+            </button>
+          )}
+
+          {activeNpcId === 'soazig' && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                closeNpcDialogue();
+                openInventoryShop('soazig');
+              }}
+              className="bd-button px-2.5 py-1 bg-[#22190d] hover:bg-[#312412] border-[#d99a4e]/70 text-[#f3d48c] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+            >
+              <Store className="w-3.5 h-3.5 text-[#f0c048]" />
+              <span>Étal de Contrebande</span>
+            </button>
+          )}
+
+          {activeNpcId === 'gwenola' && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                closeNpcDialogue();
+                openInventoryShop('gwenola');
+              }}
+              className="bd-button px-2.5 py-1 bg-[#102428] hover:bg-[#18363c] border-[#5ccbc2]/70 text-[#a5f2ea] text-[11px] font-sans font-bold inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#56e8dc]" />
+              <span>Runes &amp; Reliques du Phare</span>
+            </button>
+          )}
+
+          {/* Remaining non-duplicated legacy service buttons */}
+          {actionServices
+            .filter((svcId) => {
+              if (activeNpcId === 'erwan' && svcId === 'forge') return false;
+              if (activeNpcId === 'katell' && (svcId === 'sanctuary' || svcId === 'brew'))
+                return false;
+              if (activeNpcId === 'corentin' && svcId === 'boat_upgrade') return false;
+              return true;
+            })
+            .map((svcId) => {
               const svc = SERVICE_META[svcId];
               const showPriceBadge = svc.priced && priceModPct !== 0;
               return (
@@ -618,8 +818,22 @@ export const NpcDialogueModal: React.FC = () => {
                 </button>
               );
             })}
-          </div>
-        )}
+
+          {/* Compact Codex Social Journal Shortcut */}
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              closeNpcDialogue();
+              toggleCodex(true, 'npcs');
+            }}
+            className="ml-auto bd-button px-2.5 py-1 bg-[#151a20] hover:bg-[#202832] border-[#64748b]/70 text-[#cbd5e1] text-[10.5px] font-sans font-bold inline-flex items-center gap-1.5"
+            title="Ouvrir le Carnet Social (PNJ) dans le Codex"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#9ce3dc]" />
+            <span>Carnet Social (Codex)</span>
+          </button>
+        </div>
 
         {/* Tab Bar: Joute Verbale / Entretien & Potins */}
         <nav className="grid grid-cols-2 border-b border-[#3d3428] bg-[#0c0e11] shrink-0">
@@ -654,7 +868,12 @@ export const NpcDialogueModal: React.FC = () => {
             }`}
           >
             <MessageSquareQuote className="w-3.5 h-3.5" />
-            <span>Entretien / Potins</span>
+            <span>Entretien &amp; Quêtes</span>
+            {availableQuestCount > 0 && (
+              <span className="px-1.5 py-[1px] bg-[#c89b4b] text-[#090c0e] text-[9.5px] font-sans font-extrabold rounded-sm">
+                ! {availableQuestCount}
+              </span>
+            )}
           </button>
         </nav>
 
@@ -986,7 +1205,7 @@ export const NpcDialogueModal: React.FC = () => {
               </div>
             )
           ) : (
-            /* Entretien / Potins Tab */
+            /* Entretien / Potins & Quêtes Tab */
             <div className="space-y-3">
               <div className="p-3.5 bg-[#12100c]/95 border border-[#c89b4b]/45 space-y-2">
                 <p className="text-xs font-body text-[#d9eef0]">
@@ -994,6 +1213,112 @@ export const NpcDialogueModal: React.FC = () => {
                   {profile.classBiases[classId]}
                 </p>
               </div>
+
+              {/* Linked NPC Quests (Available / Active / Completed) */}
+              {npcLinkedQuests.length > 0 && (
+                <div className="p-3 bg-[#101518]/95 border border-[#5ccbc2]/45 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[10.5px] font-sans uppercase tracking-[0.18em] text-[#9ce3dc] font-bold flex items-center gap-1.5">
+                      <ScrollText className="w-3.5 h-3.5" />
+                      <span>Quêtes &amp; Affaires de {profile.shortName}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        closeNpcDialogue();
+                        toggleQuestJournal(true);
+                      }}
+                      className="text-[10px] font-sans font-bold uppercase text-[#e6c47c] hover:underline"
+                    >
+                      Ouvrir le Journal
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {npcLinkedQuests.map(({ def, runtime }) => {
+                      const isAvailable = runtime.status === 'available';
+                      const isActive = runtime.status === 'active';
+                      const isCompleted = runtime.status === 'completed';
+                      const isPinned = pinnedQuestId === def.id;
+                      const currentStep = def.steps[runtime.currentStepIndex];
+
+                      return (
+                        <div
+                          key={def.id}
+                          className={`p-2.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                            isAvailable
+                              ? 'bg-[#1b160c] border-[#e5bc5c]/70'
+                              : isActive
+                                ? 'bg-[#0e1e22] border-[#5ccbc2]/60'
+                                : 'bg-[#0d1814] border-[#3d7a64]/55'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="px-1.5 py-[1px] bg-[#0a0d10] border border-[#3c454c] text-[9px] font-sans font-bold uppercase text-parchment/75">
+                                {QUEST_CATEGORY_LABELS_FR[def.category]}
+                              </span>
+                              <span className="font-serif text-sm font-bold text-[#f2e8d2]">
+                                {def.title}
+                              </span>
+                            </div>
+                            <p className="text-[11.5px] font-body text-parchment/80 leading-snug">
+                              {isActive && currentStep
+                                ? `Étape en cours : ${currentStep.title}`
+                                : def.summary}
+                            </p>
+                            <div className="text-[10px] font-sans text-[#e6c47c]/85 flex flex-wrap gap-2">
+                              {def.rewards.xp > 0 && <span>+{def.rewards.xp} XP</span>}
+                              {def.rewards.ecus > 0 && <span>+{def.rewards.ecus} Écus</span>}
+                              {def.rewards.relicId && (
+                                <span className="text-[#9cf2ea] font-bold">Relique</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isAvailable && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundEngine.playUiClick();
+                                  startQuest(def.id);
+                                }}
+                                className="bd-button px-3 py-1.5 bg-[#c89b4b] hover:bg-[#dfb260] text-[#090c0e] text-[10.5px] font-sans font-extrabold uppercase"
+                              >
+                                Accepter
+                              </button>
+                            )}
+                            {isActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundEngine.playUiClick();
+                                  pinQuest(def.id);
+                                }}
+                                className={`bd-button px-2.5 py-1 text-[10px] font-sans font-bold uppercase ${
+                                  isPinned
+                                    ? 'bg-[#0f2622] border-[#4ec9a0] text-[#86f2c7]'
+                                    : 'bg-[#121a1e] border-[#5ccbc2]/70 text-[#9ce3dc]'
+                                }`}
+                              >
+                                {isPinned ? 'Suivie' : 'Épingler'}
+                              </button>
+                            )}
+                            {isCompleted && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#0f261e] border border-[#4ec9a0]/70 text-[#86f2c7] text-[10px] font-sans font-bold uppercase">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Accomplie</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Known Weak-Spots & Clues */}
               <div className="p-3 bg-[#0e1316]/95 border border-[#3a4348] space-y-2">
