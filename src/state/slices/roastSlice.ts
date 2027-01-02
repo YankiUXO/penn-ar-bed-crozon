@@ -37,11 +37,45 @@ export function getInitialRoastState() {
 export const createRoastSlice: SliceCreator<RoastSlice> = (set, get) => ({
   ...getInitialRoastState(),
 
-  openNpcDialogue: (npcId) =>
+  openNpcDialogue: (npcId) => {
     set({
       activeNpcId: npcId,
       interactPrompt: null,
-    }),
+    });
+    get().recordCodexNpcClue?.(npcId);
+
+    const advanceIfAtStep = (questId: string, stepId: string, requiredIndex?: number) => {
+      const q = get().quests?.[questId];
+      if (!q || q.status !== 'active') return;
+      if (requiredIndex !== undefined && q.currentStepIndex < requiredIndex) return;
+      get().advanceQuestStep?.(questId, stepId, 1);
+    };
+
+    if (npcId === 'katell') {
+      advanceIfAtStep('main_act1_veille_crozon', 'step_havre_accueil');
+      advanceIfAtStep('faction_cercle_pierres', 'fc_talk_katell');
+      advanceIfAtStep('side_verger_katell', 'vk_deliver_katell', 2);
+    } else if (npcId === 'yann') {
+      advanceIfAtStep('main_act1_veille_crozon', 'step_yann_chapelle');
+      advanceIfAtStep('class_passeur_ecume_ch1', 'pe_report_yann', 2);
+    } else if (npcId === 'gwenola') {
+      advanceIfAtStep('faction_veilleurs_fanal', 'fv_talk_gwenola');
+    } else if (npcId === 'soazig') {
+      advanceIfAtStep('faction_ligue_contrebande', 'fl_talk_soazig');
+    } else if (npcId === 'gwenole') {
+      advanceIfAtStep('faction_abbaye_registre', 'fa_talk_gwenole');
+      advanceIfAtStep('side_veilleurs_celebration', 'vc_visit_tavern');
+    } else if (npcId === 'erwan') {
+      advanceIfAtStep('class_garde_menhir_ch1', 'gm_report_erwan', 2);
+    } else if (npcId === 'corentin') {
+      advanceIfAtStep('side_cale_corentin', 'cc_report_corentin', 1);
+    } else if (npcId === 'malo') {
+      advanceIfAtStep('faction_ligue_contrebande', 'fl_deliver_malo', 2);
+      advanceIfAtStep('side_epave_tas_pois', 'etp_return_malo', 2);
+    } else if (npcId === 'nolwenn') {
+      advanceIfAtStep('side_vigie_nolwenn', 'vn_report_nolwenn', 2);
+    }
+  },
 
   closeNpcDialogue: () =>
     set((s) => ({
@@ -314,6 +348,39 @@ export const createRoastSlice: SliceCreator<RoastSlice> = (set, get) => ({
     });
 
     eventBus.emit('ROAST_DUEL_ENDED', { npcId, result: duel.result });
+
+    if (duel.result === 'win') {
+      const verve = get().getDerivedHeroStats?.()?.effectiveAttributes?.verve ?? 0;
+      const baseEcus =
+        profile.tier === 'master' ? 50 : profile.tier === 'sanctuary' ? 45 : 35;
+      const verveBonus = Math.min(15, Math.floor(Math.max(0, verve) * 0.75));
+      const ecusReward = baseEcus + verveBonus;
+      get().addEcus?.(ecusReward, `Joute : ${profile.shortName}`);
+
+      // Discover first undiscovered social clue for this NPC in the Codex
+      const knownCodexClues = get().codex?.discoveredNpcClues?.[npcId] ?? [];
+      const nextClue = profile.weakSpots.find((ws) => !knownCodexClues.includes(ws.id));
+      get().recordCodexNpcClue?.(npcId, nextClue?.id);
+
+      // Also sync cross-NPC disclosed weak spots into the Codex social journal
+      if (outcome.revealWeakSpots) {
+        for (const r of outcome.revealWeakSpots) {
+          get().recordCodexNpcClue?.(r.npcId, r.weakSpotId);
+        }
+      }
+
+      // Advance joust quests & grant Yann's Compas des Amers relic
+      if (npcId === 'loic') {
+        get().advanceQuestStep?.('class_barde_tisseur_ch1', 'bt_tavern_joust', 1);
+      } else if (npcId === 'yann') {
+        if (!get().relics.includes('compas_amers')) {
+          get().grantRelic('compas_amers');
+        }
+        get().advanceQuestStep?.('side_compas_yann', 'cy_win_yann', 1);
+        get().advanceQuestStep?.('main_act1_veille_crozon', 'step_yann_chapelle', 1);
+      }
+    }
+
     get().pushToast(
       `${duel.result === 'win' ? 'Victoire !' : 'Défaite !'} ${outcome.summary}`,
       duel.result === 'win' ? 'cyan' : 'amber'

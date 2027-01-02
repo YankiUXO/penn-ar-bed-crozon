@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { BRETON_MEALS_CATALOG, createActiveMealBuff } from '../../config/cooking';
+import { getRelicAccessoryId, getStarterEquipmentIdsForClass } from '../../config/equipment';
 import { createEmptyMaterialInventory } from '../../config/foraging';
-import { CLASS_MASTERIES, RANK_XP_THRESHOLDS } from '../../config/progression';
+import {
+  CLASS_MASTERIES,
+  RANK_XP_THRESHOLDS,
+  computeLevelFromXp,
+  computeRankFromXp,
+} from '../../config/progression';
 import { runtimeState, useGameStore } from '../gameStore';
 import {
   SAVE_KEY,
@@ -98,7 +105,7 @@ function makeLegacyV20Save(overrides: Record<string, unknown> = {}): Record<stri
     breakBonusPct: 5,
     revealedPortolanSecrets: ['spectral_cache_chapel'],
     menhirActivated: true,
-    wraithsSpawned: true, // Legacy V15 field — should be ignored safely on V20 -> V21
+    wraithsSpawned: true, // Legacy V15 field — should be ignored safely on V20 -> V22
     hermitMet: true, // Legacy V15 field — should be ignored safely
     storyWeatherStage: 'squall', // Legacy V15 field — should be ignored safely
     banishedWraiths: false,
@@ -123,7 +130,7 @@ function makeLegacyV20Save(overrides: Record<string, unknown> = {}): Record<stri
   };
 }
 
-describe('saveSystem — V21 migration, multi-slot CRUD, unbankedHold, and JSON export/import', () => {
+describe('saveSystem — V22 migration, multi-slot CRUD, unbankedHold, and JSON export/import', () => {
   let mockStorage: MemoryStorage;
   const originalLocalStorage = globalThis.localStorage;
 
@@ -147,7 +154,7 @@ describe('saveSystem — V21 migration, multi-slot CRUD, unbankedHold, and JSON 
   });
 
   describe('migrateSave(raw)', () => {
-    it('migrates a valid legacy V20 save to V21 without data loss and initializes new V21 fields', () => {
+    it('migrates a valid legacy V20 save to V22 without data loss and initializes new V22 fields', () => {
       const legacy = makeLegacyV20Save();
       const migrated = migrateSave(legacy);
 
@@ -176,7 +183,7 @@ describe('saveSystem — V21 migration, multi-slot CRUD, unbankedHold, and JSON 
       const json = JSON.stringify({ save: makeLegacyV20Save({ xp: 800 }) });
       const migrated = migrateSave(json);
       expect(migrated).not.toBeNull();
-      expect(migrated!.version).toBe(21);
+      expect(migrated!.version).toBe(SAVE_VERSION);
       expect(migrated!.xp).toBe(800);
     });
 
@@ -265,7 +272,8 @@ describe('saveSystem — V21 migration, multi-slot CRUD, unbankedHold, and JSON 
 
       expect(slot1Summary.classId).toBe('barde-tisseur');
       expect(slot1Summary.essenceYs).toBe(14);
-      expect(slot1Summary.rank).toBe(slot1Summary.level);
+      expect(slot1Summary.rank).toBe(computeRankFromXp(650));
+      expect(slot1Summary.level).toBe(computeLevelFromXp(650));
 
       expect(slot2Summary).toBeNull();
       expect(slot3Summary.classId).toBe('ombrier-yeun');
@@ -425,4 +433,180 @@ describe('saveSystem — V21 migration, multi-slot CRUD, unbankedHold, and JSON 
       expect(useGameStore.getState().activeRoastBuff).toBe('risee_du_port');
     });
   });
+
+  describe('Phase 2 V21 -> V22 migration & full V22 round-trip persistence', () => {
+    it('migrates a V21 save to V22, deriving level/points, starter gear + forge tier, relic accessories, quests & codex', () => {
+      const legacyV21 = makeLegacyV20Save({
+        version: 21,
+        classId: 'garde-menhir',
+        xp: 650,
+        ecus: 145,
+        weaponUpgradeTier: 2,
+        relics: ['eclat_menhir', 'compas_amers'],
+        acceptedBounties: ['bounty_pen_hir'],
+        readSteles: ['stele_chapel_bell'],
+        discoveredRegions: ['hamlet', 'barrow'],
+        bossDefeated: true,
+        penHirCleared: false,
+      });
+
+      const migrated = migrateSave(legacyV21);
+      expect(migrated).not.toBeNull();
+      expect(migrated!.version).toBe(22);
+
+      // Derived RPG level & unspent stat/talent points
+      const expectedLevel = computeLevelFromXp(650);
+      expect(migrated!.level).toBe(expectedLevel);
+      expect(migrated!.statPoints).toBe((expectedLevel - 1) * 2);
+      expect(migrated!.talentPoints).toBe(expectedLevel - 1);
+      expect(migrated!.ecus).toBe(145);
+
+      // Starter equipment + carried-over weapon forge tier + relic accessories
+      const starters = getStarterEquipmentIdsForClass('garde-menhir');
+      for (const sId of starters) {
+        expect(migrated!.ownedEquipmentIds).toContain(sId);
+      }
+      expect(migrated!.equippedGear.weapon).toBe(starters[0]);
+      expect(migrated!.gearForgeLevels[starters[0]]).toBe(2);
+      expect(migrated!.ownedEquipmentIds).toContain(getRelicAccessoryId('eclat_menhir'));
+      expect(migrated!.ownedEquipmentIds).toContain(getRelicAccessoryId('compas_amers'));
+      expect(migrated!.equippedGear.accessory1).toBe(getRelicAccessoryId('eclat_menhir'));
+      expect(migrated!.equippedGear.accessory2).toBe(getRelicAccessoryId('compas_amers'));
+
+      // Quests & Codex synced from V21 flags
+      expect(migrated!.quests.bounty_pen_hir.status).toBe('active');
+      expect(migrated!.quests.main_act1_veille_crozon.stepProgress.step_sonneur_englouti).toBe(1);
+      expect(migrated!.codex.discoveredLoreIds).toContain('stele_chapel_bell');
+      expect(migrated!.codex.discoveredLoreIds).toContain('place_havre_ker_ys');
+      expect(migrated!.codex.discoveredLoreIds).toContain('place_promontoire_menhir');
+      expect(migrated!.codex.discoveredNpcClues.yann).toContain('tanguy_peur_large');
+      expect(migrated!.codex.discoveredBestiaryIds).toContain('boss_sonneur_ys');
+      expect(migrated!.codex.discoveredBestiaryIds).toContain('garde_cairn');
+    });
+
+    it('round-trips complete Phase 2 V22 state across save, JSON export/import, reset, and resumeSavedExpedition', () => {
+      const store = useGameStore.getState();
+      store.selectClass('garde-menhir');
+      store.grantXp(1600, 'Campagne Acte I');
+
+      const leveled = useGameStore.getState();
+      expect(leveled.level).toBeGreaterThanOrEqual(4);
+      expect(leveled.allocateAttribute('vigueur', 3)).toBe(true);
+      expect(leveled.allocateAttribute('trempe', 2)).toBe(true);
+      expect(leveled.unlockTalent('gm_bas_assise').canUnlock).toBe(true);
+      expect(leveled.unlockTalent('gm_tel_poids').canUnlock).toBe(true);
+
+      // Equip gear, forge +5, engrave domain rune, eat Breton meal, update quests/reputation/codex
+      store.grantEquipment('wpn_gm_masse_alignements', false);
+      store.equipItem('wpn_gm_masse_alignements', 'weapon');
+      store.grantEquipment('arm_broigne_granit', false);
+      store.equipItem('arm_broigne_granit', 'armor');
+      store.grantRelic('torc_tumulus');
+      store.startQuest('side_verger_katell');
+      store.advanceQuestStep('side_verger_katell', 'vk_pick_apples', 3);
+      store.completeQuest('side_autel_sainte_marine');
+      store.pinQuest('side_verger_katell');
+      store.adjustReputation({ veilleurs: 35, ligue_iroise: -15 });
+      store.recordCodexBestiary('garde_cairn', 4);
+      store.recordCodexBestiary('boss_sonneur_ys', 1);
+      store.recordCodexHerb('bruyere_crozon');
+      store.recordCodexLore('stele_menhir_align');
+      store.recordCodexNpcClue('soazig', 'peur_yeun_elez');
+
+      const mealBuff = createActiveMealBuff(BRETON_MEALS_CATALOG.kig_ha_farz_foyer);
+      useGameStore.setState((s) => ({
+        ecus: 425,
+        gearForgeLevels: {
+          ...s.gearForgeLevels,
+          wpn_gm_masse_alignements: 5,
+          arm_broigne_granit: 3,
+        },
+        weaponRunes: {
+          ...s.weaponRunes,
+          wpn_gm_masse_alignements: 'granit',
+        },
+        activeMealBuff: mealBuff,
+        tacticalAlchemyStock: { bombe_granit: 2, infusion_anti_voile: 1 },
+      }));
+      useGameStore.getState().recomputeHeroStats();
+      const expectedBeforeSave = useGameStore.getState();
+
+      // Save to slot-1, export JSON, import into slot-3
+      const saved = saveExpeditionToSlot('slot-1', expectedBeforeSave, runtimeState, mockStorage);
+      expect(saved).not.toBeNull();
+      expect(saved!.version).toBe(22);
+
+      const summary = getSaveSummary('slot-1', mockStorage)!;
+      expect(summary.level).toBe(expectedBeforeSave.level);
+      expect(summary.ecus).toBe(425);
+      expect(summary.rank).toBe(expectedBeforeSave.rank);
+
+      const exportedJson = exportSaveToJson('slot-1', mockStorage);
+      expect(exportedJson).toBeTruthy();
+      const imported = importSaveFromJson(exportedJson!, 'slot-3', mockStorage);
+      expect(imported.ok).toBe(true);
+
+      // Completely wipe store & open Phase 2 modals, then resume from slot-3
+      useGameStore.getState().resetSlice();
+      useGameStore.setState({
+        characterSheetOpen: true,
+        questJournalOpen: true,
+        codexOpen: true,
+        inventoryShopOpen: true,
+      });
+
+      const resumed = useGameStore.getState().resumeSavedExpedition('slot-3');
+      expect(resumed).toBe(true);
+
+      const restored = useGameStore.getState();
+      // All modals cleanly closed
+      expect(restored.characterSheetOpen).toBe(false);
+      expect(restored.questJournalOpen).toBe(false);
+      expect(restored.codexOpen).toBe(false);
+      expect(restored.inventoryShopOpen).toBe(false);
+
+      // Hero progression restored & stats recomputed
+      expect(restored.classId).toBe('garde-menhir');
+      expect(restored.level).toBe(expectedBeforeSave.level);
+      expect(restored.allocatedAttributes).toEqual({
+        vigueur: 3,
+        trempe: 2,
+        vivacite: 0,
+        arcane: 0,
+        verve: 0,
+      });
+      expect(restored.unlockedTalents).toEqual(['gm_bas_assise', 'gm_tel_poids']);
+      expect(restored.statPoints).toBe(expectedBeforeSave.statPoints);
+      expect(restored.talentPoints).toBe(expectedBeforeSave.talentPoints);
+      expect(restored.maxHp).toBe(expectedBeforeSave.maxHp);
+
+      // Economy, equipment, forge +5, rune, meal buff, alchemy restored
+      expect(restored.ecus).toBe(425);
+      expect(restored.equippedGear.weapon).toBe('wpn_gm_masse_alignements');
+      expect(restored.equippedGear.armor).toBe('arm_broigne_granit');
+      expect(restored.gearForgeLevels.wpn_gm_masse_alignements).toBe(5);
+      expect(restored.gearForgeLevels.arm_broigne_granit).toBe(3);
+      expect(restored.weaponRunes.wpn_gm_masse_alignements).toBe('granit');
+      expect(restored.activeMealBuff?.mealId).toBe('kig_ha_farz_foyer');
+      expect(restored.tacticalAlchemyStock).toEqual({
+        bombe_granit: 2,
+        infusion_anti_voile: 1,
+      });
+
+      // Quests, pinnedQuestId, faction reputation & Codex restored
+      expect(restored.quests.side_verger_katell.status).toBe('active');
+      expect(restored.quests.side_verger_katell.stepProgress.vk_pick_apples).toBe(3);
+      expect(restored.quests.side_autel_sainte_marine.status).toBe('completed');
+      expect(restored.pinnedQuestId).toBe('side_verger_katell');
+      expect(restored.factionReputation.veilleurs).toBe(expectedBeforeSave.factionReputation.veilleurs);
+      expect(restored.factionReputation.ligue_iroise).toBe(-15);
+      expect(restored.codex.defeatedCounts.garde_cairn).toBe(4);
+      expect(restored.codex.defeatedCounts.boss_sonneur_ys).toBe(1);
+      expect(restored.codex.discoveredHerbIds).toContain('bruyere_crozon');
+      expect(restored.codex.discoveredLoreIds).toContain('stele_menhir_align');
+      expect(restored.codex.discoveredNpcClues.soazig).toContain('peur_yeun_elez');
+      expect(restored.codex.discoveredNpcClues.erwan).toContain('enclume_fendue');
+    });
+  });
 });
+

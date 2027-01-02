@@ -56,6 +56,16 @@ export const createSeaSlice: SliceCreator<SeaSlice> = (set, get) => ({
       if (s.havreUpgrades.prowLantern) adjusted *= 0.85;
       if (s.activeRoastBuff === 'verbe_tranchant') adjusted *= 0.9;
       if (s.activeRoastBuff === 'risee_du_port') adjusted *= 1.1;
+      const derivedVeilResist = s.getDerivedHeroStats?.()?.veilResistPct ?? 0;
+      const mealVeilResist = s.activeMealBuff?.veilResistPct ?? 0;
+      const equipVeilResist = s.getComputedEquipmentBonuses?.()?.veilResistPct ?? 0;
+      const veilResistPct = Math.min(
+        75,
+        Math.max(0, Math.max(derivedVeilResist, mealVeilResist + equipVeilResist))
+      );
+      if (veilResistPct > 0) {
+        adjusted *= 1 - veilResistPct / 100;
+      }
     }
     const rawTotal = s.veilPressure + sliceRuntimeCounters.veilPressureAccum + adjusted;
     const clampedTotal = Math.max(0, Math.min(100, rawTotal));
@@ -162,8 +172,26 @@ export const createSeaSlice: SliceCreator<SeaSlice> = (set, get) => ({
     }
     set({ claimedSeaSalvageIds: [...s.claimedSeaSalvageIds, salvageId] });
     get().grantXp(node.xpReward, node.title);
+    const ecusPayout = 20 + node.essenceYs * 10;
+    get().addEcus?.(ecusPayout, node.title);
+    get().recordCodexHerb?.('essence_ys');
     get().adjustVeilPressure(6);
-    get().pushToast(`Épave récupérée : ${node.title} (+${node.essenceYs} Essence en cale)`, 'cyan');
+
+    if (salvageId === 'salvage_cove_drift') {
+      get().advanceQuestStep?.('class_passeur_ecume_ch1', 'pe_salvage_buoy', 1);
+      get().advanceQuestStep?.('side_cale_corentin', 'cc_salvage_rade', 1);
+    } else if (salvageId === 'salvage_east_approach') {
+      get().advanceQuestStep?.('side_cale_corentin', 'cc_salvage_rade', 1);
+    } else if (salvageId === 'wreck_iroise' || salvageId === 'salvage_fog_chest') {
+      get().advanceQuestStep?.('faction_ligue_contrebande', 'fl_salvage_wrecks', 1);
+    } else if (salvageId === 'salvage_pen_hir_abyss') {
+      get().advanceQuestStep?.('side_epave_tas_pois', 'etp_salvage_abyss', 1);
+    }
+
+    get().pushToast(
+      `Épave récupérée : ${node.title} (+${node.essenceYs} Essence en cale, +${ecusPayout} Écus)`,
+      'cyan'
+    );
     return true;
   },
 
@@ -175,7 +203,9 @@ export const createSeaSlice: SliceCreator<SeaSlice> = (set, get) => ({
     get().addToUnbankedHold({ essenceYs: cove.essenceYs, materials: cove.materialRewards });
     set({ discoveredCoveIds: [...s.discoveredCoveIds, coveId] });
     get().grantXp(cove.xpReward, cove.title);
-    get().pushToast(`Crique secrète découverte : ${cove.title} !`, 'amber');
+    get().addEcus?.(35, cove.title);
+    get().recordCodexLore?.('place_rade_crozon');
+    get().pushToast(`Crique secrète découverte : ${cove.title} (+35 Écus) !`, 'amber');
     return true;
   },
 
@@ -206,6 +236,10 @@ export const createSeaSlice: SliceCreator<SeaSlice> = (set, get) => ({
     eventBus.emit('BOAT_DOCKED', { pier });
     if (pier === 'pier_ker_ys') {
       get().bankExpeditionHaul();
+    } else if (pier === 'pier_chapel') {
+      get().advanceQuestStep?.('side_autel_sainte_marine', 'sm_land_chapel', 1);
+    } else if (pier === 'pier_pen_hir') {
+      get().advanceQuestStep?.('bounty_pen_hir', 'bph_reach_pen_hir', 1);
     }
   },
 });

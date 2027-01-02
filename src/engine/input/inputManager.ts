@@ -354,7 +354,7 @@ export function getActionGlyph(
     case 'lantern':
       return 'F';
     case 'cidre':
-      return 'C';
+      return 'H';
     case 'row':
       return 'Espace';
     case 'bail':
@@ -467,7 +467,7 @@ export function matchesActionKey(
     case 'lantern':
       return code === 'KeyF' || key === 'f';
     case 'cidre':
-      return code === 'KeyC' || key === 'c';
+      return code === 'KeyH' || key === 'h';
     case 'row':
       return code === 'Space';
     case 'bail':

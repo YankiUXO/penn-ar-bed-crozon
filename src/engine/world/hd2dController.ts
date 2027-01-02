@@ -99,7 +99,11 @@ export class Hd2dController {
       s.settingsOpen ||
       s.worldMapOpen ||
       s.bountyBoardOpen ||
-      s.sanctuaryCraftOpen
+      s.sanctuaryCraftOpen ||
+      s.characterSheetOpen ||
+      s.inventoryShopOpen ||
+      s.questJournalOpen ||
+      s.codexOpen
     );
   }
 

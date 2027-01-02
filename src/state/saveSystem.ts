@@ -7,24 +7,53 @@ import {
 import { BOUNTY_LIST, type BountyId, countFinistereSeals } from '../config/bounties';
 import { CHARACTER_CLASSES, type ClassId } from '../config/classes';
 import {
+  type CodexState,
+  recordBestiarySighting,
+  recordHerbDiscovery,
+  recordLoreAndLinkedClue,
+  recordLoreDiscovery,
+  recordNpcClue,
+  sanitizeCodexState,
+} from '../config/codex';
+import type { CombatDomainId, HeroAttributes } from '../config/combatSnapshot';
+import {
   type ConsumableInventory,
   sanitizeConsumables,
 } from '../config/consumables';
+import {
+  type ActiveMealBuff,
+  sanitizeActiveMealBuff,
+} from '../config/cooking';
 import {
   type DifficultyId,
   isDifficultyId,
   pickLowerDifficulty,
 } from '../config/difficulty';
 import {
+  type EquippedGearState,
+  type GearForgeLevelMap,
+  type WeaponRuneMap,
+  computeEquipmentBonuses,
+  createStarterEquippedGear,
+  getEquipmentById,
+  getRelicAccessoryId,
+  getStarterEquipmentIdsForClass,
+  sanitizeEquippedGearState,
+} from '../config/equipment';
+import {
   ESSENCE_YS_MAX,
+  FORAGE_MATERIAL_IDS,
   FORAGE_NODES,
   type MaterialInventory,
   sanitizeMaterialInventory,
 } from '../config/foraging';
 import {
+  type AlchemyTacticalItemId,
   type WeaponUpgradeTier,
+  sanitizeGearEnhanceLevel,
   sanitizeWeaponUpgradeTier,
 } from '../config/forging';
+import { computeHeroDerivedStats } from '../config/heroDerivedStats';
 import {
   ALL_NPC_IDS,
   type ExpeditionSummarySnapshot,
@@ -33,7 +62,25 @@ import {
   createInitialNpcRuntimeState,
   createInitialNpcsMap,
 } from '../config/npcProfiles';
-import { computeRankFromXp, getRankHpMultiplier } from '../config/progression';
+import {
+  MAX_LEVEL,
+  NG_PLUS_MAX_LEVEL,
+  computeLevelFromXp,
+  computeRankFromXp,
+  getAvailableStatPoints,
+  getRankHpMultiplier,
+  sanitizeAllocatedAttributes,
+} from '../config/progression';
+import {
+  type FactionReputationState,
+  type QuestMap,
+  advanceQuestProgress,
+  completeQuestEntry,
+  pickDefaultPinnedQuestId,
+  sanitizeFactionReputation,
+  sanitizeQuestMap,
+  startQuestEntry,
+} from '../config/quests';
 import { RELICS_CATALOG, type RelicId } from '../config/relics';
 import { STARTER_COMEBACK_IDS } from '../config/roastDeck';
 import {
@@ -42,6 +89,10 @@ import {
   SEA_SALVAGE_NODES,
   type SeaSalvageId,
 } from '../config/seaEvents';
+import {
+  getAvailableTalentPoints,
+  sanitizeUnlockedTalents,
+} from '../config/talentTrees';
 import {
   ENCOUNTER_SITES,
   type EncounterSiteId,
@@ -72,9 +123,9 @@ import {
 
 export type { SaveSlotId };
 
-/** Legacy single-slot key preserved for seamless V20 -> V21 migration. */
+/** Legacy single-slot key preserved for seamless V20 -> V22 migration. */
 export const SAVE_KEY = 'pab_v2_hd2d_save';
-export const SAVE_VERSION = 21;
+export const SAVE_VERSION = 22;
 
 export const SAVE_SLOT_IDS: readonly SaveSlotId[] = ['auto', 'slot-1', 'slot-2', 'slot-3'];
 export const MANUAL_SAVE_SLOT_IDS: readonly Exclude<SaveSlotId, 'auto'>[] = [
@@ -103,8 +154,8 @@ export function getSlotStorageKey(slotId: SaveSlotId): string {
   }
 }
 
-export interface SaveDataV21 {
-  version: 21;
+export interface SaveDataV22 {
+  version: 22;
   savedAt: number;
   act: number;
   playTimeSec: number;
@@ -131,10 +182,24 @@ export interface SaveDataV21 {
   stamina: number;
   xp: number;
   rank: number;
+  // Phase 2.1 Hero Leveling, Attributes & Talents
+  level: number;
+  ngPlusUnlocked: boolean;
+  statPoints: number;
+  talentPoints: number;
+  allocatedAttributes: HeroAttributes;
+  unlockedTalents: string[];
+  // Phase 2.2 Economy, Equipment, Forge, Runes & Cooking
   consumables: ConsumableInventory;
   forageMaterials: MaterialInventory;
   essenceYs: number;
   ecus: number;
+  ownedEquipmentIds: string[];
+  equippedGear: EquippedGearState;
+  gearForgeLevels: GearForgeLevelMap;
+  weaponRunes: WeaponRuneMap;
+  activeMealBuff: ActiveMealBuff | null;
+  tacticalAlchemyStock: Partial<Record<AlchemyTacticalItemId, number>>;
   unbankedHold: UnbankedHoldState;
   harvestedForageIds: string[];
   weaponUpgradeTier: WeaponUpgradeTier;
@@ -163,6 +228,11 @@ export interface SaveDataV21 {
   salvageBonusPct: number;
   breakBonusPct: number;
   revealedPortolanSecrets: string[];
+  // Phase 2.3 Data-Driven Quests, Faction Reputation & Codex
+  quests: QuestMap;
+  pinnedQuestId: string | null;
+  factionReputation: FactionReputationState;
+  codex: CodexState;
   // Progression flags
   menhirActivated: boolean;
   banishedWraiths: boolean;
@@ -187,8 +257,9 @@ export interface SaveDataV21 {
   logbook: LogbookEntry[];
 }
 
-/** Backwards-compatible alias for code that previously typed against SaveDataV20. */
-export type SaveDataV20 = SaveDataV21;
+/** Backwards-compatible aliases for code that previously typed against V20 / V21. */
+export type SaveDataV21 = SaveDataV22;
+export type SaveDataV20 = SaveDataV22;
 
 export interface SaveSummary {
   slotId: SaveSlotId;
@@ -221,6 +292,9 @@ export interface SaveSummary {
   collectedComebackCount: number;
 }
 
+/** Alias exported for Phase 2 UI/slot metadata consumers. */
+export type SaveSlotMetadata = SaveSummary;
+
 export interface SaveSlotEntry {
   slotId: SaveSlotId;
   label: string;
@@ -229,7 +303,7 @@ export interface SaveSlotEntry {
 }
 
 export type ImportSaveResult =
-  | { ok: true; data: SaveDataV21; summary: SaveSummary; slotId: SaveSlotId }
+  | { ok: true; data: SaveDataV22; summary: SaveSummary; slotId: SaveSlotId }
   | { ok: false; error: string };
 
 const VALID_CLASS_IDS = new Set<string>(Object.keys(CHARACTER_CLASSES));
@@ -244,6 +318,21 @@ const VALID_FORAGE_NODE_IDS = new Set<string>(FORAGE_NODES.map((n) => n.id));
 const VALID_SEA_SALVAGE_IDS = new Set<string>(SEA_SALVAGE_NODES.map((n) => n.id));
 const VALID_HIDDEN_COVE_IDS = new Set<string>(HIDDEN_COVES.map((c) => c.id));
 const VALID_WORLD_SECRET_IDS = new Set<string>(WORLD_SECRETS.map((s) => s.id));
+const VALID_COMBAT_DOMAINS = new Set<string>(['granit', 'ecume', 'tempete', 'foyer', 'voile']);
+const VALID_ALCHEMY_TACTICAL_IDS: ReadonlyArray<AlchemyTacticalItemId> = [
+  'bombe_granit',
+  'bombe_ecume',
+  'bombe_tempete',
+  'huile_foyer_pur',
+  'infusion_anti_voile',
+];
+const REGION_TO_CODEX_PLACE: Partial<Record<WorldRegionId, string>> = {
+  hamlet: 'place_havre_ker_ys',
+  cove: 'place_ilot_chapelle',
+  barrow: 'place_promontoire_menhir',
+  open_sea: 'place_rade_crozon',
+  pen_hir: 'place_pointe_pen_hir',
+};
 const VALID_NPC_MOODS = new Set<string>([
   'wary',
   'smug',
@@ -315,6 +404,104 @@ function filterUniqueStrings(raw: unknown, maxLen = 96): string[] {
         out.push(trimmed);
         if (out.length >= maxLen) break;
       }
+    }
+  }
+  return out;
+}
+
+function sanitizeOwnedEquipmentIds(
+  raw: unknown,
+  classId: ClassId,
+  relics: ReadonlyArray<RelicId>,
+  isLegacyPreV22: boolean
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  const pushIfValid = (id: string) => {
+    if (!seen.has(id) && getEquipmentById(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  };
+
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (typeof entry === 'string') {
+        pushIfValid(entry);
+      }
+    }
+  }
+
+  // Ensure starter gear exists on legacy migrations or empty inventories
+  if (isLegacyPreV22 || out.length === 0) {
+    for (const starterId of getStarterEquipmentIdsForClass(classId)) {
+      pushIfValid(starterId);
+    }
+  }
+
+  // Guarantee every owned relic has its corresponding equippable accessory item
+  for (const relicId of relics) {
+    pushIfValid(getRelicAccessoryId(relicId));
+  }
+
+  return out;
+}
+
+function sanitizeGearForgeLevels(
+  raw: unknown,
+  legacyWeaponUpgradeTier: WeaponUpgradeTier,
+  equippedWeaponId: string | null,
+  isLegacyPreV22: boolean
+): GearForgeLevelMap {
+  const out: GearForgeLevelMap = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [eqId, lvl] of Object.entries(raw as Record<string, unknown>)) {
+      const item = getEquipmentById(eqId);
+      if (!item || !item.forgeable) continue;
+      const safeLvl = sanitizeGearEnhanceLevel(lvl);
+      if (safeLvl > 0) {
+        out[eqId] = safeLvl;
+      }
+    }
+  }
+
+  // Carry over legacy V20/V21 weaponUpgradeTier onto the starter weapon when migrating
+  if (
+    isLegacyPreV22 &&
+    legacyWeaponUpgradeTier > 0 &&
+    equippedWeaponId &&
+    out[equippedWeaponId] === undefined
+  ) {
+    out[equippedWeaponId] = sanitizeGearEnhanceLevel(legacyWeaponUpgradeTier);
+  }
+
+  return out;
+}
+
+function sanitizeWeaponRunes(raw: unknown): WeaponRuneMap {
+  const out: WeaponRuneMap = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [eqId, domain] of Object.entries(raw as Record<string, unknown>)) {
+    const item = getEquipmentById(eqId);
+    if (!item || !item.runeSlot) continue;
+    if (typeof domain === 'string' && VALID_COMBAT_DOMAINS.has(domain)) {
+      out[eqId] = domain as CombatDomainId;
+    }
+  }
+  return out;
+}
+
+function sanitizeTacticalAlchemyStock(
+  raw: unknown
+): Partial<Record<AlchemyTacticalItemId, number>> {
+  const out: Partial<Record<AlchemyTacticalItemId, number>> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const obj = raw as Record<string, unknown>;
+  for (const id of VALID_ALCHEMY_TACTICAL_IDS) {
+    const val = obj[id];
+    if (isFiniteNumber(val) && val > 0) {
+      out[id] = Math.floor(clamp(val, 0, 99));
     }
   }
   return out;
@@ -503,10 +690,10 @@ export function computeEffectiveMaxHp(
 }
 
 /**
- * Versioned migration & strict sanitizer: upgrades V20 (legacy) and V21 payloads
- * into a validated `SaveDataV21` object, or returns `null` for malformed/unsupported inputs.
+ * Versioned migration & strict sanitizer: upgrades V20, V21 and V22 payloads
+ * into a validated `SaveDataV22` object, or returns `null` for malformed/unsupported inputs.
  */
-export function migrateSave(rawInput: unknown): SaveDataV21 | null {
+export function migrateSave(rawInput: unknown): SaveDataV22 | null {
   try {
     let parsed: unknown = rawInput;
     if (typeof parsed === 'string') {
@@ -528,10 +715,11 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
     }
 
     const version = raw.version;
-    if (version !== 20 && version !== SAVE_VERSION) return null;
+    if (version !== 20 && version !== 21 && version !== SAVE_VERSION) return null;
     if (typeof raw.classId !== 'string' || !VALID_CLASS_IDS.has(raw.classId)) return null;
     if (!isFiniteNumber(raw.savedAt) || raw.savedAt <= 0) return null;
 
+    const isLegacyPreV22 = version === 20 || version === 21;
     const classId = raw.classId as ClassId;
     const rawZoneId: ZoneId =
       typeof raw.zoneId === 'string' && VALID_ZONE_IDS.has(raw.zoneId)
@@ -561,7 +749,62 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
     const relics = filterUniqueEnum<RelicId>(raw.relics, VALID_RELIC_IDS);
     const xp = isFiniteNumber(raw.xp) && raw.xp > 0 ? Math.floor(raw.xp) : 0;
     const rank = computeRankFromXp(xp);
-    const maxHp = computeEffectiveMaxHp(classId, relics, rank);
+    const ngPlusUnlocked = Boolean(raw.ngPlusUnlocked);
+    const maxLevelCap = ngPlusUnlocked ? NG_PLUS_MAX_LEVEL : MAX_LEVEL;
+    const level = computeLevelFromXp(xp, maxLevelCap);
+    const allocatedAttributes = sanitizeAllocatedAttributes(raw.allocatedAttributes);
+    const unlockedTalents = sanitizeUnlockedTalents(raw.unlockedTalents, classId);
+    const statPoints = getAvailableStatPoints(level, allocatedAttributes);
+    const talentPoints = getAvailableTalentPoints(level, unlockedTalents, classId);
+
+    const weaponUpgradeTier = sanitizeWeaponUpgradeTier(raw.weaponUpgradeTier);
+    const ownedEquipmentIds = sanitizeOwnedEquipmentIds(
+      raw.ownedEquipmentIds,
+      classId,
+      relics,
+      isLegacyPreV22
+    );
+    const equippedGear = sanitizeEquippedGearState(raw.equippedGear, classId, ownedEquipmentIds);
+    // On V20/V21 migration without prior equippedGear, auto-slot up to 2 owned relics
+    if (isLegacyPreV22 && raw.equippedGear === undefined && relics.length > 0) {
+      const relicAccIds = relics
+        .map((r) => getRelicAccessoryId(r))
+        .filter((id) => ownedEquipmentIds.includes(id));
+      if (!equippedGear.accessory1 && relicAccIds[0]) {
+        equippedGear.accessory1 = relicAccIds[0];
+      }
+      if (!equippedGear.accessory2 && relicAccIds[1] && relicAccIds[1] !== equippedGear.accessory1) {
+        equippedGear.accessory2 = relicAccIds[1];
+      }
+    }
+
+    const gearForgeLevels = sanitizeGearForgeLevels(
+      raw.gearForgeLevels,
+      weaponUpgradeTier,
+      equippedGear.weapon,
+      isLegacyPreV22
+    );
+    const weaponRunes = sanitizeWeaponRunes(raw.weaponRunes);
+    const activeMealBuff = sanitizeActiveMealBuff(raw.activeMealBuff);
+    const tacticalAlchemyStock = sanitizeTacticalAlchemyStock(raw.tacticalAlchemyStock);
+
+    const equipBonuses = computeEquipmentBonuses(
+      equippedGear,
+      gearForgeLevels,
+      weaponRunes,
+      relics
+    );
+    const derivedStats = computeHeroDerivedStats({
+      classId,
+      level,
+      rank,
+      allocatedAttributes,
+      unlockedTalentIds: unlockedTalents,
+      relics,
+      equipmentBonuses: equipBonuses,
+      cookingBuff: activeMealBuff,
+    });
+    const maxHp = Math.max(computeEffectiveMaxHp(classId, relics, rank), derivedStats.maxHp);
     const maxStamina = CHARACTER_CLASSES[classId].stats.maxStamina;
     const havreUpgrades = sanitizeHavreUpgrades(raw.havreUpgrades);
     const maxHull = havreUpgrades.oakHull ? 5 : 3;
@@ -594,10 +837,109 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
       }
     }
 
+    const menhirActivated = Boolean(raw.menhirActivated);
+    const skirmishDolmenCleared = Boolean(raw.skirmishDolmenCleared);
+    const bossDefeated = Boolean(raw.bossDefeated);
+    const seaGuardianCleared = Boolean(raw.seaGuardianCleared);
     const penHirCleared = Boolean(raw.penHirCleared);
     const yeunElezCleared = Boolean(raw.yeunElezCleared);
     const rochRuzCleared = Boolean(raw.rochRuzCleared);
     const braspartsBellRung = Boolean(raw.braspartsBellRung);
+    const acceptedBounties = filterUniqueEnum<BountyId>(raw.acceptedBounties, VALID_BOUNTY_IDS);
+    const readSteles = filterUniqueEnum<LoreSteleId>(raw.readSteles, VALID_STELE_IDS);
+    const discoveredRegions = filterUniqueEnum<WorldRegionId>(
+      raw.discoveredRegions,
+      VALID_REGION_IDS
+    );
+    const forageMaterials = sanitizeMaterialInventory(raw.forageMaterials);
+    const essenceYs = Math.floor(
+      clamp(isFiniteNumber(raw.essenceYs) ? raw.essenceYs : 0, 0, ESSENCE_YS_MAX)
+    );
+    const npcs = sanitizeNpcsMap(raw.npcs);
+
+    // Phase 2.3 Quests, Faction Reputation & Codex (with V20/V21 progress sync)
+    let quests = sanitizeQuestMap(raw.quests, classId);
+    if (isLegacyPreV22 || raw.quests === undefined) {
+      for (const bid of acceptedBounties) {
+        if (quests[bid]?.status === 'available') {
+          quests = startQuestEntry(quests, bid, raw.savedAt);
+        }
+      }
+      if (skirmishDolmenCleared) {
+        quests = advanceQuestProgress(quests, 'main_act1_veille_crozon', 'step_havre_accueil', 1, raw.savedAt);
+        quests = advanceQuestProgress(quests, 'main_act1_veille_crozon', 'step_yann_chapelle', 1, raw.savedAt);
+        quests = advanceQuestProgress(quests, 'main_act1_veille_crozon', 'step_steles_dolmen', 2, raw.savedAt);
+      }
+      if (menhirActivated) {
+        quests = advanceQuestProgress(quests, 'main_act1_veille_crozon', 'step_rituel_menhir', 1, raw.savedAt);
+      }
+      if (bossDefeated) {
+        quests = advanceQuestProgress(quests, 'main_act1_veille_crozon', 'step_sonneur_englouti', 1, raw.savedAt);
+      }
+      if (penHirCleared) {
+        quests = completeQuestEntry(quests, 'main_act1_veille_crozon', raw.savedAt);
+        quests = completeQuestEntry(quests, 'bounty_pen_hir', raw.savedAt);
+      }
+      if (yeunElezCleared) {
+        quests = completeQuestEntry(quests, 'bounty_yeun_elez', raw.savedAt);
+      }
+      if (rochRuzCleared) {
+        quests = completeQuestEntry(quests, 'bounty_roch_ruz', raw.savedAt);
+      }
+      if (braspartsBellRung) {
+        quests = completeQuestEntry(quests, 'quest_brasparts', raw.savedAt);
+      }
+    }
+
+    const pinnedQuestId: string | null =
+      raw.pinnedQuestId === null
+        ? null
+        : typeof raw.pinnedQuestId === 'string' && quests[raw.pinnedQuestId]?.status === 'active'
+          ? raw.pinnedQuestId
+          : pickDefaultPinnedQuestId(quests);
+
+    const factionReputation = sanitizeFactionReputation(raw.factionReputation);
+
+    let codex = sanitizeCodexState(raw.codex);
+    if (isLegacyPreV22 || raw.codex === undefined) {
+      for (const steleId of readSteles) {
+        codex = recordLoreAndLinkedClue(codex, steleId);
+      }
+      for (const reg of discoveredRegions) {
+        const placeId = REGION_TO_CODEX_PLACE[reg];
+        if (placeId) codex = recordLoreDiscovery(codex, placeId);
+      }
+      if (skirmishDolmenCleared) {
+        codex = recordBestiarySighting(codex, 'garde_cairn', 1);
+        codex = recordBestiarySighting(codex, 'hurleur_voile', 1);
+      }
+      if (bossDefeated) {
+        codex = recordBestiarySighting(codex, 'boss_sonneur_ys', 1);
+        codex = recordBestiarySighting(codex, 'lame_brume', 1);
+      }
+      if (seaGuardianCleared) {
+        codex = recordBestiarySighting(codex, 'gardien_bouee_ys', 1);
+      }
+      if (penHirCleared) {
+        codex = recordBestiarySighting(codex, 'sentinelle_pen_hir', 1);
+      }
+      for (const matId of FORAGE_MATERIAL_IDS) {
+        if ((forageMaterials[matId] ?? 0) > 0) {
+          codex = recordHerbDiscovery(codex, matId);
+        }
+      }
+      if (essenceYs > 0) {
+        codex = recordHerbDiscovery(codex, 'essence_ys');
+      }
+      for (const npcId of ALL_NPC_IDS) {
+        const rt = npcs[npcId];
+        if (!rt) continue;
+        for (const wsId of rt.knownWeakSpots) {
+          codex = recordNpcClue(codex, npcId, wsId);
+        }
+      }
+    }
+
     const derivedAct = deriveActFromProgress({
       penHirCleared,
       yeunElezCleared,
@@ -634,18 +976,30 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
       stamina: Math.round(clamp(isFiniteNumber(raw.stamina) ? raw.stamina : maxStamina, 0, maxStamina)),
       xp,
       rank,
+      level,
+      ngPlusUnlocked,
+      statPoints,
+      talentPoints,
+      allocatedAttributes,
+      unlockedTalents,
       consumables: sanitizeConsumables(raw.consumables),
-      forageMaterials: sanitizeMaterialInventory(raw.forageMaterials),
-      essenceYs: Math.floor(clamp(isFiniteNumber(raw.essenceYs) ? raw.essenceYs : 0, 0, ESSENCE_YS_MAX)),
+      forageMaterials,
+      essenceYs,
       ecus: isFiniteNumber(raw.ecus) ? Math.max(0, Math.floor(raw.ecus)) : 0,
+      ownedEquipmentIds,
+      equippedGear,
+      gearForgeLevels,
+      weaponRunes,
+      activeMealBuff,
+      tacticalAlchemyStock,
       unbankedHold: sanitizeUnbankedHold(raw.unbankedHold, havreUpgrades),
       harvestedForageIds: filterUniqueEnum<string>(raw.harvestedForageIds, VALID_FORAGE_NODE_IDS),
-      weaponUpgradeTier: sanitizeWeaponUpgradeTier(raw.weaponUpgradeTier),
+      weaponUpgradeTier,
       purifiedWaysides: filterUniqueEnum<EncounterSiteId>(raw.purifiedWaysides, VALID_ENCOUNTER_IDS),
       xpClaimedBounties: filterUniqueEnum<BountyId>(raw.xpClaimedBounties, VALID_BOUNTY_IDS),
       claimedSeaSalvageIds: filterUniqueEnum<SeaSalvageId>(raw.claimedSeaSalvageIds, VALID_SEA_SALVAGE_IDS),
       discoveredCoveIds: filterUniqueEnum<HiddenCoveId>(raw.discoveredCoveIds, VALID_HIDDEN_COVE_IDS),
-      seaGuardianCleared: Boolean(raw.seaGuardianCleared),
+      seaGuardianCleared,
       unlockedSecretIds: filterUniqueEnum<string>(raw.unlockedSecretIds, VALID_WORLD_SECRET_IDS),
       revealedSecretIds: filterUniqueEnum<string>(raw.revealedSecretIds, VALID_WORLD_SECRET_IDS),
       standingStoneProgress: sanitizeStandingStoneProgress(raw.standingStoneProgress),
@@ -658,7 +1012,7 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
       unlockedSeaLanes,
       expeditionCycle: Math.max(0, Math.floor(isFiniteNumber(raw.expeditionCycle) ? raw.expeditionCycle : 0)),
       lastExpeditionSummary: sanitizeExpeditionSummary(raw.lastExpeditionSummary),
-      npcs: sanitizeNpcsMap(raw.npcs),
+      npcs,
       collectedComebackIds,
       activeRoastBuff:
         raw.activeRoastBuff === 'verbe_tranchant' || raw.activeRoastBuff === 'risee_du_port'
@@ -671,17 +1025,21 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
         ? Math.max(0, Math.min(100, Math.round(raw.breakBonusPct)))
         : 0,
       revealedPortolanSecrets: filterUniqueStrings(raw.revealedPortolanSecrets, 48),
-      menhirActivated: Boolean(raw.menhirActivated),
+      quests,
+      pinnedQuestId,
+      factionReputation,
+      codex,
+      menhirActivated,
       banishedWraiths: Boolean(raw.banishedWraiths),
-      skirmishDolmenCleared: Boolean(raw.skirmishDolmenCleared),
-      bossDefeated: Boolean(raw.bossDefeated),
+      skirmishDolmenCleared,
+      bossDefeated,
       breachCleared: Boolean(raw.breachCleared),
       barrowCleared: Boolean(raw.barrowCleared),
       penHirCleared,
       yeunElezCleared,
       rochRuzCleared,
       bountyBoardRead: Boolean(raw.bountyBoardRead),
-      acceptedBounties: filterUniqueEnum<BountyId>(raw.acceptedBounties, VALID_BOUNTY_IDS),
+      acceptedBounties,
       braspartsBellRung,
       trueEndingArmed: Boolean(raw.trueEndingArmed),
       worldTimeHours: isFiniteNumber(raw.worldTimeHours)
@@ -690,8 +1048,8 @@ export function migrateSave(rawInput: unknown): SaveDataV21 | null {
       weatherId: isWeatherId(raw.weatherId) ? raw.weatherId : 'crachin',
       inventory: filterUniqueStrings(raw.inventory, 64),
       relics,
-      readSteles: filterUniqueEnum<LoreSteleId>(raw.readSteles, VALID_STELE_IDS),
-      discoveredRegions: filterUniqueEnum<WorldRegionId>(raw.discoveredRegions, VALID_REGION_IDS),
+      readSteles,
+      discoveredRegions,
       discoveredFastTravel,
       logbook: sanitizeLogbook(raw.logbook),
     };
@@ -727,7 +1085,7 @@ export function ensureLegacySaveMigrated(injectedStorage?: Storage): boolean {
 export function buildSavePayloadFromStore(
   store: GameStore,
   runtime: typeof runtimeState
-): SaveDataV21 {
+): SaveDataV22 {
   const worldTimeHours = normalizeHours(
     isFiniteNumber(runtime.atmosphere?.worldTimeHours)
       ? runtime.atmosphere.worldTimeHours
@@ -763,7 +1121,7 @@ export function buildSavePayloadFromStore(
   return migrateSave(candidate)!;
 }
 
-export function buildSaveSummary(data: SaveDataV21, slotId: SaveSlotId): SaveSummary {
+export function buildSaveSummary(data: SaveDataV22, slotId: SaveSlotId): SaveSummary {
   const pos = data.mode === 'EXPLORATION_BOAT' ? data.boat : data.player;
   const region = getWorldRegion(data.zoneId, pos.x, pos.z);
   return {
@@ -782,7 +1140,7 @@ export function buildSaveSummary(data: SaveDataV21, slotId: SaveSlotId): SaveSum
     braspartsBellRung: data.braspartsBellRung,
     bossDefeated: data.bossDefeated,
     rank: data.rank,
-    level: data.rank,
+    level: data.level,
     xp: data.xp,
     playTimeSec: data.playTimeSec,
     purifiedWaysidesCount: data.purifiedWaysides.length,
@@ -803,7 +1161,7 @@ export function saveExpeditionToSlot(
   store: GameStore,
   runtime: typeof runtimeState,
   injectedStorage?: Storage
-): SaveDataV21 | null {
+): SaveDataV22 | null {
   const storage = getStorage(injectedStorage);
   if (!storage) return null;
   const payload = buildSavePayloadFromStore(store, runtime);
@@ -820,11 +1178,11 @@ export function saveExpeditionToStorage(
   runtime: typeof runtimeState,
   slotId: SaveSlotId = 'auto',
   injectedStorage?: Storage
-): SaveDataV21 | null {
+): SaveDataV22 | null {
   return saveExpeditionToSlot(slotId, store, runtime, injectedStorage);
 }
 
-function readSingleSlot(slotId: SaveSlotId, storage: Storage): SaveDataV21 | null {
+function readSingleSlot(slotId: SaveSlotId, storage: Storage): SaveDataV22 | null {
   try {
     const rawStr = storage.getItem(getSlotStorageKey(slotId));
     if (!rawStr) return null;
@@ -865,7 +1223,7 @@ export function getMostRecentSaveSlot(injectedStorage?: Storage): SaveSlotId | n
 export function loadSavedExpedition(
   slotId?: SaveSlotId,
   injectedStorage?: Storage
-): SaveDataV21 | null {
+): SaveDataV22 | null {
   const storage = getStorage(injectedStorage);
   if (!storage) return null;
   ensureLegacySaveMigrated(storage);
@@ -1000,20 +1358,14 @@ export function formatSaveTimestamp(ms: number): string {
       minute: '2-digit',
     }).format(new Date(ms));
   } catch {
-    const d = new Date(ms);
-    const dd = String(d.getDate()).padStart(2, '0');
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mi = String(d.getMinutes()).padStart(2, '0');
-    return `${dd}/${mm} ${hh}:${mi}`;
+    return '';
   }
 }
 
-export function formatPlayTime(seconds: number): string {
-  if (!isFiniteNumber(seconds) || seconds < 0) return '0 min';
-  const totalMin = Math.floor(seconds / 60);
-  if (totalMin < 1) return '< 1 min';
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`;
+export function formatPlayTime(playTimeSec: number): string {
+  const total = Math.max(0, Math.floor(isFiniteNumber(playTimeSec) ? playTimeSec : 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (hours > 0) return `${hours}h${String(minutes).padStart(2, '0')}`;
+  return `${minutes} min`;
 }

@@ -159,6 +159,34 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
         : s.consumables,
     });
     get().grantXp(secret.xpReward, secret.title);
+    get().addEcus?.(25, secret.title);
+    get().recordCodexHerb?.('essence_ys');
+
+    // Concrete in-game Act I relic sources & quest step hooks
+    if (secretId === 'spectral_cache_chapel') {
+      if (!get().relics.includes('medaillon_sainte_marine')) {
+        get().grantRelic('medaillon_sainte_marine');
+      }
+      get().advanceQuestStep?.('side_autel_sainte_marine', 'sm_reveal_altar', 1);
+      get().advanceQuestStep?.('class_ombrier_yeun_ch1', 'oy_chapel_cache', 1);
+    } else if (secretId === 'cairn_menhir') {
+      if (!get().relics.includes('torc_tumulus')) {
+        get().grantRelic('torc_tumulus');
+      }
+      get().advanceQuestStep?.('side_tumulus_landes', 'tt_shatter_cairn', 1);
+      get().advanceQuestStep?.('class_garde_menhir_ch1', 'gm_shatter_cairn', 1);
+    } else if (secretId === 'secret_stones_crozon') {
+      if (!get().relics.includes('goutte_annwn')) {
+        get().grantRelic('goutte_annwn');
+      }
+      get().advanceQuestStep?.('class_barde_tisseur_ch1', 'bt_standing_stones', 1);
+      get().advanceQuestStep?.('faction_cercle_pierres', 'fc_attune_triad', 1);
+    } else if (secretId === 'cairn_pen_hir') {
+      get().advanceQuestStep?.('faction_cercle_pierres', 'fc_pen_hir_cairn', 1);
+    } else if (secretId === 'spectral_cache_pen_hir') {
+      get().advanceQuestStep?.('class_ombrier_yeun_ch1', 'oy_pen_hir_cache', 1);
+    }
+
     get().pushToast(
       `Secret révélé : ${secret.title} (+${essence} Essence${secret.favoredClassId === s.classId ? ' · Bonus classe !' : ''})`,
       'amber'
@@ -188,6 +216,7 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
   },
 
   completeMenhirRitual: (perfectCount) => {
+    const wasActivated = get().menhirActivated;
     sliceRuntimeCounters.veilPressureAccum = 0;
     const prevTier = getVeilTier(get().veilPressure);
     const nextVeil = Math.max(75, get().veilPressure);
@@ -201,6 +230,10 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
     }
     eventBus.emit('RUNE_ACTIVATED', { classId: get().classId, perfectCount });
     get().grantXp(40 + perfectCount * 15, 'Rituel du Menhir');
+    if (!wasActivated) {
+      get().addEcus?.(45, 'Rituel du Menhir');
+    }
+    get().advanceQuestStep?.('main_act1_veille_crozon', 'step_rituel_menhir', 1);
     get().exitScenePlate();
     get().pushToast('Le Grand Menhir s’éveille — le Glas englouti déchire la rade !', 'danger');
   },
@@ -228,6 +261,7 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
       get().grantXp(XP_REWARDS.shrinePenHir, BOUNTIES_CATALOG.bounty_pen_hir.title);
     }
     if (!wasCleared) {
+      get().addEcus?.(90, "Sceau de Pen-Hir");
       get().addLogbookEntry({
         id: 'seal_pen_hir_cleared',
         title: 'Sceau de Pen-Hir brisé',
@@ -243,6 +277,13 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
         "Sceau de Pen-Hir brisé ! Écaille de Pen-Hir obtenue · Yeun Elez inscrit sur le portulan.",
         'amber'
       );
+    }
+    get().advanceQuestStep?.('main_act1_veille_crozon', 'step_pen_hir_sceau', 1);
+    if (get().quests.bounty_pen_hir?.status === 'active') {
+      get().advanceQuestStep?.('bounty_pen_hir', 'bph_reach_pen_hir', 1);
+      get().advanceQuestStep?.('bounty_pen_hir', 'bph_break_seal', 1);
+    } else if (get().quests.bounty_pen_hir?.status === 'available') {
+      get().completeQuest?.('bounty_pen_hir');
     }
     get().saveExpedition(false);
   },
@@ -262,9 +303,26 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
       }
     }
     set({ readSteles: [...s.readSteles, id], npcs: nextNpcs });
+    get().recordCodexLore?.(id);
     if (stele) {
       get().grantXp(stele.xpReward, stele.title);
+      get().addEcus?.(10, stele.title);
       eventBus.emit('LORE_STELE_READ', { steleId: id, title: stele.title });
+    }
+
+    // Advance linked main, faction, class & side quest steps
+    get().advanceQuestStep?.('main_act1_veille_crozon', 'step_steles_dolmen', 1);
+    get().advanceQuestStep?.('faction_abbaye_registre', 'fa_read_steles', 1);
+    if (id === 'stele_menhir_align') {
+      get().advanceQuestStep?.('class_garde_menhir_ch1', 'gm_read_align', 1);
+    } else if (id === 'stele_dolmen_veil') {
+      get().advanceQuestStep?.('class_ombrier_yeun_ch1', 'oy_dolmen_stele', 1);
+      get().advanceQuestStep?.('side_faille_dolmen', 'gd_read_table', 1);
+    } else if (id === 'stele_chapel_bell') {
+      get().advanceQuestStep?.('side_compas_yann', 'cy_stele_bell', 1);
+    } else if (id === 'stele_pen_hir_gale') {
+      get().advanceQuestStep?.('class_barde_tisseur_ch1', 'bt_pen_hir_stele', 1);
+      get().advanceQuestStep?.('side_vigie_nolwenn', 'vn_read_bornage', 1);
     }
   },
 
@@ -281,6 +339,17 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
         seq: ++regionBannerSeq,
       },
     });
+    const REGION_TO_CODEX_LORE: Partial<Record<WorldRegionId, string>> = {
+      hamlet: 'place_havre_ker_ys',
+      cove: 'place_ilot_chapelle',
+      barrow: 'place_promontoire_menhir',
+      open_sea: 'place_rade_crozon',
+      pen_hir: 'place_pointe_pen_hir',
+    };
+    const loreId = REGION_TO_CODEX_LORE[id];
+    if (loreId) {
+      get().recordCodexLore?.(loreId);
+    }
     eventBus.emit('REGION_DISCOVERED', { regionId: id, title: r.title, subtitle: r.subtitle });
   },
 
@@ -368,6 +437,7 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
     if (targetZoneId === 'pen_hir') {
       get().discoverRegion('pen_hir');
       get().discoverFastTravel('pen_hir_landing');
+      get().advanceQuestStep?.('bounty_pen_hir', 'bph_reach_pen_hir', 1);
     } else if (targetZoneId === 'crozon_rade') {
       get().discoverRegion('hamlet');
     }
@@ -491,6 +561,10 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
         Math.abs(st.weatherBlend - rt.weatherBlend) >= 0.05 ||
         Math.abs(st.worldTimeHours - rt.worldTimeHours) >= 1 / 60
       ) {
+        let elapsedHours = rt.worldTimeHours - st.worldTimeHours;
+        if (elapsedHours < 0) elapsedHours += 24;
+        if (elapsedHours > 12) elapsedHours = 0;
+
         sliceRuntimeCounters.lastSyncedMinute = currentMinute;
         sliceRuntimeCounters.lastAtmosphereSyncMs = nowMs;
         if (wholePlaySec > 0) {
@@ -506,6 +580,9 @@ export const createWorldSlice: SliceCreator<WorldSlice> = (set, get) => ({
           lightningFlash: rt.lightningFlash,
           playTimeSec: wholePlaySec > 0 ? st.playTimeSec + wholePlaySec : st.playTimeSec,
         });
+        if (elapsedHours > 0 && st.activeMealBuff) {
+          get().tickMealBuffByHours?.(elapsedHours);
+        }
       }
     }
 

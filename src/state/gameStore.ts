@@ -1,4 +1,8 @@
 import { create } from 'zustand';
+import {
+  attachPhase2BattleSync,
+  buildEnrichedHeroCombatSnapshot,
+} from './phase2BattleSync';
 import { createBattleSlice } from './slices/battleSlice';
 import { createEconomySlice } from './slices/economySlice';
 import { createHeroSlice } from './slices/heroSlice';
@@ -8,6 +12,8 @@ import { createSeaSlice } from './slices/seaSlice';
 import type { GameStore } from './slices/types';
 import { createUiSlice } from './slices/uiSlice';
 import { createWorldSlice } from './slices/worldSlice';
+
+export { attachPhase2BattleSync, buildEnrichedHeroCombatSnapshot };
 
 // Re-export every type, constant, pure helper, and mutable runtimeState for 100% backwards compatibility
 export {
@@ -39,6 +45,7 @@ export {
   type BattleSlice,
   type BattleState,
   type BattleVictoryRewards,
+  type CodexTabId,
   type CombatAction,
   type EconomySlice,
   type GameMode,
@@ -54,6 +61,8 @@ export {
   type OverworldSpellKind,
   type QuestSlice,
   type RoastSlice,
+  type SanctuaryCraftSource,
+  type SanctuaryCraftTab,
   type SaveSlotId,
   type ScreenPhase,
   type SeaSlice,
@@ -75,3 +84,6 @@ export const useGameStore = create<GameStore>()((...args) => ({
   ...createSeaSlice(...args),
   ...createUiSlice(...args),
 }));
+
+attachPhase2BattleSync(useGameStore);
+

@@ -1,6 +1,23 @@
 import { DEFAULT_START_HOUR } from '../../config/atmosphere';
 import { CHARACTER_CLASSES, type ClassId } from '../../config/classes';
+import { createInitialCodexState } from '../../config/codex';
+import type { ActiveMealBuff } from '../../config/cooking';
 import { type DifficultyId, pickLowerDifficulty } from '../../config/difficulty';
+import {
+  type GearForgeLevelMap,
+  type MerchantId,
+  type WeaponRuneMap,
+  createStarterEquippedGear,
+  getStarterEquipmentIdsForClass,
+} from '../../config/equipment';
+import type { AlchemyTacticalItemId } from '../../config/forging';
+import { createEmptyAllocatedAttributes } from '../../config/progression';
+import {
+  DEFAULT_MAIN_QUEST_ID,
+  createInitialFactionReputation,
+  createInitialQuestMap,
+  pickDefaultPinnedQuestId,
+} from '../../config/quests';
 import {
   getKeyboardLayout,
   setKeyboardLayout as setInputKeyboardLayout,
@@ -23,8 +40,10 @@ import { getInitialQuestState } from './questSlice';
 import { getInitialRoastState } from './roastSlice';
 import { getInitialSeaState } from './seaSlice';
 import {
+  type CodexTabId,
   type GraphicsQuality,
   type InteractPrompt,
+  type SanctuaryCraftTab,
   type SaveSlotId,
   type ScreenPhase,
   type SliceCreator,
@@ -41,6 +60,20 @@ import { getInitialWorldState } from './worldSlice';
 
 let toastSeq = 0;
 
+const STARTING_ECUS = 60;
+
+const CLOSED_OVERLAY_MODALS = {
+  logbookOpen: false,
+  settingsOpen: false,
+  worldMapOpen: false,
+  bountyBoardOpen: false,
+  characterSheetOpen: false,
+  questJournalOpen: false,
+  codexOpen: false,
+  inventoryShopOpen: false,
+  sanctuaryCraftOpen: false,
+} as const;
+
 export function getInitialUiState(difficulty: DifficultyId = 'veilleur') {
   return {
     screenPhase: 'title' as ScreenPhase,
@@ -52,6 +85,10 @@ export function getInitialUiState(difficulty: DifficultyId = 'veilleur') {
     settingsOpen: false,
     worldMapOpen: false,
     bountyBoardOpen: false,
+    characterSheetOpen: false,
+    questJournalOpen: false,
+    codexOpen: false,
+    codexTab: 'bestiary' as CodexTabId,
     toasts: [] as ToastItem[],
     audioMuted: false,
     graphicsQuality: 'high' as GraphicsQuality,
@@ -67,15 +104,41 @@ export function getInitialFreshState(
   classId: ClassId = 'passeur-ecume',
   difficulty: DifficultyId = 'veilleur'
 ) {
+  const initialQuests = createInitialQuestMap(classId);
   return {
     ...getInitialWorldState(),
     ...getInitialHeroState(classId),
     ...getInitialEconomyState(),
-    ...getInitialQuestState(),
+    ...getInitialQuestState(classId),
     ...getInitialRoastState(),
     ...getInitialBattleSliceState(),
     ...getInitialSeaState(),
     ...getInitialUiState(difficulty),
+    // Explicit Phase 2 progression, economy, equipment, quest & codex defaults
+    level: 1,
+    ngPlusUnlocked: false,
+    statPoints: 0,
+    talentPoints: 0,
+    allocatedAttributes: createEmptyAllocatedAttributes(),
+    unlockedTalents: [] as string[],
+    ecus: STARTING_ECUS,
+    ownedEquipmentIds: getStarterEquipmentIdsForClass(classId),
+    equippedGear: createStarterEquippedGear(classId),
+    gearForgeLevels: {} as GearForgeLevelMap,
+    weaponRunes: {} as WeaponRuneMap,
+    activeMealBuff: null as ActiveMealBuff | null,
+    tacticalAlchemyStock: {} as Partial<Record<AlchemyTacticalItemId, number>>,
+    inventoryShopOpen: false,
+    activeMerchantId: null as MerchantId | null,
+    sanctuaryCraftTab: 'inn' as SanctuaryCraftTab,
+    quests: initialQuests,
+    pinnedQuestId: pickDefaultPinnedQuestId(initialQuests) ?? DEFAULT_MAIN_QUEST_ID,
+    factionReputation: createInitialFactionReputation(),
+    codex: createInitialCodexState(),
+    characterSheetOpen: false,
+    questJournalOpen: false,
+    codexOpen: false,
+    codexTab: 'bestiary' as CodexTabId,
   };
 }
 
@@ -83,7 +146,13 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   ...getInitialUiState(),
 
   goToClassSelect: () => set({ screenPhase: 'class_select' }),
-  returnToTitle: () => set({ screenPhase: 'title', activeNpcId: null, activePlateId: null }),
+  returnToTitle: () =>
+    set({
+      ...CLOSED_OVERLAY_MODALS,
+      screenPhase: 'title',
+      activeNpcId: null,
+      activePlateId: null,
+    }),
 
   startNewExpedition: (classId) => {
     const difficulty = get().difficulty;
@@ -98,6 +167,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
       activeSaveSlot: 'auto',
       lastSavedAt: Date.now(),
     });
+    get().recomputeHeroStats?.();
     saveExpeditionToSlot('auto', get(), runtimeState);
     get().pushToast(`${CHARACTER_CLASSES[classId].name} appareille au Havre de Ker-Ys.`, 'cyan');
   },
@@ -117,10 +187,57 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     set({ keyboardLayout: l });
   },
 
-  toggleLogbook: (open) => set((s) => ({ logbookOpen: open ?? !s.logbookOpen })),
-  toggleSettings: (open) => set((s) => ({ settingsOpen: open ?? !s.settingsOpen })),
-  toggleWorldMap: (open) => set((s) => ({ worldMapOpen: open ?? !s.worldMapOpen })),
-  toggleBountyBoard: (open) => set((s) => ({ bountyBoardOpen: open ?? !s.bountyBoardOpen })),
+  toggleLogbook: (open) =>
+    set((s) => {
+      const next = open ?? !s.logbookOpen;
+      return next ? { ...CLOSED_OVERLAY_MODALS, logbookOpen: true } : { logbookOpen: false };
+    }),
+
+  toggleSettings: (open) =>
+    set((s) => {
+      const next = open ?? !s.settingsOpen;
+      return next ? { ...CLOSED_OVERLAY_MODALS, settingsOpen: true } : { settingsOpen: false };
+    }),
+
+  toggleWorldMap: (open) =>
+    set((s) => {
+      const next = open ?? !s.worldMapOpen;
+      return next ? { ...CLOSED_OVERLAY_MODALS, worldMapOpen: true } : { worldMapOpen: false };
+    }),
+
+  toggleBountyBoard: (open) =>
+    set((s) => {
+      const next = open ?? !s.bountyBoardOpen;
+      return next
+        ? { ...CLOSED_OVERLAY_MODALS, bountyBoardOpen: true }
+        : { bountyBoardOpen: false };
+    }),
+
+  toggleCharacterSheet: (open) =>
+    set((s) => {
+      const next = open ?? !s.characterSheetOpen;
+      return next
+        ? { ...CLOSED_OVERLAY_MODALS, characterSheetOpen: true }
+        : { characterSheetOpen: false };
+    }),
+
+  toggleQuestJournal: (open) =>
+    set((s) => {
+      const next = open ?? !s.questJournalOpen;
+      return next
+        ? { ...CLOSED_OVERLAY_MODALS, questJournalOpen: true }
+        : { questJournalOpen: false };
+    }),
+
+  toggleCodex: (open, tab) =>
+    set((s) => {
+      const next = open ?? !s.codexOpen;
+      const nextTab = tab ?? s.codexTab;
+      return next
+        ? { ...CLOSED_OVERLAY_MODALS, codexOpen: true, codexTab: nextTab }
+        : { codexOpen: false, ...(tab ? { codexTab: tab } : {}) };
+    }),
+
   toggleAudioMuted: () => set((s) => ({ audioMuted: !s.audioMuted })),
   setMusicVolume: (volume) => set({ musicVolume: Math.max(0, Math.min(1, volume)) }),
   setSfxVolume: (volume) => set({ sfxVolume: Math.max(0, Math.min(1, volume)) }),
@@ -192,7 +309,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     }
     set({ lastSavedAt: res.data.savedAt, activeSaveSlot: targetSlot });
     get().pushToast(
-      `Sauvegarde importée dans ${SAVE_SLOT_LABELS[targetSlot]} (Rang ${res.data.rank}).`,
+      `Sauvegarde importée dans ${SAVE_SLOT_LABELS[targetSlot]} (Niv. ${res.data.level}).`,
       'cyan'
     );
     return { ok: true };
@@ -220,10 +337,13 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     resetRuntimeAtmosphere(data.worldTimeHours, data.weatherId, false);
 
     set({
+      ...CLOSED_OVERLAY_MODALS,
       ...data,
       screenPhase: 'playing',
       activePlateId: null,
       activeNpcId: null,
+      activeMerchantId: null,
+      sanctuaryCraftSource: null,
       targetWeatherId: data.weatherId,
       weatherBlend: 1,
       weatherTimer: 90,
@@ -232,6 +352,38 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
       lightningFlash: 0,
       roastDuel: createInitialRoastDuel(),
       battle: createInitialBattleState(),
+      // Deep-copy Phase 2 V22 structures cleanly
+      allocatedAttributes: { ...data.allocatedAttributes },
+      unlockedTalents: [...data.unlockedTalents],
+      ownedEquipmentIds: [...data.ownedEquipmentIds],
+      equippedGear: { ...data.equippedGear },
+      gearForgeLevels: { ...data.gearForgeLevels },
+      weaponRunes: { ...data.weaponRunes },
+      activeMealBuff: data.activeMealBuff
+        ? {
+            ...data.activeMealBuff,
+            attributeBonuses: { ...data.activeMealBuff.attributeBonuses },
+            afflictionResist: [...data.activeMealBuff.afflictionResist],
+          }
+        : null,
+      tacticalAlchemyStock: { ...data.tacticalAlchemyStock },
+      quests: Object.fromEntries(
+        Object.entries(data.quests).map(([k, v]) => [
+          k,
+          { ...v, stepProgress: { ...v.stepProgress } },
+        ])
+      ),
+      factionReputation: { ...data.factionReputation },
+      codex: {
+        discoveredBestiaryIds: [...data.codex.discoveredBestiaryIds],
+        defeatedCounts: { ...data.codex.defeatedCounts },
+        discoveredHerbIds: [...data.codex.discoveredHerbIds],
+        discoveredLoreIds: [...data.codex.discoveredLoreIds],
+        discoveredNpcIds: [...data.codex.discoveredNpcIds],
+        discoveredNpcClues: Object.fromEntries(
+          Object.entries(data.codex.discoveredNpcClues).map(([k, v]) => [k, [...v]])
+        ),
+      },
       // Preserve full unbankedHold cargo on load (fixes V20 cargo wipe bug)
       unbankedHold: {
         essenceYs: data.unbankedHold.essenceYs,
@@ -249,6 +401,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
       activeSaveSlot: resolvedSlot,
       lastSavedAt: data.savedAt,
     });
+    get().recomputeHeroStats?.();
     return true;
   },
 
@@ -263,6 +416,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
       lastSavedAt: latest?.savedAt ?? null,
       activeSaveSlot: latest?.slotId ?? 'auto',
     });
+    get().recomputeHeroStats?.();
   },
 
   resetSlice: () => {
@@ -270,5 +424,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     resetRuntimeAtmosphere(DEFAULT_START_HOUR, 'crachin', false);
     runtimeState.atmosphere.timeScale = 1;
     set(getInitialFreshState(get().classId, get().difficulty));
+    get().recomputeHeroStats?.();
   },
 });

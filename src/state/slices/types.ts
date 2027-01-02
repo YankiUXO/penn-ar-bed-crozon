@@ -6,12 +6,27 @@ import {
 } from '../../config/atmosphere';
 import type { BountyId } from '../../config/bounties';
 import type { ClassId } from '../../config/classes';
+import type { CodexState } from '../../config/codex';
+import type { CombatDomainId, HeroAttributes } from '../../config/combatSnapshot';
 import {
   type ConsumableId,
   type ConsumableInventory,
   LANTERN_HEAL_MAX_CHARGES,
 } from '../../config/consumables';
+import type {
+  ActiveMealBuff,
+  BretonMealId,
+  InnRestOptionId,
+} from '../../config/cooking';
 import type { DifficultyId } from '../../config/difficulty';
+import type {
+  ComputedEquipmentBonuses,
+  EquipmentSlot,
+  EquippedGearState,
+  GearForgeLevelMap,
+  MerchantId,
+  WeaponRuneMap,
+} from '../../config/equipment';
 import {
   ESSENCE_YS_MAX,
   FORAGE_MATERIAL_IDS,
@@ -21,18 +36,31 @@ import {
   createEmptyMaterialInventory,
 } from '../../config/foraging';
 import type {
+  AlchemyTacticalItemId,
   BrewRecipeId,
   CraftCost,
   WeaponUpgradeTier,
 } from '../../config/forging';
+import type {
+  HeroCombatSnapshotInputs,
+  HeroDerivedStats,
+} from '../../config/heroDerivedStats';
 import type {
   BanterBatchResultPayload,
   ExpeditionSummarySnapshot,
   NpcRuntimeState,
   RoastDuelState,
 } from '../../config/npcProfiles';
+import type { HeroAttributeId } from '../../config/progression';
+import type {
+  FactionId,
+  FactionReputationState,
+  QuestMap,
+  QuestObjectiveMarker,
+} from '../../config/quests';
 import type { AfflictionId, RelicId } from '../../config/relics';
 import type { HiddenCoveId, SeaSalvageId } from '../../config/seaEvents';
+import type { CanUnlockTalentResult } from '../../config/talentTrees';
 import {
   type AnchorId,
   type EncounterSiteId,
@@ -53,6 +81,9 @@ export type { KeyboardLayout };
 export type SaveSlotId = 'auto' | 'slot-1' | 'slot-2' | 'slot-3';
 export type ScreenPhase = 'title' | 'class_select' | 'opening_pan' | 'playing';
 export type TutorialId = 'movement' | 'interact' | 'cidre' | 'boat' | 'combat_defense';
+export type SanctuaryCraftSource = 'katell' | 'tavern' | 'ronan' | 'erwan' | 'corentin';
+export type SanctuaryCraftTab = 'inn' | 'alchemy' | 'forge' | 'shipyard';
+export type CodexTabId = 'bestiary' | 'herbarium' | 'lore' | 'npcs';
 export type OverworldSpellKind = 'ronces' | 'granit' | 'brume' | 'chant';
 export type GameMode = 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT' | 'SCENE_25D' | 'BATTLE_25D';
 export type VeilTier = 'crachin' | 'grain' | 'glas';
@@ -746,6 +777,12 @@ export interface HeroSlice {
   maxStamina: number;
   xp: number;
   rank: number;
+  level: number;
+  ngPlusUnlocked: boolean;
+  statPoints: number;
+  talentPoints: number;
+  allocatedAttributes: HeroAttributes;
+  unlockedTalents: string[];
   spellReadyRatio: number;
   inventory: string[];
   relics: RelicId[];
@@ -762,7 +799,28 @@ export interface HeroSlice {
   grantXp: (
     amount: number,
     sourceLabel?: string
-  ) => { rankedUp: boolean; prevRank: number; nextRank: number };
+  ) => {
+    rankedUp: boolean;
+    prevRank: number;
+    nextRank: number;
+    leveledUp: boolean;
+    prevLevel: number;
+    nextLevel: number;
+    statPointsGained: number;
+    talentPointsGained: number;
+  };
+  allocateAttribute: (attr: HeroAttributeId, amount?: number) => boolean;
+  unlockTalent: (talentId: string) => CanUnlockTalentResult;
+  respecBuildAtInn: (options?: { free?: boolean }) => {
+    ok: boolean;
+    costEcus: number;
+    refundedStatPoints: number;
+    refundedTalentPoints: number;
+    reason?: 'nothing_to_respec' | 'insufficient_ecus';
+  };
+  recomputeHeroStats: () => HeroDerivedStats;
+  getDerivedHeroStats: () => HeroDerivedStats;
+  getHeroCombatSnapshotInputs: () => HeroCombatSnapshotInputs;
   damagePlayer: (amount: number) => void;
   healPlayer: (amount: number) => void;
   grantItem: (itemName: string) => void;
@@ -788,7 +846,16 @@ export interface EconomySlice {
   expeditionCycle: number;
   lastExpeditionSummary: ExpeditionSummarySnapshot | null;
   sanctuaryCraftOpen: boolean;
-  sanctuaryCraftSource: 'katell' | 'tavern' | 'ronan' | null;
+  sanctuaryCraftSource: SanctuaryCraftSource | null;
+  sanctuaryCraftTab: SanctuaryCraftTab;
+  ownedEquipmentIds: string[];
+  equippedGear: EquippedGearState;
+  gearForgeLevels: GearForgeLevelMap;
+  weaponRunes: WeaponRuneMap;
+  activeMealBuff: ActiveMealBuff | null;
+  tacticalAlchemyStock: Partial<Record<AlchemyTacticalItemId, number>>;
+  inventoryShopOpen: boolean;
+  activeMerchantId: MerchantId | null;
 
   addToUnbankedHold: (payload: {
     essenceYs?: number;
@@ -800,13 +867,31 @@ export interface EconomySlice {
   getHavreUpgradeCost: (id: HavreUpgradeId) => CraftCost;
   purchaseHavreUpgrade: (id: HavreUpgradeId) => boolean;
   harvestForageNode: (nodeId: string) => boolean;
-  openSanctuaryCraft: (source: 'katell' | 'tavern' | 'ronan') => void;
+  openSanctuaryCraft: (source: SanctuaryCraftSource, tab?: SanctuaryCraftTab) => void;
   closeSanctuaryCraft: () => void;
   brewConsumable: (recipeId: BrewRecipeId) => boolean;
   forgeWeaponUpgrade: () => boolean;
   useExplorationCidre: () => boolean;
   consumeBattleItem: (id: ConsumableId) => boolean;
   restAtSanctuary: (source: 'katell' | 'tavern' | 'ronan') => void;
+  addEcus: (amount: number, sourceLabel?: string) => number;
+  spendEcus: (amount: number) => boolean;
+  grantEquipment: (equipmentId: string, autoEquipIfEmpty?: boolean) => boolean;
+  equipItem: (equipmentId: string, slot: EquipmentSlot) => boolean;
+  unequipSlot: (slot: EquipmentSlot) => boolean;
+  buyMerchantEquipment: (merchantId: MerchantId, equipmentId: string) => boolean;
+  sellMerchantEquipment: (merchantId: MerchantId, equipmentId: string) => number;
+  buyMerchantConsumable: (merchantId: MerchantId, consumableId: ConsumableId) => boolean;
+  forgeEquippedGear: (slot: 'weapon' | 'armor') => boolean;
+  engraveWeaponRune: (domainId: CombatDomainId, merchantId?: MerchantId) => boolean;
+  craftAlchemyRecipe: (recipeId: string) => boolean;
+  orderOrCookMeal: (mealId: BretonMealId, mode: 'buy' | 'cook') => boolean;
+  restAtInn: (optionId: InnRestOptionId) => boolean;
+  tickMealBuffAfterCombat: () => void;
+  tickMealBuffByHours: (elapsedHours: number) => void;
+  getComputedEquipmentBonuses: () => ComputedEquipmentBonuses;
+  openInventoryShop: (merchantId?: MerchantId | null) => void;
+  closeInventoryShop: () => void;
 }
 
 export interface QuestSlice {
@@ -816,6 +901,10 @@ export interface QuestSlice {
   logbook: LogbookEntry[];
   seenTutorials: TutorialId[];
   activeTutorialId: TutorialId | null;
+  quests: QuestMap;
+  pinnedQuestId: string | null;
+  factionReputation: FactionReputationState;
+  codex: CodexState;
 
   acceptBounty: (id: BountyId) => void;
   acceptAllBounties: () => void;
@@ -823,6 +912,25 @@ export interface QuestSlice {
   triggerTutorial: (id: TutorialId) => void;
   markTutorialSeen: (id: TutorialId) => void;
   dismissActiveTutorial: () => void;
+  unlockQuest: (questId: string) => void;
+  startQuest: (questId: string) => boolean;
+  advanceQuestStep: (
+    questId: string,
+    stepId?: string,
+    amount?: number
+  ) => {
+    updated: boolean;
+    completed: boolean;
+  };
+  completeQuest: (questId: string) => boolean;
+  failQuest: (questId: string) => boolean;
+  pinQuest: (questId: string | null) => void;
+  getPinnedObjective: () => QuestObjectiveMarker | null;
+  adjustReputation: (deltas: Partial<Record<FactionId, number>>) => void;
+  recordCodexBestiary: (enemyId: string, defeatedDelta?: number) => void;
+  recordCodexHerb: (herbId: string) => void;
+  recordCodexLore: (loreId: string) => void;
+  recordCodexNpcClue: (npcId: NpcId, clueId?: string) => void;
 }
 
 export interface RoastSlice {
@@ -904,6 +1012,10 @@ export interface UiSlice {
   settingsOpen: boolean;
   worldMapOpen: boolean;
   bountyBoardOpen: boolean;
+  characterSheetOpen: boolean;
+  questJournalOpen: boolean;
+  codexOpen: boolean;
+  codexTab: CodexTabId;
   toasts: ToastItem[];
   audioMuted: boolean;
   graphicsQuality: GraphicsQuality;
@@ -925,6 +1037,9 @@ export interface UiSlice {
   toggleSettings: (open?: boolean) => void;
   toggleWorldMap: (open?: boolean) => void;
   toggleBountyBoard: (open?: boolean) => void;
+  toggleCharacterSheet: (open?: boolean) => void;
+  toggleQuestJournal: (open?: boolean) => void;
+  toggleCodex: (open?: boolean, tab?: CodexTabId) => void;
   toggleAudioMuted: () => void;
   setMusicVolume: (volume: number) => void;
   setSfxVolume: (volume: number) => void;
