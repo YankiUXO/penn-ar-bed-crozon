@@ -23,12 +23,18 @@ import {
   synthSwing,
 } from './sfxCombat';
 import {
+  synthCoins,
   synthConsumableUse,
+  synthCookMeal,
   synthCrowdReaction,
+  synthEquipGear,
   synthExtractionChime,
+  synthLevelUp,
   synthPageTurn,
+  synthQuestUpdate,
   synthRankUpFanfare,
   synthRoastImpact,
+  synthTalentUnlock,
   synthUiClick,
   synthWaysidePurified,
 } from './sfxUiRoast';
@@ -96,6 +102,12 @@ export type SfxKey =
   | 'crowd_reaction'
   | 'crowd_reaction:cheer'
   | 'crowd_reaction:groan'
+  | 'level_up'
+  | 'talent_unlock'
+  | 'coins'
+  | 'equip_gear'
+  | 'cook_meal'
+  | 'quest_update'
   | (string & {});
 
 export interface SfxSampleOptions {
@@ -426,5 +438,37 @@ export class SfxLibrary {
   public playCrowdReaction(kind: 'cheer' | 'groan'): void {
     if (this.tryPlaySample([`crowd_reaction:${kind}`, 'crowd_reaction'])) return;
     synthCrowdReaction(this.bus, kind);
+  }
+
+  // ---- Phase 2 RPG Progression, Economy, Equipment, Cooking & Quest SFX ---
+
+  public playLevelUp(): void {
+    if (this.tryPlaySample(['level_up'])) return;
+    synthLevelUp(this.bus);
+  }
+
+  public playTalentUnlock(): void {
+    if (this.tryPlaySample(['talent_unlock'])) return;
+    synthTalentUnlock(this.bus);
+  }
+
+  public playCoins(): void {
+    if (this.tryPlaySample(['coins'])) return;
+    synthCoins(this.bus);
+  }
+
+  public playEquipGear(): void {
+    if (this.tryPlaySample(['equip_gear'])) return;
+    synthEquipGear(this.bus);
+  }
+
+  public playCookMeal(): void {
+    if (this.tryPlaySample(['cook_meal'])) return;
+    synthCookMeal(this.bus);
+  }
+
+  public playQuestUpdate(): void {
+    if (this.tryPlaySample(['quest_update'])) return;
+    synthQuestUpdate(this.bus);
   }
 }

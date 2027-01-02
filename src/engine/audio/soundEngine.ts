@@ -292,6 +292,30 @@ class SoundEngine {
     this.sfx.playCrowdReaction(kind);
   }
 
+  public playLevelUp(): void {
+    this.sfx.playLevelUp();
+  }
+
+  public playTalentUnlock(): void {
+    this.sfx.playTalentUnlock();
+  }
+
+  public playCoins(): void {
+    this.sfx.playCoins();
+  }
+
+  public playEquipGear(): void {
+    this.sfx.playEquipGear();
+  }
+
+  public playCookMeal(): void {
+    this.sfx.playCookMeal();
+  }
+
+  public playQuestUpdate(): void {
+    this.sfx.playQuestUpdate();
+  }
+
   public registerSfxSample(key: SfxKey, url: string, options?: SfxSampleOptions): void {
     this.sfx.registerSampleOverride(key, url, options);
   }
