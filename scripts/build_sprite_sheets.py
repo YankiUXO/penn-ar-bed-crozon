@@ -569,20 +569,451 @@ def build_boat_sheet(spec: dict[str, Any], raw_dir: Path, qa_dir: Path | None) -
     return {"id": "boat", "bytes": sz_bytes, "quality": used_q, "scale": round(uniform_scale, 4), "waterline_y": waterline_y}
 
 
+# ============================================================================
+# PHASE 1.3 — MULTI-FRAME 4x3 COMBAT CHARACTER SHEET UPGRADER (1024x768 RGBA)
+# Pixel-accurate bottom-center torso pivot alignment across all 4 hero classes
+# + Crozon/Pen-Hir enemies + Boss Sonneur, preserving 100% manifest.json
+# backwards compatibility (all 6 original `poses` keys + new frames + `sequences`).
+# ============================================================================
+
+COMBAT_SHEET_MAX_BYTES = 140 * 1024
+COMBAT_FOOT_Y = CELL_H - HERO_FOOT_MARGIN  # y = 246 -> normalized pivot [0.5, 0.96094]
+
+COMBAT_CHARACTER_SPECS: list[dict[str, Any]] = [
+    {"id": "garde-menhir", "is_hero": True, "rim_rgb": (104, 242, 234), "accent_rgb": (244, 198, 96)},
+    {"id": "passeur-ecume", "is_hero": True, "rim_rgb": (108, 228, 248), "accent_rgb": (236, 248, 255)},
+    {"id": "barde-tisseur", "is_hero": True, "rim_rgb": (248, 206, 98), "accent_rgb": (146, 246, 224)},
+    {"id": "ombrier-yeun", "is_hero": True, "rim_rgb": (94, 247, 190), "accent_rgb": (146, 114, 252)},
+    {"id": "garde_cairn", "is_hero": False, "rim_rgb": (222, 178, 94), "accent_rgb": (94, 240, 232)},
+    {"id": "hurleur_voile", "is_hero": False, "rim_rgb": (96, 242, 234), "accent_rgb": (152, 110, 250)},
+    {"id": "lame_brume", "is_hero": False, "rim_rgb": (82, 214, 244), "accent_rgb": (232, 248, 255)},
+    {"id": "boss_sonneur_ys", "is_hero": False, "rim_rgb": (92, 244, 236), "accent_rgb": (248, 194, 82)},
+]
+
+
+def _warp_cell_rows(
+    cell: Image.Image,
+    foot_y: int,
+    dx_top: float = 0.0,
+    dy_top: float = 0.0,
+    scale_x_top: float = 1.0,
+    pin_frac: float = 0.18,
+) -> Image.Image:
+    """
+    Smoothly deform a bottom-anchored 256x256 character cell with feet strictly locked
+    at `foot_y`, applying subtle breathing lift, forward lunge shear, or crouch coil
+    using bilinear sampling so Franco-Belgian ink outlines remain razor-sharp.
+    """
+    src = np.array(cell, dtype=np.float32)
+    h, w, _ = src.shape
+    cx = w * 0.5
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+    # Normalized height from planted feet (0 at feet -> 1 near top of cell)
+    span = max(32.0, float(foot_y - 12))
+    t = np.clip((float(foot_y) - yy) / span, 0.0, 1.0)
+    # Keep ankle/boot base pinned stationary for t <= pin_frac
+    u = np.clip((t - pin_frac) / max(0.05, 1.0 - pin_frac), 0.0, 1.0)
+    ease = u * u * (3.0 - 2.0 * u)
+
+    sx_factor = 1.0 + (scale_x_top - 1.0) * ease
+    src_x = cx + (xx - cx - dx_top * ease) / np.maximum(0.5, sx_factor)
+    src_y = yy - dy_top * ease
+
+    # Vectorized bilinear sample
+    x0 = np.floor(src_x).astype(np.int32)
+    y0 = np.floor(src_y).astype(np.int32)
+    fx = src_x - x0
+    fy = src_y - y0
+
+    valid = (x0 >= 0) & (x0 < w - 1) & (y0 >= 0) & (y0 < h - 1)
+    x0c = np.clip(x0, 0, w - 2)
+    y0c = np.clip(y0, 0, h - 2)
+
+    c00 = src[y0c, x0c]
+    c10 = src[y0c, x0c + 1]
+    c01 = src[y0c + 1, x0c]
+    c11 = src[y0c + 1, x0c + 1]
+
+    # Premultiply alpha for clean halo-free interpolation
+    def premult(c: np.ndarray) -> np.ndarray:
+        a = c[..., 3:4] / 255.0
+        return np.concatenate([c[..., :3] * a, c[..., 3:4]], axis=-1)
+
+    p00, p10, p01, p11 = premult(c00), premult(c10), premult(c01), premult(c11)
+    wx = fx[..., None]
+    wy = fy[..., None]
+    interp = (
+        p00 * (1.0 - wx) * (1.0 - wy)
+        + p10 * wx * (1.0 - wy)
+        + p01 * (1.0 - wx) * wy
+        + p11 * wx * wy
+    )
+    out = np.zeros_like(src)
+    alpha = interp[..., 3]
+    mask = valid & (alpha > 1.0)
+    a_safe = np.maximum(alpha[mask, None] / 255.0, 1e-4)
+    out[mask, :3] = np.clip(interp[mask, :3] / a_safe, 0.0, 255.0)
+    out[mask, 3] = np.clip(alpha[mask], 0.0, 255.0)
+    out[out[..., 3] < 10.0, 3] = 0.0
+    return Image.fromarray(out.astype(np.uint8), mode="RGBA")
+
+
+def _add_silhouette_rim_glow(
+    cell: Image.Image,
+    rim_rgb: tuple[int, int, int],
+    strength: float = 0.65,
+    upper_only: bool = True,
+) -> Image.Image:
+    """Paint a clean 2-3px Franco-Belgian runic/kinetic rim highlight along opaque edges."""
+    arr = np.array(cell, dtype=np.uint8)
+    alpha = arr[..., 3] > 32
+    if not np.any(alpha):
+        return cell
+    h, w = alpha.shape
+    pad = np.pad(alpha, 2, mode="constant", constant_values=False)
+    # Interior boundary pixels adjacent to transparency
+    eroded = (
+        pad[2:-2, 2:-2]
+        & pad[:-4, 2:-2]
+        & pad[4:, 2:-2]
+        & pad[2:-2, :-4]
+        & pad[2:-2, 4:]
+    )
+    edge = alpha & (~eroded)
+    if upper_only:
+        yy = np.arange(h)[:, None]
+        edge = edge & (yy < int(h * 0.78))
+    out = arr.astype(np.float32)
+    rim = np.array(rim_rgb, dtype=np.float32)
+    out[edge, :3] = out[edge, :3] * (1.0 - strength) + rim * strength
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), mode="RGBA")
+
+
+def _add_kinetic_ink_streaks(
+    cell: Image.Image,
+    facing_dir: int,
+    accent_rgb: tuple[int, int, int],
+    front_smear: bool = False,
+) -> Image.Image:
+    """
+    Subtly enhance dash_in / strike_2 cells with a clean, soft directional ink-echo
+    motion ghost behind the silhouette (zero jagged aliased lines).
+    """
+    arr = np.array(cell, dtype=np.float32)
+    h, w, _ = arr.shape
+    shift = -facing_dir * (8 if not front_smear else 6)
+    ghost = np.zeros_like(arr)
+    if shift < 0:
+        ghost[:, : w + shift] = arr[:, -shift:]
+    elif shift > 0:
+        ghost[:, shift:] = arr[:, : w - shift]
+    else:
+        return cell
+
+    # Fade ghost toward upper torso/weapon only (feet stay grounded) and tint softly
+    yy = np.linspace(1.0, 0.0, h, dtype=np.float32)[:, None]
+    upper_mask = np.clip((yy - 0.16) / 0.68, 0.0, 1.0)
+    ghost_a = (ghost[..., 3] / 255.0) * upper_mask * (0.24 if not front_smear else 0.20)
+    tint = np.array(accent_rgb, dtype=np.float32)
+    ghost_rgb = ghost[..., :3] * 0.45 + tint * 0.55
+
+    # Composite ghost strictly BEHIND original crisp character pixels
+    orig_a = arr[..., 3] / 255.0
+    out_a = orig_a + ghost_a * (1.0 - orig_a)
+    safe_a = np.maximum(out_a, 1e-4)
+    out_rgb = (arr[..., :3] * orig_a[..., None] + ghost_rgb * (ghost_a * (1.0 - orig_a))[..., None]) / safe_a[..., None]
+
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    out[..., :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(out_a * 255.0, 0, 255).astype(np.uint8)
+    out[out[..., 3] < 12, 3] = 0
+    return Image.fromarray(out, mode="RGBA")
+
+
+def _place_aligned_combat_cell(
+    cut: Image.Image,
+    uniform_scale: float,
+    foot_y_target: int,
+) -> Image.Image:
+    nw = max(8, int(round(cut.width * uniform_scale)))
+    nh = max(8, int(round(cut.height * uniform_scale)))
+    # Keep within safe margins if a wide lunge weapon spans full width
+    if nw > CELL_W - 8:
+        r = (CELL_W - 8) / float(nw)
+        nw, nh = max(8, int(round(nw * r))), max(8, int(round(nh * r)))
+    if nh > foot_y_target - 4:
+        r = (foot_y_target - 4) / float(nh)
+        nw, nh = max(8, int(round(nw * r))), max(8, int(round(nh * r)))
+
+    resized = cut.resize((nw, nh), Image.Resampling.LANCZOS)
+    r_cx = find_torso_cx(resized)
+    r_bot = find_bottom_pixel(resized)
+    ox = int(round((CELL_W * 0.5) - r_cx))
+    oy = foot_y_target - r_bot
+
+    r_alpha = np.array(resized, dtype=np.uint8)[..., 3] > 20
+    rys, rxs = np.nonzero(r_alpha)
+    if len(rxs):
+        if ox + int(rxs.min()) < 3:
+            ox = 3 - int(rxs.min())
+        if ox + int(rxs.max()) > CELL_W - 4:
+            ox = (CELL_W - 4) - int(rxs.max())
+        if oy + int(rys.min()) < 3:
+            oy = 3 - int(rys.min())
+        if oy + int(rys.max()) > CELL_H - 3:
+            oy = (CELL_H - 3) - int(rys.max())
+
+    canvas = Image.new("RGBA", (CELL_W, CELL_H), (0, 0, 0, 0))
+    canvas.paste(resized, (ox, oy), resized)
+    return canvas
+
+
+def build_combat_sheet(spec: dict[str, Any], qa_dir: Path | None = None) -> dict[str, Any]:
+    """
+    Upgrade a character's combat_sheet.webp to a 4x3 (1024x768) multi-frame sheet with
+    pixel-accurate bottom-center torso pivot alignment and backwards-compatible manifest.json.
+    Idempotent: always extracts canonical poses from manifest.json UV rects first.
+    """
+    char_id = spec["id"]
+    is_hero = bool(spec["is_hero"])
+    char_dir = PUBLIC_DIR / "characters" / char_id
+    sheet_path = char_dir / "combat_sheet.webp"
+    manifest_path = char_dir / "manifest.json"
+    assert sheet_path.exists() and manifest_path.exists(), f"Missing combat sheet/manifest for {char_id}"
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    src_sheet = Image.open(sheet_path).convert("RGBA")
+    sw, sh = src_sheet.size
+    facing = str(manifest.get("facing", "right" if is_hero else "left"))
+    facing_dir = 1 if facing == "right" else -1
+
+    canonical_keys = (
+        ["idle", "windup", "strike", "parry", "dodge", "hurt"]
+        if is_hero
+        else ["idle", "windup", "strike", "hurt", "stagger", "death"]
+    )
+
+    cutouts: dict[str, Image.Image] = {}
+    torso_cxs: list[float] = []
+    heights: list[int] = []
+    for key in canonical_keys:
+        pose_entry = manifest["poses"].get(key) or manifest["poses"]["idle"]
+        u, v, uw, vh = pose_entry["uv"]
+        x0 = max(0, int(round(u * sw)))
+        y0 = max(0, int(round(v * sh)))
+        x1 = min(sw, int(round((u + uw) * sw)))
+        y1 = min(sh, int(round((v + vh) * sh)))
+        crop = src_sheet.crop((x0, y0, x1, y1))
+        cut = trim_cutout(crop, pad=2, alpha_thresh=18)
+        cutouts[key] = cut
+        torso_cxs.append(find_torso_cx(cut))
+        heights.append(find_bottom_pixel(cut) - find_top_pixel(cut) + 1)
+
+    # Uniform scale anchored on the tallest standing poses (exclude enemy prone death pose from shrinking scale)
+    scale_keys = canonical_keys if is_hero else canonical_keys[:-1]
+    max_h = max(find_bottom_pixel(cutouts[k]) - find_top_pixel(cutouts[k]) + 1 for k in scale_keys)
+    max_w = max(cutouts[k].width for k in canonical_keys)
+    usable_h = COMBAT_FOOT_Y - HERO_TOP_MARGIN
+    usable_w = CELL_W - HERO_SIDE_MARGIN * 2
+    uniform_scale = min(usable_h / float(max(1, max_h)), usable_w / float(max(1, max_w)), 1.04)
+
+    aligned: dict[str, Image.Image] = {
+        k: _place_aligned_combat_cell(cutouts[k], uniform_scale, COMBAT_FOOT_Y)
+        for k in canonical_keys
+    }
+
+    rim_rgb: tuple[int, int, int] = spec["rim_rgb"]
+    accent_rgb: tuple[int, int, int] = spec["accent_rgb"]
+
+    # Synthesize 6 clean complementary multi-frame animation poses from aligned canonical cells
+    idle_b = _warp_cell_rows(aligned["idle"], COMBAT_FOOT_Y, dx_top=-2.0 * facing_dir, dy_top=-3.5, scale_x_top=1.018)
+    dash_src = aligned["windup"]
+    dash_in = _warp_cell_rows(dash_src, COMBAT_FOOT_Y, dx_top=16.0 * facing_dir, dy_top=5.0, scale_x_top=1.03)
+    dash_in = _add_kinetic_ink_streaks(dash_in, facing_dir, accent_rgb, front_smear=False)
+
+    strike_2 = _warp_cell_rows(aligned["strike"], COMBAT_FOOT_Y, dx_top=9.5 * facing_dir, dy_top=3.5, scale_x_top=1.02)
+    strike_2 = _add_kinetic_ink_streaks(strike_2, facing_dir, rim_rgb, front_smear=True)
+
+    cast_channel = _warp_cell_rows(aligned["windup"], COMBAT_FOOT_Y, dx_top=-3.0 * facing_dir, dy_top=-5.0, scale_x_top=0.99)
+    cast_channel = _add_silhouette_rim_glow(cast_channel, rim_rgb, strength=0.62, upper_only=True)
+
+    cast_release_src = aligned["parry"] if is_hero else aligned["strike"]
+    cast_release = _warp_cell_rows(cast_release_src, COMBAT_FOOT_Y, dx_top=7.0 * facing_dir, dy_top=-2.5, scale_x_top=1.025)
+    cast_release = _add_silhouette_rim_glow(cast_release, accent_rgb, strength=0.68, upper_only=True)
+
+    if is_hero:
+        posture_shift = _warp_cell_rows(aligned["parry"], COMBAT_FOOT_Y, dx_top=-2.0 * facing_dir, dy_top=-4.0, scale_x_top=1.02)
+        posture_shift = _add_silhouette_rim_glow(posture_shift, accent_rgb, strength=0.72, upper_only=False)
+        grid_cells: list[tuple[str, Image.Image]] = [
+            # Row 0
+            ("idle", aligned["idle"]),
+            ("idle_b", idle_b),
+            ("dash_in", dash_in),
+            ("cast_channel", cast_channel),
+            # Row 1
+            ("windup", aligned["windup"]),
+            ("strike", aligned["strike"]),
+            ("strike_2", strike_2),
+            ("cast_release", cast_release),
+            # Row 2
+            ("parry", aligned["parry"]),
+            ("dodge", aligned["dodge"]),
+            ("hurt", aligned["hurt"]),
+            ("posture_shift", posture_shift),
+        ]
+        sequences = {
+            "idle_breath": {"frames": ["idle", "idle_b"], "fps": 2.4, "loop": True},
+            "dash_in": {"frames": ["dash_in", "windup"], "fps": 9.0, "loop": False},
+            "windup": {"frames": ["windup"], "fps": 6.0, "loop": False},
+            "strike_1": {"frames": ["windup", "strike", "strike_2"], "fps": 12.0, "loop": False},
+            "strike_2": {"frames": ["strike", "strike_2"], "fps": 13.0, "loop": False},
+            "cast_channel": {"frames": ["cast_channel", "windup"], "fps": 4.5, "loop": True},
+            "cast_release": {"frames": ["cast_release", "strike"], "fps": 10.0, "loop": False},
+            "parry_block": {"frames": ["parry"], "fps": 8.0, "loop": False},
+            "dodge_ghost": {"frames": ["dodge"], "fps": 8.0, "loop": False},
+            "hurt_recoil": {"frames": ["hurt"], "fps": 8.0, "loop": False},
+            "stagger_loop": {"frames": ["hurt", "idle_b"], "fps": 3.5, "loop": True},
+            "defeat_dissolve": {"frames": ["hurt"], "fps": 4.0, "loop": False},
+            "posture_shift": {"frames": ["posture_shift", "idle"], "fps": 5.5, "loop": False},
+        }
+    else:
+        roar = _warp_cell_rows(aligned["windup"], COMBAT_FOOT_Y, dx_top=-4.0 * facing_dir, dy_top=-6.0, scale_x_top=1.04)
+        roar = _add_silhouette_rim_glow(roar, accent_rgb, strength=0.72, upper_only=True)
+        grid_cells = [
+            # Row 0
+            ("idle", aligned["idle"]),
+            ("idle_b", idle_b),
+            ("dash_in", dash_in),
+            ("cast_channel", cast_channel),
+            # Row 1
+            ("windup", aligned["windup"]),
+            ("strike", aligned["strike"]),
+            ("strike_2", strike_2),
+            ("cast_release", cast_release),
+            # Row 2
+            ("hurt", aligned["hurt"]),
+            ("stagger", aligned["stagger"]),
+            ("death", aligned["death"]),
+            ("roar", roar),
+        ]
+        sequences = {
+            "idle_breath": {"frames": ["idle", "idle_b"], "fps": 2.2, "loop": True},
+            "dash_in": {"frames": ["dash_in", "windup"], "fps": 9.0, "loop": False},
+            "windup": {"frames": ["windup", "roar"], "fps": 5.0, "loop": False},
+            "strike_1": {"frames": ["windup", "strike", "strike_2"], "fps": 12.0, "loop": False},
+            "strike_2": {"frames": ["strike", "strike_2"], "fps": 13.0, "loop": False},
+            "cast_channel": {"frames": ["cast_channel", "roar"], "fps": 4.5, "loop": True},
+            "cast_release": {"frames": ["cast_release", "strike"], "fps": 10.0, "loop": False},
+            "parry_block": {"frames": ["windup"], "fps": 6.0, "loop": False},
+            "dodge_ghost": {"frames": ["idle_b"], "fps": 6.0, "loop": False},
+            "hurt_recoil": {"frames": ["hurt"], "fps": 8.0, "loop": False},
+            "stagger_loop": {"frames": ["stagger", "hurt"], "fps": 3.5, "loop": True},
+            "defeat_dissolve": {"frames": ["death"], "fps": 4.0, "loop": False},
+            "posture_shift": {"frames": ["roar", "windup"], "fps": 5.0, "loop": False},
+        }
+
+    cols, rows = 4, 3
+    out_sheet = Image.new("RGBA", (CELL_W * cols, CELL_H * rows), (0, 0, 0, 0))
+    poses_meta: dict[str, Any] = {}
+    for idx, (pname, cell_im) in enumerate(grid_cells):
+        col = idx % cols
+        row = idx // cols
+        cell_arr = np.array(cell_im, dtype=np.uint8)
+        # Keep 1px perimeter alpha zeroed & apply per-cell edge bleed so neighbors never bleed
+        cell_arr[:1, :, 3] = 0
+        cell_arr[-1:, :, 3] = 0
+        cell_arr[:, :1, 3] = 0
+        cell_arr[:, -1:, 3] = 0
+        cell_arr = edge_bleed_rgba(cell_arr, passes=4, alpha_thresh=16)
+        out_sheet.paste(Image.fromarray(cell_arr, mode="RGBA"), (col * CELL_W, row * CELL_H))
+        poses_meta[pname] = {
+            "uv": [
+                round(col / float(cols), 5),
+                round(row / float(rows), 5),
+                round(1.0 / float(cols), 5),
+                round(1.0 / float(rows), 5),
+            ]
+        }
+
+    sz_bytes, used_q = save_webp_under_budget(
+        out_sheet,
+        sheet_path,
+        COMBAT_SHEET_MAX_BYTES,
+        qualities=((86, 90), (82, 86), (78, 82), (74, 78), (70, 74), (66, 70), (62, 66)),
+    )
+    assert sz_bytes <= COMBAT_SHEET_MAX_BYTES, (
+        f"{char_id} combat_sheet.webp exceeds {COMBAT_SHEET_MAX_BYTES} bytes ({sz_bytes} bytes)"
+    )
+
+    updated_manifest = {
+        "id": manifest.get("id", char_id),
+        "uvOrigin": "top-left",
+        "facing": facing,
+        "tokenSizeM": manifest.get("tokenSizeM", [1.6, 2.2]),
+        "combatSizeM": manifest.get("combatSizeM", [2.4, 3.2]),
+        "grid": [cols, rows],
+        "cellPx": [CELL_W, CELL_H],
+        "pivot": [0.5, round(COMBAT_FOOT_Y / float(CELL_H), 5)],
+        "poses": poses_meta,
+        "sequences": sequences,
+    }
+    manifest_path.write_text(
+        json.dumps(updated_manifest, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    if qa_dir is not None:
+        make_qa_preview(out_sheet, cols=cols, rows=rows, anchor_y=COMBAT_FOOT_Y, out_path=qa_dir / f"{char_id}_combat_qa.png")
+
+    vram_mb = (out_sheet.width * out_sheet.height * 4) / (1024 * 1024)
+    print(
+        f"  combat/{char_id:15s}: {out_sheet.width}x{out_sheet.height} "
+        f"{sz_bytes / 1024:6.1f} KB (q={used_q}, scale={uniform_scale:.3f}, "
+        f"frames={len(poses_meta)}, VRAM~{vram_mb:.1f} MB)"
+    )
+    return {
+        "id": char_id,
+        "bytes": sz_bytes,
+        "quality": used_q,
+        "frames": len(poses_meta),
+        "vram_mb": vram_mb,
+    }
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build BD overworld sprite sheets and Breton rowboat sheet")
+    parser = argparse.ArgumentParser(description="Build BD overworld, boat, and multi-frame combat sprite sheets")
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR, help="Directory containing raw generated sheets")
     parser.add_argument("--qa-dir", type=Path, default=None, help="Optional directory to save dark-checker QA previews")
+    parser.add_argument("--combat-only", action="store_true", help="Only upgrade multi-frame 4x3 combat sheets from public/characters/")
+    parser.add_argument("--overworld-only", action="store_true", help="Only build overworld hero & boat sheets from --raw-dir")
     args = parser.parse_args()
 
-    print("=== Building 4 Hero Overworld Sheets (1024x768 RGBA <= 140 KB) ===")
-    for spec in HERO_SPECS:
-        build_hero_sheet(spec, args.raw_dir, args.qa_dir)
+    run_overworld = args.overworld_only or (not args.combat_only and args.raw_dir.exists())
+    run_combat = args.combat_only or not args.overworld_only
 
-    print("\n=== Building Breton Rowboat Sheet (1024x512 RGBA <= 110 KB) ===")
-    build_boat_sheet(BOAT_SPEC, args.raw_dir, args.qa_dir)
-    print("\nAll 5 sprite sheets exported successfully!")
+    if run_overworld:
+        print("=== Building 4 Hero Overworld Sheets (1024x768 RGBA <= 140 KB) ===")
+        for spec in HERO_SPECS:
+            build_hero_sheet(spec, args.raw_dir, args.qa_dir)
+
+        print("\n=== Building Breton Rowboat Sheet (1024x512 RGBA <= 110 KB) ===")
+        build_boat_sheet(BOAT_SPEC, args.raw_dir, args.qa_dir)
+
+    if run_combat:
+        print("\n=== Upgrading 8 Multi-Frame Combat Sheets (4x3 1024x768 RGBA <= 140 KB) ===")
+        total_bytes = 0
+        total_vram = 0.0
+        for spec in COMBAT_CHARACTER_SPECS:
+            res = build_combat_sheet(spec, args.qa_dir)
+            total_bytes += int(res["bytes"])
+            total_vram += float(res["vram_mb"])
+        print(
+            f"\nAll {len(COMBAT_CHARACTER_SPECS)} combat sheets exported: "
+            f"{total_bytes / 1024:.1f} KB disk, {total_vram:.1f} MB combined VRAM (max ~12 MB active per battle)."
+        )
 
 
 if __name__ == "__main__":
     main()
+

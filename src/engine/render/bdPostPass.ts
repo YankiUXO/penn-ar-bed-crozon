@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // ============================================================================
-// PENN-AR-BED V2 — UNIFIED BD POST-PROCESSING PASS
+// PENN-AR-BED V2 — UNIFIED BD POST-PROCESSING PASS (Phase 1.3 Enhanced)
 // Runs ONCE over either Hd2dWorldScene OR Plate25dScene inside the same
 // WebGL2 renderer:
 //   - Main HDR RT with samples: 0 + DepthTexture (saves MSAA VRAM, enables DoF)
@@ -11,8 +11,22 @@ import * as THREE from 'three';
 //   - Exact piecewise linearToSrgb transfer (eliminates deep shadow banding)
 //   - Iron-slate shadow lift + protected warm amber & spectral cyan highlights
 //   - Subtle midtone paper grain (NO log-depth Sobel, NO crosshatch double-inking)
-//   - Veil-tier vignette, impact frame flash & 250ms ink-wash page-turn wipe
+//   - Veil-tier vignette + non-obscuring edge-only BD telegraph vignette
+//   - Tone-coded BD impact frames (gold / crimson / cyan / ink) with radial
+//     comic speed lines & subtle Ben-Day halftone burst accents
+//   - 250ms ink-wash page-turn wipe
 // ============================================================================
+
+export type BdImpactTone = 'gold' | 'crimson' | 'cyan' | 'ink';
+export type BdTelegraphTone = 'none' | 'gold' | 'crimson' | 'cyan';
+
+export interface BdBattlePostOverlay {
+  impactFlash?: number;
+  impactTone?: BdImpactTone;
+  telegraphTone?: BdTelegraphTone;
+  telegraphProgress?: number;
+  speedLines?: number;
+}
 
 export interface BdPostPassParams {
   veilPressure: number; // 0..100
@@ -23,7 +37,26 @@ export interface BdPostPassParams {
   dayTint?: [number, number, number];
   dofStrength?: number; // 0..1 (default 0)
   timeSec: number;
+  // Phase 1.3 optional BD combat post-FX overrides (also auto-read from activeScene.userData.bdPostBattle)
+  impactTone?: BdImpactTone;
+  telegraphTone?: BdTelegraphTone;
+  telegraphProgress?: number; // 0..1
+  speedLines?: number; // 0..1
 }
+
+const IMPACT_TONE_INDEX: Record<BdImpactTone, number> = {
+  gold: 0,
+  crimson: 1,
+  cyan: 2,
+  ink: 3,
+};
+
+const TELEGRAPH_TONE_INDEX: Record<BdTelegraphTone, number> = {
+  none: 0,
+  gold: 1,
+  crimson: 2,
+  cyan: 3,
+};
 
 const FULLSCREEN_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -101,8 +134,14 @@ const BD_POST_FRAGMENT = /* glsl */ `
   uniform float uVeil;
   uniform float uTransition;
   uniform float uImpactFlash;
+  uniform float uImpactTone;        // 0=gold, 1=crimson, 2=cyan, 3=ink
+  uniform float uTelegraphTone;     // 0=none, 1=gold, 2=crimson, 3=cyan
+  uniform float uTelegraphProgress; // 0..1
+  uniform float uSpeedLines;        // 0..1
   uniform vec3 uInkColor;
   uniform vec3 uGoldColor;
+  uniform vec3 uCyanColor;
+  uniform vec3 uCrimsonColor;
 
   varying vec2 vUv;
 
@@ -150,6 +189,30 @@ const BD_POST_FRAGMENT = /* glsl */ `
   vec3 decodeBloom(sampler2D tex, vec2 uv) {
     vec3 e = texture2D(tex, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
     return (e * e) * 4.0;
+  }
+
+  // Procedural Franco-Belgian comic radial speed-line field (open center -> sharp edge streaks)
+  float computeSpeedLines(vec2 centered, float timeVal) {
+    float rad = length(centered * vec2(1.18, 0.92));
+    float outerBand = smoothstep(0.46, 0.98, rad);
+    if (outerBand < 0.001) return 0.0;
+    float ang = atan(centered.y, centered.x);
+    float sector = floor((ang + 3.14159265) * 14.5 + floor(timeVal * 24.0) * 0.37);
+    float rnd = hash12(vec2(sector, 11.7));
+    float fracAng = fract((ang + 3.14159265) * 14.5);
+    float width = mix(0.08, 0.24, rnd);
+    float spike = 1.0 - smoothstep(0.0, width, abs(fracAng - 0.5));
+    float startR = mix(0.48, 0.78, fract(rnd * 7.13));
+    return spike * smoothstep(startR, startR + 0.26, rad) * outerBand;
+  }
+
+  // Subtle BD Ben-Day halftone dots strictly in peripheral burst zone
+  float computeHalftoneBurst(vec2 px, float edgeMask) {
+    if (edgeMask < 0.01) return 0.0;
+    vec2 cell = fract(px / 7.5) - 0.5;
+    float dotDist = length(cell);
+    float radius = clamp(edgeMask * 0.44, 0.0, 0.44);
+    return 1.0 - smoothstep(radius - 0.07, radius + 0.04, dotDist);
   }
 
   void main() {
@@ -235,13 +298,74 @@ const BD_POST_FRAGMENT = /* glsl */ `
     vec3 vigTint = mix(uInkColor, vec3(0.04, 0.11, 0.14), uVeil * 0.6);
     srgb = mix(srgb, vigTint, vigAmt * vigStrength);
 
-    // 8. High-contrast ink-and-gold impact frame flash (2.5D combat parries/breaks)
+    // 7b. Edge-only BD telegraph vignette (strictly outside central combat/QTE zone)
+    if (uTelegraphTone > 0.5) {
+      float edgeRad = length(vigUv * vec2(0.90, 1.05));
+      float edgeBand = smoothstep(0.76, 1.24, edgeRad);
+      float pulse = 0.58 + 0.42 * sin(uTime * mix(8.0, 20.0, uTelegraphProgress));
+      float progGain = mix(0.42, 1.0, uTelegraphProgress);
+      vec3 telCol = uGoldColor;
+      if (uTelegraphTone > 1.5 && uTelegraphTone < 2.5) {
+        telCol = uCrimsonColor;
+      } else if (uTelegraphTone >= 2.5) {
+        telCol = uCyanColor;
+      }
+      float telAlpha = edgeBand * pulse * progGain * 0.28;
+      // Thin crisp ink-and-color border framing without ever washing over QTE UI
+      srgb = mix(srgb, mix(uInkColor, telCol, 0.78), clamp(telAlpha, 0.0, 0.34));
+    }
+
+    // 7c. Dynamic radial BD comic speed lines on ultimates / counters / heavy lunges
+    float linesStrength = clamp(uSpeedLines + uImpactFlash * 0.75, 0.0, 1.0);
+    if (linesStrength > 0.02) {
+      float speedMask = computeSpeedLines(vigUv, uTime);
+      vec3 lineCol = mix(uInkColor, vec3(0.98, 0.96, 0.90), smoothstep(0.35, 0.75, lum));
+      if (uImpactTone > 1.5 && uImpactTone < 2.5) {
+        lineCol = mix(uInkColor, uCyanColor, 0.85);
+      } else if (uImpactTone > 0.5 && uImpactTone < 1.5) {
+        lineCol = mix(uInkColor, uCrimsonColor, 0.82);
+      } else if (uImpactTone < 0.5) {
+        lineCol = mix(uInkColor, uGoldColor, 0.78);
+      }
+      srgb = mix(srgb, lineCol, clamp(speedMask * linesStrength * 0.46, 0.0, 0.52));
+    }
+
+    // 8. Tone-coded high-contrast Franco-Belgian BD impact frame flash
+    //    0=gold (parry/crit/reaction), 1=crimson (unblockable/hit),
+    //    2=cyan (runic interrupt/Ys burst), 3=ink (classic noir/white graphic novel flash)
     if (uImpactFlash > 0.001) {
+      float rim = smoothstep(0.46, 1.06, length(vigUv * vec2(0.95, 1.02)));
+      float halftone = computeHalftoneBurst(px, rim * uImpactFlash);
       float poster = smoothstep(0.28, 0.56, lum);
-      vec3 flashCol = mix(uInkColor * 0.85, uGoldColor, poster);
-      float rim = smoothstep(0.52, 0.98, length(vigUv));
-      flashCol = mix(flashCol, vec3(0.32, 0.95, 0.90), rim * 0.32);
-      srgb = mix(srgb, flashCol, clamp(uImpactFlash * 0.82, 0.0, 0.82));
+      vec3 flashCol;
+      float maxBlend = 0.82;
+
+      if (uImpactTone < 0.5) {
+        // Gold: ink & burnished gold posterization + spectral rim + halftone corners
+        flashCol = mix(uInkColor * 0.82, uGoldColor, poster);
+        flashCol = mix(flashCol, vec3(1.0, 0.96, 0.82), smoothstep(0.74, 0.94, lum) * 0.55);
+        flashCol = mix(flashCol, uInkColor, halftone * 0.42);
+      } else if (uImpactTone < 1.5) {
+        // Crimson: dark ink core + jagged crimson comic warning rim (preserves center clarity)
+        vec3 crimTint = mix(uInkColor * 0.78, uCrimsonColor, poster * 0.88);
+        flashCol = mix(srgb * 0.75 + uCrimsonColor * 0.25, crimTint, 0.45 + rim * 0.55);
+        flashCol = mix(flashCol, uInkColor, halftone * 0.52);
+        maxBlend = 0.68;
+      } else if (uImpactTone < 2.5) {
+        // Cyan: deep Annwn ink & luminous cyan runic shatter posterization
+        flashCol = mix(vec3(0.03, 0.08, 0.12), uCyanColor, poster);
+        flashCol = mix(flashCol, vec3(0.90, 1.0, 0.99), smoothstep(0.72, 0.92, lum) * 0.65);
+        flashCol = mix(flashCol, vec3(0.48, 0.36, 0.96), rim * 0.28);
+        flashCol = mix(flashCol, uInkColor, halftone * 0.36);
+      } else {
+        // Ink: classic Franco-Belgian noir & parchment-white woodcut impact frame!
+        float hiCut = smoothstep(0.32, 0.54, lum);
+        flashCol = mix(uInkColor * 0.72, vec3(0.97, 0.95, 0.90), hiCut);
+        flashCol = mix(flashCol, uInkColor, halftone * 0.48);
+        maxBlend = 0.80;
+      }
+
+      srgb = mix(srgb, flashCol, clamp(uImpactFlash * maxBlend, 0.0, maxBlend));
     }
 
     // 9. 250ms ink-wash vignette page-turn wipe during scene swaps
@@ -375,8 +499,14 @@ export class BdPostPass {
         uVeil: { value: 0 },
         uTransition: { value: 0 },
         uImpactFlash: { value: 0 },
+        uImpactTone: { value: 0 },
+        uTelegraphTone: { value: 0 },
+        uTelegraphProgress: { value: 0 },
+        uSpeedLines: { value: 0 },
         uInkColor: { value: new THREE.Color('#0c1216') },
         uGoldColor: { value: new THREE.Color('#f4c462') },
+        uCyanColor: { value: new THREE.Color('#4cf2df') },
+        uCrimsonColor: { value: new THREE.Color('#e8404a') },
       },
       vertexShader: FULLSCREEN_VERTEX,
       fragmentShader: BD_POST_FRAGMENT,
@@ -427,11 +557,33 @@ export class BdPostPass {
   ): void {
     const bloomStrength = Math.max(0, params.bloomStrength);
     const dofStrength = Math.max(0, Math.min(1, params.dofStrength ?? 0));
+    const battleOverlay = activeScene.userData?.bdPostBattle as BdBattlePostOverlay | undefined;
+
+    const resolvedImpactFlash = Math.max(
+      0,
+      Math.min(1, Math.max(params.impactFlash, battleOverlay?.impactFlash ?? 0))
+    );
+    const resolvedImpactTone: BdImpactTone =
+      params.impactTone ?? battleOverlay?.impactTone ?? 'gold';
+    const resolvedTelegraphTone: BdTelegraphTone =
+      params.telegraphTone ?? battleOverlay?.telegraphTone ?? 'none';
+    const resolvedTelegraphProgress = Math.max(
+      0,
+      Math.min(1, params.telegraphProgress ?? battleOverlay?.telegraphProgress ?? 0)
+    );
+    const resolvedSpeedLines = Math.max(
+      0,
+      Math.min(1, params.speedLines ?? battleOverlay?.speedLines ?? 0)
+    );
 
     this.postMat.uniforms.uTime.value = params.timeSec;
     this.postMat.uniforms.uVeil.value = Math.max(0, Math.min(1, params.veilPressure / 100));
     this.postMat.uniforms.uTransition.value = Math.max(0, Math.min(1, params.plateTransition));
-    this.postMat.uniforms.uImpactFlash.value = Math.max(0, Math.min(1, params.impactFlash));
+    this.postMat.uniforms.uImpactFlash.value = resolvedImpactFlash;
+    this.postMat.uniforms.uImpactTone.value = IMPACT_TONE_INDEX[resolvedImpactTone] ?? 0;
+    this.postMat.uniforms.uTelegraphTone.value = TELEGRAPH_TONE_INDEX[resolvedTelegraphTone] ?? 0;
+    this.postMat.uniforms.uTelegraphProgress.value = resolvedTelegraphProgress;
+    this.postMat.uniforms.uSpeedLines.value = resolvedSpeedLines;
     this.postMat.uniforms.uBloomStrength.value = bloomStrength;
     this.postMat.uniforms.uDofStrength.value = dofStrength;
 

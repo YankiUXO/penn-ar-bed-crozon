@@ -10,54 +10,216 @@
     2.4,
     3.2
   ],
+  "grid": [
+    4,
+    3
+  ],
+  "cellPx": [
+    256,
+    256
+  ],
+  "pivot": [
+    0.5,
+    0.96094
+  ],
   "poses": {
     "idle": {
       "uv": [
         0.0,
         0.0,
-        0.33333,
-        0.5
+        0.25,
+        0.33333
+      ]
+    },
+    "idle_b": {
+      "uv": [
+        0.25,
+        0.0,
+        0.25,
+        0.33333
+      ]
+    },
+    "dash_in": {
+      "uv": [
+        0.5,
+        0.0,
+        0.25,
+        0.33333
+      ]
+    },
+    "cast_channel": {
+      "uv": [
+        0.75,
+        0.0,
+        0.25,
+        0.33333
       ]
     },
     "windup": {
       "uv": [
-        0.33333,
         0.0,
         0.33333,
-        0.5
+        0.25,
+        0.33333
       ]
     },
     "strike": {
       "uv": [
-        0.66667,
-        0.0,
+        0.25,
         0.33333,
-        0.5
+        0.25,
+        0.33333
+      ]
+    },
+    "strike_2": {
+      "uv": [
+        0.5,
+        0.33333,
+        0.25,
+        0.33333
+      ]
+    },
+    "cast_release": {
+      "uv": [
+        0.75,
+        0.33333,
+        0.25,
+        0.33333
       ]
     },
     "parry": {
       "uv": [
         0.0,
-        0.5,
-        0.33333,
-        0.5
+        0.66667,
+        0.25,
+        0.33333
       ]
     },
     "dodge": {
       "uv": [
-        0.33333,
-        0.5,
-        0.33333,
-        0.5
+        0.25,
+        0.66667,
+        0.25,
+        0.33333
       ]
     },
     "hurt": {
       "uv": [
-        0.66667,
         0.5,
-        0.33333,
-        0.5
+        0.66667,
+        0.25,
+        0.33333
       ]
+    },
+    "posture_shift": {
+      "uv": [
+        0.75,
+        0.66667,
+        0.25,
+        0.33333
+      ]
+    }
+  },
+  "sequences": {
+    "idle_breath": {
+      "frames": [
+        "idle",
+        "idle_b"
+      ],
+      "fps": 2.4,
+      "loop": true
+    },
+    "dash_in": {
+      "frames": [
+        "dash_in",
+        "windup"
+      ],
+      "fps": 9.0,
+      "loop": false
+    },
+    "windup": {
+      "frames": [
+        "windup"
+      ],
+      "fps": 6.0,
+      "loop": false
+    },
+    "strike_1": {
+      "frames": [
+        "windup",
+        "strike",
+        "strike_2"
+      ],
+      "fps": 12.0,
+      "loop": false
+    },
+    "strike_2": {
+      "frames": [
+        "strike",
+        "strike_2"
+      ],
+      "fps": 13.0,
+      "loop": false
+    },
+    "cast_channel": {
+      "frames": [
+        "cast_channel",
+        "windup"
+      ],
+      "fps": 4.5,
+      "loop": true
+    },
+    "cast_release": {
+      "frames": [
+        "cast_release",
+        "strike"
+      ],
+      "fps": 10.0,
+      "loop": false
+    },
+    "parry_block": {
+      "frames": [
+        "parry"
+      ],
+      "fps": 8.0,
+      "loop": false
+    },
+    "dodge_ghost": {
+      "frames": [
+        "dodge"
+      ],
+      "fps": 8.0,
+      "loop": false
+    },
+    "hurt_recoil": {
+      "frames": [
+        "hurt"
+      ],
+      "fps": 8.0,
+      "loop": false
+    },
+    "stagger_loop": {
+      "frames": [
+        "hurt",
+        "idle_b"
+      ],
+      "fps": 3.5,
+      "loop": true
+    },
+    "defeat_dissolve": {
+      "frames": [
+        "hurt"
+      ],
+      "fps": 4.0,
+      "loop": false
+    },
+    "posture_shift": {
+      "frames": [
+        "posture_shift",
+        "idle"
+      ],
+      "fps": 5.5,
+      "loop": false
     }
   }
 }
