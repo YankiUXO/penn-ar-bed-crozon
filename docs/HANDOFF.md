@@ -40,8 +40,9 @@ VITE_ROAST_PROXY_URL="https://penn-ar-bed-roast-proxy.<compte>.workers.dev" npm 
 **Asset pipelines (`python3-pil`, `python3-numpy`, `webp`):**
 ```bash
 /usr/bin/python3 scripts/process_bd_art.py       # cutout matte, 4px edge-bleed, seamless tiles, periodic normals, fx_mask, atlas, cwebp
-/usr/bin/python3 scripts/generate_crozon_map.py  # regenerates public/maps/crozon_rade.tmj (40×40×4m, 6 layers)
-/usr/bin/python3 scripts/generate_pen_hir_map.py # regenerates public/maps/pen_hir.tmj (40×40×4m, 6 layers)
+/usr/bin/python3 scripts/build_pass2_assets.py   # Pass 2 BD trimsheet, repacked atlases, rigged boat parts, BD markers
+/usr/bin/python3 scripts/generate_crozon_map.py  # regenerates public/maps/crozon_rade.tmj (80×80×2m, 6 layers)
+/usr/bin/python3 scripts/generate_pen_hir_map.py # regenerates public/maps/pen_hir.tmj (80×80×2m, 6 layers)
 ```
 
 **Cloudflare Worker Roast Proxy (`workers/roast-proxy/`):**
@@ -57,16 +58,21 @@ npm run deploy           # Publishes live Worker
 
 ## 3. Key Files & Directories
 
-- **Contracts & Content (`src/config/`):** `worldContract.ts`, `npcProfiles.ts`, `roastDeck.ts` (`51` unique cards), `classes.ts` (`4` playable), `progression.ts` (`[0, 120, 300, 550, 880, 1300]`), `forging.ts` (`+15%/+30%/+45%`), `foraging.ts`, `worldSecrets.ts`, `bounties.ts`, `seaEvents.ts`.
+- **Master Plan & Design Docs (`docs/`):**
+  - [`docs/ROADMAP.md`](./ROADMAP.md): Full Master Development Plan (**Phases 0 → 6**), audit bug reconciliation, modular refactoring targets, asset pipelines, and Definition of Done per phase.
+  - [`docs/GAME_DESIGN_BIBLE.md`](./GAME_DESIGN_BIBLE.md): Locked RPG vision (10–20h+ solo-hero Finistère RPG, 5 Breton domains & 3 postures/class, 1→30+ leveling & talent trees, Écus/inns/equipment economy, reworked verbal jousts + Gemini, 65% land / 35% sea & tides, 5 Acts & factions).
+- **Contracts & Content (`src/config/`):** `worldContract.ts`, `npcProfiles.ts`, `roastDeck.ts` (`51` unique cards), `classes.ts` (`4` playable), `progression.ts` (`[0, 120, 300, 550, 880, 1300]`), `forging.ts` (`+15%/+30%/+45%`), `foraging.ts`, `worldSecrets.ts`, `bounties.ts`, `seaEvents.ts`, `atmosphere.ts`.
 - **State & Audio (`src/state/`, `src/engine/audio/`):** `gameStore.ts` (`travelToZone`, `completePenHirSeal`, fractional `veilPressureAccum`), `saveSystem.ts` (`SAVE_KEY = 'pab_v2_hd2d_save'`, `SAVE_VERSION = 20`), `eventBus.ts`, `soundEngine.ts`, `musicEngine.ts`.
-- **World, Render & AI (`src/engine/world/`, `src/engine/render/`, `src/ai/`):** `assetCache.ts` (zone-aware prefetch + LRU `128 MB`), `tiledLoader.ts`, `hd2dController.ts`, `bdPostPass.ts`, `Hd2dWorldScene.ts`, `Plate25dScene.ts`, `GameViewport.tsx` (multi-zone swapper), `roastLlmEngine.ts`.
+- **World, Render & AI (`src/engine/world/`, `src/engine/render/`, `src/ai/`):** `assetCache.ts` (zone-aware prefetch + LRU `128 MB`), `tiledLoader.ts`, `hd2dController.ts`, `bdPostPass.ts`, `Building3dFactory.ts`, `WorldLivingActors.ts`, `WorldAtmosphereFx.ts`, `Hd2dWorldScene.ts`, `Plate25dScene.ts`, `GameViewport.tsx` (multi-zone swapper), `roastLlmEngine.ts`.
 - **Cloudflare Worker (`workers/roast-proxy/`):** `package.json`, `wrangler.toml`, `README.md`, `src/index.ts`.
 - **Assets (`public/`):** `biomes/crozon_coast/`, `maps/{crozon_rade,pen_hir}.tmj`, `scenes/{yann_tavern,cove_boat,cliff_menhir,ritual_menhir,dolmen_combat,sea_battle,pen_hir_cliffs,pen_hir_combat}/`, `characters/{garde-menhir,passeur-ecume,barde-tisseur,ombrier-yeun,garde_cairn,hurleur_voile,lame_brume,boss_sonneur_ys,boat}/`, `npcs/{yann,katell,gwenole,erwan,soazig,loic,rozenn,corentin,gwenola,malo,nolwenn}/`, `world/finistere_parchment_map.png`, `audio/`, `art/`.
 
 ---
 
-## 4. Expanding Further
+## 4. Next Development Steps
 
-- **Next post-slice zones:** Unlock **Marais du Yeun Elez**, **Mont Saint-Michel de Brasparts**, and **Roc'h Ruz** by dropping `public/maps/<zoneId>.tmj`, matching `public/scenes/<id>/` plates, and setting `ZONES[zoneId].playable = true`.
-- **Regional audio stems & live playtest:** Register custom stems in `public/audio/tracks.json` and run a human playtest pass on combat timing, Roast balance, and sailing cadence.
-- **V15 Archive:** Preserved untouched on `main` and git tag `v15-3d-legacy`.
+All upcoming work is tracked sequentially in [`docs/ROADMAP.md`](./ROADMAP.md):
+- **Immediate next milestone:** **Phase 0** (audit bug reconciliation, `vitest` + content contract validator, multi-slot saves, and modular refactors of `battleController.ts`, `soundEngine.ts`, and `gameStore.ts`).
+- **Core vertical polish (Phases 1–4):** Combat overhaul (mechanics + animations + VFX + 2.5D sea), leveling 1→30+ / talent trees / Écus economy, reworked verbal jousts + default Gemini Worker, and full Act I (Crozon peninsula) visual/audio overhaul.
+- **Grand Finistère expansion & Release (Phases 5–6):** Navigable Iroise Sea, ship evolution, tide cycle, Acts II–V (Islands, Huelgoat/Landévennec, Yeun Elez, Monts d'Arrée, Ruins of Ys), multiple endings, and Endgame.
+- **V15 Archive:** Preserved untouched on git tag `v15-3d-legacy`.
