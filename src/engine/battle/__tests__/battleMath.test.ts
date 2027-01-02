@@ -1,19 +1,48 @@
 import { describe, expect, it } from 'vitest';
-import { CHARACTER_CLASSES } from '../../../config/classes';
+import { CHARACTER_CLASSES, CLASS_LIST } from '../../../config/classes';
+import {
+  COMBAT_DOMAINS,
+  COMBAT_DOMAIN_IDS,
+  COMBAT_STATUS_META,
+  ENEMY_DOMAIN_PROFILES,
+  evaluateElementalReaction,
+  getDomainMultiplier,
+  getEnemyDomainAffinity,
+  getSlashVfxForDomain,
+} from '../../../config/combatDomains';
 import {
   buildHeroCombatSnapshot,
   hasSnapshotClassMastery,
 } from '../../../config/combatSnapshot';
 import {
+  CLASS_POSTURES,
+  POSTURE_BY_ID,
+  getDefaultPostureForClass,
+  getPostureDef,
+  getPosturesForClass,
+} from '../../../config/postures';
+import {
   CLASS_MASTERY_UNLOCK_RANK,
   isClassMasteryUnlocked,
 } from '../../../config/progression';
+import {
+  SHIP_ACTION_LIST,
+  createInitialShipCooldowns,
+  getShipActionStats,
+  isDeckJoustEligible,
+} from '../../../config/shipActions';
 import type { BattleEnemyState } from '../../../state/gameStore';
 import {
+  applyStatusToList,
+  canPostureInterruptCyan,
+  computeAttributeBreakMultiplier,
+  computeAttributeDamageMultiplier,
   computeBasicAttackRaw,
   computeBrulureSelDot,
   computeCidreHealAmount,
   computeCounterAttack,
+  computeDodgeRiposte,
+  computeEnemyStatusTurnTick,
   computeGraniteShieldGain,
   computeIncomingEnemyDamage,
   computeLanternHealAmount,
@@ -23,22 +52,38 @@ import {
   computeSkillExtraTargetMultiplier,
   computeSkillQteMultiplier,
   computeSkillRawBreak,
+  computeSnapshotLevelMultiplier,
   computeSoothingBalladEffect,
   computeThresholdHarvestSiphon,
   computeTurnApRegen,
   getBardeSkillMasteryBonus,
+  getEffectiveSkillApCost,
   getGardeCounterMasteryMultiplier,
   getPerfectDodgeApBonus,
   getPerfectParryMasteryShield,
+  getPostureParryApBonus,
+  getPostureParryShieldGain,
+  getPostureVeilBurstMultiplier,
   getVeilMarkBonus,
+  hasSnapshotPassive,
+  removeStatusFromList,
 } from '../battleMath';
 import {
+  canSwitchPosture,
   canTransitionBattlePhase,
+  canUseShipAction,
   getLivingTargetIndex,
 } from '../battleStateMachine';
 import {
+  BOSS_PHASE2_INTENTS,
+  HURLEUR_INTENTS,
   findBossPhaseTwoTriggerIndex,
+  getBossPhaseTwoEnvironmentShift,
+  getChargedSpellForEnemy,
+  getSilencedFallbackIntent,
   isLameBrumeChainActive,
+  pickHealTargetIndex,
+  planNextTurnEnemyIntents,
   resolveEnemyIntentDef,
   resolveGuardedTargetIndex,
 } from '../enemyAi';
@@ -669,3 +714,615 @@ describe('Relics, Skills, Healing, Difficulty & Afflictions', () => {
     expect(chainedIntent.beatTempos?.[2]).toBe('feint');
   });
 });
+
+describe('Phase 1.1: Five Breton Domains, Affinities, Reactions & Extended Statuses', () => {
+  it('defines all 5 domains, 8 statuses, 6 enemy domain profiles, and valid skill metadata for all 4 classes', () => {
+    expect(COMBAT_DOMAIN_IDS).toEqual(['granit', 'ecume', 'tempete', 'foyer', 'voile']);
+    for (const domainId of COMBAT_DOMAIN_IDS) {
+      expect(COMBAT_DOMAINS[domainId].id).toBe(domainId);
+      expect(COMBAT_STATUS_META[COMBAT_DOMAINS[domainId].defaultStatus]).toBeDefined();
+      expect(getSlashVfxForDomain(domainId)).toBe(`slash_${domainId}`);
+    }
+
+    expect(Object.keys(ENEMY_DOMAIN_PROFILES).sort()).toEqual([
+      'boss_sonneur_ys',
+      'garde_cairn',
+      'hurleur_voile',
+      'lame_brume',
+      'ombre_ys',
+      'spectre_voile',
+    ]);
+
+    expect(getDomainMultiplier('weak')).toBe(1.45);
+    expect(getDomainMultiplier('neutral')).toBe(1.0);
+    expect(getDomainMultiplier('resist')).toBe(0.65);
+    expect(getDomainMultiplier('immune')).toBe(0);
+
+    for (const cls of CLASS_LIST) {
+      expect(COMBAT_DOMAIN_IDS).toContain(cls.basicAttackDomain);
+      expect(cls.battleSkills).toHaveLength(3);
+      for (const skill of cls.battleSkills) {
+        expect(COMBAT_DOMAIN_IDS).toContain(skill.domain);
+        expect(skill.vfxTag.startsWith('skill_')).toBe(true);
+      }
+    }
+  });
+
+  it('applies domain weakness (+45%), resistance (-35%), and break bonus cleanly', () => {
+    const snap = buildHeroCombatSnapshot({
+      classId: 'garde-menhir',
+      rank: 1,
+      hp: 140,
+      maxHp: 140,
+    });
+    const cairn = makeEnemy({ archetypeId: 'garde_cairn' }); // weak: ecume, voile; resist: granit, foyer
+
+    expect(getEnemyDomainAffinity('garde_cairn', 'ecume')).toBe('weak');
+    expect(getEnemyDomainAffinity('garde_cairn', 'granit')).toBe('resist');
+    expect(getEnemyDomainAffinity('garde_cairn', 'tempete')).toBe('neutral');
+
+    const weakHit = computeScaledDamageToEnemy(snap, cairn, 100, false, { domain: 'ecume' });
+    const neutralHit = computeScaledDamageToEnemy(snap, cairn, 100, false, { domain: 'tempete' });
+    const resistHit = computeScaledDamageToEnemy(snap, cairn, 100, false, { domain: 'granit' });
+
+    expect(weakHit.domainAffinity).toBe('weak');
+    expect(weakHit.finalDamage).toBe(145);
+    expect(neutralHit.finalDamage).toBe(100);
+    expect(resistHit.domainAffinity).toBe('resist');
+    expect(resistHit.finalDamage).toBe(65);
+
+    const weakBreak = computeScaledBreakToEnemy(snap, cairn, 40, 1.0, 'ecume');
+    const neutralBreak = computeScaledBreakToEnemy(snap, cairn, 40, 1.0, 'tempete');
+    expect(weakBreak.finalBreak).toBe(50); // +25%
+    expect(neutralBreak.finalBreak).toBe(40);
+  });
+
+  it('triggers all 4 Breton elemental reactions (Fracassement, Arc d’Iroise, Purification, Détonation)', () => {
+    const frac = evaluateElementalReaction('granit', [{ id: 'trempe', turns: 2 }]);
+    expect(frac?.id).toBe('fracassement');
+    expect(frac?.consumeStatus).toBe('trempe');
+    expect(frac?.vfxId).toBe('reaction_fracassement');
+    expect(frac?.aoeSplashRatio).toBeGreaterThan(0);
+
+    const arc = evaluateElementalReaction('tempete', [{ id: 'trempe', turns: 2 }]);
+    expect(arc?.id).toBe('arc_iroise');
+    expect(arc?.consumeStatus).toBe('trempe');
+    expect(arc?.vfxId).toBe('reaction_arc_iroise');
+    expect(arc?.aoeSplashRatio).toBeGreaterThan(0.4);
+
+    const purif = evaluateElementalReaction('foyer', [{ id: 'marque_annwn', turns: 2 }]);
+    expect(purif?.id).toBe('purification');
+    expect(purif?.consumeStatus).toBe('marque_annwn');
+    expect(purif?.healHeroPct).toBeGreaterThan(0);
+    expect(purif?.vfxId).toBe('reaction_purification');
+
+    const det = evaluateElementalReaction('voile', [{ id: 'marque_annwn', turns: 2 }]);
+    expect(det?.id).toBe('detonation_annwn');
+    expect(det?.consumeStatus).toBe('marque_annwn');
+    expect(det?.bonusBreak).toBeGreaterThanOrEqual(30);
+    expect(det?.vfxId).toBe('reaction_detonation_annwn');
+
+    expect(evaluateElementalReaction('ecume', [{ id: 'fissure', turns: 2 }])).toBeNull();
+
+    // Reaction bonus damage & break flow through computeScaledDamageToEnemy
+    const snap = buildHeroCombatSnapshot({
+      classId: 'garde-menhir',
+      rank: 1,
+      hp: 140,
+      maxHp: 140,
+    });
+    const wetEnemy = {
+      ...makeEnemy(),
+      statuses: [{ id: 'trempe' as const, turns: 2 }],
+    };
+    const res = computeScaledDamageToEnemy(snap, wetEnemy, 100, false, {
+      domain: 'granit',
+    });
+    expect(res.reaction?.id).toBe('fracassement');
+    expect(res.finalDamage).toBe(135);
+    expect(res.extraBreakFromMark).toBe(frac?.bonusBreak);
+  });
+
+  it('applies extended statuses (fissure, trempe+tempete, marque_annwn, effroi, etourdi, brulure_foyer, silence)', () => {
+    const snap = buildHeroCombatSnapshot({
+      classId: 'barde-tisseur',
+      rank: 1,
+      hp: 100,
+      maxHp: 100,
+    });
+
+    const fissured = { ...makeEnemy(), statuses: [{ id: 'fissure' as const, turns: 2 }] };
+    expect(computeScaledDamageToEnemy(snap, fissured, 100, false).finalDamage).toBe(120);
+
+    const wetStorm = { ...makeEnemy(), statuses: [{ id: 'trempe' as const, turns: 2 }] };
+    const stormRes = computeScaledDamageToEnemy(snap, wetStorm, 100, false, {
+      domain: 'tempete',
+      ignoreReaction: true,
+    });
+    expect(stormRes.finalDamage).toBe(125);
+
+    const markedAnnwn = { ...makeEnemy(), statuses: [{ id: 'marque_annwn' as const, turns: 2 }] };
+    expect(
+      computeScaledDamageToEnemy(snap, markedAnnwn, 100, false, { ignoreReaction: true }).finalDamage
+    ).toBe(140);
+
+    // Effroi & Étourdi reduce incoming enemy damage by 20% each
+    const baseHit = computeIncomingEnemyDamage(snap, {
+      enemyDamagePerBeat: 25,
+      enemyBolsteredTurns: 0,
+      attackKind: 'parryable',
+    });
+    const fearedHit = computeIncomingEnemyDamage(snap, {
+      enemyDamagePerBeat: 25,
+      enemyBolsteredTurns: 0,
+      attackKind: 'parryable',
+      enemyStatuses: [{ id: 'effroi', turns: 2 }],
+    });
+    const stunnedFearedHit = computeIncomingEnemyDamage(snap, {
+      enemyDamagePerBeat: 25,
+      enemyBolsteredTurns: 0,
+      attackKind: 'parryable',
+      enemyStatuses: [
+        { id: 'effroi', turns: 2 },
+        { id: 'etourdi', turns: 1 },
+      ],
+    });
+    expect(fearedHit.rawDamage).toBe(20); // 25 * 0.8
+    expect(stunnedFearedHit.rawDamage).toBe(16); // 25 * 0.64
+    expect(baseHit.rawDamage).toBe(25);
+
+    // Turn ticks for burn, salt, silence, and list add/remove
+    let list = applyStatusToList([], 'brulure_foyer', 2, 'foyer');
+    list = applyStatusToList(list, 'silence', 1, 'tempete');
+    const tick = computeEnemyStatusTurnTick({ hp: 120, maxHp: 120, statuses: list });
+    expect(tick.burnDamage).toBeGreaterThanOrEqual(8);
+    expect(tick.silenced).toBe(true);
+    expect(tick.nextStatuses.map((s) => s.id)).toEqual(['brulure_foyer']);
+    expect(removeStatusFromList(list, 'silence').map((s) => s.id)).toEqual(['brulure_foyer']);
+  });
+});
+
+describe('Phase 1.1: 4 Classes × 3 Postures & Phase 2 Snapshot Attributes/Level/Equipment', () => {
+  it('defines 3 unique postures per class (12 total) and applies posture mechanics cleanly', () => {
+    expect(Object.keys(POSTURE_BY_ID)).toHaveLength(12);
+    for (const cls of CLASS_LIST) {
+      const postures = getPosturesForClass(cls.id);
+      expect(postures).toHaveLength(3);
+      expect(getDefaultPostureForClass(cls.id)).toBe(postures[0]);
+      expect(getPostureDef(postures[1].id, cls.id)).toBe(postures[1]);
+      expect(postures.some((p) => p.canInterruptCyan)).toBe(true);
+    }
+
+    // Cadence de Gwerz reduces skill AP cost by 1 (min 1)
+    const gwerz = CHARACTER_CLASSES['barde-tisseur'].battleSkills[0]; // apCost 2
+    const requiem = CHARACTER_CLASSES['barde-tisseur'].battleSkills[2]; // apCost 3
+    expect(getEffectiveSkillApCost(gwerz, 'accord_solaire')).toBe(2);
+    expect(getEffectiveSkillApCost(gwerz, 'cadence_gwerz')).toBe(1);
+    expect(getEffectiveSkillApCost(requiem, 'cadence_gwerz')).toBe(2);
+
+    // Rempart de Granit vs Masse des Alignements vs Veille Oghamique
+    const rempartSnap = buildHeroCombatSnapshot({
+      classId: 'garde-menhir',
+      rank: 1,
+      hp: 140,
+      maxHp: 140,
+      postureId: 'rempart_granit',
+      postureBonuses: CLASS_POSTURES['garde-menhir'][0].bonuses,
+    });
+    const masseSnap = buildHeroCombatSnapshot({
+      classId: 'garde-menhir',
+      rank: 1,
+      hp: 140,
+      maxHp: 140,
+      postureId: 'masse_alignements',
+      postureBonuses: CLASS_POSTURES['garde-menhir'][1].bonuses,
+    });
+    const oghamSnap = buildHeroCombatSnapshot({
+      classId: 'garde-menhir',
+      rank: 1,
+      hp: 140,
+      maxHp: 140,
+      postureId: 'veille_oghamique',
+      postureBonuses: CLASS_POSTURES['garde-menhir'][2].bonuses,
+    });
+
+    expect(getPostureParryShieldGain(rempartSnap)).toBe(16);
+    expect(getPostureParryApBonus(oghamSnap)).toBe(1);
+    expect(canPostureInterruptCyan(oghamSnap)).toBe(true);
+    expect(computeGraniteShieldGain(1, 'rempart_granit')).toBeGreaterThan(
+      computeGraniteShieldGain(1, 'masse_alignements')
+    );
+
+    const dummy = makeEnemy();
+    const dMasse = computeScaledDamageToEnemy(masseSnap, dummy, 100, false);
+    const dRempart = computeScaledDamageToEnemy(rempartSnap, dummy, 100, false);
+    expect(dMasse.finalDamage).toBe(130);
+    expect(dRempart.finalDamage).toBe(95);
+
+    const incomingMasse = computeIncomingEnemyDamage(masseSnap, {
+      enemyDamagePerBeat: 20,
+      enemyBolsteredTurns: 0,
+      attackKind: 'parryable',
+    });
+    const incomingRempart = computeIncomingEnemyDamage(rempartSnap, {
+      enemyDamagePerBeat: 20,
+      enemyBolsteredTurns: 0,
+      attackKind: 'parryable',
+    });
+    expect(incomingMasse.rawDamage).toBeGreaterThan(incomingRempart.rawDamage);
+
+    // Assaut d'Abordage bonus vs wet/broken & Garde de Caboteur dodge riposte
+    const abordageSnap = buildHeroCombatSnapshot({
+      classId: 'passeur-ecume',
+      rank: 1,
+      hp: 115,
+      maxHp: 115,
+      postureId: 'assaut_abordage',
+      postureBonuses: POSTURE_BY_ID.assaut_abordage.bonuses,
+    });
+    const dryDmg = computeScaledDamageToEnemy(abordageSnap, dummy, 100, false);
+    const wetDmg = computeScaledDamageToEnemy(
+      abordageSnap,
+      { ...dummy, statuses: [{ id: 'trempe', turns: 2 }] },
+      100,
+      false
+    );
+    expect(wetDmg.finalDamage).toBeGreaterThan(dryDmg.finalDamage);
+
+    const caboteurSnap = buildHeroCombatSnapshot({
+      classId: 'passeur-ecume',
+      rank: 1,
+      hp: 115,
+      maxHp: 115,
+      postureId: 'garde_caboteur',
+      postureBonuses: POSTURE_BY_ID.garde_caboteur.bonuses,
+    });
+    const riposte = computeDodgeRiposte(caboteurSnap, dummy);
+    expect(riposte.triggered).toBe(true);
+    expect(riposte.domain).toBe('ecume');
+    expect(riposte.damage?.finalDamage).toBeGreaterThan(0);
+
+    // Miroir du Voile scales with veilPressure and missing HP
+    const miroirCalm = buildHeroCombatSnapshot({
+      classId: 'ombrier-yeun',
+      rank: 1,
+      hp: 105,
+      maxHp: 105,
+      veilPressure: 0,
+      postureId: 'miroir_voile',
+    });
+    const miroirDesperate = buildHeroCombatSnapshot({
+      classId: 'ombrier-yeun',
+      rank: 1,
+      hp: 30,
+      maxHp: 105,
+      veilPressure: 90,
+      postureId: 'miroir_voile',
+    });
+    expect(getPostureVeilBurstMultiplier(miroirDesperate)).toBeGreaterThan(
+      getPostureVeilBurstMultiplier(miroirCalm)
+    );
+    expect(getPostureVeilBurstMultiplier(miroirDesperate)).toBeCloseTo(1.45, 5);
+  });
+
+  it('consumes Phase 2 attributes (trempe, vivacite, arcane), level, equipmentBonuses, domainAffinities, and passiveIds', () => {
+    const base = buildHeroCombatSnapshot({
+      classId: 'barde-tisseur',
+      rank: 2,
+      hp: 110,
+      maxHp: 110,
+    });
+    const invested = buildHeroCombatSnapshot({
+      classId: 'barde-tisseur',
+      rank: 2,
+      level: 14,
+      hp: 110,
+      maxHp: 110,
+      attributes: { trempe: 10, vivacite: 12, arcane: 15 },
+      equipmentBonuses: {
+        atkBonus: 12,
+        atkMultiplierBonus: 0.15,
+        breakBonus: 8,
+        defenseBonus: 4,
+        critDamageBonus: 0.2,
+      },
+      domainAffinities: { foyer: 1.3 },
+      passiveIds: ['cantique_ardent'],
+    });
+
+    expect(computeSnapshotLevelMultiplier(base)).toBe(1.0);
+    expect(computeSnapshotLevelMultiplier(invested)).toBeCloseTo(1.3, 5);
+    expect(computeAttributeDamageMultiplier(invested, 'granit')).toBeCloseTo(1.15, 5);
+    expect(computeAttributeDamageMultiplier(invested, 'foyer', true)).toBeCloseTo(1.225, 5);
+    expect(computeAttributeBreakMultiplier(invested)).toBeCloseTo(1.12, 5);
+    expect(hasSnapshotPassive(invested, 'cantique_ardent')).toBe(true);
+
+    const enemy = makeEnemy();
+    const dBase = computeScaledDamageToEnemy(base, enemy, 80, true, {
+      domain: 'foyer',
+      isSkill: true,
+    });
+    const dInvested = computeScaledDamageToEnemy(invested, enemy, 80, true, {
+      domain: 'foyer',
+      isSkill: true,
+    });
+    expect(dInvested.finalDamage).toBeGreaterThan(dBase.finalDamage * 2);
+
+    // Trempe reinforces guard mitigation
+    const guardBase = computeIncomingEnemyDamage(
+      { ...base, guardActive: true },
+      { enemyDamagePerBeat: 30, enemyBolsteredTurns: 0, attackKind: 'parryable' }
+    );
+    const guardInvested = computeIncomingEnemyDamage(
+      { ...invested, guardActive: true },
+      { enemyDamagePerBeat: 30, enemyBolsteredTurns: 0, attackKind: 'parryable' }
+    );
+    expect(guardInvested.guardFactor).toBeLessThan(guardBase.guardFactor);
+    expect(guardInvested.hpDamage).toBeLessThan(guardBase.hpDamage);
+  });
+});
+
+describe('Phase 1.2: Ship Actions Scaling & State Machine Guards', () => {
+  it('scales ship actions with Havre upgrades and evaluates Deck Joust eligibility', () => {
+    expect(SHIP_ACTION_LIST).toHaveLength(4);
+    expect(createInitialShipCooldowns()).toEqual({
+      harpon_proue: 0,
+      fanal_antivoile: 0,
+      manoeuvre_barre: 0,
+      joute_pont: 0,
+    });
+
+    const baseHarpon = getShipActionStats('harpon_proue', {});
+    const oakHarpon = getShipActionStats('harpon_proue', { oakHull: true });
+    expect(oakHarpon.damage).toBeGreaterThan(baseHarpon.damage);
+    expect(oakHarpon.breakPower).toBeGreaterThan(baseHarpon.breakPower);
+    expect(oakHarpon.cooldown).toBeLessThan(baseHarpon.cooldown);
+
+    const baseFanal = getShipActionStats('fanal_antivoile', {});
+    const fullFanal = getShipActionStats('fanal_antivoile', {
+      prowLantern: true,
+      lighthouseLit: true,
+    });
+    expect(fullFanal.clearsSeaFog).toBe(true);
+    expect(fullFanal.revealsWeaknesses).toBe(true);
+    expect(fullFanal.damage).toBeGreaterThan(baseFanal.damage);
+    expect(fullFanal.cooldown).toBeLessThan(baseFanal.cooldown);
+
+    const baseBarre = getShipActionStats('manoeuvre_barre', {});
+    const stormBarre = getShipActionStats('manoeuvre_barre', {
+      stormOars: true,
+      oakHull: true,
+    });
+    expect(stormBarre.grantsHelmEvasion).toBe(true);
+    expect(stormBarre.apBonus).toBe(1);
+    expect(stormBarre.shieldGain).toBeGreaterThan(baseBarre.shieldGain);
+    expect(stormBarre.cooldown).toBeLessThan(baseBarre.cooldown);
+
+    expect(
+      isDeckJoustEligible('sea_guardian', [makeEnemy({ archetypeId: 'hurleur_voile' })])
+    ).toBe(true);
+    expect(
+      isDeckJoustEligible('wayside', [makeEnemy({ archetypeId: 'garde_cairn' })])
+    ).toBe(false);
+    expect(isDeckJoustEligible('sea_guardian', [makeEnemy({ alive: false })])).toBe(false);
+
+    // State machine guards
+    expect(canSwitchPosture('BATTLE_25D', true, 'PLAYER_MENU', false)).toBe(true);
+    expect(canSwitchPosture('BATTLE_25D', true, 'PLAYER_MENU', true)).toBe(false);
+    expect(canUseShipAction('BATTLE_25D', true, 'PLAYER_MENU', 'sea_battle', 0, 2, 0)).toBe(true);
+    expect(canUseShipAction('BATTLE_25D', true, 'PLAYER_MENU', 'dolmen_combat', 0, 2, 0)).toBe(false);
+    expect(canUseShipAction('BATTLE_25D', true, 'PLAYER_MENU', 'sea_battle', 2, 2, 0)).toBe(false);
+  });
+});
+
+describe('Phase 1.1: Enriched Enemy AI (Cyan Telegraphs, Synergies, Silence & Boss Phase 2)', () => {
+  it('plans ally_heal when an ally is wounded, charged_spell on Cyan cadence, and blocks both under Silence', () => {
+    const hurleur = makeEnemy({
+      id: 'h1',
+      archetypeId: 'hurleur_voile',
+      hp: 80,
+      maxHp: 80,
+      synergyCooldown: 0,
+      slotIndex: 0,
+    });
+    const woundedAlly = makeEnemy({
+      id: 'c1',
+      archetypeId: 'garde_cairn',
+      hp: 40,
+      maxHp: 100,
+      slotIndex: 1,
+    });
+
+    expect(pickHealTargetIndex([hurleur, woundedAlly], 0)).toBe(1);
+    const healedPlan = planNextTurnEnemyIntents([hurleur, woundedAlly], 2, 1, 'wayside');
+    expect(healedPlan[0].intentKind).toBe('ally_heal');
+
+    // Healthy allies on turn 3 -> Hurleur channels Cyan charged_spell
+    const healthyAlly = makeEnemy({
+      id: 'c2',
+      archetypeId: 'garde_cairn',
+      hp: 100,
+      maxHp: 100,
+      slotIndex: 1,
+    });
+    const chargePlan = planNextTurnEnemyIntents([hurleur, healthyAlly], 3, 1, 'wayside');
+    expect(chargePlan[0].intentKind).toBe('charged_spell');
+    expect(chargePlan[0].interruptible).toBe(true);
+    expect(chargePlan[0].chargingSpellTurns).toBe(1);
+
+    // Next turn: unleashes charged spell with Cyan counter_spell telegraph!
+    const unleashPlan = planNextTurnEnemyIntents(chargePlan, 4, 1, 'wayside');
+    expect(unleashPlan[0].intentKind).toBe('attack');
+    expect(unleashPlan[0].interruptible).toBe(true);
+    const resolvedSpell = resolveEnemyIntentDef(unleashPlan[0], 4, 1, 'wayside');
+    expect(resolvedSpell.beatKinds).toEqual(['counter_spell']);
+
+    // Silence blocks ally_heal, chant_bolster, and cancels charged_spell
+    const silencedHurleur = {
+      ...chargePlan[0],
+      statuses: [{ id: 'silence' as const, turns: 2 }],
+    };
+    const silencedPlan = planNextTurnEnemyIntents([silencedHurleur, woundedAlly], 4, 1, 'wayside');
+    expect(silencedPlan[0].intentKind).toBe('attack');
+    expect(silencedPlan[0].chargingSpellTurns).toBe(0);
+  });
+
+  it('includes Cyan counter_spell patterns, Étourdi beat reduction, and Boss Phase 2 environment shifts', () => {
+    expect(HURLEUR_INTENTS.some((i) => i.beatKinds.includes('counter_spell'))).toBe(true);
+    expect(BOSS_PHASE2_INTENTS.some((i) => i.beatKinds.includes('counter_spell'))).toBe(true);
+
+    // Étourdi reduces a 2-beat enemy attack down to 1 beat
+    const stunnedLame = makeEnemy({
+      archetypeId: 'lame_brume',
+      intentName: 'Entaille de Brume',
+      statuses: [{ id: 'etourdi', turns: 1 }],
+    });
+    const stunnedDef = resolveEnemyIntentDef(stunnedLame, 1, 1, 'wayside');
+    expect(stunnedDef.beats).toBe(1);
+
+    // Boss charged spell & Phase 2 arena/weather shift
+    const bossSpell = getChargedSpellForEnemy({ isBoss: true, archetypeId: 'boss_sonneur_ys' }, 'boss');
+    expect(bossSpell.name).toBe('Marée des Abysses');
+    expect(bossSpell.vfxId).toBe('boss_maree_abysses');
+
+    const landShift = getBossPhaseTwoEnvironmentShift('dolmen_combat');
+    const seaShift = getBossPhaseTwoEnvironmentShift('sea_battle');
+    expect(landShift.weatherId).toBe('grain');
+    expect(seaShift.weatherId).toBe('grain');
+    expect(seaShift.sprayIntensity).toBeGreaterThan(landShift.sprayIntensity);
+
+    // Uninterrupted counter_spell hits harder than a normal strike
+    const snap = buildHeroCombatSnapshot({
+      classId: 'garde-menhir',
+      rank: 1,
+      hp: 140,
+      maxHp: 140,
+    });
+    const normalHit = computeIncomingEnemyDamage(snap, {
+      enemyDamagePerBeat: 20,
+      enemyBolsteredTurns: 0,
+      attackKind: 'parryable',
+    });
+    const cyanHit = computeIncomingEnemyDamage(snap, {
+      enemyDamagePerBeat: 20,
+      enemyBolsteredTurns: 0,
+      attackKind: 'counter_spell',
+    });
+    expect(cyanHit.rawDamage).toBeGreaterThan(normalHit.rawDamage);
+
+    // Silenced fallback always yields a physical non-counter_spell attack with damage > 0
+    const hurleurFallback = getSilencedFallbackIntent(
+      { isBoss: false, slotIndex: 0, archetypeId: 'hurleur_voile' },
+      1,
+      'wayside'
+    );
+    expect(hurleurFallback.damage).toBeGreaterThan(0);
+    expect(hurleurFallback.beatKinds).not.toContain('counter_spell');
+
+    const bossFallback = getSilencedFallbackIntent(
+      { isBoss: true, slotIndex: 0, archetypeId: 'boss_sonneur_ys' },
+      2,
+      'boss'
+    );
+    expect(bossFallback.damage).toBeGreaterThan(0);
+    expect(bossFallback.beatKinds).not.toContain('counter_spell');
+  });
+
+  it('handles Silence on charged/chant enemies, marque_annwn expiry, tactical_auto window snap, and Phase 3 DeckJoustHandler exit cleanly', async () => {
+    const { useGameStore } = await import('../../../state/gameStore');
+    const { registerDeckJoustHandler } = await import('../../../state/slices/battleSlice');
+    const { battleController } = await import('../battleController');
+
+    const advanceIntro = () => {
+      for (let i = 0; i < 12; i++) battleController.tickBattle(0.05);
+    };
+
+    // 1. Silence on an enemy unleashing a charged spell + expiring marque_annwn
+    useGameStore.getState().startNewExpedition('barde-tisseur');
+    useGameStore.getState().startBattle('wayside', 'skirmish_dolmen');
+    advanceIntro(); // INTRO -> PLAYER_MENU
+
+    const baseEnemies = useGameStore.getState().battle.enemies;
+    useGameStore.getState().setBattleState({
+      enemies: [
+        {
+          ...baseEnemies[0],
+          archetypeId: 'hurleur_voile',
+          intentKind: 'attack',
+          intentName: 'Glas Runique',
+          chargingSpellName: 'Glas Runique',
+          chargingSpellTurns: 0,
+          interruptible: true,
+          damagePerBeat: 32,
+          markedByVeil: true,
+          statuses: [
+            { id: 'silence', turns: 1 },
+            { id: 'marque_annwn', turns: 1 },
+          ],
+        },
+      ],
+    });
+
+    battleController.chooseGuardFocus();
+    for (let i = 0; i < 10; i++) battleController.tickBattle(0.05);
+
+    const afterSilence = useGameStore.getState().battle;
+    const silencedEnemy = afterSilence.enemies[0];
+    expect(silencedEnemy.markedByVeil).toBe(false);
+    expect(silencedEnemy.chargingSpellName).toBeNull();
+    expect(silencedEnemy.intentName).not.toBe('Glas Runique');
+    expect(silencedEnemy.damagePerBeat).toBeGreaterThan(0);
+    expect(afterSilence.floatingPopups.some((p) => p.text === 'SILENCE !')).toBe(true);
+    expect(afterSilence.callout?.text).toContain('SILENCE');
+
+    // 2. Tactical Auto on Boss P2 Annwn feint snaps cleanly inside parry/dodge/interrupt window
+    useGameStore.getState().setDifficulty('annwn');
+    useGameStore.getState().startBattle('boss');
+    battleController.setAccessibilityMode('tactical_auto');
+    advanceIntro(); // INTRO -> PLAYER_MENU
+    useGameStore.getState().setBattleState({
+      bossPhase: 2,
+      guardActive: true,
+      enemies: [
+        {
+          ...useGameStore.getState().battle.enemies[0],
+          intentKind: 'attack',
+          intentName: 'Onde du Glas Écarlate',
+          intentBeats: 2,
+          damagePerBeat: 25,
+        },
+      ],
+    });
+    const hpBeforeAuto = useGameStore.getState().hp;
+    battleController.chooseGuardFocus();
+    for (let i = 0; i < 160; i++) {
+      battleController.tickBattle(0.05);
+      if (useGameStore.getState().battle.turnNumber >= 2) break;
+    }
+    expect(useGameStore.getState().battle.turnNumber).toBeGreaterThanOrEqual(2);
+    expect(useGameStore.getState().hp).toBe(hpBeforeAuto);
+
+    // 3. Phase 3 DeckJoustHandler exiting battle does not get clobbered by resolvePlayerImpact or PLAYER_ANIM
+    useGameStore.getState().startBattle('sea_guardian');
+    advanceIntro(); // INTRO -> PLAYER_MENU
+    registerDeckJoustHandler(() => {
+      useGameStore.getState().endBattle(true);
+      return true;
+    });
+    try {
+      const started = battleController.chooseShipAction('joute_pont');
+      expect(started).toBe(true);
+      for (let i = 0; i < 30; i++) battleController.tickBattle(0.05);
+      const afterJoust = useGameStore.getState();
+      expect(afterJoust.battle.active).toBe(false);
+      expect(afterJoust.mode).not.toBe('BATTLE_25D');
+      expect(afterJoust.battle.enemies).toHaveLength(0);
+    } finally {
+      registerDeckJoustHandler(null);
+      battleController.setAccessibilityMode('standard');
+    }
+  });
+});
+
+
+

@@ -11,6 +11,7 @@ export const BATTLE_TIMINGS = {
   QTE_RESOLVE_PAUSE: 0.08,
   BASIC_ATTACK_DURATION: 0.62,
   SKILL_CINEMATIC_DURATION: 1.05,
+  SHIP_ACTION_DURATION: 0.78,
   LANTERN_HEAL_DURATION: 0.65,
   CONSUMABLE_DURATION: 0.5,
   GUARD_ANIM_DURATION: 0.35,
@@ -21,6 +22,7 @@ export const BATTLE_TIMINGS = {
   TELEGRAPH_BEAT_PAUSE: 0.1,
   FEINT_STUTTER_DURATION: 0.26,
   COUNTER_ANIM_DURATION: 0.85,
+  CYAN_INTERRUPT_PAUSE: 0.22,
   POPUP_TTL_SEC: 1.35,
 } as const;
 
@@ -63,6 +65,34 @@ export function canChooseMenuAction(
   phase: BattlePhase
 ): boolean {
   return mode === 'BATTLE_25D' && battleActive && phase === 'PLAYER_MENU';
+}
+
+export function canSwitchPosture(
+  mode: string,
+  battleActive: boolean,
+  phase: BattlePhase,
+  postureSwitchedThisTurn: boolean
+): boolean {
+  return (
+    canChooseMenuAction(mode, battleActive, phase) && !postureSwitchedThisTurn
+  );
+}
+
+export function canUseShipAction(
+  mode: string,
+  battleActive: boolean,
+  phase: BattlePhase,
+  plateId: string,
+  cooldownRemaining: number,
+  currentAp: number,
+  apCost: number
+): boolean {
+  return (
+    canChooseMenuAction(mode, battleActive, phase) &&
+    plateId === 'sea_battle' &&
+    cooldownRemaining <= 0 &&
+    currentAp >= apCost
+  );
 }
 
 export function canAcceptAttackQteInput(

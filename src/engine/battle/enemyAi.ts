@@ -1,3 +1,9 @@
+import type { WeatherId } from '../../config/atmosphere';
+import {
+  type CombatDomainId,
+  type CombatVfxId,
+  ENEMY_DOMAIN_PROFILES,
+} from '../../config/combatDomains';
 import { getDifficultyConfig, type DifficultyId } from '../../config/difficulty';
 import type { AfflictionId } from '../../config/relics';
 import type { EncounterSiteId } from '../../config/worldContract';
@@ -6,9 +12,11 @@ import type {
   BattleEncounterKind,
   BattleEnemyState,
 } from '../../state/gameStore';
+import { hasEnemyStatus } from './battleMath';
 
 // ============================================================================
-// ENEMY AI: Intent pools, archetypes, guard/synergy patterns & boss phases
+// ENEMY AI: Intent pools, elemental domains, group synergies (guard/bolster/heal),
+// interruptible Cyan charged spells, and boss Phase 2 weather/arena shifts.
 // Pure TypeScript module — zero Zustand/audio/Three.js dependencies.
 // ============================================================================
 
@@ -18,7 +26,49 @@ export interface EnemyIntentDef {
   damage: number;
   beatKinds: BattleAttackKind[];
   beatTempos?: ReadonlyArray<'normal' | 'feint'>;
+  domain?: CombatDomainId;
+  isAoE?: boolean;
+  vfxId?: CombatVfxId;
 }
+
+export interface ChargedSpellSpec {
+  name: string;
+  damage: number;
+  domain: CombatDomainId;
+  vfxId: CombatVfxId;
+  isAoE: boolean;
+}
+
+export const CHARGED_SPELL_INTENTS: Record<string, ChargedSpellSpec> = {
+  "Marée des Abysses": {
+    name: 'Marée des Abysses',
+    damage: 34,
+    domain: 'ecume',
+    vfxId: 'boss_maree_abysses',
+    isAoE: true,
+  },
+  'Glas Runique': {
+    name: 'Glas Runique',
+    damage: 32,
+    domain: 'voile',
+    vfxId: 'boss_glas_airain',
+    isAoE: true,
+  },
+  'Incantation du Voile': {
+    name: 'Incantation du Voile',
+    damage: 24,
+    domain: 'voile',
+    vfxId: 'slash_voile',
+    isAoE: false,
+  },
+  'Vague Sombres d’Iroise': {
+    name: 'Vague Sombres d’Iroise',
+    damage: 26,
+    domain: 'ecume',
+    vfxId: 'boss_maree_abysses',
+    isAoE: true,
+  },
+};
 
 export const BOSS_PHASE1_INTENTS: EnemyIntentDef[] = [
   {
@@ -27,6 +77,8 @@ export const BOSS_PHASE1_INTENTS: EnemyIntentDef[] = [
     damage: 22,
     beatKinds: ['parryable', 'parryable'],
     beatTempos: ['normal', 'feint'],
+    domain: 'voile',
+    vfxId: 'boss_glas_airain',
   },
   {
     name: 'Chaînes du Fond',
@@ -34,6 +86,16 @@ export const BOSS_PHASE1_INTENTS: EnemyIntentDef[] = [
     damage: 23,
     beatKinds: ['parryable', 'crimson_unblockable'],
     beatTempos: ['normal', 'normal'],
+    domain: 'ecume',
+  },
+  {
+    name: 'Résonance Engloutie',
+    beats: 2,
+    damage: 24,
+    beatKinds: ['parryable', 'counter_spell'],
+    beatTempos: ['normal', 'normal'],
+    domain: 'voile',
+    vfxId: 'boss_glas_airain',
   },
 ];
 
@@ -44,6 +106,19 @@ export const BOSS_PHASE2_INTENTS: EnemyIntentDef[] = [
     damage: 25,
     beatKinds: ['crimson_unblockable', 'parryable'],
     beatTempos: ['normal', 'feint'],
+    domain: 'voile',
+    isAoE: true,
+    vfxId: 'boss_glas_airain',
+  },
+  {
+    name: 'Marée des Abysses',
+    beats: 2,
+    damage: 28,
+    beatKinds: ['parryable', 'counter_spell'],
+    beatTempos: ['normal', 'normal'],
+    domain: 'ecume',
+    isAoE: true,
+    vfxId: 'boss_maree_abysses',
   },
   {
     name: "Carillon de l'Abîme",
@@ -51,13 +126,18 @@ export const BOSS_PHASE2_INTENTS: EnemyIntentDef[] = [
     damage: 21,
     beatKinds: ['parryable', 'parryable', 'crimson_unblockable'],
     beatTempos: ['normal', 'feint', 'normal'],
+    domain: 'voile',
+    vfxId: 'boss_glas_airain',
   },
   {
     name: 'Déchirure du Voile',
     beats: 3,
     damage: 23,
-    beatKinds: ['parryable', 'crimson_unblockable', 'parryable'],
+    beatKinds: ['parryable', 'crimson_unblockable', 'counter_spell'],
     beatTempos: ['feint', 'normal', 'normal'],
+    domain: 'voile',
+    isAoE: true,
+    vfxId: 'boss_glas_airain',
   },
 ];
 
@@ -68,6 +148,7 @@ export const HURLEUR_INTENTS: EnemyIntentDef[] = [
     damage: 11,
     beatKinds: ['parryable', 'parryable'],
     beatTempos: ['normal', 'normal'],
+    domain: 'voile',
   },
   {
     name: 'Plainte Écarlate',
@@ -75,6 +156,16 @@ export const HURLEUR_INTENTS: EnemyIntentDef[] = [
     damage: 12,
     beatKinds: ['parryable', 'crimson_unblockable'],
     beatTempos: ['normal', 'normal'],
+    domain: 'voile',
+  },
+  {
+    name: 'Chant du Glas',
+    beats: 1,
+    damage: 18,
+    beatKinds: ['counter_spell'],
+    beatTempos: ['normal'],
+    domain: 'voile',
+    isAoE: true,
   },
   {
     name: 'Lamentation Glacée',
@@ -82,6 +173,7 @@ export const HURLEUR_INTENTS: EnemyIntentDef[] = [
     damage: 13,
     beatKinds: ['parryable'],
     beatTempos: ['normal'],
+    domain: 'ecume',
   },
 ];
 
@@ -92,6 +184,7 @@ export const GARDE_CAIRN_INTENTS: EnemyIntentDef[] = [
     damage: 15,
     beatKinds: ['parryable'],
     beatTempos: ['feint'],
+    domain: 'granit',
   },
   {
     name: 'Chute du Dolmen',
@@ -99,6 +192,7 @@ export const GARDE_CAIRN_INTENTS: EnemyIntentDef[] = [
     damage: 13,
     beatKinds: ['parryable', 'parryable'],
     beatTempos: ['normal', 'feint'],
+    domain: 'granit',
   },
   {
     name: 'Fissure de Quartz',
@@ -106,6 +200,8 @@ export const GARDE_CAIRN_INTENTS: EnemyIntentDef[] = [
     damage: 14,
     beatKinds: ['parryable', 'crimson_unblockable'],
     beatTempos: ['normal', 'normal'],
+    domain: 'granit',
+    isAoE: true,
   },
 ];
 
@@ -116,6 +212,7 @@ export const LAME_BRUME_INTENTS: EnemyIntentDef[] = [
     damage: 12,
     beatKinds: ['parryable', 'parryable'],
     beatTempos: ['normal', 'normal'],
+    domain: 'ecume',
   },
   {
     name: 'Faux-Pas du Suroît',
@@ -123,6 +220,7 @@ export const LAME_BRUME_INTENTS: EnemyIntentDef[] = [
     damage: 13,
     beatKinds: ['parryable', 'parryable'],
     beatTempos: ['feint', 'normal'],
+    domain: 'tempete',
   },
   {
     name: 'Estoc Écarlate',
@@ -130,6 +228,7 @@ export const LAME_BRUME_INTENTS: EnemyIntentDef[] = [
     damage: 13,
     beatKinds: ['crimson_unblockable', 'parryable'],
     beatTempos: ['normal', 'normal'],
+    domain: 'ecume',
   },
 ];
 
@@ -141,6 +240,7 @@ export const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 20,
       beatKinds: ['parryable'],
       beatTempos: ['normal'],
+      domain: 'voile',
     },
     {
       name: "Souffle de l'Annwn",
@@ -148,6 +248,7 @@ export const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 17,
       beatKinds: ['parryable', 'parryable'],
       beatTempos: ['normal', 'feint'],
+      domain: 'voile',
     },
     {
       name: "Faux d'Ys",
@@ -155,6 +256,7 @@ export const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 18,
       beatKinds: ['parryable', 'crimson_unblockable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'voile',
     },
   ],
   [
@@ -164,6 +266,7 @@ export const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 16,
       beatKinds: ['parryable', 'crimson_unblockable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'voile',
     },
     {
       name: 'Griffe du Voile',
@@ -171,6 +274,7 @@ export const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 19,
       beatKinds: ['parryable'],
       beatTempos: ['normal'],
+      domain: 'voile',
     },
     {
       name: "Souffle de l'Annwn",
@@ -178,6 +282,7 @@ export const ENEMY_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 15,
       beatKinds: ['crimson_unblockable', 'parryable'],
       beatTempos: ['normal', 'feint'],
+      domain: 'ecume',
     },
   ],
 ];
@@ -190,6 +295,7 @@ export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 22,
       beatKinds: ['parryable'],
       beatTempos: ['feint'],
+      domain: 'ecume',
     },
     {
       name: 'Assaut des Tas de Pois',
@@ -197,13 +303,16 @@ export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 19,
       beatKinds: ['parryable', 'parryable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'granit',
     },
     {
       name: 'Bourrasque de Falaise',
       beats: 2,
       damage: 20,
-      beatKinds: ['parryable', 'crimson_unblockable'],
+      beatKinds: ['parryable', 'counter_spell'],
       beatTempos: ['normal', 'normal'],
+      domain: 'tempete',
+      isAoE: true,
     },
   ],
   [
@@ -213,6 +322,8 @@ export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 18,
       beatKinds: ['parryable', 'crimson_unblockable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'ecume',
+      isAoE: true,
     },
     {
       name: 'Griffe de Grès',
@@ -220,6 +331,7 @@ export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 21,
       beatKinds: ['parryable'],
       beatTempos: ['normal'],
+      domain: 'granit',
     },
     {
       name: "Ressac d'Iroise",
@@ -227,6 +339,8 @@ export const PEN_HIR_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 18,
       beatKinds: ['crimson_unblockable', 'parryable'],
       beatTempos: ['normal', 'feint'],
+      domain: 'ecume',
+      isAoE: true,
     },
   ],
 ];
@@ -239,6 +353,7 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 19,
       beatKinds: ['parryable', 'parryable'],
       beatTempos: ['normal', 'feint'],
+      domain: 'voile',
     },
     {
       name: 'Vase Noyée',
@@ -246,6 +361,7 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 22,
       beatKinds: ['parryable'],
       beatTempos: ['normal'],
+      domain: 'ecume',
     },
     {
       name: 'Étreinte de Tourbe',
@@ -253,6 +369,7 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 20,
       beatKinds: ['parryable', 'crimson_unblockable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'granit',
     },
   ],
   [
@@ -260,8 +377,9 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
       name: 'Feu-Follet Écarlate',
       beats: 2,
       damage: 18,
-      beatKinds: ['parryable', 'crimson_unblockable'],
+      beatKinds: ['parryable', 'counter_spell'],
       beatTempos: ['normal', 'normal'],
+      domain: 'foyer',
     },
     {
       name: 'Ronce des Marais',
@@ -269,6 +387,7 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 21,
       beatKinds: ['parryable'],
       beatTempos: ['feint'],
+      domain: 'voile',
     },
     {
       name: "Miasme de l'Annwn",
@@ -276,6 +395,8 @@ export const YEUN_ELEZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 19,
       beatKinds: ['crimson_unblockable', 'parryable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'voile',
+      isAoE: true,
     },
   ],
 ];
@@ -288,6 +409,7 @@ export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 24,
       beatKinds: ['parryable'],
       beatTempos: ['feint'],
+      domain: 'granit',
     },
     {
       name: "Rafale de l'Arrée",
@@ -295,13 +417,16 @@ export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 20,
       beatKinds: ['parryable', 'parryable'],
       beatTempos: ['normal', 'feint'],
+      domain: 'tempete',
     },
     {
       name: 'Foudre des Cimes',
       beats: 2,
       damage: 22,
-      beatKinds: ['parryable', 'crimson_unblockable'],
+      beatKinds: ['parryable', 'counter_spell'],
       beatTempos: ['normal', 'normal'],
+      domain: 'tempete',
+      isAoE: true,
     },
   ],
   [
@@ -311,6 +436,7 @@ export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 19,
       beatKinds: ['parryable', 'crimson_unblockable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'ecume',
     },
     {
       name: 'Lame du Cairn',
@@ -318,6 +444,7 @@ export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 23,
       beatKinds: ['parryable'],
       beatTempos: ['feint'],
+      domain: 'granit',
     },
     {
       name: "Tempête de Roc'h Ruz",
@@ -325,6 +452,8 @@ export const ROCH_RUZ_INTENT_POOLS: EnemyIntentDef[][] = [
       damage: 21,
       beatKinds: ['crimson_unblockable', 'parryable'],
       beatTempos: ['normal', 'normal'],
+      domain: 'tempete',
+      isAoE: true,
     },
   ],
 ];
@@ -361,6 +490,22 @@ export function getEnemyIntentPool(
   return source[slotIndex % source.length];
 }
 
+export function getChargedSpellForEnemy(
+  enemy: Pick<BattleEnemyState, 'isBoss' | 'archetypeId'>,
+  encounterKind: BattleEncounterKind
+): ChargedSpellSpec {
+  if (enemy.isBoss) {
+    return CHARGED_SPELL_INTENTS['Marée des Abysses'];
+  }
+  if (encounterKind === 'sea_guardian' || enemy.archetypeId === 'ombre_ys') {
+    return CHARGED_SPELL_INTENTS['Vague Sombres d’Iroise'];
+  }
+  if (enemy.archetypeId === 'hurleur_voile') {
+    return CHARGED_SPELL_INTENTS['Glas Runique'];
+  }
+  return CHARGED_SPELL_INTENTS['Incantation du Voile'];
+}
+
 export function clearGuardLinksFor(
   enemies: BattleEnemyState[],
   targetId: string
@@ -392,7 +537,6 @@ export function pickGuardTargetIndex(
     const e = enemies[i];
     if (!e.alive || e.isBoss) continue;
     const hpRatio = e.hp / Math.max(1, e.maxHp);
-    // Prioritize Hurleur du Voile & weakened allies
     const archWeight =
       e.archetypeId === 'hurleur_voile'
         ? -0.28
@@ -406,8 +550,25 @@ export function pickGuardTargetIndex(
     }
   }
   if (bestIdx >= 0) return bestIdx;
-  // Fallback: protect any other living ally (including boss if present)
   return enemies.findIndex((e, i) => i !== cairnIdx && e.alive);
+}
+
+export function pickHealTargetIndex(
+  enemies: ReadonlyArray<BattleEnemyState>,
+  healerIdx: number
+): number {
+  let bestIdx = -1;
+  let lowestRatio = 0.72; // Only heal allies clearly wounded (< 72% HP)
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.alive) continue;
+    const ratio = e.hp / Math.max(1, e.maxHp);
+    if (ratio < lowestRatio && (i !== healerIdx || ratio < 0.5)) {
+      lowestRatio = ratio;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }
 
 export function isLameBrumeChainActive(
@@ -424,10 +585,45 @@ export function isLameBrumeChainActive(
   );
 }
 
+export function getSilencedFallbackIntent(
+  enemy: Pick<BattleEnemyState, 'isBoss' | 'slotIndex' | 'archetypeId'>,
+  bossPhase: 1 | 2,
+  encounterKind: BattleEncounterKind,
+  waysideSiteId?: EncounterSiteId | null
+): EnemyIntentDef {
+  const pool = enemy.isBoss
+    ? bossPhase === 2
+      ? BOSS_PHASE2_INTENTS
+      : BOSS_PHASE1_INTENTS
+    : getEnemyIntentPool(
+        enemy.slotIndex,
+        encounterKind,
+        enemy.archetypeId,
+        waysideSiteId
+      );
+  const physical = pool.find((intent) => !intent.beatKinds.includes('counter_spell'));
+  return (
+    physical ?? {
+      name: 'Frappe Désespérée',
+      beats: 1,
+      damage: 12,
+      beatKinds: ['parryable'],
+      beatTempos: ['normal'],
+      domain: 'granit',
+    }
+  );
+}
+
 export function resolveEnemyIntentDef(
   enemy: Pick<
     BattleEnemyState,
-    'isBoss' | 'intentName' | 'slotIndex' | 'archetypeId'
+    | 'isBoss'
+    | 'intentName'
+    | 'slotIndex'
+    | 'archetypeId'
+    | 'chargingSpellName'
+    | 'chargingSpellTurns'
+    | 'statuses'
   >,
   turnNumber: number,
   bossPhase: 1 | 2,
@@ -435,6 +631,26 @@ export function resolveEnemyIntentDef(
   lameBrumeChain = false,
   waysideSiteId?: EncounterSiteId | null
 ): EnemyIntentDef {
+  // Unleashing a previously charged Cyan spell!
+  if (
+    enemy.chargingSpellName &&
+    enemy.intentName === enemy.chargingSpellName
+  ) {
+    const spec =
+      CHARGED_SPELL_INTENTS[enemy.chargingSpellName] ??
+      getChargedSpellForEnemy(enemy, encounterKind);
+    return {
+      name: spec.name,
+      beats: 1,
+      damage: spec.damage,
+      beatKinds: ['counter_spell'],
+      beatTempos: ['normal'],
+      domain: spec.domain,
+      isAoE: spec.isAoE,
+      vfxId: spec.vfxId,
+    };
+  }
+
   let base: EnemyIntentDef;
   if (enemy.isBoss) {
     const pool = bossPhase === 2 ? BOSS_PHASE2_INTENTS : BOSS_PHASE1_INTENTS;
@@ -451,6 +667,16 @@ export function resolveEnemyIntentDef(
     base =
       pool.find((p) => p.name === enemy.intentName) ??
       pool[(Math.max(0, turnNumber - 1) + enemy.slotIndex) % pool.length];
+  }
+
+  // Étourdi softens multi-beat combos by 1 beat when > 1 beat
+  if (hasEnemyStatus(enemy.statuses, 'etourdi') && base.beats > 1) {
+    return {
+      ...base,
+      beats: base.beats - 1,
+      beatKinds: base.beatKinds.slice(0, base.beats - 1),
+      beatTempos: base.beatTempos?.slice(0, base.beats - 1),
+    };
   }
 
   if (lameBrumeChain && enemy.archetypeId === 'lame_brume') {
@@ -503,15 +729,91 @@ export function planNextTurnEnemyIntents(
     const decBolster = Math.max(0, e.bolsteredTurns - 1);
     const decCooldown = Math.max(0, e.synergyCooldown - 1);
     const livingAllies = all.filter((other, oi) => oi !== i && other.alive);
+    const isSilenced = hasEnemyStatus(e.statuses, 'silence');
 
-    // Hurleur du Voile: periodically chants to shield/bolster allies (or hex when alone)
-    if (e.archetypeId === 'hurleur_voile' && decCooldown === 0) {
+    // If enemy was charging a Cyan spell and is NOT silenced or broken, unleash it this turn!
+    if ((e.chargingSpellTurns ?? 0) > 0 && !isSilenced && !e.broken) {
+      const spec = e.chargingSpellName
+        ? (CHARGED_SPELL_INTENTS[e.chargingSpellName] ??
+          getChargedSpellForEnemy(e, encounterKind))
+        : getChargedSpellForEnemy(e, encounterKind);
+      return {
+        ...e,
+        bolsteredTurns: decBolster,
+        synergyCooldown: decCooldown,
+        intentKind: 'attack',
+        intentName: spec.name,
+        intentBeats: 1,
+        damagePerBeat: spec.damage,
+        chargingSpellTurns: 0,
+        chargingSpellName: spec.name,
+        interruptible: true,
+      };
+    }
+
+    // Clear stale charge if silenced or broken
+    const clearedCharge = {
+      chargingSpellTurns: 0,
+      chargingSpellName: null as string | null,
+      interruptible: false,
+    };
+
+    // Group synergy 1: Ally Heal when an ally is wounded (Hurleur or Ombre d'Ys)
+    if (
+      !isSilenced &&
+      (e.archetypeId === 'hurleur_voile' || e.archetypeId === 'ombre_ys') &&
+      decCooldown === 0 &&
+      livingAllies.length > 0
+    ) {
+      const healIdx = pickHealTargetIndex(all, i);
+      if (healIdx >= 0 && all[healIdx].hp / Math.max(1, all[healIdx].maxHp) <= 0.6) {
+        return {
+          ...e,
+          ...clearedCharge,
+          bolsteredTurns: decBolster,
+          synergyCooldown: decCooldown,
+          intentKind: 'ally_heal',
+          intentName: 'Sève du Voile',
+          intentBeats: 0,
+          damagePerBeat: 0,
+        };
+      }
+    }
+
+    // Group synergy 2: Boss Phase 2 or Sea Guardian / Hurleur channels an interruptible Cyan charged spell
+    if (
+      !isSilenced &&
+      decCooldown === 0 &&
+      ((e.isBoss && bossPhase === 2 && nextTurn % 3 === 0) ||
+        (e.archetypeId === 'hurleur_voile' && nextTurn >= 2 && nextTurn % 3 === 0) ||
+        (encounterKind === 'sea_guardian' &&
+          e.archetypeId === 'ombre_ys' &&
+          nextTurn % 2 === 0))
+    ) {
+      const spec = getChargedSpellForEnemy(e, encounterKind);
+      return {
+        ...e,
+        bolsteredTurns: decBolster,
+        synergyCooldown: decCooldown,
+        intentKind: 'charged_spell',
+        intentName: spec.name,
+        intentBeats: 0,
+        damagePerBeat: spec.damage,
+        chargingSpellTurns: 1,
+        chargingSpellName: spec.name,
+        interruptible: true,
+      };
+    }
+
+    // Group synergy 3: Hurleur du Voile chants to shield/bolster allies (or hex when alone)
+    if (!isSilenced && e.archetypeId === 'hurleur_voile' && decCooldown === 0) {
       const allyNeedsBuff = livingAllies.some(
         (a) => a.shieldHp <= 0 || a.bolsteredTurns <= 0
       );
       if (allyNeedsBuff || (livingAllies.length === 0 && nextTurn % 2 === 0)) {
         return {
           ...e,
+          ...clearedCharge,
           bolsteredTurns: decBolster,
           synergyCooldown: decCooldown,
           intentKind: 'chant_bolster',
@@ -523,7 +825,7 @@ export function planNextTurnEnemyIntents(
       }
     }
 
-    // Garde-Cairn: re-establishes guard stance when no living ally is currently guarded
+    // Group synergy 4: Garde-Cairn re-establishes guard stance when no living ally is currently guarded
     if (
       e.archetypeId === 'garde_cairn' &&
       decCooldown === 0 &&
@@ -535,6 +837,7 @@ export function planNextTurnEnemyIntents(
       if (!guardedStillAlive) {
         return {
           ...e,
+          ...clearedCharge,
           bolsteredTurns: decBolster,
           synergyCooldown: decCooldown,
           intentKind: 'guard_stance',
@@ -559,14 +862,17 @@ export function planNextTurnEnemyIntents(
       );
       intent = pool[(nextTurn - 1 + e.slotIndex) % pool.length];
     }
+    const hasCyanBeat = intent.beatKinds.includes('counter_spell');
     return {
       ...e,
+      ...clearedCharge,
       bolsteredTurns: decBolster,
       synergyCooldown: decCooldown,
       intentKind: 'attack',
       intentName: intent.name,
       intentBeats: intent.beats,
       damagePerBeat: intent.damage,
+      interruptible: hasCyanBeat,
     };
   });
 }
@@ -585,6 +891,32 @@ export function findBossPhaseTwoTriggerIndex(
       e.alive &&
       e.hp <= Math.ceil(e.maxHp * BOSS_PHASE_TWO_HP_THRESHOLD_RATIO)
   );
+}
+
+export interface BossPhaseTwoEnvironmentShift {
+  weatherId: WeatherId;
+  sprayIntensity: number;
+  vfxId: CombatVfxId;
+  ambientCallout: string;
+}
+
+export function getBossPhaseTwoEnvironmentShift(
+  plateId: string
+): BossPhaseTwoEnvironmentShift {
+  if (plateId === 'sea_battle') {
+    return {
+      weatherId: 'grain',
+      sprayIntensity: 0.92,
+      vfxId: 'boss_maree_abysses',
+      ambientCallout: "LA MER D'IROISE SE DÉCHAÎNE — MARÉE DES ABYSSES !",
+    };
+  }
+  return {
+    weatherId: 'grain',
+    sprayIntensity: 0.7,
+    vfxId: 'boss_glas_airain',
+    ambientCallout: "ORAGE SUR LE MENHIR — LE GLAS D'YS RETENTIT !",
+  };
 }
 
 export function createBossPhaseTwoReinforcement(
@@ -618,6 +950,12 @@ export function createBossPhaseTwoReinforcement(
     guardingAllyId: null,
     guardedById: null,
     synergyCooldown: 0,
+    statuses: [],
+    discoveredWeaknesses: [],
+    primaryDomain: ENEMY_DOMAIN_PROFILES.lame_brume.primaryDomain,
+    chargingSpellTurns: 0,
+    chargingSpellName: null,
+    interruptible: false,
   };
 }
 

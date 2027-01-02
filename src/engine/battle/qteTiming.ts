@@ -5,6 +5,7 @@ import {
   isColdAfflictionUncountered,
 } from '../../config/combatSnapshot';
 import { getDifficultyConfig } from '../../config/difficulty';
+import { POSTURE_BY_ID, type PostureId } from '../../config/postures';
 import type {
   BattleAttackKind,
   BattleEncounterKind,
@@ -13,7 +14,7 @@ import type {
 import { BATTLE_TIMINGS } from './battleStateMachine';
 
 // ============================================================================
-// QTE & DEFENSE TIMING ENGINE
+// QTE & DEFENSE TIMING ENGINE (Standard, Wide, Assisted, Tactical Auto + Cyan)
 // Pure TypeScript module — zero Zustand/audio/Three.js dependencies.
 // ============================================================================
 
@@ -24,8 +25,12 @@ export const DEFENSE_MIN_INPUT_PROGRESS = 0.18;
 export const FEINT_TRIGGER_PROGRESS = 0.45;
 export const FEINT_POST_STUTTER_SNAP = 1.22;
 export const STRIKE_IMPACT_PROGRESS = 0.86;
+export const AUTO_ATTACK_RESOLVE_PROGRESS = 0.72;
+export const AUTO_DEFENSE_RESOLVE_PROGRESS = 0.76;
 
 export type AttackQteGrade = 'perfect' | 'good' | 'miss';
+export type DefenseInputKind = 'dodge' | 'parry' | 'interrupt';
+export type ExtendedAttackKind = BattleAttackKind | 'counter_spell';
 
 export interface QteAccessibilityPreset {
   mode: CombatAccessibilityMode;
@@ -35,6 +40,9 @@ export interface QteAccessibilityPreset {
   beatDurationMult: number;
   autoResolveAttack: AttackQteGrade | null;
   autoResolveDefense: 'dodge' | 'parry' | null;
+  autoResolveInterrupt: boolean;
+  forgivingMissFallback: boolean;
+  isFullyAutomatic: boolean;
 }
 
 export const QTE_ACCESSIBILITY_PRESETS: Readonly<
@@ -48,6 +56,9 @@ export const QTE_ACCESSIBILITY_PRESETS: Readonly<
     beatDurationMult: 1.0,
     autoResolveAttack: null,
     autoResolveDefense: null,
+    autoResolveInterrupt: false,
+    forgivingMissFallback: false,
+    isFullyAutomatic: false,
   },
   wide_windows: {
     mode: 'wide_windows',
@@ -57,6 +68,9 @@ export const QTE_ACCESSIBILITY_PRESETS: Readonly<
     beatDurationMult: 1.15,
     autoResolveAttack: null,
     autoResolveDefense: null,
+    autoResolveInterrupt: false,
+    forgivingMissFallback: false,
+    isFullyAutomatic: false,
   },
   assisted: {
     mode: 'assisted',
@@ -66,6 +80,9 @@ export const QTE_ACCESSIBILITY_PRESETS: Readonly<
     beatDurationMult: 1.25,
     autoResolveAttack: 'good',
     autoResolveDefense: 'dodge',
+    autoResolveInterrupt: false,
+    forgivingMissFallback: true,
+    isFullyAutomatic: false,
   },
   tactical_auto: {
     mode: 'tactical_auto',
@@ -75,6 +92,9 @@ export const QTE_ACCESSIBILITY_PRESETS: Readonly<
     beatDurationMult: 0.7,
     autoResolveAttack: 'good',
     autoResolveDefense: 'dodge',
+    autoResolveInterrupt: true,
+    forgivingMissFallback: true,
+    isFullyAutomatic: true,
   },
 };
 
@@ -83,6 +103,48 @@ export function getQteAccessibilityPreset(
 ): QteAccessibilityPreset {
   if (!mode) return QTE_ACCESSIBILITY_PRESETS.standard;
   return QTE_ACCESSIBILITY_PRESETS[mode] ?? QTE_ACCESSIBILITY_PRESETS.standard;
+}
+
+export function resolveAutoAttackGrade(
+  mode: CombatAccessibilityMode,
+  isTimeout = false
+): AttackQteGrade | null {
+  const preset = getQteAccessibilityPreset(mode);
+  if (preset.isFullyAutomatic) {
+    return preset.autoResolveAttack ?? 'good';
+  }
+  if (isTimeout && preset.forgivingMissFallback) {
+    return preset.autoResolveAttack ?? 'good';
+  }
+  return null;
+}
+
+export function resolveAutoDefenseAction(
+  mode: CombatAccessibilityMode,
+  attackKind: ExtendedAttackKind,
+  options?: {
+    canInterruptCyan?: boolean;
+    guardActive?: boolean;
+    isTimeoutFallback?: boolean;
+  }
+): DefenseInputKind | null {
+  const preset = getQteAccessibilityPreset(mode);
+  if (preset.isFullyAutomatic) {
+    if (attackKind === 'counter_spell' && options?.canInterruptCyan) {
+      return 'interrupt';
+    }
+    if (attackKind === 'parryable' && options?.guardActive) {
+      return 'parry';
+    }
+    return preset.autoResolveDefense ?? 'dodge';
+  }
+  if (options?.isTimeoutFallback && preset.forgivingMissFallback) {
+    if (attackKind === 'counter_spell' && options?.canInterruptCyan) {
+      return 'interrupt';
+    }
+    return preset.autoResolveDefense ?? 'dodge';
+  }
+  return null;
 }
 
 export interface AttackQteSettingsInput {
@@ -158,19 +220,31 @@ export interface AttackQteEvaluation {
 export function evaluateAttackQteHit(
   progress: number,
   targetPos: number,
-  tolerance: number
+  tolerance: number,
+  accessibilityMode?: CombatAccessibilityMode
 ): AttackQteEvaluation {
   const safeTol = Math.max(0, Number.isFinite(tolerance) ? tolerance : 0);
   const dist = Math.abs(progress - targetPos);
   const perfectThreshold = safeTol * QTE_PERFECT_RATIO;
   const goodThreshold = safeTol * QTE_GOOD_RATIO;
 
-  const grade: AttackQteGrade =
+  let grade: AttackQteGrade =
     dist <= perfectThreshold
       ? 'perfect'
       : dist <= goodThreshold
         ? 'good'
         : 'miss';
+
+  // In Assisted mode, narrow misses near the good window are upgraded to 'good'
+  if (
+    grade === 'miss' &&
+    accessibilityMode &&
+    getQteAccessibilityPreset(accessibilityMode).forgivingMissFallback &&
+    safeTol > 0 &&
+    dist <= goodThreshold * 1.4
+  ) {
+    grade = 'good';
+  }
 
   return { grade, dist, perfectThreshold, goodThreshold };
 }
@@ -188,7 +262,9 @@ export interface DefenseWindowInput {
     | 'lanternOilBoostTurns'
     | 'relics'
     | 'difficulty'
+    | 'postureId'
     | 'postureBonuses'
+    | 'attributes'
     | 'accessibilityMode'
   >;
   encounterKind: BattleEncounterKind;
@@ -204,6 +280,8 @@ export interface DefenseWindowResult {
   dodgeEnd: number;
   parryStart: number;
   parryEnd: number;
+  interruptStart: number;
+  interruptEnd: number;
   beatDuration: number;
   slowMoFactor: number;
   tierLabel: string;
@@ -270,19 +348,29 @@ export function computeDefenseWindows(
     tierLabel = 'ENCHAÎNEMENT · BRUME';
   }
 
-  // Subtle class perks (capped so high tiers stay demanding)
-  const effectiveParrySec =
-    snapshot.parryWindowSec + (snapshot.postureBonuses?.parryBonusSec ?? 0);
-  const effectiveDodgeDist =
-    snapshot.dodgeDistance + (snapshot.postureBonuses?.dodgeBonusSec ?? 0);
+  const postureDef =
+    snapshot.postureId && snapshot.postureId in POSTURE_BY_ID
+      ? POSTURE_BY_ID[snapshot.postureId as PostureId]
+      : null;
+  const parryBonusSec =
+    snapshot.postureBonuses?.parryBonusSec ?? postureDef?.bonuses.parryBonusSec ?? 0;
+  const dodgeBonusSec =
+    snapshot.postureBonuses?.dodgeBonusSec ?? postureDef?.bonuses.dodgeBonusSec ?? 0;
+
+  // Subtle class perks & Phase 2 Vivacité bonus (capped so high tiers stay demanding)
+  const effectiveParrySec = snapshot.parryWindowSec + parryBonusSec;
+  const effectiveDodgeDist = snapshot.dodgeDistance + dodgeBonusSec;
+  const vivaciteDodgeBonus = Math.min(
+    0.035,
+    Math.max(0, snapshot.attributes?.vivacite ?? 0) * 0.0015
+  );
   const parryPerk = Math.min(
-    0.025,
+    0.035,
     Math.max(0, (effectiveParrySec - 0.25) * 0.14)
   );
-  const dodgePerk = Math.min(
-    0.032,
-    Math.max(0, (effectiveDodgeDist - 4.4) * 0.02)
-  );
+  const dodgePerk =
+    Math.min(0.042, Math.max(0, (effectiveDodgeDist - 4.4) * 0.02)) +
+    vivaciteDodgeBonus;
   parrySpan += parryPerk;
   dodgeSpan += dodgePerk;
 
@@ -329,11 +417,25 @@ export function computeDefenseWindows(
   );
   const parryEnd = Math.min(dodgeEnd - 0.01, parryStart + parrySpan);
 
+  // Cyan (`counter_spell`) interrupt window: wider than parry, nested inside dodge
+  const interruptSpan = Math.min(
+    dodgeEnd - dodgeStart,
+    Math.max(parrySpan + 0.04, dodgeSpan * 0.88)
+  );
+  const interruptCenter = 0.74;
+  const interruptStart = Math.max(
+    dodgeStart,
+    interruptCenter - interruptSpan * 0.5
+  );
+  const interruptEnd = Math.min(dodgeEnd, interruptStart + interruptSpan);
+
   return {
     dodgeStart,
     dodgeEnd,
     parryStart,
     parryEnd,
+    interruptStart,
+    interruptEnd,
     beatDuration,
     slowMoFactor,
     tierLabel,
@@ -348,16 +450,23 @@ export type DefenseOutcome =
   | 'parry_late'
   | 'dodge_success'
   | 'dodge_early'
-  | 'dodge_late';
+  | 'dodge_late'
+  | 'interrupt_success'
+  | 'interrupt_early'
+  | 'interrupt_late'
+  | 'interrupt_unavailable';
 
 export interface DefenseEvaluationInput {
-  kind: 'dodge' | 'parry';
+  kind: DefenseInputKind;
   progress: number;
-  attackKind: BattleAttackKind;
+  attackKind: ExtendedAttackKind;
   parryWindowStart: number;
   parryWindowEnd: number;
   dodgeWindowStart: number;
   dodgeWindowEnd: number;
+  interruptWindowStart?: number;
+  interruptWindowEnd?: number;
+  canInterruptCyan?: boolean;
   parriesLanded: number;
   beatIndex: number;
   totalBeats: number;
@@ -371,6 +480,7 @@ export interface DefenseEvaluationResult {
   hitLanded: boolean;
   nextParries: number;
   willCounter: boolean;
+  interrupted: boolean;
 }
 
 export function evaluateDefenseInput(
@@ -384,6 +494,9 @@ export function evaluateDefenseInput(
     parryWindowEnd,
     dodgeWindowStart,
     dodgeWindowEnd,
+    interruptWindowStart = dodgeWindowStart,
+    interruptWindowEnd = dodgeWindowEnd,
+    canInterruptCyan = true,
     parriesLanded,
     beatIndex,
     totalBeats,
@@ -398,16 +511,55 @@ export function evaluateDefenseInput(
       hitLanded: false,
       nextParries: parriesLanded,
       willCounter: false,
+      interrupted: false,
     };
   }
 
-  if (kind === 'parry' && attackKind === 'crimson_unblockable') {
+  // Cyan (`counter_spell`) runic interruption
+  if (kind === 'interrupt') {
+    if (attackKind !== 'counter_spell' || !canInterruptCyan) {
+      return {
+        outcome: 'interrupt_unavailable',
+        consumedAttempt: false,
+        hitLanded: false,
+        nextParries: parriesLanded,
+        willCounter: false,
+        interrupted: false,
+      };
+    }
+    if (progress >= interruptWindowStart && progress <= interruptWindowEnd) {
+      return {
+        outcome: 'interrupt_success',
+        consumedAttempt: true,
+        hitLanded: false,
+        nextParries: parriesLanded,
+        willCounter: false,
+        interrupted: true,
+      };
+    }
+    return {
+      outcome:
+        progress < interruptWindowStart ? 'interrupt_early' : 'interrupt_late',
+      consumedAttempt: true,
+      hitLanded: true,
+      nextParries: parriesLanded,
+      willCounter: false,
+      interrupted: false,
+    };
+  }
+
+  // Parry fails on both Crimson unblockable and Cyan charged spells
+  if (
+    kind === 'parry' &&
+    (attackKind === 'crimson_unblockable' || attackKind === 'counter_spell')
+  ) {
     return {
       outcome: 'unblockable_hit',
       consumedAttempt: true,
       hitLanded: true,
       nextParries: parriesLanded,
       willCounter: false,
+      interrupted: false,
     };
   }
 
@@ -424,6 +576,7 @@ export function evaluateDefenseInput(
         hitLanded: false,
         nextParries,
         willCounter,
+        interrupted: false,
       };
     }
     return {
@@ -432,10 +585,11 @@ export function evaluateDefenseInput(
       hitLanded: true,
       nextParries: parriesLanded,
       willCounter: false,
+      interrupted: false,
     };
   }
 
-  // Dodge works on both parryable & crimson_unblockable strikes
+  // Dodge works on parryable, crimson_unblockable & counter_spell strikes
   if (progress >= dodgeWindowStart && progress <= dodgeWindowEnd) {
     return {
       outcome: 'dodge_success',
@@ -443,6 +597,7 @@ export function evaluateDefenseInput(
       hitLanded: false,
       nextParries: parriesLanded,
       willCounter: false,
+      interrupted: false,
     };
   }
   return {
@@ -451,6 +606,7 @@ export function evaluateDefenseInput(
     hitLanded: true,
     nextParries: parriesLanded,
     willCounter: false,
+    interrupted: false,
   };
 }
 

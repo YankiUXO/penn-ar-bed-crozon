@@ -1,3 +1,10 @@
+import type {
+  CombatDomainId,
+  CombatStatusId,
+  CombatVfxId,
+} from './combatDomains';
+import type { PostureId } from './postures';
+
 export type ClassId =
   | 'garde-menhir'
   | 'passeur-ecume'
@@ -27,6 +34,11 @@ export interface BattleSkillDef {
     | 'threshold_harvest';
   qteBeats: number;
   unlockRank?: number;
+  domain: CombatDomainId;
+  vfxTag: CombatVfxId;
+  statusToApply?: CombatStatusId;
+  canInterruptCyan?: boolean;
+  postureSynergies?: Partial<Record<PostureId, string>>;
 }
 
 export interface CharacterClassConfig {
@@ -36,6 +48,7 @@ export interface CharacterClassConfig {
   epithet: string;
   weaponLabel: string;
   weaponType: 'warhammer' | 'saber' | 'staff' | 'sickle';
+  basicAttackDomain: CombatDomainId;
   magicName: string;
   magicDescription: string;
   perkLabel: string;
@@ -84,6 +97,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
     epithet: 'Rempart de granit contre les marées de l’Annwn',
     weaponLabel: 'Marteau Runique & Sceau de Pierre',
     weaponType: 'warhammer',
+    basicAttackDomain: 'granit',
     magicName: 'Onde de Granit',
     magicDescription:
       'Frappe le sol d’un choc runique cyan qui brise la posture des spectres et octroie une peau de pierre.',
@@ -124,6 +138,13 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 55,
         effect: 'shockwave',
         qteBeats: 2,
+        domain: 'granit',
+        vfxTag: 'skill_brise_menhir',
+        statusToApply: 'fissure',
+        postureSynergies: {
+          masse_alignements: '+30 % dégâts & Brisure sismique',
+          rempart_granit: 'Déclenche Fracassement sur cible Trempée',
+        },
       },
       {
         id: 'egide-granit',
@@ -136,6 +157,12 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 0,
         effect: 'granite_shield',
         qteBeats: 1,
+        domain: 'granit',
+        vfxTag: 'skill_egide_granit',
+        postureSynergies: {
+          rempart_granit: '+25 % Bouclier de granit',
+          veille_oghamique: 'Charge la contre-attaque en Voile & rompt Cyan',
+        },
       },
       {
         id: 'seisme-alignements',
@@ -149,6 +176,14 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         effect: 'alignment_quake',
         qteBeats: 2,
         unlockRank: 3,
+        domain: 'granit',
+        vfxTag: 'skill_seisme_alignements',
+        statusToApply: 'fissure',
+        canInterruptCyan: true,
+        postureSynergies: {
+          masse_alignements: 'Fend Carapace de Quartz & +30 % dégâts AoE',
+          veille_oghamique: 'Brise les incantations Cyan de zone',
+        },
       },
     ],
     yannInitialTrust: 5,
@@ -163,6 +198,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
     epithet: 'Caboteur des courants maudits d’Iroise',
     weaponLabel: "Sabre d'Abordage & Astrolabe",
     weaponType: 'saber',
+    basicAttackDomain: 'ecume',
     magicName: 'Ruée de Brume',
     magicDescription:
       'Propulsion d’écume glacée qui fend l’air et lacère les spectres sur son passage.',
@@ -203,6 +239,13 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 34,
         effect: 'mist_flurry',
         qteBeats: 2,
+        domain: 'ecume',
+        vfxTag: 'skill_estoc_ecume',
+        statusToApply: 'trempe',
+        postureSynergies: {
+          lame_suroit: 'Applique Trempé pour préparer Arc d’Iroise',
+          assaut_abordage: '+30 % dégâts sur cible Brisée ou Trempée',
+        },
       },
       {
         id: 'harpon-abysses',
@@ -215,6 +258,14 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 62,
         effect: 'harpoon_pierce',
         qteBeats: 2,
+        domain: 'tempete',
+        vfxTag: 'skill_harpon_abysses',
+        statusToApply: 'etourdi',
+        canInterruptCyan: true,
+        postureSynergies: {
+          lame_suroit: 'Déclenche Arc d’Iroise sur cible Trempée & rompt Cyan',
+          assaut_abordage: 'Exécution critique (+30 %) sur cible Brisée ou Trempée',
+        },
       },
       {
         id: 'vague-iroise',
@@ -228,6 +279,13 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         effect: 'iroise_wave',
         qteBeats: 2,
         unlockRank: 3,
+        domain: 'ecume',
+        vfxTag: 'skill_vague_iroise',
+        statusToApply: 'trempe',
+        postureSynergies: {
+          garde_caboteur: 'Purifie toutes les afflictions et trempe la vague ennemie',
+          assaut_abordage: 'Prépare Arc d’Iroise et Fracassement sur tous les ennemis',
+        },
       },
     ],
     yannInitialTrust: 18,
@@ -242,6 +300,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
     epithet: 'Tisserand des chants anciens et des illusions',
     weaponLabel: 'Bâton Gravé & Dague',
     weaponType: 'staff',
+    basicAttackDomain: 'foyer',
     magicName: "Accord d'Apaisement",
     magicDescription:
       'Onde harmonique argentée qui brise les cairns fissurés, révèle les caches spectrales et apaise le Voile de -12 (zéro soin gratuit hors combat).',
@@ -282,6 +341,14 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 44,
         effect: 'dissonance_stun',
         qteBeats: 2,
+        domain: 'tempete',
+        vfxTag: 'skill_gwerz_dissonance',
+        statusToApply: 'silence',
+        canInterruptCyan: true,
+        postureSynergies: {
+          dissonance_ys: 'Applique Silence & rompt les incantations Cyan',
+          cadence_gwerz: 'Coût réduit à 1 PA en chaîne',
+        },
       },
       {
         id: 'chant-apaisement',
@@ -294,6 +361,12 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 0,
         effect: 'soothing_ballad',
         qteBeats: 1,
+        domain: 'foyer',
+        vfxTag: 'skill_chant_apaisement',
+        postureSynergies: {
+          accord_solaire: '+30 % PV restaurés & résonance du Foyer',
+          cadence_gwerz: 'Coût réduit à 1 PA (gain net immédiat)',
+        },
       },
       {
         id: 'requiem-ys',
@@ -307,6 +380,14 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         effect: 'ys_requiem',
         qteBeats: 3,
         unlockRank: 3,
+        domain: 'voile',
+        vfxTag: 'skill_requiem_ys',
+        statusToApply: 'effroi',
+        canInterruptCyan: true,
+        postureSynergies: {
+          dissonance_ys: 'Applique Effroi & +20 % Brisure sur cibles cuirassées',
+          cadence_gwerz: 'Coût réduit à 2 PA',
+        },
       },
     ],
     yannInitialTrust: 8,
@@ -321,6 +402,7 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
     epithet: 'Marcheur entre les brumes et les marais d’Ellez',
     weaponLabel: 'Serpe Rituelle & Ronces',
     weaponType: 'sickle',
+    basicAttackDomain: 'voile',
     magicName: 'Voile des Ronces',
     magicDescription:
       'Éveille la vision spectrale, révèle les courants de l’Annwn et entrave les spectres dans des ronces d’ombre.',
@@ -361,6 +443,13 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 26,
         effect: 'veil_mark',
         qteBeats: 1,
+        domain: 'voile',
+        vfxTag: 'skill_marque_annwn',
+        statusToApply: 'marque_annwn',
+        postureSynergies: {
+          faucheur_brume: 'Prépare Détonation de l’Annwn ou Purification',
+          miroir_voile: 'Amplifiée par la pression du Voile',
+        },
       },
       {
         id: 'etreinte-ronces',
@@ -373,6 +462,14 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         breakPower: 52,
         effect: 'briar_bind',
         qteBeats: 2,
+        domain: 'voile',
+        vfxTag: 'skill_etreinte_ronces',
+        statusToApply: 'effroi',
+        canInterruptCyan: true,
+        postureSynergies: {
+          faucheur_brume: 'Détonne les Marques de l’Annwn sur la zone',
+          miroir_voile: 'Burst runique renforcé par les PV perdus & rompt Cyan',
+        },
       },
       {
         id: 'moisson-seuil',
@@ -386,6 +483,13 @@ export const CHARACTER_CLASSES: Record<ClassId, CharacterClassConfig> = {
         effect: 'threshold_harvest',
         qteBeats: 2,
         unlockRank: 3,
+        domain: 'voile',
+        vfxTag: 'skill_moisson_seuil',
+        canInterruptCyan: true,
+        postureSynergies: {
+          faucheur_brume: 'Détonne Marque de l’Annwn (+30 % drain PV)',
+          miroir_voile: 'Convertit Voile & PV manquants en exécution critique',
+        },
       },
     ],
     yannInitialTrust: -12,

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COMBAT_ACCESSIBILITY_MODES,
+  COMBAT_ACCESSIBILITY_STORAGE_KEY,
+  isCombatAccessibilityMode,
+  loadCombatAccessibilityMode,
+  saveCombatAccessibilityMode,
+} from '../../../config/combatAccessibility';
+import {
   type CombatAccessibilityMode,
   buildHeroCombatSnapshot,
 } from '../../../config/combatSnapshot';
@@ -16,6 +23,8 @@ import {
   evaluateAttackQteHit,
   evaluateDefenseInput,
   getQteAccessibilityPreset,
+  resolveAutoAttackGrade,
+  resolveAutoDefenseAction,
   shouldTriggerFeintStutter,
 } from '../qteTiming';
 
@@ -437,4 +446,198 @@ describe('Feints, Micro-Slowmo & Accessibility Presets (Phase 1 Ready)', () => {
       defStandard.dodgeEnd - defStandard.dodgeStart
     );
   });
+
+  it('computes nested Cyan interrupt windows and evaluates interrupt, dodge, and parry on counter_spell', () => {
+    const defStd = computeDefenseWindows({
+      snapshot: buildHeroCombatSnapshot({
+        classId: 'garde-menhir',
+        rank: 1,
+        hp: 140,
+        maxHp: 140,
+        postureId: 'veille_oghamique',
+        accessibilityMode: 'standard',
+      }),
+      encounterKind: 'breach',
+      encounterTier: 'shrine',
+      isBossEncounter: false,
+      bossPhase: 1,
+    });
+    const defWide = computeDefenseWindows({
+      snapshot: buildHeroCombatSnapshot({
+        classId: 'garde-menhir',
+        rank: 1,
+        hp: 140,
+        maxHp: 140,
+        postureId: 'veille_oghamique',
+        accessibilityMode: 'wide_windows',
+      }),
+      encounterKind: 'breach',
+      encounterTier: 'shrine',
+      isBossEncounter: false,
+      bossPhase: 1,
+    });
+
+    expect(defStd.interruptStart).toBeGreaterThanOrEqual(defStd.dodgeStart);
+    expect(defStd.interruptEnd).toBeLessThanOrEqual(defStd.dodgeEnd);
+    expect(defStd.interruptEnd - defStd.interruptStart).toBeGreaterThan(
+      defStd.parryEnd - defStd.parryStart
+    );
+    expect(defWide.interruptEnd - defWide.interruptStart).toBeGreaterThan(
+      defStd.interruptEnd - defStd.interruptStart
+    );
+
+    const common = {
+      parryWindowStart: defStd.parryStart,
+      parryWindowEnd: defStd.parryEnd,
+      dodgeWindowStart: defStd.dodgeStart,
+      dodgeWindowEnd: defStd.dodgeEnd,
+      interruptWindowStart: defStd.interruptStart,
+      interruptWindowEnd: defStd.interruptEnd,
+      parriesLanded: 0,
+      beatIndex: 0,
+      totalBeats: 1,
+      currentEnemyHitLanded: false,
+      currentEnemyParryableBeats: 0,
+    };
+
+    const midCyan = (defStd.interruptStart + defStd.interruptEnd) * 0.5;
+    const ok = evaluateDefenseInput({
+      ...common,
+      kind: 'interrupt',
+      attackKind: 'counter_spell',
+      progress: midCyan,
+      canInterruptCyan: true,
+    });
+    expect(ok.outcome).toBe('interrupt_success');
+    expect(ok.interrupted).toBe(true);
+    expect(ok.hitLanded).toBe(false);
+
+    const early = evaluateDefenseInput({
+      ...common,
+      kind: 'interrupt',
+      attackKind: 'counter_spell',
+      progress: Math.max(DEFENSE_MIN_INPUT_PROGRESS + 0.02, defStd.interruptStart - 0.1),
+      canInterruptCyan: true,
+    });
+    expect(early.outcome).toBe('interrupt_early');
+    expect(early.hitLanded).toBe(true);
+
+    const late = evaluateDefenseInput({
+      ...common,
+      kind: 'interrupt',
+      attackKind: 'counter_spell',
+      progress: Math.min(0.99, defStd.interruptEnd + 0.05),
+      canInterruptCyan: true,
+    });
+    expect(late.outcome).toBe('interrupt_late');
+    expect(late.hitLanded).toBe(true);
+
+    // Unavailable when pressing interrupt on non-Cyan or without posture/AP
+    const wrongTelegraph = evaluateDefenseInput({
+      ...common,
+      kind: 'interrupt',
+      attackKind: 'parryable',
+      progress: midCyan,
+      canInterruptCyan: true,
+    });
+    expect(wrongTelegraph.outcome).toBe('interrupt_unavailable');
+    expect(wrongTelegraph.consumedAttempt).toBe(false);
+
+    const noPermission = evaluateDefenseInput({
+      ...common,
+      kind: 'interrupt',
+      attackKind: 'counter_spell',
+      progress: midCyan,
+      canInterruptCyan: false,
+    });
+    expect(noPermission.outcome).toBe('interrupt_unavailable');
+    expect(noPermission.consumedAttempt).toBe(false);
+
+    // Parry fails on Cyan counter_spell; Dodge avoids damage without interrupting
+    const parryCyan = evaluateDefenseInput({
+      ...common,
+      kind: 'parry',
+      attackKind: 'counter_spell',
+      progress: midCyan,
+    });
+    expect(parryCyan.outcome).toBe('unblockable_hit');
+    expect(parryCyan.hitLanded).toBe(true);
+
+    const dodgeCyan = evaluateDefenseInput({
+      ...common,
+      kind: 'dodge',
+      attackKind: 'counter_spell',
+      progress: midCyan,
+    });
+    expect(dodgeCyan.outcome).toBe('dodge_success');
+    expect(dodgeCyan.hitLanded).toBe(false);
+    expect(dodgeCyan.interrupted).toBe(false);
+  });
+
+  it('supports assisted forgiving fallback, tactical_auto auto-resolution, Vivacité scaling, and storage config', () => {
+    // Assisted upgrades narrow attack misses to 'good' and gives timeout fallback
+    const nearMissProgress = QTE_DEFAULT_TARGET_POS + 0.17; // beyond 0.15 good edge for tol=0.1
+    expect(evaluateAttackQteHit(nearMissProgress, QTE_DEFAULT_TARGET_POS, 0.1, 'standard').grade).toBe('miss');
+    expect(evaluateAttackQteHit(nearMissProgress, QTE_DEFAULT_TARGET_POS, 0.1, 'assisted').grade).toBe('good');
+
+    expect(resolveAutoAttackGrade('standard', true)).toBeNull();
+    expect(resolveAutoAttackGrade('wide_windows', true)).toBeNull();
+    expect(resolveAutoAttackGrade('assisted', false)).toBeNull();
+    expect(resolveAutoAttackGrade('assisted', true)).toBe('good');
+    expect(resolveAutoAttackGrade('tactical_auto', false)).toBe('good');
+
+    // Tactical Auto defense picks interrupt for Cyan when available, parry when Guard active, else dodge
+    expect(resolveAutoDefenseAction('standard', 'parryable')).toBeNull();
+    expect(resolveAutoDefenseAction('tactical_auto', 'parryable', { guardActive: false })).toBe('dodge');
+    expect(resolveAutoDefenseAction('tactical_auto', 'parryable', { guardActive: true })).toBe('parry');
+    expect(resolveAutoDefenseAction('tactical_auto', 'crimson_unblockable', { guardActive: true })).toBe('dodge');
+    expect(resolveAutoDefenseAction('tactical_auto', 'counter_spell', { canInterruptCyan: true })).toBe('interrupt');
+    expect(resolveAutoDefenseAction('tactical_auto', 'counter_spell', { canInterruptCyan: false })).toBe('dodge');
+    expect(resolveAutoDefenseAction('assisted', 'parryable', { isTimeoutFallback: true })).toBe('dodge');
+
+    // Posture & Vivacité widen parry/dodge spans
+    const baseWin = computeDefenseWindows({
+      snapshot: buildHeroCombatSnapshot({
+        classId: 'passeur-ecume',
+        rank: 1,
+        hp: 115,
+        maxHp: 115,
+      }),
+      encounterKind: 'wayside',
+      encounterTier: 'wayside',
+      isBossEncounter: false,
+      bossPhase: 1,
+    });
+    const agileWin = computeDefenseWindows({
+      snapshot: buildHeroCombatSnapshot({
+        classId: 'passeur-ecume',
+        rank: 1,
+        hp: 115,
+        maxHp: 115,
+        postureId: 'garde_caboteur',
+        attributes: { vivacite: 15 },
+      }),
+      encounterKind: 'wayside',
+      encounterTier: 'wayside',
+      isBossEncounter: false,
+      bossPhase: 1,
+    });
+    expect(agileWin.dodgeEnd - agileWin.dodgeStart).toBeGreaterThan(
+      baseWin.dodgeEnd - baseWin.dodgeStart
+    );
+
+    // combatAccessibility SSR-safe helpers
+    expect(COMBAT_ACCESSIBILITY_STORAGE_KEY).toBe('pab_combat_accessibility');
+    expect(COMBAT_ACCESSIBILITY_MODES.map((m) => m.id)).toEqual([
+      'standard',
+      'wide_windows',
+      'assisted',
+      'tactical_auto',
+    ]);
+    expect(isCombatAccessibilityMode('tactical_auto')).toBe(true);
+    expect(isCombatAccessibilityMode('invalid')).toBe(false);
+    expect(loadCombatAccessibilityMode()).toBe('standard');
+    expect(() => saveCombatAccessibilityMode('wide_windows')).not.toThrow();
+  });
 });
+
