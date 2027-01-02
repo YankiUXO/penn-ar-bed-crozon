@@ -1,0 +1,196 @@
+{
+  "zoneId": "pen_hir",
+  "bounds": { "minX": 0, "maxX": 160, "minZ": 0, "maxZ": 160 },
+  "anchors": {
+    "spawn_pen_hir": { "x": 122, "z": 118, "facing": -0.65, "label": "Débarcadère de Pen-Hir" },
+    "pier_pen_hir": { "x": 102, "z": 118, "facing": -1.5, "label": "Cale de Pen-Hir" },
+    "boat_start_pen_hir": { "x": 92, "z": 118, "facing": -1.6, "label": "Barque de l'Iroise" },
+    "sea_lane_crozon": { "x": 92, "z": 138, "facing": 1.5, "label": "Passe de Crozon" },
+    "npc_malo": { "x": 114, "z": 126, "label": "Malo le Naufrageur" },
+    "npc_nolwenn": { "x": 142, "z": 106, "label": "Nolwenn la Vigie de l'Iroise" },
+    "forage_pen_hir_salt": { "x": 126, "z": 142, "label": "Sel de la Cale de Pen-Hir" },
+    "whirlpool_tas_pois_1": { "x": 58, "z": 102, "label": "Tourbillon du Tas de Pois Nord" },
+    "whirlpool_tas_pois_2": { "x": 28, "z": 126, "label": "Gouffre des Aiguilles" },
+    "fog_bank_pen_hir": { "x": 64, "z": 134, "label": "Brume des Tas de Pois" },
+    "salvage_pen_hir_abyss": { "x": 66, "z": 136, "label": "Épave des Abysses de Pen-Hir" },
+    "pen_hir_sea_ambush": { "x": 42, "z": 86, "label": "Embuscade des Tas de Pois" },
+    "pier_tas_pois": { "x": 74, "z": 66, "facing": -2.2, "label": "Cale des Tas de Pois" },
+    "forage_pen_hir_heather": { "x": 90, "z": 26, "label": "Bruyère de Pen-Hir" },
+    "forage_pen_hir_peat": { "x": 58, "z": 14, "label": "Tourbe de la Falaise" },
+    "cairn_pen_hir": { "x": 30, "z": 18, "label": "Cairn Écroulé de Pen-Hir" },
+    "spectral_cache_pen_hir": { "x": 82, "z": 14, "label": "Cache Spectrale de la Vigie" },
+    "stele_pen_hir_gale": { "x": 62, "z": 26, "label": "Bornage de Pen-Hir" },
+    "pen_hir_vista": { "x": 30, "z": 30, "label": "Panorama des Tas de Pois" },
+    "pen_hir_wayside_1": { "x": 78, "z": 30, "label": "Garde du Sentier des Falaises" },
+    "pen_hir_seal": { "x": 46, "z": 22, "label": "Sceau de Pen-Hir" }
+  },
+  "encounters": {
+    "pen_hir_sea_ambush": {
+      "tmjName": "pen_hir_sea_ambush",
+      "x": 42,
+      "z": 86,
+      "radius": 5.0,
+      "plateId": "sea_battle",
+      "region": "open_sea",
+      "isWater": true
+    },
+    "pen_hir_wayside_1": {
+      "tmjName": "pen_hir_wayside_1",
+      "x": 78,
+      "z": 30,
+      "radius": 4.0,
+      "plateId": "pen_hir_combat",
+      "region": "pen_hir"
+    },
+    "pen_hir_seal": {
+      "tmjName": "pen_hir_seal",
+      "x": 46,
+      "z": 22,
+      "radius": 4.5,
+      "plateId": "pen_hir_combat",
+      "boss": true,
+      "region": "pen_hir"
+    }
+  },
+  "steles": {
+    "stele_pen_hir_gale": {
+      "x": 62,
+      "z": 26,
+      "radius": 3.0,
+      "region": "pen_hir",
+      "label": "Bornage de Pen-Hir"
+    }
+  },
+  "forageNodes": {
+    "forage_pen_hir_salt": {
+      "tmjName": "forage_pen_hir_salt",
+      "x": 126,
+      "z": 142,
+      "radius": 2.5,
+      "resource": "salt",
+      "label": "Sel des Tas de Pois",
+      "region": "pen_hir"
+    },
+    "forage_pen_hir_peat": {
+      "tmjName": "forage_pen_hir_peat",
+      "x": 58,
+      "z": 14,
+      "radius": 2.5,
+      "resource": "peat",
+      "label": "Tourbe de Pen-Hir",
+      "region": "pen_hir"
+    },
+    "forage_pen_hir_heather": {
+      "tmjName": "forage_pen_hir_heather",
+      "x": 90,
+      "z": 26,
+      "radius": 2.5,
+      "resource": "heather",
+      "label": "Bruyère des embruns",
+      "region": "pen_hir"
+    }
+  },
+  "secrets": {
+    "cairn_pen_hir": {
+      "tmjName": "cairn_pen_hir",
+      "secretId": "cairn_pen_hir",
+      "propId": "cairn_intact",
+      "x": 30,
+      "z": 18,
+      "radius": 3.0,
+      "region": "pen_hir"
+    },
+    "spectral_cache_pen_hir": {
+      "tmjName": "spectral_cache_pen_hir",
+      "secretId": "spectral_cache_pen_hir",
+      "propId": "spectral_cache",
+      "x": 82,
+      "z": 14,
+      "radius": 3.0,
+      "region": "pen_hir"
+    }
+  },
+  "seaSalvage": {
+    "salvage_pen_hir_abyss": {
+      "x": 66,
+      "z": 136,
+      "radius": 3.5,
+      "concealed": true,
+      "region": "open_sea"
+    }
+  },
+  "seaHazards": {
+    "whirlpool_tas_pois_1": {
+      "kind": "whirlpool",
+      "x": 58,
+      "z": 102,
+      "radius": 15,
+      "tmjRadius": 10.0,
+      "pullStrength": 0.48,
+      "color": "#2c5f68",
+      "intensity": 1.0,
+      "flicker": 0.16,
+      "region": "open_sea"
+    },
+    "whirlpool_tas_pois_2": {
+      "kind": "whirlpool",
+      "x": 28,
+      "z": 126,
+      "radius": 14,
+      "tmjRadius": 10.0,
+      "pullStrength": 0.52,
+      "color": "#244e59",
+      "intensity": 1.05,
+      "flicker": 0.18,
+      "region": "open_sea"
+    },
+    "fog_bank_pen_hir": {
+      "kind": "fog_bank",
+      "x": 64,
+      "z": 134,
+      "radius": 18,
+      "tmjRadius": 18.0,
+      "conceals": "salvage_pen_hir_abyss",
+      "color": "#8ea3ad",
+      "intensity": 0.92,
+      "flicker": 0.1,
+      "region": "open_sea"
+    }
+  },
+  "hiddenCoves": {},
+  "exitZones": {
+    "sea_lane_crozon": {
+      "x": 92,
+      "z": 138,
+      "radius": 6.0,
+      "target": "crozon_rade",
+      "label": "Cap vers la Rade de Crozon",
+      "region": "open_sea"
+    }
+  },
+  "piers": {
+    "pier_pen_hir": {
+      "x": 102,
+      "z": 118,
+      "dockX": 92,
+      "dockZ": 118,
+      "boatStartName": "boat_start_pen_hir",
+      "boatStartX": 92,
+      "boatStartZ": 118
+    },
+    "pier_tas_pois": {
+      "x": 74,
+      "z": 66,
+      "dockX": 74,
+      "dockZ": 74
+    }
+  },
+  "fastTravel": {
+    "pen_hir_landing": { "x": 122, "z": 118 },
+    "pen_hir_promontory": { "x": 46, "z": 22 }
+  },
+  "npcs": {
+    "malo": { "tmjName": "malo", "anchorId": "npc_malo", "x": 114, "z": 126, "role": "wrecker", "region": "pen_hir" },
+    "nolwenn": { "tmjName": "nolwenn", "anchorId": "npc_nolwenn", "x": 142, "z": 106, "role": "lookout", "service": "chart", "region": "pen_hir" }
+  }
+}

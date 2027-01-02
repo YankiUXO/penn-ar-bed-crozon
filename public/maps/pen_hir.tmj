@@ -22948,27 +22948,6 @@
           ]
         },
         {
-          "name": "forage_pen_hir_salt",
-          "type": "forage",
-          "x": 126.0,
-          "y": 142.0,
-          "width": 5.0,
-          "height": 5.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "resource",
-              "type": "string",
-              "value": "salt"
-            },
-            {
-              "name": "label",
-              "type": "string",
-              "value": "Sel des Tas de Pois"
-            }
-          ]
-        },
-        {
           "name": "whirlpool_tas_pois_1",
           "type": "hazard",
           "x": 58.0,
@@ -23041,6 +23020,11 @@
           "visible": true,
           "properties": [
             {
+              "name": "salvageId",
+              "type": "string",
+              "value": "salvage_pen_hir_abyss"
+            },
+            {
               "name": "propId",
               "type": "string",
               "value": "salvage_chest"
@@ -23054,6 +23038,11 @@
               "name": "concealed",
               "type": "bool",
               "value": true
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
             }
           ]
         },
@@ -23122,42 +23111,6 @@
           ]
         },
         {
-          "name": "pen_hir_sea_ambush",
-          "type": "encounter",
-          "x": 42.0,
-          "y": 86.0,
-          "width": 10.0,
-          "height": 10.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "encounter",
-              "type": "string",
-              "value": "pen_hir_sea_ambush"
-            },
-            {
-              "name": "encounterId",
-              "type": "string",
-              "value": "pen_hir_sea_ambush"
-            },
-            {
-              "name": "target",
-              "type": "string",
-              "value": "encounter:pen_hir_sea_ambush"
-            },
-            {
-              "name": "plateId",
-              "type": "string",
-              "value": "sea_battle"
-            },
-            {
-              "name": "region",
-              "type": "string",
-              "value": "open_sea"
-            }
-          ]
-        },
-        {
           "name": "pier_tas_pois",
           "type": "pier",
           "x": 74.0,
@@ -23184,6 +23137,37 @@
           ]
         },
         {
+          "name": "forage_pen_hir_salt",
+          "type": "forage",
+          "x": 126.0,
+          "y": 142.0,
+          "width": 5.0,
+          "height": 5.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "forageId",
+              "type": "string",
+              "value": "forage_pen_hir_salt"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "value": "salt"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Sel des Tas de Pois"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "pen_hir"
+            }
+          ]
+        },
+        {
           "name": "forage_pen_hir_peat",
           "type": "forage",
           "x": 58.0,
@@ -23193,6 +23177,11 @@
           "visible": true,
           "properties": [
             {
+              "name": "forageId",
+              "type": "string",
+              "value": "forage_pen_hir_peat"
+            },
+            {
               "name": "resource",
               "type": "string",
               "value": "peat"
@@ -23201,6 +23190,11 @@
               "name": "label",
               "type": "string",
               "value": "Tourbe de Pen-Hir"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "pen_hir"
             }
           ]
         },
@@ -23214,6 +23208,11 @@
           "visible": true,
           "properties": [
             {
+              "name": "forageId",
+              "type": "string",
+              "value": "forage_pen_hir_heather"
+            },
+            {
               "name": "resource",
               "type": "string",
               "value": "heather"
@@ -23222,6 +23221,11 @@
               "name": "label",
               "type": "string",
               "value": "Bruyère des embruns"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "pen_hir"
             }
           ]
         },
@@ -23307,6 +23311,11 @@
               "value": "stele:stele_pen_hir_gale"
             },
             {
+              "name": "label",
+              "type": "string",
+              "value": "Bornage de Pen-Hir"
+            },
+            {
               "name": "region",
               "type": "string",
               "value": "pen_hir"
@@ -23336,6 +23345,42 @@
               "name": "region",
               "type": "string",
               "value": "pen_hir"
+            }
+          ]
+        },
+        {
+          "name": "pen_hir_sea_ambush",
+          "type": "encounter",
+          "x": 42.0,
+          "y": 86.0,
+          "width": 10.0,
+          "height": 10.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "encounter",
+              "type": "string",
+              "value": "pen_hir_sea_ambush"
+            },
+            {
+              "name": "encounterId",
+              "type": "string",
+              "value": "pen_hir_sea_ambush"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "encounter:pen_hir_sea_ambush"
+            },
+            {
+              "name": "plateId",
+              "type": "string",
+              "value": "sea_battle"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
             }
           ]
         },

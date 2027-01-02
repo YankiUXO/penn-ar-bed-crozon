@@ -1550,7 +1550,7 @@
         26,
         26,
         5,
-        5,
+        28,
         8,
         8,
         8,
@@ -7959,11 +7959,11 @@
         3,
         3,
         3,
+        3,
+        3,
         4,
         4,
-        4,
-        4,
-        4,
+        3,
         3,
         3,
         3,
@@ -21255,6 +21255,84 @@
           ]
         },
         {
+          "name": "salvage_cove_drift_prop",
+          "type": "prop",
+          "x": 68.0,
+          "y": 92.0,
+          "width": 0,
+          "height": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "salvage_chest"
+            },
+            {
+              "name": "scale",
+              "type": "float",
+              "value": 1.0
+            },
+            {
+              "name": "flipX",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "name": "wreck_iroise_prop",
+          "type": "prop",
+          "x": 126.0,
+          "y": 112.0,
+          "width": 0,
+          "height": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "salvage_chest"
+            },
+            {
+              "name": "scale",
+              "type": "float",
+              "value": 1.0
+            },
+            {
+              "name": "flipX",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "name": "salvage_east_approach_prop",
+          "type": "prop",
+          "x": 96.0,
+          "y": 62.0,
+          "width": 0,
+          "height": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "salvage_chest"
+            },
+            {
+              "name": "scale",
+              "type": "float",
+              "value": 1.0
+            },
+            {
+              "name": "flipX",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
           "name": "sea_arch_se",
           "type": "prop",
           "x": 136.0,
@@ -24051,6 +24129,37 @@
           ]
         },
         {
+          "name": "sea_lane_pen_hir_glow",
+          "type": "lantern",
+          "x": 16.0,
+          "y": 82.0,
+          "width": 24.0,
+          "height": 24.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#f6b24d"
+            },
+            {
+              "name": "radius",
+              "type": "float",
+              "value": 12.0
+            },
+            {
+              "name": "intensity",
+              "type": "float",
+              "value": 1.08
+            },
+            {
+              "name": "flicker",
+              "type": "float",
+              "value": 0.24
+            }
+          ]
+        },
+        {
           "name": "cardinal_s_beacon",
           "type": "lantern",
           "x": 78.0,
@@ -24264,6 +24373,161 @@
               "name": "flicker",
               "type": "float",
               "value": 0.28
+            }
+          ]
+        },
+        {
+          "name": "standing_stones_rune",
+          "type": "rune",
+          "x": 36.0,
+          "y": 40.0,
+          "width": 20.0,
+          "height": 20.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#5ef4ed"
+            },
+            {
+              "name": "radius",
+              "type": "float",
+              "value": 10.0
+            },
+            {
+              "name": "intensity",
+              "type": "float",
+              "value": 1.05
+            },
+            {
+              "name": "flicker",
+              "type": "float",
+              "value": 0.22
+            }
+          ]
+        },
+        {
+          "name": "stele_ker_ys_quay_rune",
+          "type": "rune",
+          "x": 30.0,
+          "y": 118.0,
+          "width": 17.0,
+          "height": 17.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#5ef4ed"
+            },
+            {
+              "name": "radius",
+              "type": "float",
+              "value": 8.5
+            },
+            {
+              "name": "intensity",
+              "type": "float",
+              "value": 0.95
+            },
+            {
+              "name": "flicker",
+              "type": "float",
+              "value": 0.2
+            }
+          ]
+        },
+        {
+          "name": "stele_chapel_bell_rune",
+          "type": "rune",
+          "x": 120.0,
+          "y": 34.0,
+          "width": 17.0,
+          "height": 17.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#5ef4ed"
+            },
+            {
+              "name": "radius",
+              "type": "float",
+              "value": 8.5
+            },
+            {
+              "name": "intensity",
+              "type": "float",
+              "value": 0.95
+            },
+            {
+              "name": "flicker",
+              "type": "float",
+              "value": 0.2
+            }
+          ]
+        },
+        {
+          "name": "stele_menhir_align_rune",
+          "type": "rune",
+          "x": 38.0,
+          "y": 28.0,
+          "width": 17.0,
+          "height": 17.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#5ef4ed"
+            },
+            {
+              "name": "radius",
+              "type": "float",
+              "value": 8.5
+            },
+            {
+              "name": "intensity",
+              "type": "float",
+              "value": 0.95
+            },
+            {
+              "name": "flicker",
+              "type": "float",
+              "value": 0.2
+            }
+          ]
+        },
+        {
+          "name": "stele_dolmen_veil_rune",
+          "type": "rune",
+          "x": 28.0,
+          "y": 36.0,
+          "width": 17.0,
+          "height": 17.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#5ef4ed"
+            },
+            {
+              "name": "radius",
+              "type": "float",
+              "value": 8.5
+            },
+            {
+              "name": "intensity",
+              "type": "float",
+              "value": 0.95
+            },
+            {
+              "name": "flicker",
+              "type": "float",
+              "value": 0.2
             }
           ]
         },
@@ -24618,6 +24882,11 @@
               "name": "role",
               "type": "string",
               "value": "apothecary"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
             }
           ]
         },
@@ -24639,6 +24908,11 @@
               "name": "role",
               "type": "string",
               "value": "blacksmith"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
             }
           ]
         },
@@ -24660,6 +24934,11 @@
               "name": "role",
               "type": "string",
               "value": "fishwife"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
             }
           ]
         },
@@ -24681,6 +24960,11 @@
               "name": "role",
               "type": "string",
               "value": "shipwright"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
             }
           ]
         },
@@ -24702,6 +24986,187 @@
               "name": "role",
               "type": "string",
               "value": "smuggler"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
+            }
+          ]
+        },
+        {
+          "name": "chapel_yann",
+          "type": "npc",
+          "x": 124.0,
+          "y": 34.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "npcId",
+              "type": "string",
+              "value": "yann"
+            },
+            {
+              "name": "service",
+              "type": "string",
+              "value": "boat_upgrade"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "cove"
+            }
+          ]
+        },
+        {
+          "name": "fanal_gwenola",
+          "type": "npc",
+          "x": 138.0,
+          "y": 52.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "npcId",
+              "type": "string",
+              "value": "gwenola"
+            },
+            {
+              "name": "service",
+              "type": "string",
+              "value": "chart"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "cove"
+            }
+          ]
+        },
+        {
+          "name": "stele_ker_ys_quay",
+          "type": "stele",
+          "x": 30.0,
+          "y": 118.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "steleId",
+              "type": "string",
+              "value": "stele_ker_ys_quay"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "stele:stele_ker_ys_quay"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Borne du Quai de Ker-Ys"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
+            }
+          ]
+        },
+        {
+          "name": "stele_chapel_bell",
+          "type": "stele",
+          "x": 120.0,
+          "y": 34.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "steleId",
+              "type": "string",
+              "value": "stele_chapel_bell"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "stele:stele_chapel_bell"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Stèle de la Cloche Fendue"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "cove"
+            }
+          ]
+        },
+        {
+          "name": "stele_menhir_align",
+          "type": "stele",
+          "x": 38.0,
+          "y": 28.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "steleId",
+              "type": "string",
+              "value": "stele_menhir_align"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "stele:stele_menhir_align"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Inscription des Alignements"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
+            }
+          ]
+        },
+        {
+          "name": "stele_dolmen_veil",
+          "type": "stele",
+          "x": 28.0,
+          "y": 36.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "steleId",
+              "type": "string",
+              "value": "stele_dolmen_veil"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "stele:stele_dolmen_veil"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Table du Voile Salin"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
             }
           ]
         },
@@ -24715,6 +25180,11 @@
           "visible": true,
           "properties": [
             {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_ker_ys_heather"
+            },
+            {
               "name": "resource",
               "type": "string",
               "value": "heather"
@@ -24723,6 +25193,11 @@
               "name": "label",
               "type": "string",
               "value": "Bruyère marine"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
             }
           ]
         },
@@ -24736,6 +25211,11 @@
           "visible": true,
           "properties": [
             {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_ker_ys_apples"
+            },
+            {
               "name": "resource",
               "type": "string",
               "value": "apples"
@@ -24744,6 +25224,166 @@
               "name": "label",
               "type": "string",
               "value": "Pommes sauvages"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "hamlet"
+            }
+          ]
+        },
+        {
+          "name": "fg_creek_apples",
+          "type": "forage",
+          "x": 34.0,
+          "y": 102.0,
+          "width": 5.0,
+          "height": 5.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_creek_apples"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "value": "apples"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Verger de la Venelle"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "creek"
+            }
+          ]
+        },
+        {
+          "name": "fg_chapel_salt",
+          "type": "forage",
+          "x": 114.0,
+          "y": 58.0,
+          "width": 5.0,
+          "height": 5.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_chapel_salt"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "value": "salt"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Croûte Saline de l'Îlot"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "cove"
+            }
+          ]
+        },
+        {
+          "name": "fg_chapel_heather",
+          "type": "forage",
+          "x": 136.0,
+          "y": 34.0,
+          "width": 5.0,
+          "height": 5.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_chapel_heather"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "value": "heather"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Bruyère du Fanal"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "cove"
+            }
+          ]
+        },
+        {
+          "name": "forage_salt_menhir",
+          "type": "forage",
+          "x": 52.0,
+          "y": 58.0,
+          "width": 5.0,
+          "height": 5.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_menhir_salt"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "value": "salt"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Sel de falaise"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
+            }
+          ]
+        },
+        {
+          "name": "forage_peat_menhir",
+          "type": "forage",
+          "x": 18.0,
+          "y": 48.0,
+          "width": 5.0,
+          "height": 5.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "forageId",
+              "type": "string",
+              "value": "fg_menhir_peat"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "value": "peat"
+            },
+            {
+              "name": "label",
+              "type": "string",
+              "value": "Tourbe de lande"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
             }
           ]
         },
@@ -24799,6 +25439,11 @@
           "visible": true,
           "properties": [
             {
+              "name": "salvageId",
+              "type": "string",
+              "value": "salvage_fog_chest"
+            },
+            {
               "name": "propId",
               "type": "string",
               "value": "salvage_chest"
@@ -24812,6 +25457,119 @@
               "name": "concealed",
               "type": "bool",
               "value": true
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
+            }
+          ]
+        },
+        {
+          "name": "salvage_cove_drift",
+          "type": "salvage",
+          "x": 68.0,
+          "y": 92.0,
+          "width": 7.0,
+          "height": 7.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "salvageId",
+              "type": "string",
+              "value": "salvage_cove_drift"
+            },
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "salvage_chest"
+            },
+            {
+              "name": "loot",
+              "type": "string",
+              "value": "essence_salvage"
+            },
+            {
+              "name": "concealed",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
+            }
+          ]
+        },
+        {
+          "name": "wreck_iroise",
+          "type": "salvage",
+          "x": 126.0,
+          "y": 112.0,
+          "width": 7.0,
+          "height": 7.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "salvageId",
+              "type": "string",
+              "value": "wreck_iroise"
+            },
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "salvage_chest"
+            },
+            {
+              "name": "loot",
+              "type": "string",
+              "value": "essence_salvage"
+            },
+            {
+              "name": "concealed",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
+            }
+          ]
+        },
+        {
+          "name": "salvage_east_approach",
+          "type": "salvage",
+          "x": 96.0,
+          "y": 62.0,
+          "width": 7.0,
+          "height": 7.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "salvageId",
+              "type": "string",
+              "value": "salvage_east_approach"
+            },
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "salvage_chest"
+            },
+            {
+              "name": "loot",
+              "type": "string",
+              "value": "essence_salvage"
+            },
+            {
+              "name": "concealed",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
             }
           ]
         },
@@ -24864,28 +25622,23 @@
           ]
         },
         {
-          "name": "sea_guardian_buoy",
-          "type": "encounter",
-          "x": 88.0,
-          "y": 62.0,
-          "width": 10.0,
-          "height": 10.0,
+          "name": "sea_lane_pen_hir",
+          "type": "exit_zone",
+          "x": 16.0,
+          "y": 82.0,
+          "width": 12.0,
+          "height": 12.0,
           "visible": true,
           "properties": [
             {
-              "name": "encounterId",
-              "type": "string",
-              "value": "sea_guardian"
-            },
-            {
               "name": "target",
               "type": "string",
-              "value": "encounter:sea_guardian"
+              "value": "pen_hir"
             },
             {
-              "name": "plateId",
+              "name": "label",
               "type": "string",
-              "value": "sea_battle"
+              "value": "Cap vers la Pointe de Pen-Hir"
             },
             {
               "name": "region",
@@ -24947,89 +25700,6 @@
           ]
         },
         {
-          "name": "chapel_yann",
-          "type": "npc",
-          "x": 124.0,
-          "y": 34.0,
-          "width": 6.0,
-          "height": 6.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "npcId",
-              "type": "string",
-              "value": "yann"
-            },
-            {
-              "name": "service",
-              "type": "string",
-              "value": "boat_upgrade"
-            },
-            {
-              "name": "region",
-              "type": "string",
-              "value": "cove"
-            }
-          ]
-        },
-        {
-          "name": "fanal_gwenola",
-          "type": "npc",
-          "x": 138.0,
-          "y": 52.0,
-          "width": 6.0,
-          "height": 6.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "npcId",
-              "type": "string",
-              "value": "gwenola"
-            },
-            {
-              "name": "service",
-              "type": "string",
-              "value": "chart"
-            },
-            {
-              "name": "region",
-              "type": "string",
-              "value": "cove"
-            }
-          ]
-        },
-        {
-          "name": "spectral_cache_chapel",
-          "type": "secret",
-          "x": 110.0,
-          "y": 26.0,
-          "width": 6.0,
-          "height": 6.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "secretId",
-              "type": "string",
-              "value": "spectral_cache"
-            },
-            {
-              "name": "target",
-              "type": "string",
-              "value": "secret:spectral_cache"
-            },
-            {
-              "name": "propId",
-              "type": "string",
-              "value": "spectral_cache"
-            },
-            {
-              "name": "region",
-              "type": "string",
-              "value": "cove"
-            }
-          ]
-        },
-        {
           "name": "pier_menhir",
           "type": "pier",
           "x": 60.0,
@@ -25052,48 +25722,6 @@
               "name": "dockZ",
               "type": "float",
               "value": 56.0
-            }
-          ]
-        },
-        {
-          "name": "forage_salt_menhir",
-          "type": "forage",
-          "x": 52.0,
-          "y": 58.0,
-          "width": 5.0,
-          "height": 5.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "resource",
-              "type": "string",
-              "value": "salt"
-            },
-            {
-              "name": "label",
-              "type": "string",
-              "value": "Sel de falaise"
-            }
-          ]
-        },
-        {
-          "name": "forage_peat_menhir",
-          "type": "forage",
-          "x": 18.0,
-          "y": 48.0,
-          "width": 5.0,
-          "height": 5.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "resource",
-              "type": "string",
-              "value": "peat"
-            },
-            {
-              "name": "label",
-              "type": "string",
-              "value": "Tourbe de lande"
             }
           ]
         },
@@ -25124,6 +25752,63 @@
           ]
         },
         {
+          "name": "menhir_ritual",
+          "type": "plate",
+          "x": 28.0,
+          "y": 22.0,
+          "width": 8.0,
+          "height": 8.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "target",
+              "type": "string",
+              "value": "plate:ritual_menhir"
+            },
+            {
+              "name": "plateId",
+              "type": "string",
+              "value": "ritual_menhir"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
+            }
+          ]
+        },
+        {
+          "name": "spectral_cache_chapel",
+          "type": "secret",
+          "x": 110.0,
+          "y": 26.0,
+          "width": 6.0,
+          "height": 6.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "secretId",
+              "type": "string",
+              "value": "spectral_cache_chapel"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "secret:spectral_cache_chapel"
+            },
+            {
+              "name": "propId",
+              "type": "string",
+              "value": "spectral_cache"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "cove"
+            }
+          ]
+        },
+        {
           "name": "cairn_menhir",
           "type": "secret",
           "x": 18.0,
@@ -25135,17 +25820,48 @@
             {
               "name": "secretId",
               "type": "string",
-              "value": "fractured_cairn"
+              "value": "cairn_menhir"
             },
             {
               "name": "target",
               "type": "string",
-              "value": "secret:fractured_cairn"
+              "value": "secret:cairn_menhir"
             },
             {
               "name": "propId",
               "type": "string",
               "value": "cairn_intact"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
+            }
+          ]
+        },
+        {
+          "name": "secret_stones_crozon",
+          "type": "secret",
+          "x": 36.0,
+          "y": 40.0,
+          "width": 8.0,
+          "height": 8.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "secretId",
+              "type": "string",
+              "value": "secret_stones_crozon"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "secret:secret_stones_crozon"
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "value": "standing_stones"
             },
             {
               "name": "region",
@@ -25177,32 +25893,6 @@
               "name": "plateId",
               "type": "string",
               "value": "dolmen_combat"
-            },
-            {
-              "name": "region",
-              "type": "string",
-              "value": "barrow"
-            }
-          ]
-        },
-        {
-          "name": "menhir_ritual",
-          "type": "plate",
-          "x": 28.0,
-          "y": 22.0,
-          "width": 8.0,
-          "height": 8.0,
-          "visible": true,
-          "properties": [
-            {
-              "name": "target",
-              "type": "string",
-              "value": "plate:ritual_menhir"
-            },
-            {
-              "name": "plateId",
-              "type": "string",
-              "value": "ritual_menhir"
             },
             {
               "name": "region",
@@ -25246,12 +25936,74 @@
               "value": "barrow"
             }
           ]
+        },
+        {
+          "name": "sea_guardian_buoy",
+          "type": "encounter",
+          "x": 88.0,
+          "y": 62.0,
+          "width": 10.0,
+          "height": 10.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "encounterId",
+              "type": "string",
+              "value": "sea_guardian"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "encounter:sea_guardian"
+            },
+            {
+              "name": "plateId",
+              "type": "string",
+              "value": "sea_battle"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "open_sea"
+            }
+          ]
+        },
+        {
+          "name": "ws_crozon_moor",
+          "type": "encounter",
+          "x": 24.0,
+          "y": 40.0,
+          "width": 8.0,
+          "height": 8.0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "encounterId",
+              "type": "string",
+              "value": "ws_crozon_moor"
+            },
+            {
+              "name": "target",
+              "type": "string",
+              "value": "encounter:ws_crozon_moor"
+            },
+            {
+              "name": "plateId",
+              "type": "string",
+              "value": "dolmen_combat"
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "value": "barrow"
+            }
+          ]
         }
       ]
     }
   ],
   "nextlayerid": 7,
-  "nextobjectid": 227,
+  "nextobjectid": 249,
   "orientation": "orthogonal",
   "renderorder": "right-down",
   "tiledversion": "1.10.2",

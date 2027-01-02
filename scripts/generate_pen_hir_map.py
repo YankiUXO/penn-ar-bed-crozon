@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+ENTITIES_PATH = REPO_ROOT / "data" / "world" / "pen_hir.entities.json"
 OUT_PATH = REPO_ROOT / "public" / "maps" / "pen_hir.tmj"
 
 W = 80
@@ -537,6 +538,7 @@ def verify_all(
 
 
 def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
+    entities = json.loads(ENTITIES_PATH.read_text(encoding="utf-8"))
     rng = random.Random(13470914)
 
     ground = [GID_OCEAN] * (W * H)
@@ -856,85 +858,125 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         target_elev=4, seed=443, warp=0.22,
     )
 
+    anchors = entities["anchors"]
+    encounters = entities["encounters"]
+    steles = entities["steles"]
+    forage_nodes = entities["forageNodes"]
+    secrets = entities["secrets"]
+    sea_salvage = entities["seaSalvage"]
+    sea_hazards = entities["seaHazards"]
+    exit_zones = entities["exitZones"]
+    piers = entities["piers"]
+    npcs = entities["npcs"]
+
+    pier_pen_hir = piers["pier_pen_hir"]
+    pier_tas_pois = piers["pier_tas_pois"]
+    whirlpool_tp_1 = sea_hazards["whirlpool_tas_pois_1"]
+    whirlpool_tp_2 = sea_hazards["whirlpool_tas_pois_2"]
+    fog_bank_ph = sea_hazards["fog_bank_pen_hir"]
+    sea_lane_crozon = exit_zones["sea_lane_crozon"]
+
     # =========================================================================
-    # 4. GAMEPLAY LAYER (all existing anchor names & coordinates preserved!)
+    # 4. GAMEPLAY LAYER (100% sourced from data/world/pen_hir.entities.json)
     # =========================================================================
     gameplay_objects: list[dict[str, Any]] = [
         # --- East Sheltered Landing ---
-        gp_obj("spawn_pen_hir", "spawn", 122.0, 118.0, 2.5, {"zoneId": "pen_hir", "region": "pen_hir"}),
-        gp_obj("pier_pen_hir", "pier", 102.0, 118.0, 3.5, {"pierId": "pier_pen_hir", "dockX": 92.0, "dockZ": 118.0}),
-        gp_obj("boat_start_pen_hir", "boat_spawn", 92.0, 118.0, 3.0, {"pierId": "pier_pen_hir"}),
-        gp_obj("sea_lane_crozon", "exit_zone", 92.0, 138.0, 6.0, {
-            "target": "crozon_rade",
-            "label": "Cap vers la Rade de Crozon",
-            "region": "open_sea",
+        gp_obj("spawn_pen_hir", "spawn", float(anchors["spawn_pen_hir"]["x"]), float(anchors["spawn_pen_hir"]["z"]), 2.5, {"zoneId": "pen_hir", "region": "pen_hir"}),
+        gp_obj("pier_pen_hir", "pier", float(pier_pen_hir["x"]), float(pier_pen_hir["z"]), 3.5, {
+            "pierId": "pier_pen_hir",
+            "dockX": float(pier_pen_hir["dockX"]),
+            "dockZ": float(pier_pen_hir["dockZ"]),
         }),
-        gp_obj("malo", "npc", 114.0, 126.0, 2.5, {"npcId": "malo", "role": "wrecker", "region": "pen_hir"}),
-        gp_obj("nolwenn", "npc", 142.0, 106.0, 2.5, {"npcId": "nolwenn", "role": "lookout", "service": "chart", "region": "pen_hir"}),
-        gp_obj("forage_pen_hir_salt", "forage", 126.0, 142.0, 2.5, {"resource": "salt", "label": "Sel des Tas de Pois"}),
+        gp_obj(pier_pen_hir["boatStartName"], "boat_spawn", float(pier_pen_hir["boatStartX"]), float(pier_pen_hir["boatStartZ"]), 3.0, {"pierId": "pier_pen_hir"}),
+        *[
+            gp_obj(ez_id, "exit_zone", float(ez["x"]), float(ez["z"]), float(ez["radius"]), {
+                "target": ez["target"],
+                "label": ez["label"],
+                "region": ez["region"],
+            })
+            for ez_id, ez in exit_zones.items()
+        ],
+        *[
+            gp_obj(
+                ndef["tmjName"], "npc", float(ndef["x"]), float(ndef["z"]), 2.5,
+                {
+                    "npcId": nid,
+                    **({"role": ndef["role"]} if "role" in ndef else {}),
+                    **({"service": ndef["service"]} if "service" in ndef else {}),
+                    "region": ndef["region"],
+                },
+            )
+            for nid, ndef in npcs.items()
+        ],
 
         # --- West Exposed Tas de Pois Channel (elev 0 water) ---
-        gp_obj("whirlpool_tas_pois_1", "hazard", 58.0, 102.0, 10.0, {"hazard": "whirlpool", "region": "open_sea"}),
-        gp_obj("whirlpool_tas_pois_2", "hazard", 28.0, 126.0, 10.0, {"hazard": "whirlpool", "region": "open_sea"}),
-        gp_obj("fog_bank_pen_hir", "fog_bank", 64.0, 134.0, 18.0, {"conceals": "salvage_pen_hir_abyss", "region": "open_sea"}),
-        gp_obj("salvage_pen_hir_abyss", "salvage", 66.0, 136.0, 3.5, {
-            "propId": "salvage_chest",
-            "loot": "essence_salvage",
-            "concealed": True,
-        }),
+        gp_obj("whirlpool_tas_pois_1", "hazard", float(whirlpool_tp_1["x"]), float(whirlpool_tp_1["z"]), float(whirlpool_tp_1["tmjRadius"]), {"hazard": "whirlpool", "region": whirlpool_tp_1["region"]}),
+        gp_obj("whirlpool_tas_pois_2", "hazard", float(whirlpool_tp_2["x"]), float(whirlpool_tp_2["z"]), float(whirlpool_tp_2["tmjRadius"]), {"hazard": "whirlpool", "region": whirlpool_tp_2["region"]}),
+        gp_obj("fog_bank_pen_hir", "fog_bank", float(fog_bank_ph["x"]), float(fog_bank_ph["z"]), float(fog_bank_ph["tmjRadius"]), {"conceals": fog_bank_ph["conceals"], "region": fog_bank_ph["region"]}),
+        *[
+            gp_obj(sid, "salvage", float(sdef["x"]), float(sdef["z"]), float(sdef["radius"]), {
+                "salvageId": sid,
+                "propId": "salvage_chest",
+                "loot": "essence_salvage",
+                "concealed": bool(sdef["concealed"]),
+                "region": sdef["region"],
+            })
+            for sid, sdef in sea_salvage.items()
+        ],
         gp_obj("reef_tas_pois_1", "hazard", 18.0, 84.0, 6.0, {"hazard": "reef"}),
         gp_obj("reef_tas_pois_2", "hazard", 22.0, 102.0, 6.0, {"hazard": "reef"}),
         gp_obj("reef_tas_pois_3", "hazard", 42.0, 122.0, 6.0, {"hazard": "reef"}),
         gp_obj("reef_tas_pois_4", "hazard", 76.0, 96.0, 6.0, {"hazard": "reef"}),
-        gp_obj("pen_hir_sea_ambush", "encounter", 42.0, 86.0, 5.0, {
-            "encounter": "pen_hir_sea_ambush",
-            "encounterId": "pen_hir_sea_ambush",
-            "target": "encounter:pen_hir_sea_ambush",
-            "plateId": "sea_battle",
-            "region": "open_sea",
-        }),
 
         # --- North-Central & NW Sheer Promontory ---
-        gp_obj("pier_tas_pois", "pier", 74.0, 66.0, 3.5, {"pierId": "pier_tas_pois", "dockX": 74.0, "dockZ": 74.0}),
-        gp_obj("forage_pen_hir_peat", "forage", 58.0, 14.0, 2.5, {"resource": "peat", "label": "Tourbe de Pen-Hir"}),
-        gp_obj("forage_pen_hir_heather", "forage", 90.0, 26.0, 2.5, {"resource": "heather", "label": "Bruyère des embruns"}),
-        gp_obj("cairn_pen_hir", "secret", 30.0, 18.0, 3.0, {
-            "secretId": "cairn_pen_hir",
-            "target": "secret:cairn_pen_hir",
-            "propId": "cairn_intact",
-            "region": "pen_hir",
+        gp_obj("pier_tas_pois", "pier", float(pier_tas_pois["x"]), float(pier_tas_pois["z"]), 3.5, {
+            "pierId": "pier_tas_pois",
+            "dockX": float(pier_tas_pois["dockX"]),
+            "dockZ": float(pier_tas_pois["dockZ"]),
         }),
-        gp_obj("spectral_cache_pen_hir", "secret", 82.0, 14.0, 3.0, {
-            "secretId": "spectral_cache_pen_hir",
-            "target": "secret:spectral_cache_pen_hir",
-            "propId": "spectral_cache",
-            "region": "pen_hir",
-        }),
-        gp_obj("stele_pen_hir_gale", "stele", 62.0, 26.0, 3.0, {
-            "steleId": "stele_pen_hir_gale",
-            "target": "stele:stele_pen_hir_gale",
-            "region": "pen_hir",
-        }),
-        gp_obj("pen_hir_vista", "vista", 30.0, 30.0, 3.5, {
+        *[
+            gp_obj(fdef["tmjName"], "forage", float(fdef["x"]), float(fdef["z"]), float(fdef["radius"]), {
+                "forageId": fid,
+                "resource": fdef["resource"],
+                "label": fdef["label"],
+                "region": fdef["region"],
+            })
+            for fid, fdef in forage_nodes.items()
+        ],
+        *[
+            gp_obj(sdef["tmjName"], "secret", float(sdef["x"]), float(sdef["z"]), float(sdef["radius"]), {
+                "secretId": sdef["secretId"],
+                "target": f"secret:{sdef['secretId']}",
+                "propId": sdef["propId"],
+                "region": sdef["region"],
+            })
+            for _, sdef in secrets.items()
+        ],
+        *[
+            gp_obj(sid, "stele", float(sdef["x"]), float(sdef["z"]), float(sdef["radius"]), {
+                "steleId": sid,
+                "target": f"stele:{sid}",
+                "label": sdef["label"],
+                "region": sdef["region"],
+            })
+            for sid, sdef in steles.items()
+        ],
+        gp_obj("pen_hir_vista", "vista", float(anchors["pen_hir_vista"]["x"]), float(anchors["pen_hir_vista"]["z"]), 3.5, {
             "target": "plate:pen_hir_cliffs",
             "plateId": "pen_hir_cliffs",
             "region": "pen_hir",
         }),
-        gp_obj("pen_hir_wayside_1", "encounter", 78.0, 30.0, 4.0, {
-            "encounter": "pen_hir_wayside_1",
-            "encounterId": "pen_hir_wayside_1",
-            "target": "encounter:pen_hir_wayside_1",
-            "plateId": "pen_hir_combat",
-            "region": "pen_hir",
-        }),
-        gp_obj("pen_hir_seal", "encounter", 46.0, 22.0, 4.5, {
-            "encounter": "pen_hir_seal",
-            "encounterId": "pen_hir_seal",
-            "target": "encounter:pen_hir_seal",
-            "plateId": "pen_hir_combat",
-            "boss": True,
-            "region": "pen_hir",
-        }),
+        *[
+            gp_obj(edef["tmjName"], "encounter", float(edef["x"]), float(edef["z"]), float(edef["radius"]), {
+                "encounter": eid,
+                "encounterId": eid,
+                "target": f"encounter:{eid}",
+                "plateId": edef["plateId"],
+                **({"boss": True} if edef.get("boss") else {}),
+                "region": edef["region"],
+            })
+            for eid, edef in encounters.items()
+        ],
     ]
 
     # =========================================================================
@@ -1002,8 +1044,8 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         prop("boulder_isthmus", "boulder", 112.0, 50.0, 0.90, True),
 
         # --- West Exposed Tas de Pois Channel (exact dramatic sea-rock chain!) ---
-        prop("sea_ambush_buoy", "sea_buoy", 42.0, 86.0, 1.15),
-        prop("salvage_abyss_chest", "salvage_chest", 66.0, 136.0, 1.0),
+        prop("sea_ambush_buoy", "sea_buoy", float(encounters["pen_hir_sea_ambush"]["x"]), float(encounters["pen_hir_sea_ambush"]["z"]), 1.15),
+        prop("salvage_abyss_chest", "salvage_chest", float(sea_salvage["salvage_pen_hir_abyss"]["x"]), float(sea_salvage["salvage_pen_hir_abyss"]["z"]), 1.0),
         prop("sea_arch_tp", "sea_arch", 32.0, 108.0, 1.25),
         prop("sea_needle_tp_1", "sea_needle", 14.0, 92.0, 1.28),
         prop("sea_needle_tp_2", "sea_needle", 26.0, 118.0, 1.16, True),
@@ -1030,9 +1072,9 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         prop("dolmen_seal_arch", "dolmen", 46.0, 17.0, 1.20),
         prop("menhir_seal_w", "menhir", 38.0, 23.0, 1.16),
         prop("menhir_seal_e", "menhir", 53.0, 23.0, 1.12, True),
-        prop("stele_menhir_gale", "menhir", 62.0, 22.0, 1.05, True),
-        prop("cairn_pen_hir_prop", "cairn_intact", 30.0, 18.0, 1.05),
-        prop("spectral_cache_ph_prop", "spectral_cache", 82.0, 14.0, 0.98),
+        prop("stele_menhir_gale", "menhir", float(steles["stele_pen_hir_gale"]["x"]), float(steles["stele_pen_hir_gale"]["z"]) - 4.0, 1.05, True),
+        prop("cairn_pen_hir_prop", "cairn_intact", float(secrets["cairn_pen_hir"]["x"]), float(secrets["cairn_pen_hir"]["z"]), 1.05),
+        prop("spectral_cache_ph_prop", "spectral_cache", float(secrets["spectral_cache_pen_hir"]["x"]), float(secrets["spectral_cache_pen_hir"]["z"]), 0.98),
         prop("cairn_rubble_wayside", "cairn_rubble", 75.5, 25.5, 1.0),
         prop("wall_tower_h", "stone_wall_h", 92.0, 23.0, 0.95),
         # Flanking boulders & dry-stone edges beside switchback stairs
@@ -1074,22 +1116,40 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         fx_obj("nolwenn_brazier", "hearth", 138.8, 104.8, 10.5, "#ff973e", 1.0, 0.28),
         fx_obj("fanal_nolwenn_fire", "hearth", 145.5, 102.0, 22.0, "#ffa63f", 1.70, 0.34),
         fx_obj("watchtower_brazier", "hearth", 90.0, 19.8, 11.0, "#ff963c", 1.05, 0.28),
-        fx_obj("sea_lane_buoy_glow", "lantern", 92.0, 138.0, 12.0, "#f6b24d", 1.08, 0.24),
+        fx_obj("sea_lane_buoy_glow", "lantern", float(sea_lane_crozon["x"]), float(sea_lane_crozon["z"]), 12.0, "#f6b24d", 1.08, 0.24),
         fx_obj("cardinal_tp_beacon", "lantern", 84.0, 126.0, 9.5, "#f5be5b", 0.90, 0.25),
-        fx_obj("sea_ambush_lantern", "lantern", 42.0, 86.0, 11.5, "#f0a94c", 1.15, 0.28),
+        fx_obj("sea_ambush_lantern", "lantern", float(encounters["pen_hir_sea_ambush"]["x"]), float(encounters["pen_hir_sea_ambush"]["z"]), 11.5, "#f0a94c", 1.15, 0.28),
         fx_obj("pier_tas_pois_brazier", "hearth", 70.5, 57.5, 10.5, "#ff943a", 0.98, 0.28),
 
         # Cyan arcane runes across summit & spectral cache
         fx_obj("seal_dolmen_rune", "rune", 46.0, 19.0, 14.0, "#56e3dc", 1.35, 0.24),
         fx_obj("seal_menhir_w_rune", "rune", 38.0, 23.0, 10.0, "#4ed5d6", 1.1, 0.26),
-        fx_obj("stele_gale_rune", "rune", 62.0, 24.0, 10.0, "#5ef4ed", 1.15, 0.22),
-        fx_obj("spectral_cache_ph_rune", "rune", 82.0, 14.0, 9.5, "#66efe8", 1.18, 0.30),
-        fx_obj("wayside_rune_glow", "rune", 78.0, 29.0, 10.0, "#42cad6", 1.0, 0.25),
+        fx_obj("stele_gale_rune", "rune", float(steles["stele_pen_hir_gale"]["x"]), float(steles["stele_pen_hir_gale"]["z"]) - 2.0, 10.0, "#5ef4ed", 1.15, 0.22),
+        fx_obj("spectral_cache_ph_rune", "rune", float(secrets["spectral_cache_pen_hir"]["x"]), float(secrets["spectral_cache_pen_hir"]["z"]), 9.5, "#66efe8", 1.18, 0.30),
+        fx_obj("wayside_rune_glow", "rune", float(encounters["pen_hir_wayside_1"]["x"]), float(encounters["pen_hir_wayside_1"]["z"]) - 1.0, 10.0, "#42cad6", 1.0, 0.25),
 
-        # Tas de Pois marine hazards & drifting fog bank
-        fx_obj("whirlpool_tas_pois_1", "whirlpool", 58.0, 102.0, 10.0, "#2c5f68", 1.0, 0.16, {"pullStrength": 0.48}),
-        fx_obj("whirlpool_tas_pois_2", "whirlpool", 28.0, 126.0, 10.0, "#244e59", 1.05, 0.18, {"pullStrength": 0.52}),
-        fx_obj("fog_bank_pen_hir", "fog_bank", 64.0, 134.0, 18.0, "#8ea3ad", 0.92, 0.10, {"conceals": "salvage_pen_hir_abyss"}),
+        # Tas de Pois marine hazards & drifting fog bank (sourced from pen_hir.entities.json!)
+        fx_obj(
+            "whirlpool_tas_pois_1", "whirlpool",
+            float(whirlpool_tp_1["x"]), float(whirlpool_tp_1["z"]),
+            float(whirlpool_tp_1["tmjRadius"]),
+            whirlpool_tp_1["color"], float(whirlpool_tp_1["intensity"]), float(whirlpool_tp_1["flicker"]),
+            {"pullStrength": float(whirlpool_tp_1["pullStrength"])},
+        ),
+        fx_obj(
+            "whirlpool_tas_pois_2", "whirlpool",
+            float(whirlpool_tp_2["x"]), float(whirlpool_tp_2["z"]),
+            float(whirlpool_tp_2["tmjRadius"]),
+            whirlpool_tp_2["color"], float(whirlpool_tp_2["intensity"]), float(whirlpool_tp_2["flicker"]),
+            {"pullStrength": float(whirlpool_tp_2["pullStrength"])},
+        ),
+        fx_obj(
+            "fog_bank_pen_hir", "fog_bank",
+            float(fog_bank_ph["x"]), float(fog_bank_ph["z"]),
+            float(fog_bank_ph["tmjRadius"]),
+            fog_bank_ph["color"], float(fog_bank_ph["intensity"]), float(fog_bank_ph["flicker"]),
+            {"conceals": fog_bank_ph["conceals"]},
+        ),
         fx_obj("reef_tas_pois_1", "reef", 18.0, 84.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
         fx_obj("reef_tas_pois_2", "reef", 22.0, 102.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
         fx_obj("reef_tas_pois_3", "reef", 42.0, 122.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
@@ -1105,18 +1165,18 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
     report = verify_all(
         ground, elev, decals, props_objects, gameplay_objects,
         groups=[
-            ("from_pier_pen_hir", tile_of(102.0, 118.0), land_targets),
-            ("from_pier_tas_pois", tile_of(74.0, 66.0), land_targets),
+            ("from_pier_pen_hir", tile_of(float(pier_pen_hir["x"]), float(pier_pen_hir["z"])), land_targets),
+            ("from_pier_tas_pois", tile_of(float(pier_tas_pois["x"]), float(pier_tas_pois["z"])), land_targets),
         ],
         water_anchor_names={
-            "boat_start_pen_hir", "sea_lane_crozon", "whirlpool_tas_pois_1",
-            "whirlpool_tas_pois_2", "fog_bank_pen_hir", "salvage_pen_hir_abyss",
+            pier_pen_hir["boatStartName"], *exit_zones.keys(),
+            *sea_hazards.keys(), *sea_salvage.keys(),
             "reef_tas_pois_1", "reef_tas_pois_2", "reef_tas_pois_3", "reef_tas_pois_4",
             "pen_hir_sea_ambush",
         },
         pier_water_starts=[
-            ("pier_pen_hir", tile_of(92.0, 118.0)),
-            ("pier_tas_pois", tile_of(74.0, 74.0)),
+            ("pier_pen_hir", tile_of(float(pier_pen_hir["dockX"]), float(pier_pen_hir["dockZ"]))),
+            ("pier_tas_pois", tile_of(float(pier_tas_pois["dockX"]), float(pier_tas_pois["dockZ"]))),
         ],
     )
 

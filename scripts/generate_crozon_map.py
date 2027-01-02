@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+ENTITIES_PATH = REPO_ROOT / "data" / "world" / "crozon_rade.entities.json"
 OUT_PATH = REPO_ROOT / "public" / "maps" / "crozon_rade.tmj"
 
 W = 80
@@ -544,6 +545,7 @@ def verify_all(
 
 
 def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
+    entities = json.loads(ENTITIES_PATH.read_text(encoding="utf-8"))
     rng = random.Random(13470826)
 
     ground = [GID_OCEAN] * (W * H)
@@ -986,6 +988,10 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         lambda tx, ty, r: (GID_PACKED_LANE if r < 0.70 else GID_RUBBLE, 0),
         target_elev=3, seed=223, warp=0.22,
     )
+    # Keep ws_crozon_moor (24,40)=(12,20) and secret_stones_crozon triad (36,40)=(18,20) cleanly on elev=3 with zero higher cliff skirt
+    set_tile(ground, elev, decals, 12, 19, GID_GORSE_MOOR, 3, 0)
+    set_tile(ground, elev, decals, 13, 19, GID_GORSE_MOOR, 3, 0)
+    set_tile(ground, elev, decals, 16, 19, GID_PACKED_LANE, 3, 0)
     # Flight 3 (elev 3 -> 4, stone_stairs_ns going North along tx=16..17 into summit!)
     for tx in (16, 17):
         set_tile(ground, elev, decals, tx, 18, GID_STAIRS_NS, 3, 0)
@@ -996,8 +1002,20 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         for ty in range(25, 32):
             set_tile(ground, elev, decals, tx, ty, GID_OCEAN, 0, GID_OCEAN_FOAM if tx == 32 else 0)
 
+    anchors = entities["anchors"]
+    encounters = entities["encounters"]
+    steles = entities["steles"]
+    forage_nodes = entities["forageNodes"]
+    secrets = entities["secrets"]
+    sea_salvage = entities["seaSalvage"]
+    sea_hazards = entities["seaHazards"]
+    sea_guardian_buoy = entities["seaGuardianBuoy"]
+    exit_zones = entities["exitZones"]
+    piers = entities["piers"]
+    npcs = entities["npcs"]
+
     # =========================================================================
-    # 4. PROPS LAYER (~155 hand-composed props across all 4 zones)
+    # 4. PROPS LAYER (~158 hand-composed props across all 4 zones)
     # =========================================================================
     props_objects: list[dict[str, Any]] = [
         # --- HAVRE DE KER-YS: 16 DENSE BRETON BUILDINGS (varied silhouettes, open slipway sightline!) ---
@@ -1091,9 +1109,12 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         prop("boulder_ky_w", "boulder", 8.5, 131.5, 0.92),
         prop("crag_ky_n", "cliff_crag", 33.0, 96.5, 0.88),
 
-        # --- CENTRAL BAY: Rade de Crozon (open shipping lanes + rocky shoal under beacon!) ---
-        prop("sea_guardian_buoy_prop", "sea_buoy", 88.0, 62.0, 1.1),
-        prop("salvage_fog_chest_prop", "salvage_chest", 120.0, 110.0, 1.0),
+        # --- CENTRAL BAY: Rade de Crozon (sourced from crozon_rade.entities.json!) ---
+        prop("sea_guardian_buoy_prop", "sea_buoy", float(sea_guardian_buoy["x"]), float(sea_guardian_buoy["z"]), 1.1),
+        *[
+            prop(f"{sid}_prop", "salvage_chest", float(sdef["x"]), float(sdef["z"]), 1.0)
+            for sid, sdef in sea_salvage.items()
+        ],
         prop("sea_arch_se", "sea_arch", 136.0, 134.0, 1.18),
         prop("sea_needle_s1", "sea_needle", 96.0, 137.0, 1.12),
         prop("sea_needle_e1", "sea_needle", 148.0, 82.0, 1.08, True),
@@ -1123,7 +1144,7 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         # --- NE ISLAND: Îlot de la Chapelle (austere parish island: NO urban street lanterns, low braziers!) ---
         prop("chapel_building", "chapel", 124.0, 28.0, 1.08),
         prop("fanal_beacon", "fanal", 140.0, 48.0, 1.1),
-        prop("spectral_cache_prop", "spectral_cache", 110.0, 25.0, 0.95),
+        prop("spectral_cache_prop", "spectral_cache", float(secrets["spectral_cache_chapel"]["x"]), float(secrets["spectral_cache_chapel"]["z"]) - 1.0, 0.95),
         prop("calvaire_chapel", "calvaire_breton", 116.5, 36.2, 0.96),
         prop("bench_chapel", "stone_bench_fence", 119.5, 35.8, 0.92),
         prop("gravestones_1", "parish_gravestones", 131.5, 29.5, 0.95),
@@ -1158,7 +1179,7 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         # --- NW BLUFF: Promontoire du Menhir & Dolmen (megalithic moor + flanking stair walls/boulders!) ---
         prop("menhir_grand", "menhir", 28.0, 18.0, 1.22),
         prop("dolmen_arch", "dolmen", 44.0, 32.0, 1.12),
-        prop("cairn_intact_prop", "cairn_intact", 18.0, 26.0, 1.0),
+        prop("cairn_intact_prop", "cairn_intact", float(secrets["cairn_menhir"]["x"]), float(secrets["cairn_menhir"]["z"]) - 2.0, 1.0),
         prop("cairn_rubble_prop", "cairn_rubble", 48.0, 18.5, 1.02),
         prop("wall_ritual_h", "stone_wall_h", 23.5, 22.5, 0.90),
         # Flanking boulders & low dry-stone retaining walls along switchback stairs (pulled clear of cliff step edges!)
@@ -1194,6 +1215,10 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
     # =========================================================================
     # 5. LIGHTS_FX LAYER (rich warm lanterns & hearths for night lighting!)
     # =========================================================================
+    whirlpool_central = sea_hazards["whirlpool_central"]
+    fog_bank_east = sea_hazards["fog_bank_east"]
+    sea_lane_pen_hir = exit_zones["sea_lane_pen_hir"]
+
     lights_fx_objects: list[dict[str, Any]] = [
         # Hamlet warm street lanterns & hearths
         fx_obj("tavern_lantern", "lantern", 21.8, 114.2, 12.0, "#f2ad4f", 1.18, 0.24),
@@ -1215,130 +1240,202 @@ def build_map() -> tuple[dict[str, Any], dict[str, Any]]:
         fx_obj("pier_chapel_brazier", "hearth", 97.6, 45.2, 10.5, "#ff963c", 1.0, 0.28),
 
         # Bay & Menhir landing
-        fx_obj("buoy_lantern", "lantern", 88.0, 62.0, 11.0, "#f0a94c", 1.15, 0.28),
+        fx_obj("buoy_lantern", "lantern", float(sea_guardian_buoy["x"]), float(sea_guardian_buoy["z"]), 11.0, "#f0a94c", 1.15, 0.28),
+        fx_obj("sea_lane_pen_hir_glow", "lantern", float(sea_lane_pen_hir["x"]), float(sea_lane_pen_hir["z"]), 12.0, "#f6b24d", 1.08, 0.24),
         fx_obj("cardinal_s_beacon", "lantern", 78.0, 126.0, 9.0, "#f5be5b", 0.85, 0.25),
         fx_obj("cardinal_ne_beacon", "lantern", 108.0, 72.0, 9.0, "#f5be5b", 0.85, 0.25),
         fx_obj("pier_menhir_brazier", "hearth", 54.4, 53.6, 10.0, "#ff923a", 0.95, 0.28),
 
-        # Cyan arcane runes
+        # Cyan arcane runes (monuments, steles, standing stones)
         fx_obj("menhir_rune_glow", "rune", 28.0, 18.0, 13.5, "#56e3dc", 1.32, 0.22),
         fx_obj("dolmen_rune_glow", "rune", 44.0, 32.0, 11.5, "#4ed5d6", 1.08, 0.25),
-        fx_obj("spectral_cache_rune", "rune", 110.0, 25.0, 9.5, "#66efe8", 1.18, 0.30),
-        fx_obj("boss_sonneur_rune", "rune", 48.0, 22.0, 12.0, "#42cad6", 1.12, 0.28),
+        fx_obj("spectral_cache_rune", "rune", float(secrets["spectral_cache_chapel"]["x"]), float(secrets["spectral_cache_chapel"]["z"]) - 1.0, 9.5, "#66efe8", 1.18, 0.30),
+        fx_obj("boss_sonneur_rune", "rune", float(encounters["boss_sonneur"]["x"]), float(encounters["boss_sonneur"]["z"]), 12.0, "#42cad6", 1.12, 0.28),
+        fx_obj("standing_stones_rune", "rune", float(secrets["secret_stones_crozon"]["x"]), float(secrets["secret_stones_crozon"]["z"]), 10.0, "#5ef4ed", 1.05, 0.22),
+        *[
+            fx_obj(f"{sid}_rune", "rune", float(sdef["x"]), float(sdef["z"]), 8.5, "#5ef4ed", 0.95, 0.20)
+            for sid, sdef in steles.items()
+        ],
 
-        # Bay marine phenomena & hazards
-        fx_obj("whirlpool_central", "whirlpool", 82.0, 84.0, 10.0, "#2c5f68", 1.0, 0.15, {"pullStrength": 0.45}),
-        fx_obj("fog_bank_east", "fog_bank", 118.0, 108.0, 18.0, "#8ea3ad", 0.9, 0.1, {"conceals": "salvage_fog_chest"}),
+        # Bay marine phenomena & hazards (sourced from crozon_rade.entities.json!)
+        fx_obj(
+            "whirlpool_central", "whirlpool",
+            float(whirlpool_central["x"]), float(whirlpool_central["z"]),
+            float(whirlpool_central["tmjRadius"]),
+            whirlpool_central["color"], float(whirlpool_central["intensity"]), float(whirlpool_central["flicker"]),
+            {"pullStrength": float(whirlpool_central["pullStrength"])},
+        ),
+        fx_obj(
+            "fog_bank_east", "fog_bank",
+            float(fog_bank_east["x"]), float(fog_bank_east["z"]),
+            float(fog_bank_east["tmjRadius"]),
+            fog_bank_east["color"], float(fog_bank_east["intensity"]), float(fog_bank_east["flicker"]),
+            {"conceals": fog_bank_east["conceals"]},
+        ),
         fx_obj("reef_south_1", "reef", 90.0, 130.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
         fx_obj("reef_mid_north", "reef", 74.0, 56.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
         fx_obj("reef_east_channel", "reef", 102.0, 88.0, 6.0, "#3b4c54", 1.0, 0.0, {"damage": 1}),
     ]
 
     # =========================================================================
-    # 6. GAMEPLAY LAYER (all existing anchor names & coordinates preserved!)
+    # 6. GAMEPLAY LAYER (100% sourced from data/world/crozon_rade.entities.json)
     # =========================================================================
+    pier_ker_ys = piers["pier_ker_ys"]
+    pier_chapel = piers["pier_chapel"]
+    pier_menhir = piers["pier_menhir"]
+
     gameplay_objects: list[dict[str, Any]] = [
         # --- SW Shore: Havre de Ker-Ys ---
-        gp_obj("spawn_ker_ys", "spawn", 34.0, 122.0, 2.5, {"zoneId": "crozon_rade", "region": "hamlet"}),
-        gp_obj("tavern_door", "exit", 24.0, 114.0, 3.0, {"target": "plate:yann_tavern", "plateId": "yann_tavern", "label": "Taverne L'Ancre d'Ys"}),
-        gp_obj("katell_hearth", "npc", 40.0, 134.0, 3.0, {"npcId": "katell", "service": "sanctuary", "region": "hamlet"}),
-        gp_obj("forge_anvil", "service", 18.0, 132.0, 3.0, {"service": "forge", "npcId": "erwan", "region": "hamlet"}),
-        gp_obj("pier_ker_ys", "pier", 62.0, 116.0, 3.5, {"pierId": "pier_ker_ys", "dockX": 71.5, "dockZ": 116.0}),
-        gp_obj("boat_start", "boat_spawn", 71.8, 116.0, 3.0, {"pierId": "pier_ker_ys"}),
-        gp_obj("katell", "npc", 40.0, 134.0, 2.5, {"npcId": "katell", "role": "apothecary"}),
-        gp_obj("erwan", "npc", 22.0, 133.0, 2.5, {"npcId": "erwan", "role": "blacksmith"}),
-        gp_obj("rozenn", "npc", 42.0, 118.0, 2.5, {"npcId": "rozenn", "role": "fishwife"}),
-        gp_obj("corentin", "npc", 52.0, 128.0, 2.5, {"npcId": "corentin", "role": "shipwright"}),
-        gp_obj("soazig", "npc", 54.0, 108.0, 2.5, {"npcId": "soazig", "role": "smuggler"}),
-        gp_obj("forage_heather_ker_ys", "forage", 14.0, 106.0, 2.5, {"resource": "heather", "label": "Bruyère marine"}),
-        gp_obj("forage_apples_ker_ys", "forage", 28.0, 144.0, 2.5, {"resource": "apples", "label": "Pommes sauvages"}),
+        gp_obj("spawn_ker_ys", "spawn", float(anchors["spawn_ker_ys"]["x"]), float(anchors["spawn_ker_ys"]["z"]), 2.5, {"zoneId": "crozon_rade", "region": "hamlet"}),
+        gp_obj("tavern_door", "exit", float(anchors["tavern_door"]["x"]), float(anchors["tavern_door"]["z"]), 3.0, {"target": "plate:yann_tavern", "plateId": "yann_tavern", "label": "Taverne L'Ancre d'Ys"}),
+        gp_obj("katell_hearth", "npc", float(anchors["katell_hearth"]["x"]), float(anchors["katell_hearth"]["z"]), 3.0, {"npcId": "katell", "service": "sanctuary", "region": "hamlet"}),
+        gp_obj("forge_anvil", "service", float(anchors["forge_anvil"]["x"]), float(anchors["forge_anvil"]["z"]), 3.0, {"service": "forge", "npcId": "erwan", "region": "hamlet"}),
+        gp_obj("pier_ker_ys", "pier", float(pier_ker_ys["x"]), float(pier_ker_ys["z"]), 3.5, {
+            "pierId": "pier_ker_ys",
+            "dockX": float(pier_ker_ys["dockX"]),
+            "dockZ": float(pier_ker_ys["dockZ"]),
+        }),
+        gp_obj(pier_ker_ys["boatStartName"], "boat_spawn", float(pier_ker_ys["boatStartX"]), float(pier_ker_ys["boatStartZ"]), 3.0, {"pierId": "pier_ker_ys"}),
+        *[
+            gp_obj(
+                ndef["tmjName"], "npc", float(ndef["x"]), float(ndef["z"]), 2.5 if ndef["region"] == "hamlet" else 3.0,
+                {
+                    "npcId": nid,
+                    **({"role": ndef["role"]} if "role" in ndef else {}),
+                    **({"service": ndef["service"]} if "service" in ndef else {}),
+                    "region": ndef["region"],
+                },
+            )
+            for nid, ndef in npcs.items()
+        ],
 
-        # --- Central Bay: Rade de Crozon ---
-        gp_obj("whirlpool_central", "hazard", 82.0, 84.0, 10.0, {"hazard": "whirlpool", "region": "open_sea"}),
-        gp_obj("fog_bank_east", "fog_bank", 118.0, 108.0, 18.0, {"conceals": "salvage_fog_chest", "region": "open_sea"}),
-        gp_obj("salvage_fog_chest", "salvage", 120.0, 110.0, 3.5, {"propId": "salvage_chest", "loot": "essence_salvage", "concealed": True}),
+        # --- Lore Steles (4 steles across Ker-Ys, Chapelle & Menhir) ---
+        *[
+            gp_obj(sid, "stele", float(sdef["x"]), float(sdef["z"]), float(sdef["radius"]), {
+                "steleId": sid,
+                "target": f"stele:{sid}",
+                "label": sdef["label"],
+                "region": sdef["region"],
+            })
+            for sid, sdef in steles.items()
+        ],
+
+        # --- Forage Nodes (all 7 crozon_rade nodes) ---
+        *[
+            gp_obj(fdef["tmjName"], "forage", float(fdef["x"]), float(fdef["z"]), float(fdef["radius"]), {
+                "forageId": fid,
+                "resource": fdef["resource"],
+                "label": fdef["label"],
+                "region": fdef["region"],
+            })
+            for fid, fdef in forage_nodes.items()
+        ],
+
+        # --- Central Bay: Rade de Crozon (hazards, salvage, reefs, exit_zone) ---
+        gp_obj("whirlpool_central", "hazard", float(whirlpool_central["x"]), float(whirlpool_central["z"]), float(whirlpool_central["tmjRadius"]), {"hazard": "whirlpool", "region": whirlpool_central["region"]}),
+        gp_obj("fog_bank_east", "fog_bank", float(fog_bank_east["x"]), float(fog_bank_east["z"]), float(fog_bank_east["tmjRadius"]), {"conceals": fog_bank_east["conceals"], "region": fog_bank_east["region"]}),
+        *[
+            gp_obj(sid, "salvage", float(sdef["x"]), float(sdef["z"]), float(sdef["radius"]), {
+                "salvageId": sid,
+                "propId": "salvage_chest",
+                "loot": "essence_salvage",
+                "concealed": bool(sdef["concealed"]),
+                "region": sdef["region"],
+            })
+            for sid, sdef in sea_salvage.items()
+        ],
         gp_obj("reef_south_1", "hazard", 90.0, 130.0, 6.0, {"hazard": "reef"}),
         gp_obj("reef_mid_north", "hazard", 74.0, 56.0, 6.0, {"hazard": "reef"}),
         gp_obj("reef_east_channel", "hazard", 102.0, 88.0, 6.0, {"hazard": "reef"}),
-        gp_obj("sea_guardian_buoy", "encounter", 88.0, 62.0, 5.0, {
-            "encounterId": "sea_guardian",
-            "target": "encounter:sea_guardian",
-            "plateId": "sea_battle",
-            "region": "open_sea",
-        }),
+        *[
+            gp_obj(ez_id, "exit_zone", float(ez["x"]), float(ez["z"]), float(ez["radius"]), {
+                "target": ez["target"],
+                "label": ez["label"],
+                "region": ez["region"],
+            })
+            for ez_id, ez in exit_zones.items()
+        ],
 
-        # --- NE Island: Îlot de la Chapelle ---
-        gp_obj("pier_chapel", "pier", 88.0, 48.0, 3.5, {"pierId": "pier_chapel", "dockX": 82.0, "dockZ": 48.0}),
-        gp_obj("cove_boat", "vista", 104.0, 48.0, 4.0, {"target": "plate:cove_boat", "plateId": "cove_boat", "region": "cove"}),
-        gp_obj("chapel_yann", "npc", 124.0, 34.0, 3.0, {"npcId": "yann", "service": "boat_upgrade", "region": "cove"}),
-        gp_obj("fanal_gwenola", "npc", 138.0, 52.0, 3.0, {"npcId": "gwenola", "service": "chart", "region": "cove"}),
-        gp_obj("spectral_cache_chapel", "secret", 110.0, 26.0, 3.0, {
-            "secretId": "spectral_cache",
-            "target": "secret:spectral_cache",
-            "propId": "spectral_cache",
-            "region": "cove",
+        # --- NE Island & NW Bluff piers, vistas & ritual plates ---
+        gp_obj("pier_chapel", "pier", float(pier_chapel["x"]), float(pier_chapel["z"]), 3.5, {
+            "pierId": "pier_chapel",
+            "dockX": float(pier_chapel["dockX"]),
+            "dockZ": float(pier_chapel["dockZ"]),
         }),
-
-        # --- NW Bluff: Promontoire du Menhir & Dolmen ---
-        gp_obj("pier_menhir", "pier", 60.0, 56.0, 3.5, {"pierId": "pier_menhir", "dockX": 66.0, "dockZ": 56.0}),
-        gp_obj("forage_salt_menhir", "forage", 52.0, 58.0, 2.5, {"resource": "salt", "label": "Sel de falaise"}),
-        gp_obj("forage_peat_menhir", "forage", 18.0, 48.0, 2.5, {"resource": "peat", "label": "Tourbe de lande"}),
-        gp_obj("cliff_menhir_vista", "vista", 16.0, 20.0, 3.5, {"target": "plate:cliff_menhir", "plateId": "cliff_menhir", "region": "barrow"}),
-        gp_obj("cairn_menhir", "secret", 18.0, 28.0, 3.0, {
-            "secretId": "fractured_cairn",
-            "target": "secret:fractured_cairn",
-            "propId": "cairn_intact",
-            "region": "barrow",
+        gp_obj("cove_boat", "vista", float(anchors["cove_boat_vista"]["x"]), float(anchors["cove_boat_vista"]["z"]), 4.0, {"target": "plate:cove_boat", "plateId": "cove_boat", "region": "cove"}),
+        gp_obj("pier_menhir", "pier", float(pier_menhir["x"]), float(pier_menhir["z"]), 3.5, {
+            "pierId": "pier_menhir",
+            "dockX": float(pier_menhir["dockX"]),
+            "dockZ": float(pier_menhir["dockZ"]),
         }),
-        gp_obj("skirmish_dolmen", "encounter", 42.0, 36.0, 4.0, {
-            "encounterId": "skirmish_dolmen",
-            "target": "encounter:skirmish_dolmen",
-            "plateId": "dolmen_combat",
-            "region": "barrow",
-        }),
-        gp_obj("menhir_ritual", "plate", 28.0, 22.0, 4.0, {
+        gp_obj("cliff_menhir_vista", "vista", float(anchors["cliff_menhir_vista"]["x"]), float(anchors["cliff_menhir_vista"]["z"]), 3.5, {"target": "plate:cliff_menhir", "plateId": "cliff_menhir", "region": "barrow"}),
+        gp_obj("menhir_ritual", "plate", float(anchors["menhir_ritual"]["x"]), float(anchors["menhir_ritual"]["z"]), 4.0, {
             "target": "plate:ritual_menhir",
             "plateId": "ritual_menhir",
             "region": "barrow",
         }),
-        gp_obj("boss_sonneur", "encounter", 48.0, 22.0, 4.5, {
-            "encounterId": "boss_sonneur",
-            "target": "encounter:boss_sonneur",
-            "plateId": "dolmen_combat",
-            "boss": True,
-            "region": "barrow",
-        }),
+
+        # --- World Secrets (spectral cache, fractured cairn, standing stones) ---
+        *[
+            gp_obj(sdef["tmjName"], "secret", float(sdef["x"]), float(sdef["z"]), float(sdef["radius"]), {
+                "secretId": sdef["secretId"],
+                "target": f"secret:{sdef['secretId']}",
+                **({"propId": sdef["propId"]} if "propId" in sdef else {}),
+                **({"kind": sdef["kind"]} if "kind" in sdef else {}),
+                "region": sdef["region"],
+            })
+            for _, sdef in secrets.items()
+        ],
+
+        # --- Encounters (dolmen, boss, sea guardian, moor wayside) ---
+        *[
+            gp_obj(edef["tmjName"], "encounter", float(edef["x"]), float(edef["z"]), float(edef["radius"]), {
+                "encounterId": eid,
+                "target": f"encounter:{eid}",
+                "plateId": edef["plateId"],
+                **({"boss": True} if edef.get("boss") else {}),
+                "region": edef["region"],
+            })
+            for eid, edef in encounters.items()
+        ],
     ]
 
     report = verify_all(
         ground, elev, decals, props_objects, gameplay_objects,
         groups=[
-            ("ker_ys_from_pier", tile_of(62.0, 116.0), [
+            ("ker_ys_from_pier", tile_of(float(pier_ker_ys["x"]), float(pier_ker_ys["z"])), [
                 "spawn_ker_ys", "tavern_door", "katell_hearth", "forge_anvil",
                 "katell", "erwan", "rozenn", "corentin", "soazig",
-                "forage_heather_ker_ys", "forage_apples_ker_ys",
+                "stele_ker_ys_quay",
+                "forage_heather_ker_ys", "forage_apples_ker_ys", "fg_creek_apples",
             ]),
-            ("ker_ys_from_spawn", tile_of(34.0, 122.0), [
+            ("ker_ys_from_spawn", tile_of(float(anchors["spawn_ker_ys"]["x"]), float(anchors["spawn_ker_ys"]["z"])), [
                 "pier_ker_ys", "tavern_door", "katell_hearth", "forge_anvil",
                 "katell", "erwan", "rozenn", "corentin", "soazig",
-                "forage_heather_ker_ys", "forage_apples_ker_ys",
+                "stele_ker_ys_quay",
+                "forage_heather_ker_ys", "forage_apples_ker_ys", "fg_creek_apples",
             ]),
-            ("chapel_from_pier", tile_of(88.0, 48.0), [
+            ("chapel_from_pier", tile_of(float(pier_chapel["x"]), float(pier_chapel["z"])), [
                 "cove_boat", "chapel_yann", "fanal_gwenola", "spectral_cache_chapel",
+                "stele_chapel_bell", "fg_chapel_salt", "fg_chapel_heather",
             ]),
-            ("menhir_from_pier", tile_of(60.0, 56.0), [
+            ("menhir_from_pier", tile_of(float(pier_menhir["x"]), float(pier_menhir["z"])), [
                 "forage_salt_menhir", "forage_peat_menhir", "cliff_menhir_vista",
-                "cairn_menhir", "skirmish_dolmen", "menhir_ritual", "boss_sonneur",
+                "cairn_menhir", "secret_stones_crozon", "stele_menhir_align", "stele_dolmen_veil",
+                "ws_crozon_moor", "skirmish_dolmen", "menhir_ritual", "boss_sonneur",
             ]),
         ],
         water_anchor_names={
-            "boat_start", "whirlpool_central", "fog_bank_east", "salvage_fog_chest",
-            "reef_south_1", "reef_mid_north", "reef_east_channel", "sea_guardian_buoy",
+            "boat_start", "whirlpool_central", "fog_bank_east",
+            *sea_salvage.keys(),
+            "reef_south_1", "reef_mid_north", "reef_east_channel",
+            sea_guardian_buoy["tmjName"],
+            *exit_zones.keys(),
         },
         pier_water_starts=[
-            ("pier_ker_ys", tile_of(70.0, 116.0)),
-            ("pier_chapel", tile_of(80.0, 48.0)),
-            ("pier_menhir", tile_of(66.0, 56.0)),
+            ("pier_ker_ys", tile_of(float(pier_ker_ys["dockX"]), float(pier_ker_ys["dockZ"]))),
+            ("pier_chapel", tile_of(float(pier_chapel["dockX"]), float(pier_chapel["dockZ"]))),
+            ("pier_menhir", tile_of(float(pier_menhir["dockX"]), float(pier_menhir["dockZ"]))),
         ],
     )
 

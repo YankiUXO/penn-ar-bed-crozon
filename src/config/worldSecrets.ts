@@ -1,3 +1,5 @@
+import crozonEntities from '../../data/world/crozon_rade.entities.json';
+import penHirEntities from '../../data/world/pen_hir.entities.json';
 import type { ClassId } from './classes';
 import type { ConsumableId } from './consumables';
 import type { ForageMaterialId, Vec2Tuple } from './foraging';
@@ -6,6 +8,7 @@ import type { WorldRegionId, ZoneId } from './worldContract';
 // ============================================================================
 // OVERWORLD EXPLORATION SECRETS & MEGALITHIC PUZZLES (V2 HD-2D)
 // favoredClassId grants tangible +1 Essence d'Ys & instant reveal metadata.
+// Playable zone coordinates are sourced from data/world/*.entities.json.
 // Zero Three.js / zero DEM runtime deps.
 // ============================================================================
 
@@ -82,8 +85,8 @@ export const WORLD_SECRETS: ReadonlyArray<WorldSecretDef> = [
     subtitle: "Piste spectrale · Îlot de la Chapelle",
     zoneId: 'crozon_rade',
     regionId: 'cove',
-    x: 116,
-    z: 26,
+    x: crozonEntities.secrets.spectral_cache_chapel.x,
+    z: crozonEntities.secrets.spectral_cache_chapel.z,
     interactRadius: 6,
     lanternRevealRadius: 14,
     spellRevealRadius: 20,
@@ -112,8 +115,8 @@ export const WORLD_SECRETS: ReadonlyArray<WorldSecretDef> = [
     subtitle: 'Granit fissuré · Promontoire du Menhir',
     zoneId: 'crozon_rade',
     regionId: 'barrow',
-    x: 22,
-    z: 46,
+    x: crozonEntities.secrets.cairn_menhir.x,
+    z: crozonEntities.secrets.cairn_menhir.z,
     interactRadius: 6,
     shatterRadius: 10,
     favoredClassId: 'garde-menhir',
@@ -141,8 +144,8 @@ export const WORLD_SECRETS: ReadonlyArray<WorldSecretDef> = [
     subtitle: 'Pierres résonantes · Promontoire du Menhir',
     zoneId: 'crozon_rade',
     regionId: 'barrow',
-    x: 36,
-    z: 40,
+    x: crozonEntities.secrets.secret_stones_crozon.x,
+    z: crozonEntities.secrets.secret_stones_crozon.z,
     interactRadius: 6,
     favoredClassId: 'barde-tisseur',
     favoredEssenceBonus: 1,
@@ -210,8 +213,8 @@ export const WORLD_SECRETS: ReadonlyArray<WorldSecretDef> = [
     subtitle: 'Grès fissuré · Promontoire de Pen-Hir',
     zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    x: 30,
-    z: 18,
+    x: penHirEntities.secrets.cairn_pen_hir.x,
+    z: penHirEntities.secrets.cairn_pen_hir.z,
     interactRadius: 6,
     shatterRadius: 10,
     favoredClassId: 'barde-tisseur',
@@ -239,8 +242,8 @@ export const WORLD_SECRETS: ReadonlyArray<WorldSecretDef> = [
     subtitle: 'Piste spectrale · Falaises de Pen-Hir',
     zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    x: 82,
-    z: 14,
+    x: penHirEntities.secrets.spectral_cache_pen_hir.x,
+    z: penHirEntities.secrets.spectral_cache_pen_hir.z,
     interactRadius: 6,
     lanternRevealRadius: 14,
     spellRevealRadius: 20,

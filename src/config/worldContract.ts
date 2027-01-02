@@ -1,7 +1,11 @@
+import crozonEntities from '../../data/world/crozon_rade.entities.json';
+import penHirEntities from '../../data/world/pen_hir.entities.json';
+
 // ============================================================================
 // PENN-AR-BED V2 — HD-2D & 2.5D PLATE WORLD DATA CONTRACT
 // Zero Three.js dependencies. Single source of truth for zones, regions,
 // plates, anchors, piers, steles, encounter sites, fast-travel & ambience.
+// Coordinates for playable zones are sourced from data/world/*.entities.json.
 // ============================================================================
 
 export type WorldRegionId =
@@ -123,13 +127,22 @@ export type AnchorId =
   | 'npc_malo'
   | 'npc_nolwenn'
   | 'npc_ronan'
+  | 'stele_ker_ys_quay'
+  | 'stele_chapel_bell'
+  | 'stele_menhir_align'
+  | 'stele_dolmen_veil'
   | 'pier_chapel'
   | 'cove_boat_vista'
   | 'chapel_yann'
   | 'fanal_gwenola'
   | 'spectral_cache_chapel'
+  | 'fg_creek_apples'
+  | 'fg_chapel_salt'
+  | 'fg_chapel_heather'
   | 'pier_menhir'
   | 'cairn_menhir'
+  | 'secret_stones_crozon'
+  | 'ws_crozon_moor'
   | 'skirmish_dolmen'
   | 'menhir_ritual'
   | 'boss_sonneur'
@@ -141,7 +154,11 @@ export type AnchorId =
   | 'whirlpool_central'
   | 'fog_bank_east'
   | 'salvage_fog_chest'
+  | 'salvage_cove_drift'
+  | 'wreck_iroise'
+  | 'salvage_east_approach'
   | 'sea_guardian_buoy'
+  | 'sea_lane_pen_hir'
   | 'spawn_pen_hir'
   | 'pier_pen_hir'
   | 'boat_start_pen_hir'
@@ -254,16 +271,29 @@ export interface FastTravelPointDef {
   playableInSlice: boolean;
 }
 
-// ============================================================================
-// COMPACT HD-2D COORDINATE SYSTEM FOR `crozon_rade` (40x40 tiles @ 4m = 160m)
-// ============================================================================
+interface RawEntityAnchor {
+  x: number;
+  z: number;
+  facing?: number;
+  label?: string;
+}
 
-export const WORLD_TILE_SIZE = 4;
-export const WORLD_GRID_SIZE = 40;
-export const WORLD_MIN_X = 0;
-export const WORLD_MAX_X = 160;
-export const WORLD_MIN_Z = 0;
-export const WORLD_MAX_Z = 160;
+function buildZoneAnchors(
+  raw: Record<string, RawEntityAnchor>
+): Partial<Record<AnchorId, WorldAnchorDef>> {
+  const out: Partial<Record<AnchorId, WorldAnchorDef>> = {};
+  for (const [id, entry] of Object.entries(raw)) {
+    const anchorId = id as AnchorId;
+    out[anchorId] = {
+      id: anchorId,
+      x: entry.x,
+      z: entry.z,
+      ...(entry.facing !== undefined ? { facing: entry.facing } : {}),
+      ...(entry.label !== undefined ? { label: entry.label } : {}),
+    };
+  }
+  return out;
+}
 
 export const WORLD_REGIONS: Record<WorldRegionId, WorldRegionDef> = {
   hamlet: {
@@ -341,48 +371,9 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     regionId: 'hamlet',
     playable: true,
     mapFile: 'maps/crozon_rade.tmj',
-    bounds: { minX: 0, maxX: 160, minZ: 0, maxZ: 160 },
+    bounds: { ...crozonEntities.bounds },
     parchmentRect: { u0: 0.26, v0: 0.44, u1: 0.50, v1: 0.68 },
-    anchors: {
-      // SW Shore — Havre de Ker-Ys
-      spawn_ker_ys: { id: 'spawn_ker_ys', x: 34, z: 122, facing: 0.45, label: 'Quai de Ker-Ys' },
-      tavern_door: { id: 'tavern_door', x: 24, z: 114, facing: 0.0, label: "Taverne de l'Ancre d'Ys" },
-      katell_hearth: { id: 'katell_hearth', x: 40, z: 134, facing: 2.6, label: 'Foyer de Katell' },
-      forge_anvil: { id: 'forge_anvil', x: 18, z: 132, facing: 1.8, label: "Forge d'Erwan" },
-      pier_ker_ys: { id: 'pier_ker_ys', x: 62, z: 116, facing: -0.7, label: 'Cale de Ker-Ys' },
-      boat_start: { id: 'boat_start', x: 70, z: 116, facing: -0.7, label: 'Barque du Veilleur' },
-      npc_katell: { id: 'npc_katell', x: 40, z: 134, label: 'Katell la Guérisseuse' },
-      npc_erwan: { id: 'npc_erwan', x: 22, z: 133, label: 'Erwan le Marteleur' },
-      npc_rozenn: { id: 'npc_rozenn', x: 42, z: 118, label: 'Rozenn la Poissonnière' },
-      npc_corentin: { id: 'npc_corentin', x: 52, z: 128, label: 'Corentin le Charpentier' },
-      npc_soazig: { id: 'npc_soazig', x: 54, z: 108, label: 'Soazig la Contrebandière' },
-      npc_gwenole: { id: 'npc_gwenole', x: 24, z: 114, label: "Gwenole « Sans-Quille »" },
-      npc_loic: { id: 'npc_loic', x: 24, z: 114, label: 'Loïc le Sonneur-Ivre' },
-      forage_heather_ker_ys: { id: 'forage_heather_ker_ys', x: 14, z: 106, label: 'Bruyère de Ker-Ys' },
-      forage_apples_ker_ys: { id: 'forage_apples_ker_ys', x: 28, z: 144, label: 'Pommes de Ker-Ys' },
-      // Central Bay — Rade de Crozon
-      whirlpool_central: { id: 'whirlpool_central', x: 82, z: 84, label: 'Remous Central du Suroît' },
-      fog_bank_east: { id: 'fog_bank_east', x: 118, z: 108, label: 'Banc de Brume Est' },
-      salvage_fog_chest: { id: 'salvage_fog_chest', x: 120, z: 110, label: 'Coffre du Banc de Brume' },
-      sea_guardian_buoy: { id: 'sea_guardian_buoy', x: 88, z: 62, label: "Bouée-Cloche d'Ys" },
-      // NE Island — Îlot de la Chapelle
-      pier_chapel: { id: 'pier_chapel', x: 88, z: 48, facing: 2.3, label: 'Débarcadère de la Chapelle' },
-      cove_boat_vista: { id: 'cove_boat_vista', x: 104, z: 48, label: 'Vue de la Chapelle' },
-      chapel_yann: { id: 'chapel_yann', x: 124, z: 34, label: 'Yann le Veilleur' },
-      npc_yann: { id: 'npc_yann', x: 124, z: 34, label: 'Yann le Veilleur' },
-      fanal_gwenola: { id: 'fanal_gwenola', x: 138, z: 52, label: 'Gwenola du Fanal' },
-      npc_gwenola: { id: 'npc_gwenola', x: 138, z: 52, label: 'Gwenola du Fanal' },
-      spectral_cache_chapel: { id: 'spectral_cache_chapel', x: 110, z: 26, label: 'Cache Spectrale de la Chapelle' },
-      // NW Bluff — Promontoire du Menhir & Dolmen
-      pier_menhir: { id: 'pier_menhir', x: 60, z: 56, facing: -2.4, label: 'Cale du Menhir' },
-      forage_salt_menhir: { id: 'forage_salt_menhir', x: 52, z: 58, label: 'Sel du Menhir' },
-      forage_peat_menhir: { id: 'forage_peat_menhir', x: 18, z: 48, label: 'Tourbe du Menhir' },
-      cliff_menhir_vista: { id: 'cliff_menhir_vista', x: 16, z: 20, label: 'Panorama du Menhir' },
-      cairn_menhir: { id: 'cairn_menhir', x: 18, z: 28, label: 'Cairn Fendu du Cap' },
-      skirmish_dolmen: { id: 'skirmish_dolmen', x: 42, z: 36, label: 'Escarmouche du Dolmen' },
-      menhir_ritual: { id: 'menhir_ritual', x: 28, z: 22, label: 'Grand Menhir Runique' },
-      boss_sonneur: { id: 'boss_sonneur', x: 48, z: 22, label: "Sonneur Englouti d'Ys" },
-    },
+    anchors: buildZoneAnchors(crozonEntities.anchors),
   },
   pen_hir: {
     id: 'pen_hir',
@@ -391,34 +382,9 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     regionId: 'pen_hir',
     playable: true,
     mapFile: 'maps/pen_hir.tmj',
-    bounds: { minX: 0, maxX: 160, minZ: 0, maxZ: 160 },
+    bounds: { ...penHirEntities.bounds },
     parchmentRect: { u0: 0.08, v0: 0.48, u1: 0.24, v1: 0.66 },
-    anchors: {
-      // East Sheltered Landing (elev 1–2)
-      spawn_pen_hir: { id: 'spawn_pen_hir', x: 122, z: 118, facing: -0.65, label: 'Débarcadère de Pen-Hir' },
-      pier_pen_hir: { id: 'pier_pen_hir', x: 102, z: 118, facing: -1.5, label: 'Cale de Pen-Hir' },
-      boat_start_pen_hir: { id: 'boat_start_pen_hir', x: 92, z: 118, facing: -1.6, label: "Barque de l'Iroise" },
-      sea_lane_crozon: { id: 'sea_lane_crozon', x: 92, z: 138, facing: 1.5, label: 'Passe de Crozon' },
-      npc_malo: { id: 'npc_malo', x: 114, z: 126, label: 'Malo le Naufrageur' },
-      npc_nolwenn: { id: 'npc_nolwenn', x: 142, z: 106, label: "Nolwenn la Vigie de l'Iroise" },
-      forage_pen_hir_salt: { id: 'forage_pen_hir_salt', x: 126, z: 142, label: 'Sel de la Cale de Pen-Hir' },
-      // West Exposed Tas de Pois Channel (elev 0 water)
-      whirlpool_tas_pois_1: { id: 'whirlpool_tas_pois_1', x: 58, z: 102, label: 'Tourbillon du Tas de Pois Nord' },
-      whirlpool_tas_pois_2: { id: 'whirlpool_tas_pois_2', x: 28, z: 126, label: 'Gouffre des Aiguilles' },
-      fog_bank_pen_hir: { id: 'fog_bank_pen_hir', x: 64, z: 134, label: 'Brume des Tas de Pois' },
-      salvage_pen_hir_abyss: { id: 'salvage_pen_hir_abyss', x: 66, z: 136, label: 'Épave des Abysses de Pen-Hir' },
-      pen_hir_sea_ambush: { id: 'pen_hir_sea_ambush', x: 42, z: 86, label: 'Embuscade des Tas de Pois' },
-      // North-Central & NW Sheer Promontory (elev 1→4)
-      pier_tas_pois: { id: 'pier_tas_pois', x: 74, z: 66, facing: -2.2, label: 'Cale des Tas de Pois' },
-      forage_pen_hir_heather: { id: 'forage_pen_hir_heather', x: 90, z: 26, label: 'Bruyère de Pen-Hir' },
-      forage_pen_hir_peat: { id: 'forage_pen_hir_peat', x: 58, z: 14, label: 'Tourbe de la Falaise' },
-      cairn_pen_hir: { id: 'cairn_pen_hir', x: 30, z: 18, label: 'Cairn Écroulé de Pen-Hir' },
-      spectral_cache_pen_hir: { id: 'spectral_cache_pen_hir', x: 82, z: 14, label: 'Cache Spectrale de la Vigie' },
-      stele_pen_hir_gale: { id: 'stele_pen_hir_gale', x: 62, z: 26, label: 'Bornage de Pen-Hir' },
-      pen_hir_vista: { id: 'pen_hir_vista', x: 30, z: 30, label: 'Panorama des Tas de Pois' },
-      pen_hir_wayside_1: { id: 'pen_hir_wayside_1', x: 78, z: 30, label: 'Garde du Sentier des Falaises' },
-      pen_hir_seal: { id: 'pen_hir_seal', x: 46, z: 22, label: 'Sceau de Pen-Hir' },
-    },
+    anchors: buildZoneAnchors(penHirEntities.anchors),
   },
   yeun_elez: {
     id: 'yeun_elez',
@@ -472,8 +438,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: 'Promontoire du Menhir · Avant-garde du Voile',
     regionId: 'barrow',
     zoneId: 'crozon_rade',
-    x: 42,
-    z: 36,
+    x: crozonEntities.encounters.skirmish_dolmen.x,
+    z: crozonEntities.encounters.skirmish_dolmen.z,
     plateId: 'dolmen_combat',
     tier: 'wayside',
     enemies: ['garde_cairn', 'hurleur_voile'],
@@ -490,8 +456,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: 'Grand Menhir · Gardien du Premier Glas',
     regionId: 'barrow',
     zoneId: 'crozon_rade',
-    x: 48,
-    z: 22,
+    x: crozonEntities.encounters.boss_sonneur.x,
+    z: crozonEntities.encounters.boss_sonneur.z,
     plateId: 'dolmen_combat',
     tier: 'boss',
     enemies: ['boss_sonneur_ys', 'lame_brume'],
@@ -508,8 +474,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: 'Rade de Crozon · Défi maritime',
     regionId: 'open_sea',
     zoneId: 'crozon_rade',
-    x: 88,
-    z: 62,
+    x: crozonEntities.encounters.sea_guardian.x,
+    z: crozonEntities.encounters.sea_guardian.z,
     plateId: 'sea_battle',
     tier: 'shrine',
     enemies: ['hurleur_voile', 'lame_brume'],
@@ -527,8 +493,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: 'Chenal des Tas de Pois · Rencontre maritime',
     regionId: 'open_sea',
     zoneId: 'pen_hir',
-    x: 42,
-    z: 86,
+    x: penHirEntities.encounters.pen_hir_sea_ambush.x,
+    z: penHirEntities.encounters.pen_hir_sea_ambush.z,
     plateId: 'sea_battle',
     tier: 'wayside',
     enemies: ['hurleur_voile', 'lame_brume'],
@@ -545,8 +511,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: 'Pointe de Pen-Hir · Avant-poste du promontoire',
     regionId: 'pen_hir',
     zoneId: 'pen_hir',
-    x: 78,
-    z: 30,
+    x: penHirEntities.encounters.pen_hir_wayside_1.x,
+    z: penHirEntities.encounters.pen_hir_wayside_1.z,
     plateId: 'pen_hir_combat',
     tier: 'wayside',
     enemies: ['garde_cairn', 'lame_brume'],
@@ -563,8 +529,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: "Pointe de Pen-Hir · Sceau de l'Iroise",
     regionId: 'pen_hir',
     zoneId: 'pen_hir',
-    x: 46,
-    z: 22,
+    x: penHirEntities.encounters.pen_hir_seal.x,
+    z: penHirEntities.encounters.pen_hir_seal.z,
     plateId: 'pen_hir_combat',
     tier: 'shrine',
     enemies: ['garde_cairn', 'hurleur_voile', 'lame_brume'],
@@ -615,8 +581,8 @@ export const ENCOUNTER_SITES: ReadonlyArray<EncounterSiteDef> = [
     subtitle: 'Promontoire du Menhir · Avant-poste',
     regionId: 'barrow',
     zoneId: 'crozon_rade',
-    x: 24,
-    z: 40,
+    x: crozonEntities.encounters.ws_crozon_moor.x,
+    z: crozonEntities.encounters.ws_crozon_moor.z,
     plateId: 'dolmen_combat',
     tier: 'wayside',
     enemies: ['lame_brume', 'hurleur_voile'],
@@ -750,8 +716,8 @@ export const LORE_STELES: ReadonlyArray<LoreSteleDef> = [
     subtitle: 'Havre de Ker-Ys',
     regionId: 'hamlet',
     zoneId: 'crozon_rade',
-    x: 30,
-    z: 118,
+    x: crozonEntities.steles.stele_ker_ys_quay.x,
+    z: crozonEntities.steles.stele_ker_ys_quay.z,
     excerpt:
       "« Qui sort en rade emporte son huile et son sang-froid : ce que la brume donne au large, la grève le reprend au naufrage. »",
     revealsWeakSpot: { npcId: 'katell', weakSpotId: 'cidre_coupe_eau' },
@@ -763,8 +729,8 @@ export const LORE_STELES: ReadonlyArray<LoreSteleDef> = [
     subtitle: 'Îlot de la Chapelle',
     regionId: 'cove',
     zoneId: 'crozon_rade',
-    x: 120,
-    z: 34,
+    x: crozonEntities.steles.stele_chapel_bell.x,
+    z: crozonEntities.steles.stele_chapel_bell.z,
     excerpt:
       "« Tanguy partit par un grain de suroît ; seul revint son aviron noirci d'algues d'Ys. Yann veille toujours la même passe. »",
     revealsWeakSpot: { npcId: 'yann', weakSpotId: 'tanguy_peur_large' },
@@ -776,8 +742,8 @@ export const LORE_STELES: ReadonlyArray<LoreSteleDef> = [
     subtitle: 'Promontoire du Menhir',
     regionId: 'barrow',
     zoneId: 'crozon_rade',
-    x: 38,
-    z: 28,
+    x: crozonEntities.steles.stele_menhir_align.x,
+    z: crozonEntities.steles.stele_menhir_align.z,
     excerpt:
       "« Le bronze d'Ys se brise sous la masse de granit froid — même les forgerons qui le copient y fendent leur enclume. »",
     revealsWeakSpot: { npcId: 'erwan', weakSpotId: 'enclume_fendue' },
@@ -789,8 +755,8 @@ export const LORE_STELES: ReadonlyArray<LoreSteleDef> = [
     subtitle: 'Promontoire du Menhir',
     regionId: 'barrow',
     zoneId: 'crozon_rade',
-    x: 28,
-    z: 36,
+    x: crozonEntities.steles.stele_dolmen_veil.x,
+    z: crozonEntities.steles.stele_dolmen_veil.z,
     excerpt:
       "« Crachin, Grain, Glas : trois voiles de l'Annwn. Plus le fanal baisse, plus les cloches du fond s'approchent de la quille. »",
     revealsWeakSpot: { npcId: 'gwenola', weakSpotId: 'fanal_eteint' },
@@ -802,8 +768,8 @@ export const LORE_STELES: ReadonlyArray<LoreSteleDef> = [
     subtitle: "Pointe de Pen-Hir · Falaise d'Iroise",
     regionId: 'pen_hir',
     zoneId: 'pen_hir',
-    x: 62,
-    z: 26,
+    x: penHirEntities.steles.stele_pen_hir_gale.x,
+    z: penHirEntities.steles.stele_pen_hir_gale.z,
     excerpt:
       "« Au-delà des Tas de Pois, nul caboteur de comptoir ne tient le cap sans suer froid — et même la plus fière vigie a déjà hissé le fanion rouge devant une simple baleine. »",
     revealsWeakSpot: { npcId: 'nolwenn', weakSpotId: 'fanion_brise' },
@@ -851,8 +817,8 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
     subtitle: 'Quai, foyer de Katell et forge',
     zoneId: 'crozon_rade',
     regionId: 'hamlet',
-    x: 34,
-    z: 122,
+    x: crozonEntities.fastTravel.ker_ys_quay.x,
+    z: crozonEntities.fastTravel.ker_ys_quay.z,
     mapU: 0.31,
     mapV: 0.63,
     kind: 'quay',
@@ -864,8 +830,8 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
     subtitle: 'Taverne de Gwenole & Loïc',
     zoneId: 'crozon_rade',
     regionId: 'hamlet',
-    x: 24,
-    z: 114,
+    x: crozonEntities.fastTravel.tavern_door.x,
+    z: crozonEntities.fastTravel.tavern_door.z,
     mapU: 0.29,
     mapV: 0.61,
     kind: 'tavern',
@@ -877,8 +843,8 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
     subtitle: 'Yann le Veilleur & Gwenola',
     zoneId: 'crozon_rade',
     regionId: 'cove',
-    x: 104,
-    z: 48,
+    x: crozonEntities.fastTravel.chapel_landing.x,
+    z: crozonEntities.fastTravel.chapel_landing.z,
     mapU: 0.43,
     mapV: 0.51,
     kind: 'chapel',
@@ -890,8 +856,8 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
     subtitle: 'Dolmen, Cairn & Grand Menhir',
     zoneId: 'crozon_rade',
     regionId: 'barrow',
-    x: 60,
-    z: 56,
+    x: crozonEntities.fastTravel.menhir_landing.x,
+    z: crozonEntities.fastTravel.menhir_landing.z,
     mapU: 0.33,
     mapV: 0.51,
     kind: 'menhir',
@@ -903,8 +869,8 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
     subtitle: 'Cale abritée, Malo & passe de Crozon',
     zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    x: 122,
-    z: 118,
+    x: penHirEntities.fastTravel.pen_hir_landing.x,
+    z: penHirEntities.fastTravel.pen_hir_landing.z,
     mapU: 0.2,
     mapV: 0.61,
     kind: 'quay',
@@ -916,8 +882,8 @@ export const FAST_TRAVEL_POINTS: ReadonlyArray<FastTravelPointDef> = [
     subtitle: 'Vigie de Nolwenn, Cairns & Tas de Pois',
     zoneId: 'pen_hir',
     regionId: 'pen_hir',
-    x: 46,
-    z: 22,
+    x: penHirEntities.fastTravel.pen_hir_promontory.x,
+    z: penHirEntities.fastTravel.pen_hir_promontory.z,
     mapU: 0.13,
     mapV: 0.5,
     kind: 'landmark',

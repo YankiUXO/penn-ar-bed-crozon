@@ -1,0 +1,339 @@
+{
+  "zoneId": "crozon_rade",
+  "bounds": { "minX": 0, "maxX": 160, "minZ": 0, "maxZ": 160 },
+  "anchors": {
+    "spawn_ker_ys": { "x": 34, "z": 122, "facing": 0.45, "label": "Quai de Ker-Ys" },
+    "tavern_door": { "x": 24, "z": 114, "facing": 0.0, "label": "Taverne de l'Ancre d'Ys" },
+    "katell_hearth": { "x": 40, "z": 134, "facing": 2.6, "label": "Foyer de Katell" },
+    "forge_anvil": { "x": 18, "z": 132, "facing": 1.8, "label": "Forge d'Erwan" },
+    "pier_ker_ys": { "x": 62, "z": 116, "facing": -0.7, "label": "Cale de Ker-Ys" },
+    "boat_start": { "x": 71.8, "z": 116, "facing": -0.7, "label": "Barque du Veilleur" },
+    "npc_katell": { "x": 40, "z": 134, "label": "Katell la Guérisseuse" },
+    "npc_erwan": { "x": 22, "z": 133, "label": "Erwan le Marteleur" },
+    "npc_rozenn": { "x": 42, "z": 118, "label": "Rozenn la Poissonnière" },
+    "npc_corentin": { "x": 52, "z": 128, "label": "Corentin le Charpentier" },
+    "npc_soazig": { "x": 54, "z": 108, "label": "Soazig la Contrebandière" },
+    "npc_gwenole": { "x": 24, "z": 114, "label": "Gwenole « Sans-Quille »" },
+    "npc_loic": { "x": 24, "z": 114, "label": "Loïc le Sonneur-Ivre" },
+    "stele_ker_ys_quay": { "x": 30, "z": 118, "label": "Borne du Quai de Ker-Ys" },
+    "forage_heather_ker_ys": { "x": 14, "z": 106, "label": "Bruyère de Ker-Ys" },
+    "forage_apples_ker_ys": { "x": 28, "z": 144, "label": "Pommes de Ker-Ys" },
+    "fg_creek_apples": { "x": 34, "z": 102, "label": "Verger de la Venelle" },
+    "whirlpool_central": { "x": 82, "z": 84, "label": "Remous Central du Suroît" },
+    "fog_bank_east": { "x": 118, "z": 108, "label": "Banc de Brume Est" },
+    "salvage_fog_chest": { "x": 120, "z": 110, "label": "Coffre du Banc de Brume" },
+    "salvage_cove_drift": { "x": 68, "z": 92, "label": "Bouée du Caboteur" },
+    "wreck_iroise": { "x": 126, "z": 112, "label": "Épave d'Iroise" },
+    "salvage_east_approach": { "x": 96, "z": 62, "label": "Barrique de la Chapelle" },
+    "sea_guardian_buoy": { "x": 88, "z": 62, "label": "Bouée-Cloche d'Ys" },
+    "sea_lane_pen_hir": { "x": 16, "z": 82, "facing": -1.5, "label": "Passe de Pen-Hir" },
+    "pier_chapel": { "x": 88, "z": 48, "facing": 2.3, "label": "Débarcadère de la Chapelle" },
+    "cove_boat_vista": { "x": 104, "z": 48, "label": "Vue de la Chapelle" },
+    "chapel_yann": { "x": 124, "z": 34, "label": "Yann le Veilleur" },
+    "npc_yann": { "x": 124, "z": 34, "label": "Yann le Veilleur" },
+    "fanal_gwenola": { "x": 138, "z": 52, "label": "Gwenola du Fanal" },
+    "npc_gwenola": { "x": 138, "z": 52, "label": "Gwenola du Fanal" },
+    "spectral_cache_chapel": { "x": 110, "z": 26, "label": "Cache Spectrale de la Chapelle" },
+    "stele_chapel_bell": { "x": 120, "z": 34, "label": "Stèle de la Cloche Fendue" },
+    "fg_chapel_salt": { "x": 114, "z": 58, "label": "Croûte Saline de l'Îlot" },
+    "fg_chapel_heather": { "x": 136, "z": 34, "label": "Bruyère du Fanal" },
+    "pier_menhir": { "x": 60, "z": 56, "facing": -2.4, "label": "Cale du Menhir" },
+    "forage_salt_menhir": { "x": 52, "z": 58, "label": "Sel du Menhir" },
+    "forage_peat_menhir": { "x": 18, "z": 48, "label": "Tourbe du Menhir" },
+    "cliff_menhir_vista": { "x": 16, "z": 20, "label": "Panorama du Menhir" },
+    "cairn_menhir": { "x": 18, "z": 28, "label": "Cairn Fendu du Cap" },
+    "secret_stones_crozon": { "x": 36, "z": 40, "label": "Triade du Promontoire" },
+    "stele_menhir_align": { "x": 38, "z": 28, "label": "Inscription des Alignements" },
+    "stele_dolmen_veil": { "x": 28, "z": 36, "label": "Table du Voile Salin" },
+    "ws_crozon_moor": { "x": 24, "z": 40, "label": "Pierre de la Lande" },
+    "skirmish_dolmen": { "x": 42, "z": 36, "label": "Escarmouche du Dolmen" },
+    "menhir_ritual": { "x": 28, "z": 22, "label": "Grand Menhir Runique" },
+    "boss_sonneur": { "x": 48, "z": 22, "label": "Sonneur Englouti d'Ys" }
+  },
+  "encounters": {
+    "skirmish_dolmen": {
+      "tmjName": "skirmish_dolmen",
+      "x": 42,
+      "z": 36,
+      "radius": 4.0,
+      "plateId": "dolmen_combat",
+      "region": "barrow"
+    },
+    "boss_sonneur": {
+      "tmjName": "boss_sonneur",
+      "x": 48,
+      "z": 22,
+      "radius": 4.5,
+      "plateId": "dolmen_combat",
+      "boss": true,
+      "region": "barrow"
+    },
+    "sea_guardian": {
+      "tmjName": "sea_guardian_buoy",
+      "x": 88,
+      "z": 62,
+      "radius": 5.0,
+      "plateId": "sea_battle",
+      "region": "open_sea",
+      "isWater": true
+    },
+    "ws_crozon_moor": {
+      "tmjName": "ws_crozon_moor",
+      "x": 24,
+      "z": 40,
+      "radius": 4.0,
+      "plateId": "dolmen_combat",
+      "region": "barrow"
+    }
+  },
+  "steles": {
+    "stele_ker_ys_quay": {
+      "x": 30,
+      "z": 118,
+      "radius": 3.0,
+      "region": "hamlet",
+      "label": "Borne du Quai de Ker-Ys"
+    },
+    "stele_chapel_bell": {
+      "x": 120,
+      "z": 34,
+      "radius": 3.0,
+      "region": "cove",
+      "label": "Stèle de la Cloche Fendue"
+    },
+    "stele_menhir_align": {
+      "x": 38,
+      "z": 28,
+      "radius": 3.0,
+      "region": "barrow",
+      "label": "Inscription des Alignements"
+    },
+    "stele_dolmen_veil": {
+      "x": 28,
+      "z": 36,
+      "radius": 3.0,
+      "region": "barrow",
+      "label": "Table du Voile Salin"
+    }
+  },
+  "forageNodes": {
+    "fg_ker_ys_heather": {
+      "tmjName": "forage_heather_ker_ys",
+      "x": 14,
+      "z": 106,
+      "radius": 2.5,
+      "resource": "heather",
+      "label": "Bruyère marine",
+      "region": "hamlet"
+    },
+    "fg_ker_ys_apples": {
+      "tmjName": "forage_apples_ker_ys",
+      "x": 28,
+      "z": 144,
+      "radius": 2.5,
+      "resource": "apples",
+      "label": "Pommes sauvages",
+      "region": "hamlet"
+    },
+    "fg_creek_apples": {
+      "tmjName": "fg_creek_apples",
+      "x": 34,
+      "z": 102,
+      "radius": 2.5,
+      "resource": "apples",
+      "label": "Verger de la Venelle",
+      "region": "creek"
+    },
+    "fg_chapel_salt": {
+      "tmjName": "fg_chapel_salt",
+      "x": 114,
+      "z": 58,
+      "radius": 2.5,
+      "resource": "salt",
+      "label": "Croûte Saline de l'Îlot",
+      "region": "cove"
+    },
+    "fg_chapel_heather": {
+      "tmjName": "fg_chapel_heather",
+      "x": 136,
+      "z": 34,
+      "radius": 2.5,
+      "resource": "heather",
+      "label": "Bruyère du Fanal",
+      "region": "cove"
+    },
+    "fg_menhir_salt": {
+      "tmjName": "forage_salt_menhir",
+      "x": 52,
+      "z": 58,
+      "radius": 2.5,
+      "resource": "salt",
+      "label": "Sel de falaise",
+      "region": "barrow"
+    },
+    "fg_menhir_peat": {
+      "tmjName": "forage_peat_menhir",
+      "x": 18,
+      "z": 48,
+      "radius": 2.5,
+      "resource": "peat",
+      "label": "Tourbe de lande",
+      "region": "barrow"
+    }
+  },
+  "secrets": {
+    "spectral_cache_chapel": {
+      "tmjName": "spectral_cache_chapel",
+      "secretId": "spectral_cache_chapel",
+      "propId": "spectral_cache",
+      "x": 110,
+      "z": 26,
+      "radius": 3.0,
+      "region": "cove"
+    },
+    "cairn_menhir": {
+      "tmjName": "cairn_menhir",
+      "secretId": "cairn_menhir",
+      "propId": "cairn_intact",
+      "x": 18,
+      "z": 28,
+      "radius": 3.0,
+      "region": "barrow"
+    },
+    "secret_stones_crozon": {
+      "tmjName": "secret_stones_crozon",
+      "secretId": "secret_stones_crozon",
+      "kind": "standing_stones",
+      "x": 36,
+      "z": 40,
+      "radius": 4.0,
+      "region": "barrow"
+    }
+  },
+  "seaSalvage": {
+    "salvage_fog_chest": {
+      "x": 120,
+      "z": 110,
+      "radius": 3.5,
+      "concealed": true,
+      "region": "open_sea"
+    },
+    "salvage_cove_drift": {
+      "x": 68,
+      "z": 92,
+      "radius": 3.5,
+      "concealed": false,
+      "region": "open_sea"
+    },
+    "wreck_iroise": {
+      "x": 126,
+      "z": 112,
+      "radius": 3.5,
+      "concealed": false,
+      "region": "open_sea"
+    },
+    "salvage_east_approach": {
+      "x": 96,
+      "z": 62,
+      "radius": 3.5,
+      "concealed": false,
+      "region": "open_sea"
+    }
+  },
+  "seaHazards": {
+    "whirlpool_central": {
+      "kind": "whirlpool",
+      "x": 82,
+      "z": 84,
+      "radius": 16,
+      "tmjRadius": 10.0,
+      "pullStrength": 0.45,
+      "color": "#2c5f68",
+      "intensity": 1.0,
+      "flicker": 0.15,
+      "region": "open_sea"
+    },
+    "fog_bank_east": {
+      "kind": "fog_bank",
+      "x": 118,
+      "z": 108,
+      "radius": 20,
+      "tmjRadius": 18.0,
+      "conceals": "salvage_fog_chest",
+      "color": "#8ea3ad",
+      "intensity": 0.9,
+      "flicker": 0.1,
+      "region": "open_sea"
+    }
+  },
+  "seaGuardianBuoy": {
+    "id": "sea_guardian_bell_buoy",
+    "tmjName": "sea_guardian_buoy",
+    "encounterId": "sea_guardian",
+    "x": 88,
+    "z": 62,
+    "region": "open_sea"
+  },
+  "hiddenCoves": {
+    "cove_cloches_noyees": {
+      "x": 14,
+      "z": 22,
+      "discoveryRadius": 14,
+      "region": "barrow"
+    },
+    "cove_fanal_eteint": {
+      "x": 146,
+      "z": 24,
+      "discoveryRadius": 14,
+      "region": "cove"
+    }
+  },
+  "exitZones": {
+    "sea_lane_pen_hir": {
+      "x": 16,
+      "z": 82,
+      "radius": 6.0,
+      "target": "pen_hir",
+      "label": "Cap vers la Pointe de Pen-Hir",
+      "region": "open_sea"
+    }
+  },
+  "piers": {
+    "pier_ker_ys": {
+      "x": 62,
+      "z": 116,
+      "dockX": 71.5,
+      "dockZ": 116,
+      "boatStartName": "boat_start",
+      "boatStartX": 71.8,
+      "boatStartZ": 116
+    },
+    "pier_chapel": {
+      "x": 88,
+      "z": 48,
+      "dockX": 82,
+      "dockZ": 48
+    },
+    "pier_menhir": {
+      "x": 60,
+      "z": 56,
+      "dockX": 66,
+      "dockZ": 56
+    }
+  },
+  "fastTravel": {
+    "ker_ys_quay": { "x": 34, "z": 122 },
+    "tavern_door": { "x": 24, "z": 114 },
+    "chapel_landing": { "x": 104, "z": 48 },
+    "menhir_landing": { "x": 60, "z": 56 }
+  },
+  "npcs": {
+    "katell": { "tmjName": "katell", "anchorId": "npc_katell", "x": 40, "z": 134, "role": "apothecary", "region": "hamlet" },
+    "erwan": { "tmjName": "erwan", "anchorId": "npc_erwan", "x": 22, "z": 133, "role": "blacksmith", "region": "hamlet" },
+    "rozenn": { "tmjName": "rozenn", "anchorId": "npc_rozenn", "x": 42, "z": 118, "role": "fishwife", "region": "hamlet" },
+    "corentin": { "tmjName": "corentin", "anchorId": "npc_corentin", "x": 52, "z": 128, "role": "shipwright", "region": "hamlet" },
+    "soazig": { "tmjName": "soazig", "anchorId": "npc_soazig", "x": 54, "z": 108, "role": "smuggler", "region": "hamlet" },
+    "yann": { "tmjName": "chapel_yann", "anchorId": "chapel_yann", "x": 124, "z": 34, "service": "boat_upgrade", "region": "cove" },
+    "gwenola": { "tmjName": "fanal_gwenola", "anchorId": "fanal_gwenola", "x": 138, "z": 52, "service": "chart", "region": "cove" }
+  }
+}
