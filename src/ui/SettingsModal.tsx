@@ -67,6 +67,7 @@ import {
   formatSaveTimestamp,
   listSaveSlots,
 } from '../state/saveSystem';
+import { CombatAccessibilityControl } from './CombatAccessibilityControl';
 
 type SettingsTabId = 'jeu' | 'image_son' | 'commandes' | 'avance';
 
@@ -429,6 +430,8 @@ export const SettingsModal: React.FC = () => {
                   })}
                 </div>
               </section>
+
+              <CombatAccessibilityControl />
 
               {/* Multi-Slot Save Management & Export / Import JSON */}
               <section className="pt-4 border-t border-parchment/15 space-y-2.5">

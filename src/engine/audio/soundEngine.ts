@@ -8,6 +8,7 @@
 // - `voiceBlipEngine.ts` (character motifs, voice clips & Breton voice blips)
 // ============================================================================
 
+import type { CombatDomainId } from '../../config/combatSnapshot';
 import type { AmbienceProfile, NpcId } from '../../config/worldContract';
 import { eventBus } from '../../state/eventBus';
 import { useGameStore } from '../../state/gameStore';
@@ -182,8 +183,32 @@ class SoundEngine {
     this.sfx.playHitStopPunch(heavy);
   }
 
-  public playImpactFrame(): void {
-    this.sfx.playImpactFrame();
+  public playImpactFrame(tone: 'gold' | 'crimson' | 'cyan' | 'ink' = 'gold'): void {
+    this.sfx.playImpactFrame(tone);
+  }
+
+  public playDomainImpact(domain: CombatDomainId, heavy = false): void {
+    this.sfx.playDomainImpact(domain, heavy);
+  }
+
+  public playPostureShift(domain: CombatDomainId): void {
+    this.sfx.playPostureShift(domain);
+  }
+
+  public playCyanTelegraph(): void {
+    this.sfx.playCyanTelegraph();
+  }
+
+  public playCyanInterrupt(): void {
+    this.sfx.playCyanInterrupt();
+  }
+
+  public playElementalReaction(reactionId: string): void {
+    this.sfx.playElementalReaction(reactionId);
+  }
+
+  public playShipAction(actionId: string): void {
+    this.sfx.playShipAction(actionId);
   }
 
   public playDodge(): void {

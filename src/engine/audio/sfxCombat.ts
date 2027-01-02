@@ -3,7 +3,10 @@
 // All procedural combat audio routed through the `sfx` bus (+ cliffside reverb).
 // ============================================================================
 
+import type { CombatDomainId } from '../../config/combatSnapshot';
 import type { AudioContextBus } from './audioContextBus';
+
+export type ImpactFrameTone = 'gold' | 'crimson' | 'cyan' | 'ink';
 
 /**
  * Visceral weighted medieval steel & leather weapon swing.
@@ -275,41 +278,101 @@ export function synthHitStopPunch(bus: AudioContextBus, heavy = false): void {
 
 /**
  * Dramatic crisp ink-frame snap + sub punch for 2.5D BD battle impact frames.
+ * Supports distinct tonal accents: gold (parry/crit), crimson (danger), cyan (runic/interrupt), ink (classic noir punch).
  */
-export function synthImpactFrame(bus: AudioContextBus): void {
+export function synthImpactFrame(
+  bus: AudioContextBus,
+  tone: ImpactFrameTone = 'gold'
+): void {
   const ctx = bus.ensureReady();
   const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
   const noiseBuffer = bus.getWhiteNoiseBuffer();
   if (!ctx || !sfxGain || !noiseBuffer) return;
   const now = ctx.currentTime;
 
+  const subStart = tone === 'crimson' ? 128 : tone === 'cyan' ? 172 : tone === 'ink' ? 165 : 155;
+  const subEnd = tone === 'crimson' ? 28 : tone === 'cyan' ? 44 : 34;
+
   const sub = ctx.createOscillator();
   sub.type = 'sine';
-  sub.frequency.setValueAtTime(155, now);
-  sub.frequency.exponentialRampToValueAtTime(34, now + 0.14);
+  sub.frequency.setValueAtTime(subStart, now);
+  sub.frequency.exponentialRampToValueAtTime(subEnd, now + 0.14);
   const sg = ctx.createGain();
   sg.gain.setValueAtTime(0.0005, now);
-  sg.gain.linearRampToValueAtTime(0.36, now + 0.004);
-  sg.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+  sg.gain.linearRampToValueAtTime(tone === 'ink' ? 0.42 : 0.36, now + 0.004);
+  sg.gain.exponentialRampToValueAtTime(0.0005, now + 0.19);
   sub.connect(sg);
   sg.connect(sfxGain);
   sub.start(now);
-  sub.stop(now + 0.2);
+  sub.stop(now + 0.21);
 
   const snap = ctx.createBufferSource();
   snap.buffer = noiseBuffer;
   const hp = ctx.createBiquadFilter();
   hp.type = 'highpass';
-  hp.frequency.value = 1800;
+  hp.frequency.value = tone === 'ink' ? 2400 : tone === 'crimson' ? 1200 : 1800;
   const ng = ctx.createGain();
   ng.gain.setValueAtTime(0.0005, now);
-  ng.gain.linearRampToValueAtTime(0.18, now + 0.003);
+  ng.gain.linearRampToValueAtTime(tone === 'ink' ? 0.24 : 0.18, now + 0.003);
   ng.gain.exponentialRampToValueAtTime(0.0005, now + 0.075);
   snap.connect(hp);
   hp.connect(ng);
   ng.connect(sfxGain);
   snap.start(now, 0.1);
   snap.stop(now + 0.09);
+
+  // Tonal BD accent layer
+  if (tone === 'gold') {
+    [987.77, 1479.98].forEach((freq, idx) => {
+      const o = ctx.createOscillator();
+      o.type = idx === 0 ? 'triangle' : 'sine';
+      o.frequency.setValueAtTime(freq, now);
+      o.frequency.exponentialRampToValueAtTime(freq * 1.02, now + 0.12);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.11 : 0.07, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+      o.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      o.start(now);
+      o.stop(now + 0.2);
+    });
+  } else if (tone === 'cyan') {
+    [1318.51, 1975.53].forEach((freq, idx) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, now);
+      o.frequency.exponentialRampToValueAtTime(freq * 1.08, now + 0.14);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.13 : 0.08, now + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.22);
+      o.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      o.start(now);
+      o.stop(now + 0.24);
+    });
+  } else if (tone === 'crimson') {
+    const buzz = ctx.createOscillator();
+    buzz.type = 'sawtooth';
+    buzz.frequency.setValueAtTime(112, now);
+    buzz.frequency.exponentialRampToValueAtTime(64, now + 0.16);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 540;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+    buzz.connect(lp);
+    lp.connect(g);
+    g.connect(sfxGain);
+    buzz.start(now);
+    buzz.stop(now + 0.2);
+  }
 }
 
 /**
@@ -878,3 +941,771 @@ export function synthHeartbeat(bus: AudioContextBus): void {
     osc.stop(t + 0.2);
   });
 }
+
+/**
+ * Five Breton elemental domain combat impact signatures:
+ * - granit: seismic stone crunch & quartz fracture
+ * - ecume: Atlantic wave splash & icy brine hiss
+ * - tempete: forked storm crackle & thunder snap
+ * - foyer: warm brass hearth flame whoosh & ember crackle
+ * - voile: spectral Phrygian chime & abyssal sub-bass
+ */
+export function synthDomainImpact(
+  bus: AudioContextBus,
+  domain: CombatDomainId,
+  heavy = false
+): void {
+  const ctx = bus.ensureReady();
+  const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
+  const noiseBuffer = bus.getWhiteNoiseBuffer();
+  const pinkNoiseBuffer = bus.getPinkNoiseBuffer();
+  if (!ctx || !sfxGain || !noiseBuffer || !pinkNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+  const weight = heavy ? 1.25 : 1.0;
+
+  if (domain === 'granit') {
+    // Seismic stone slam
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(heavy ? 105 : 120, now);
+    sub.frequency.exponentialRampToValueAtTime(26, now + (heavy ? 0.42 : 0.28));
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.5 * weight, now + 0.008);
+    subGain.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.46 : 0.32));
+    sub.connect(subGain);
+    subGain.connect(sfxGain);
+    if (sfxReverbSend) subGain.connect(sfxReverbSend);
+    sub.start(now);
+    sub.stop(now + 0.5);
+
+    // Gravel & boulder crunch
+    const rock = ctx.createBufferSource();
+    rock.buffer = pinkNoiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.Q.value = 1.2;
+    lp.frequency.setValueAtTime(520, now);
+    lp.frequency.exponentialRampToValueAtTime(135, now + (heavy ? 0.36 : 0.24));
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, now);
+    rGain.gain.linearRampToValueAtTime(0.42 * weight, now + 0.01);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.38 : 0.26));
+    rock.connect(lp);
+    lp.connect(rGain);
+    rGain.connect(sfxGain);
+    rock.start(now);
+    rock.stop(now + 0.42);
+
+    // Quartz shard crackles
+    const shardOffsets = heavy ? [0, 0.028, 0.068] : [0, 0.032];
+    shardOffsets.forEach((off, idx) => {
+      const t = now + off;
+      const crack = ctx.createBufferSource();
+      crack.buffer = noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2100 + idx * 420;
+      bp.Q.value = 2.6;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.001, t);
+      cg.gain.linearRampToValueAtTime(0.18 * weight, t + 0.004);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      crack.connect(bp);
+      bp.connect(cg);
+      cg.connect(sfxGain);
+      crack.start(t, idx * 0.07);
+      crack.stop(t + 0.075);
+    });
+    return;
+  }
+
+  if (domain === 'ecume') {
+    // Crashing foam splash
+    const splash = ctx.createBufferSource();
+    splash.buffer = pinkNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(340, now);
+    bp.frequency.exponentialRampToValueAtTime(1950, now + 0.08);
+    bp.frequency.exponentialRampToValueAtTime(420, now + (heavy ? 0.45 : 0.32));
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.001, now);
+    sGain.gain.linearRampToValueAtTime(0.36 * weight, now + 0.025);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.48 : 0.34));
+    splash.connect(bp);
+    bp.connect(sGain);
+    sGain.connect(sfxGain);
+    if (sfxReverbSend) sGain.connect(sfxReverbSend);
+    splash.start(now);
+    splash.stop(now + 0.52);
+
+    // Icy brine high-frequency crystalline hiss
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 3100;
+    const hGain = ctx.createGain();
+    hGain.gain.setValueAtTime(0.001, now);
+    hGain.gain.linearRampToValueAtTime(0.18 * weight, now + 0.015);
+    hGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.36 : 0.24));
+    hiss.connect(hp);
+    hp.connect(hGain);
+    hGain.connect(sfxGain);
+    hiss.start(now);
+    hiss.stop(now + 0.4);
+
+    // Cold frost glint chime
+    const frost = ctx.createOscillator();
+    frost.type = 'sine';
+    frost.frequency.setValueAtTime(heavy ? 1174.66 : 987.77, now);
+    frost.frequency.exponentialRampToValueAtTime(587.33, now + 0.24);
+    const fGain = ctx.createGain();
+    fGain.gain.setValueAtTime(0.001, now);
+    fGain.gain.linearRampToValueAtTime(0.14 * weight, now + 0.01);
+    fGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.28);
+    frost.connect(fGain);
+    fGain.connect(sfxGain);
+    if (sfxReverbSend) fGain.connect(sfxReverbSend);
+    frost.start(now);
+    frost.stop(now + 0.3);
+    return;
+  }
+
+  if (domain === 'tempete') {
+    // Forked electric snap bursts
+    const zaps = heavy ? [0, 0.042, 0.09] : [0, 0.045];
+    zaps.forEach((off, idx) => {
+      const t = now + off;
+      const zap = ctx.createOscillator();
+      zap.type = 'sawtooth';
+      zap.frequency.setValueAtTime(540 - idx * 70, t);
+      zap.frequency.exponentialRampToValueAtTime(110, t + 0.075);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2800 - idx * 450;
+      bp.Q.value = 2.8;
+      const zg = ctx.createGain();
+      zg.gain.setValueAtTime(0.001, t);
+      zg.gain.linearRampToValueAtTime(0.24 * weight, t + 0.004);
+      zg.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      zap.connect(bp);
+      bp.connect(zg);
+      zg.connect(sfxGain);
+      if (sfxReverbSend) zg.connect(sfxReverbSend);
+      zap.start(t);
+      zap.stop(t + 0.095);
+    });
+
+    // Crisp electric crackle noise
+    const crackle = ctx.createBufferSource();
+    crackle.buffer = noiseBuffer;
+    const cBp = ctx.createBiquadFilter();
+    cBp.type = 'bandpass';
+    cBp.frequency.value = 3900;
+    cBp.Q.value = 2.1;
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.001, now);
+    cGain.gain.linearRampToValueAtTime(0.28 * weight, now + 0.005);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.28 : 0.18));
+    crackle.connect(cBp);
+    cBp.connect(cGain);
+    cGain.connect(sfxGain);
+    crackle.start(now);
+    crackle.stop(now + 0.3);
+
+    // Thunder clap sub tail
+    const thunder = ctx.createOscillator();
+    thunder.type = 'triangle';
+    thunder.frequency.setValueAtTime(92, now + 0.02);
+    thunder.frequency.exponentialRampToValueAtTime(30, now + (heavy ? 0.52 : 0.34));
+    const tGain = ctx.createGain();
+    tGain.gain.setValueAtTime(0.001, now + 0.02);
+    tGain.gain.linearRampToValueAtTime(0.38 * weight, now + 0.032);
+    tGain.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.56 : 0.38));
+    thunder.connect(tGain);
+    tGain.connect(sfxGain);
+    if (sfxReverbSend) tGain.connect(sfxReverbSend);
+    thunder.start(now + 0.02);
+    thunder.stop(now + 0.6);
+    return;
+  }
+
+  if (domain === 'foyer') {
+    // Warm hearth flame whoosh
+    const flame = ctx.createBufferSource();
+    flame.buffer = pinkNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.3;
+    bp.frequency.setValueAtTime(210, now);
+    bp.frequency.exponentialRampToValueAtTime(heavy ? 1150 : 880, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(260, now + (heavy ? 0.48 : 0.34));
+    const fGain = ctx.createGain();
+    fGain.gain.setValueAtTime(0.001, now);
+    fGain.gain.linearRampToValueAtTime(0.42 * weight, now + 0.028);
+    fGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.52 : 0.38));
+    flame.connect(bp);
+    bp.connect(fGain);
+    fGain.connect(sfxGain);
+    if (sfxReverbSend) fGain.connect(sfxReverbSend);
+    flame.start(now);
+    flame.stop(now + 0.56);
+
+    // Resonant brass hearth fifth glow
+    [220.0, 329.63].forEach((freq, idx) => {
+      const brass = ctx.createOscillator();
+      brass.type = 'triangle';
+      brass.frequency.setValueAtTime(freq, now);
+      brass.frequency.exponentialRampToValueAtTime(freq * 0.985, now + 0.38);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 960;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime((idx === 0 ? 0.2 : 0.14) * weight, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.46 : 0.32));
+      brass.connect(lp);
+      lp.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      brass.start(now);
+      brass.stop(now + 0.5);
+    });
+    return;
+  }
+
+  // 'voile': Spectral Phrygian chime + abyssal sub-bass
+  const sub = ctx.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(heavy ? 74 : 84, now);
+  sub.frequency.exponentialRampToValueAtTime(34, now + (heavy ? 0.58 : 0.42));
+  const subGain = ctx.createGain();
+  subGain.gain.setValueAtTime(0.001, now);
+  subGain.gain.linearRampToValueAtTime(0.42 * weight, now + 0.022);
+  subGain.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.62 : 0.46));
+  sub.connect(subGain);
+  subGain.connect(sfxGain);
+  if (sfxReverbSend) subGain.connect(sfxReverbSend);
+  sub.start(now);
+  sub.stop(now + 0.66);
+
+  [587.33, 622.25, 880.0].forEach((freq, idx) => {
+    const chime = ctx.createOscillator();
+    chime.type = idx === 2 ? 'triangle' : 'sine';
+    chime.frequency.setValueAtTime(freq, now + idx * 0.015);
+    chime.frequency.exponentialRampToValueAtTime(freq * 0.96, now + 0.55);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.0006, now + idx * 0.015);
+    cg.gain.linearRampToValueAtTime((idx === 0 ? 0.14 : 0.09) * weight, now + 0.025 + idx * 0.015);
+    cg.gain.exponentialRampToValueAtTime(0.0006, now + (heavy ? 0.68 : 0.5));
+    chime.connect(cg);
+    cg.connect(sfxGain);
+    if (sfxReverbSend) cg.connect(sfxReverbSend);
+    chime.start(now + idx * 0.015);
+    chime.stop(now + 0.72);
+  });
+}
+
+/**
+ * Crisp stance-switch flourish tailored to the posture's Breton domain.
+ */
+export function synthPostureShift(bus: AudioContextBus, domain: CombatDomainId): void {
+  const ctx = bus.ensureReady();
+  const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
+  const pinkNoiseBuffer = bus.getPinkNoiseBuffer();
+  if (!ctx || !sfxGain || !pinkNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  // Quick tactile stance cloth/blade rustle
+  const swish = ctx.createBufferSource();
+  swish.buffer = pinkNoiseBuffer;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.Q.value = 2.0;
+  bp.frequency.setValueAtTime(420, now);
+  bp.frequency.exponentialRampToValueAtTime(1400, now + 0.11);
+  const swGain = ctx.createGain();
+  swGain.gain.setValueAtTime(0.001, now);
+  swGain.gain.linearRampToValueAtTime(0.16, now + 0.02);
+  swGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+  swish.connect(bp);
+  bp.connect(swGain);
+  swGain.connect(sfxGain);
+  swish.start(now);
+  swish.stop(now + 0.18);
+
+  const chordMap: Record<CombatDomainId, readonly [number, number]> = {
+    granit: [196.0, 293.66],
+    ecume: [523.25, 783.99],
+    tempete: [587.33, 880.0],
+    foyer: [392.0, 587.33],
+    voile: [466.16, 698.46],
+  };
+  const [f1, f2] = chordMap[domain];
+  [f1, f2].forEach((freq, idx) => {
+    const t = now + idx * 0.045;
+    const osc = ctx.createOscillator();
+    osc.type = domain === 'granit' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(freq * 0.96, t);
+    osc.frequency.exponentialRampToValueAtTime(freq, t + 0.06);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, t);
+    g.gain.linearRampToValueAtTime(idx === 0 ? 0.16 : 0.13, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.28);
+    osc.connect(g);
+    g.connect(sfxGain);
+    if (sfxReverbSend) g.connect(sfxReverbSend);
+    osc.start(t);
+    osc.stop(t + 0.31);
+  });
+}
+
+/**
+ * Rising crystalline Ogham/runic resonance warning for Cyan interruptible (`counter_spell`) telegraphs.
+ * Distinct by ear from both Gold metallic parry ping and Crimson low brass war-horn.
+ */
+export function synthCyanTelegraph(bus: AudioContextBus): void {
+  const ctx = bus.ensureReady();
+  const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
+  const pinkNoiseBuffer = bus.getPinkNoiseBuffer();
+  if (!ctx || !sfxGain || !pinkNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+  const dur = 0.52;
+
+  // Shimmering rising beating crystal tones
+  const pairs: ReadonlyArray<readonly [number, number, number]> = [
+    [523.25, 1046.5, 0.16],
+    [784.0, 1567.98, 0.11],
+    [789.5, 1576.0, 0.09],
+  ];
+  pairs.forEach(([startF, endF, peak]) => {
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startF, now);
+    osc.frequency.exponentialRampToValueAtTime(endF, now + dur * 0.85);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+    osc.connect(g);
+    g.connect(sfxGain);
+    if (sfxReverbSend) g.connect(sfxReverbSend);
+    osc.start(now);
+    osc.stop(now + dur + 0.04);
+  });
+
+  // Airy runic upward sweep
+  const air = ctx.createBufferSource();
+  air.buffer = pinkNoiseBuffer;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.Q.value = 4.6;
+  bp.frequency.setValueAtTime(860, now);
+  bp.frequency.exponentialRampToValueAtTime(2950, now + dur * 0.9);
+  const aGain = ctx.createGain();
+  aGain.gain.setValueAtTime(0.0005, now);
+  aGain.gain.linearRampToValueAtTime(0.2, now + 0.08);
+  aGain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+  air.connect(bp);
+  bp.connect(aGain);
+  aGain.connect(sfxGain);
+  if (sfxReverbSend) aGain.connect(sfxReverbSend);
+  air.start(now);
+  air.stop(now + dur + 0.04);
+}
+
+/**
+ * Gratifying runic crystal shatter + vacuum implosion when interrupting a Cyan enemy spell.
+ */
+export function synthCyanInterrupt(bus: AudioContextBus): void {
+  const ctx = bus.ensureReady();
+  const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
+  const noiseBuffer = bus.getWhiteNoiseBuffer();
+  if (!ctx || !sfxGain || !noiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  // 1. Vacuum implosion sub drop
+  const sub = ctx.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(145, now);
+  sub.frequency.exponentialRampToValueAtTime(36, now + 0.32);
+  const sg = ctx.createGain();
+  sg.gain.setValueAtTime(0.001, now);
+  sg.gain.linearRampToValueAtTime(0.5, now + 0.008);
+  sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.38);
+  sub.connect(sg);
+  sg.connect(sfxGain);
+  if (sfxReverbSend) sg.connect(sfxReverbSend);
+  sub.start(now);
+  sub.stop(now + 0.42);
+
+  // 2. Crisp glass/rune shatter transient
+  const shatter = ctx.createBufferSource();
+  shatter.buffer = noiseBuffer;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 2600;
+  const shGain = ctx.createGain();
+  shGain.gain.setValueAtTime(0.001, now);
+  shGain.gain.linearRampToValueAtTime(0.32, now + 0.004);
+  shGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+  shatter.connect(hp);
+  hp.connect(shGain);
+  shGain.connect(sfxGain);
+  if (sfxReverbSend) shGain.connect(sfxReverbSend);
+  shatter.start(now);
+  shatter.stop(now + 0.19);
+
+  // 3. Cascading crystalline rune shards + triumphant counter fifth
+  const shards = [2349.32, 1760.0, 1318.51, 880.0];
+  shards.forEach((freq, idx) => {
+    const t = now + idx * 0.026;
+    const o = ctx.createOscillator();
+    o.type = idx === 3 ? 'triangle' : 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(freq * 0.94, t + 0.35);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, t);
+    g.gain.linearRampToValueAtTime(idx === 3 ? 0.18 : 0.13, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.42);
+    o.connect(g);
+    g.connect(sfxGain);
+    if (sfxReverbSend) g.connect(sfxReverbSend);
+    o.start(t);
+    o.stop(t + 0.45);
+  });
+}
+
+/**
+ * Distinct signature bursts for the 4 Breton elemental reactions:
+ * - fracassement (Granit + Trempé)
+ * - arc_iroise (Tempête + Trempé)
+ * - purification (Foyer + Marque de l'Annwn)
+ * - detonation_annwn (Voile + Marque de l'Annwn)
+ */
+export function synthElementalReaction(bus: AudioContextBus, reactionId: string): void {
+  const ctx = bus.ensureReady();
+  const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
+  const noiseBuffer = bus.getWhiteNoiseBuffer();
+  const pinkNoiseBuffer = bus.getPinkNoiseBuffer();
+  if (!ctx || !sfxGain || !noiseBuffer || !pinkNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  if (reactionId === 'fracassement') {
+    synthDomainImpact(bus, 'granit', true);
+    // Crystalline ice-and-stone shatter cascade
+    [2217.46, 1661.22, 1174.66].forEach((freq, idx) => {
+      const t = now + 0.02 + idx * 0.032;
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(freq, t);
+      o.frequency.exponentialRampToValueAtTime(freq * 0.72, t + 0.22);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.26);
+      o.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      o.start(t);
+      o.stop(t + 0.28);
+    });
+    return;
+  }
+
+  if (reactionId === 'arc_iroise') {
+    // Chain lightning arcing across targets
+    [0, 0.06, 0.12].forEach((off, idx) => {
+      const t = now + off;
+      const arc = ctx.createOscillator();
+      arc.type = 'sawtooth';
+      arc.frequency.setValueAtTime(680 + idx * 140, t);
+      arc.frequency.exponentialRampToValueAtTime(140, t + 0.09);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 3200 + idx * 350;
+      bp.Q.value = 3.0;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.24, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      arc.connect(bp);
+      bp.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      arc.start(t);
+      arc.stop(t + 0.14);
+    });
+    synthDomainImpact(bus, 'tempete', true);
+    return;
+  }
+
+  if (reactionId === 'purification') {
+    // Radiant sacred fire burst + uplifting D-major harmonic bloom
+    synthDomainImpact(bus, 'foyer', true);
+    [293.66, 440.0, 587.33, 739.99].forEach((freq, idx) => {
+      const t = now + idx * 0.035;
+      const o = ctx.createOscillator();
+      o.type = idx === 0 ? 'triangle' : 'sine';
+      o.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(0.15, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.72);
+      o.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      o.start(t);
+      o.stop(t + 0.76);
+    });
+    return;
+  }
+
+  // 'detonation_annwn' (default reaction): brief void implosion -> resonant abyssal blast
+  const pull = ctx.createBufferSource();
+  pull.buffer = pinkNoiseBuffer;
+  const pullBp = ctx.createBiquadFilter();
+  pullBp.type = 'bandpass';
+  pullBp.Q.value = 2.4;
+  pullBp.frequency.setValueAtTime(280, now);
+  pullBp.frequency.exponentialRampToValueAtTime(1600, now + 0.075);
+  const pGain = ctx.createGain();
+  pGain.gain.setValueAtTime(0.001, now);
+  pGain.gain.linearRampToValueAtTime(0.24, now + 0.07);
+  pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+  pull.connect(pullBp);
+  pullBp.connect(pGain);
+  pGain.connect(sfxGain);
+  pull.start(now);
+  pull.stop(now + 0.12);
+
+  const blastAt = now + 0.075;
+  const sub = ctx.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(110, blastAt);
+  sub.frequency.exponentialRampToValueAtTime(26, blastAt + 0.56);
+  const sg = ctx.createGain();
+  sg.gain.setValueAtTime(0.001, blastAt);
+  sg.gain.linearRampToValueAtTime(0.58, blastAt + 0.012);
+  sg.gain.exponentialRampToValueAtTime(0.0008, blastAt + 0.62);
+  sub.connect(sg);
+  sg.connect(sfxGain);
+  if (sfxReverbSend) sg.connect(sfxReverbSend);
+  sub.start(blastAt);
+  sub.stop(blastAt + 0.66);
+
+  [311.13, 466.16, 622.25].forEach((freq, idx) => {
+    const o = ctx.createOscillator();
+    o.type = idx === 0 ? 'triangle' : 'sine';
+    o.frequency.setValueAtTime(freq, blastAt);
+    o.frequency.exponentialRampToValueAtTime(freq * 0.92, blastAt + 0.68);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, blastAt);
+    g.gain.linearRampToValueAtTime(0.14, blastAt + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0005, blastAt + 0.72);
+    o.connect(g);
+    g.connect(sfxGain);
+    if (sfxReverbSend) g.connect(sfxReverbSend);
+    o.start(blastAt);
+    o.stop(blastAt + 0.76);
+  });
+}
+
+/**
+ * Ship Deck Combat Actions SFX (`sea_battle`):
+ * - harpon_proue: metallic windlass launch + iron chain rattle
+ * - fanal_antivoile: bright sacred brass flare + fog dispel bloom
+ * - manoeuvre_barre: timber helm creak + sweeping Atlantic wave surge
+ * - joute_pont: brass deck bell double-ring + parley horn call
+ */
+export function synthShipAction(bus: AudioContextBus, actionId: string): void {
+  const ctx = bus.ensureReady();
+  const sfxGain = bus.getBusGain('sfx');
+  const sfxReverbSend = bus.getSfxReverbSend();
+  const noiseBuffer = bus.getWhiteNoiseBuffer();
+  const pinkNoiseBuffer = bus.getPinkNoiseBuffer();
+  if (!ctx || !sfxGain || !noiseBuffer || !pinkNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  if (actionId === 'harpon_proue') {
+    // Metallic windlass launch spring twang
+    const twang = ctx.createOscillator();
+    twang.type = 'sawtooth';
+    twang.frequency.setValueAtTime(240, now);
+    twang.frequency.exponentialRampToValueAtTime(620, now + 0.045);
+    twang.frequency.exponentialRampToValueAtTime(140, now + 0.2);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1150;
+    bp.Q.value = 2.0;
+    const tGain = ctx.createGain();
+    tGain.gain.setValueAtTime(0.001, now);
+    tGain.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    twang.connect(bp);
+    bp.connect(tGain);
+    tGain.connect(sfxGain);
+    twang.start(now);
+    twang.stop(now + 0.26);
+
+    // Iron chain rattle (4 staggered clinks)
+    [0.03, 0.075, 0.125, 0.18].forEach((off, idx) => {
+      const t = now + off;
+      const clink = ctx.createBufferSource();
+      clink.buffer = noiseBuffer;
+      const cBp = ctx.createBiquadFilter();
+      cBp.type = 'bandpass';
+      cBp.frequency.value = 2900 + idx * 240;
+      cBp.Q.value = 4.5;
+      const cGain = ctx.createGain();
+      cGain.gain.setValueAtTime(0.001, t);
+      cGain.gain.linearRampToValueAtTime(0.22, t + 0.004);
+      cGain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      clink.connect(cBp);
+      cBp.connect(cGain);
+      cGain.connect(sfxGain);
+      if (sfxReverbSend) cGain.connect(sfxReverbSend);
+      clink.start(t, idx * 0.04);
+      clink.stop(t + 0.07);
+    });
+    return;
+  }
+
+  if (actionId === 'fanal_antivoile') {
+    // Bright sacred brass flare ignition whoosh
+    const flare = ctx.createBufferSource();
+    flare.buffer = pinkNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(2400, now + 0.18);
+    bp.frequency.exponentialRampToValueAtTime(640, now + 0.56);
+    const fGain = ctx.createGain();
+    fGain.gain.setValueAtTime(0.001, now);
+    fGain.gain.linearRampToValueAtTime(0.32, now + 0.05);
+    fGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    flare.connect(bp);
+    bp.connect(fGain);
+    fGain.connect(sfxGain);
+    if (sfxReverbSend) fGain.connect(sfxReverbSend);
+    flare.start(now);
+    flare.stop(now + 0.64);
+
+    // Radiant anti-Veil bell shimmer
+    [587.33, 880.0, 1174.66, 1760.0].forEach((freq, idx) => {
+      const t = now + idx * 0.03;
+      const bell = ctx.createOscillator();
+      bell.type = idx === 0 ? 'triangle' : 'sine';
+      bell.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.16 : 0.11, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.78);
+      bell.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      bell.start(t);
+      bell.stop(t + 0.82);
+    });
+    return;
+  }
+
+  if (actionId === 'manoeuvre_barre') {
+    // Timber helm groan/creak
+    const creak = ctx.createOscillator();
+    creak.type = 'sawtooth';
+    creak.frequency.setValueAtTime(128, now);
+    creak.frequency.linearRampToValueAtTime(86, now + 0.18);
+    creak.frequency.linearRampToValueAtTime(112, now + 0.34);
+    const cBp = ctx.createBiquadFilter();
+    cBp.type = 'bandpass';
+    cBp.frequency.value = 360;
+    cBp.Q.value = 5.2;
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.001, now);
+    cGain.gain.linearRampToValueAtTime(0.28, now + 0.04);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    creak.connect(cBp);
+    cBp.connect(cGain);
+    cGain.connect(sfxGain);
+    creak.start(now);
+    creak.stop(now + 0.4);
+
+    // Sweeping Atlantic wave rush
+    const wave = ctx.createBufferSource();
+    wave.buffer = pinkNoiseBuffer;
+    const wBp = ctx.createBiquadFilter();
+    wBp.type = 'bandpass';
+    wBp.Q.value = 1.2;
+    wBp.frequency.setValueAtTime(260, now + 0.04);
+    wBp.frequency.exponentialRampToValueAtTime(1550, now + 0.24);
+    wBp.frequency.exponentialRampToValueAtTime(320, now + 0.62);
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.001, now + 0.04);
+    wGain.gain.linearRampToValueAtTime(0.36, now + 0.16);
+    wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.66);
+    wave.connect(wBp);
+    wBp.connect(wGain);
+    wGain.connect(sfxGain);
+    if (sfxReverbSend) wGain.connect(sfxReverbSend);
+    wave.start(now + 0.04);
+    wave.stop(now + 0.7);
+    return;
+  }
+
+  // 'joute_pont': Ship's brass deck bell double-ring + Breton parley horn call
+  [0, 0.14].forEach((off) => {
+    const t = now + off;
+    [880.0, 1764.0, 2642.0].forEach((freq, idx) => {
+      const bell = ctx.createOscillator();
+      bell.type = idx === 0 ? 'triangle' : 'sine';
+      bell.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.18 : 0.08, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.45);
+      bell.connect(g);
+      g.connect(sfxGain);
+      if (sfxReverbSend) g.connect(sfxReverbSend);
+      bell.start(t);
+      bell.stop(t + 0.48);
+    });
+  });
+
+  // Parley brass horn call (A3 -> E4)
+  const hornAt = now + 0.18;
+  const horn = ctx.createOscillator();
+  horn.type = 'sawtooth';
+  horn.frequency.setValueAtTime(220.0, hornAt);
+  horn.frequency.setValueAtTime(329.63, hornAt + 0.18);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(720, hornAt);
+  lp.frequency.exponentialRampToValueAtTime(1180, hornAt + 0.25);
+  const hGain = ctx.createGain();
+  hGain.gain.setValueAtTime(0.0005, hornAt);
+  hGain.gain.linearRampToValueAtTime(0.22, hornAt + 0.04);
+  hGain.gain.exponentialRampToValueAtTime(0.0005, hornAt + 0.62);
+  horn.connect(lp);
+  lp.connect(hGain);
+  hGain.connect(sfxGain);
+  if (sfxReverbSend) hGain.connect(sfxReverbSend);
+  horn.start(hornAt);
+  horn.stop(hornAt + 0.66);
+}
+

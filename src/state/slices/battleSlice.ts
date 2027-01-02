@@ -1,10 +1,29 @@
+import {
+  isCombatAccessibilityMode,
+  loadCombatAccessibilityMode,
+  saveCombatAccessibilityMode,
+} from '../../config/combatAccessibility';
+import {
+  type CombatDomainId,
+  ENEMY_DOMAIN_PROFILES,
+} from '../../config/combatDomains';
 import { LANTERN_HEAL_MAX_CHARGES } from '../../config/consumables';
 import {
   FORAGE_MATERIAL_IDS,
   createEmptyMaterialInventory,
 } from '../../config/foraging';
+import {
+  getDefaultPostureForClass,
+  getPosturesForClass,
+} from '../../config/postures';
 import { XP_REWARDS } from '../../config/progression';
 import {
+  type ShipActionId,
+  createInitialShipCooldowns,
+  isDeckJoustEligible,
+} from '../../config/shipActions';
+import {
+  type EncounterSiteId,
   type EnemyArchetypeId,
   type PlateId,
   getEncounterSiteById,
@@ -15,11 +34,54 @@ import {
   type BattleEnemyIntentKind,
   type BattleEnemyState,
   type BattleSlice,
+  type HavreUpgradesState,
   type SliceCreator,
   createIdleBattleCinematic,
   createInitialBattleState,
   runtimeState,
 } from './types';
+
+// ============================================================================
+// PHASE 3 EXTENSION HOOK — VERBAL JOUST ON SHIP DECK (`joute_pont`)
+// Phase 3 can register a handler here without editing battleSlice.ts.
+// Returning `true` signals the handler took over resolution; `false` (or no
+// handler) lets battleController apply the Phase 1 morale-break fallback.
+// ============================================================================
+
+export interface DeckJoustRequestContext {
+  encounterKind: BattleEncounterKind;
+  waysideSiteId: EncounterSiteId | null;
+  enemyNames: string[];
+  enemies: ReadonlyArray<BattleEnemyState>;
+}
+
+export type DeckJoustHandler = (context: DeckJoustRequestContext) => boolean;
+
+let activeDeckJoustHandler: DeckJoustHandler | null = null;
+
+export function registerDeckJoustHandler(handler: DeckJoustHandler | null): void {
+  activeDeckJoustHandler = handler;
+}
+
+export function getDeckJoustHandler(): DeckJoustHandler | null {
+  return activeDeckJoustHandler;
+}
+
+function computeSeaBoatTier(
+  havreUpgrades: HavreUpgradesState
+): 'barque' | 'chaloupe' | 'cotre' {
+  if (
+    havreUpgrades.oakHull &&
+    havreUpgrades.prowLantern &&
+    havreUpgrades.stormOars
+  ) {
+    return 'cotre';
+  }
+  if (havreUpgrades.oakHull || havreUpgrades.stormOars) {
+    return 'chaloupe';
+  }
+  return 'barque';
+}
 
 function buildEnemyFromArchetype(
   archetypeId: EnemyArchetypeId,
@@ -28,6 +90,7 @@ function buildEnemyFromArchetype(
   tierBonus = 0,
   isBoss = false
 ): BattleEnemyState {
+  const domainProfile = ENEMY_DOMAIN_PROFILES[archetypeId];
   const base = {
     id: `${prefix}-${slotIndex}`,
     breakGauge: 0,
@@ -44,6 +107,12 @@ function buildEnemyFromArchetype(
     guardingAllyId: null as string | null,
     guardedById: null as string | null,
     synergyCooldown: 0,
+    statuses: [],
+    discoveredWeaknesses: [] as CombatDomainId[],
+    primaryDomain: domainProfile?.primaryDomain ?? 'voile',
+    chargingSpellTurns: 0,
+    chargingSpellName: null as string | null,
+    interruptible: false,
   };
 
   if (archetypeId === 'boss_sonneur_ys') {
@@ -178,11 +247,20 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
         ? s.mode
         : s.returnModeAfterScene;
 
+    const defaultPosture = getDefaultPostureForClass(s.classId);
+    const accessibilityMode = s.battle.accessibilityMode ?? loadCombatAccessibilityMode();
+    const isSeaBattle = plateId === 'sea_battle';
+    const seaBoatTier = computeSeaBoatTier(s.havreUpgrades);
+    const deckJoustAvailable =
+      isSeaBattle && isDeckJoustEligible(kind, enemies);
+    const initialBattle = createInitialBattleState();
+
     runtimeState.activePlateId = plateId;
     runtimeState.battle.plateId = plateId;
     runtimeState.battle.heroPose = 'idle';
     runtimeState.battle.enemyPoses = ['idle', 'idle', 'idle'];
     runtimeState.battle.impactFrameTimer = 0;
+    runtimeState.battle.impactFrameTone = 'gold';
     runtimeState.battle.zoomPulse = 0;
     runtimeState.battle.slashVfx = { active: false, targetIndex: 0, color: '#4cf2df', timer: 0 };
     runtimeState.battle.heroAnim = 'idle';
@@ -190,6 +268,21 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
     runtimeState.battle.enemyAnimTimers = enemies.map(() => 0);
     runtimeState.battle.activeEnemyIndex = 0;
     runtimeState.battle.cinematic = createIdleBattleCinematic();
+    runtimeState.battle.activePostureId = defaultPosture.id;
+    runtimeState.battle.postureAuraColor = defaultPosture.auraColorHex;
+    runtimeState.battle.telegraphTone = 'none';
+    runtimeState.battle.telegraphProgress = 0;
+    runtimeState.battle.telegraphEnemyIndex = 0;
+    runtimeState.battle.seaSwellPhase = 0;
+    runtimeState.battle.seaBoatTier = seaBoatTier;
+    runtimeState.battle.seaSprayIntensity = isSeaBattle
+      ? seaBoatTier === 'cotre'
+        ? 0.55
+        : seaBoatTier === 'chaloupe'
+          ? 0.45
+          : 0.35
+      : 0;
+    runtimeState.battle.vfxQueue.length = 0;
 
     set({
       mode: 'BATTLE_25D',
@@ -198,7 +291,7 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
       activeNpcId: null,
       interactPrompt: null,
       battle: {
-        ...createInitialBattleState(),
+        ...initialBattle,
         active: true,
         isStoryEncounter:
           isBoss ||
@@ -211,7 +304,7 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
         waysideSiteId: site?.id ?? null,
         encounterTier: isBoss ? 'boss' : site?.tier ?? 'wayside',
         plateId,
-        ap: Math.max(2, Math.min(6, startAp)),
+        ap: Math.max(2, Math.min(initialBattle.maxAp, startAp)),
         shieldHp: s.relics.includes('tourbe_yeun') ? 24 : 0,
         lanternHealChargesLeft: LANTERN_HEAL_MAX_CHARGES + (s.havreUpgrades.apothecarySatchel ? 1 : 0),
         playerAfflictions:
@@ -220,6 +313,15 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
             : [],
         returnModeAfterBattle: returnMode,
         enemies,
+        activePostureId: defaultPosture.id,
+        postureChangedThisTurn: false,
+        accessibilityMode,
+        shipActionCooldowns: createInitialShipCooldowns(),
+        seaFogActive: isSeaBattle,
+        helmEvasionActive: false,
+        deckJoustAvailable,
+        deckJoustRequested: false,
+        lastReactionLabel: null,
         cinematicTitle: site?.name ?? (isBoss ? "Le Sonneur Englouti d'Ys" : 'Rencontre du Voile'),
       },
     });
@@ -233,9 +335,19 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
     const b = s.battle;
     const returnMode = b.returnModeAfterBattle;
     runtimeState.activePlateId = null;
+    runtimeState.battle.telegraphTone = 'none';
+    runtimeState.battle.telegraphProgress = 0;
+    runtimeState.battle.vfxQueue.length = 0;
+
+    const preservedAccessibility = b.accessibilityMode ?? loadCombatAccessibilityMode();
 
     if (!victory) {
-      set({ battle: createInitialBattleState() });
+      set({
+        battle: {
+          ...createInitialBattleState(),
+          accessibilityMode: preservedAccessibility,
+        },
+      });
       get().triggerSoftShipwreck();
       return;
     }
@@ -275,6 +387,7 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
       activeRoastBuff: s.activeRoastBuff === 'risee_du_port' ? null : s.activeRoastBuff,
       battle: {
         ...createInitialBattleState(),
+        accessibilityMode: preservedAccessibility,
         lastVictoryRewards: {
           xpGained: xpReward,
           rankedUpFrom: xpRes.rankedUp ? xpRes.prevRank : null,
@@ -304,6 +417,8 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
     const s = get();
     if (!s.battle.active) return;
     const returnMode = s.battle.returnModeAfterBattle;
+    const preservedAccessibility =
+      s.battle.accessibilityMode ?? loadCombatAccessibilityMode();
     const hold = s.unbankedHold;
     const lostEssence = Math.ceil(hold.essenceYs * 0.25);
     const nextMaterials = createEmptyMaterialInventory();
@@ -313,10 +428,16 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
     }
 
     runtimeState.activePlateId = null;
+    runtimeState.battle.telegraphTone = 'none';
+    runtimeState.battle.telegraphProgress = 0;
+    runtimeState.battle.vfxQueue.length = 0;
     set({
       mode: returnMode,
       activePlateId: null,
-      battle: createInitialBattleState(),
+      battle: {
+        ...createInitialBattleState(),
+        accessibilityMode: preservedAccessibility,
+      },
       unbankedHold: {
         ...hold,
         essenceYs: Math.max(0, hold.essenceYs - lostEssence),
@@ -341,4 +462,121 @@ export const createBattleSlice: SliceCreator<BattleSlice> = (set, get) => ({
         selectedTargetIndex: Math.max(0, Math.min(s.battle.enemies.length - 1, index)),
       },
     })),
+
+  setBattlePosture: (postureId) => {
+    const s = get();
+    if (!s.battle.active || s.battle.postureChangedThisTurn) return false;
+    if (s.battle.activePostureId === postureId) return false;
+    const allowed = getPosturesForClass(s.classId);
+    const match = allowed.find((p) => p.id === postureId);
+    if (!match) return false;
+
+    runtimeState.battle.activePostureId = match.id;
+    runtimeState.battle.postureAuraColor = match.auraColorHex;
+    set({
+      battle: {
+        ...s.battle,
+        activePostureId: match.id,
+        postureChangedThisTurn: true,
+      },
+    });
+    return true;
+  },
+
+  setCombatAccessibilityMode: (mode) => {
+    if (!isCombatAccessibilityMode(mode)) return;
+    saveCombatAccessibilityMode(mode);
+    set((s) => ({
+      battle: {
+        ...s.battle,
+        accessibilityMode: mode,
+      },
+    }));
+  },
+
+  revealEnemyWeaknesses: (enemyIndex, domains) => {
+    if (!domains || domains.length === 0) return;
+    set((s) => {
+      const enemies = s.battle.enemies;
+      if (enemyIndex < 0 || enemyIndex >= enemies.length) return {};
+      const nextEnemies = enemies.map((e, idx) => {
+        if (idx !== enemyIndex) return e;
+        const merged = new Set<CombatDomainId>(e.discoveredWeaknesses ?? []);
+        for (const d of domains) merged.add(d);
+        return {
+          ...e,
+          discoveredWeaknesses: Array.from(merged),
+        };
+      });
+      return {
+        battle: {
+          ...s.battle,
+          enemies: nextEnemies,
+        },
+      };
+    });
+  },
+
+  setShipActionCooldown: (actionId, turns) =>
+    set((s) => ({
+      battle: {
+        ...s.battle,
+        shipActionCooldowns: {
+          ...s.battle.shipActionCooldowns,
+          [actionId]: Math.max(0, Math.floor(turns)),
+        },
+      },
+    })),
+
+  tickShipActionCooldowns: () =>
+    set((s) => {
+      const cur = s.battle.shipActionCooldowns;
+      const next: Record<ShipActionId, number> = {
+        harpon_proue: Math.max(0, (cur.harpon_proue ?? 0) - 1),
+        fanal_antivoile: Math.max(0, (cur.fanal_antivoile ?? 0) - 1),
+        manoeuvre_barre: Math.max(0, (cur.manoeuvre_barre ?? 0) - 1),
+        joute_pont: Math.max(0, (cur.joute_pont ?? 0) - 1),
+      };
+      return {
+        battle: {
+          ...s.battle,
+          shipActionCooldowns: next,
+        },
+      };
+    }),
+
+  requestDeckJoust: () => {
+    const s = get();
+    const b = s.battle;
+    if (!b.active || !b.deckJoustAvailable) return false;
+    if (!isDeckJoustEligible(b.encounterKind, b.enemies)) return false;
+
+    const enemyNames = b.enemies.filter((e) => e.alive).map((e) => e.name);
+    eventBus.emit('BATTLE_DECK_JOUST_REQUESTED', {
+      encounterKind: b.encounterKind,
+      enemyNames,
+    });
+
+    let handled = false;
+    if (activeDeckJoustHandler) {
+      handled = Boolean(
+        activeDeckJoustHandler({
+          encounterKind: b.encounterKind,
+          waysideSiteId: b.waysideSiteId,
+          enemyNames,
+          enemies: b.enemies,
+        })
+      );
+    }
+    if (handled && get().battle.active) {
+      set((cur) => ({
+        battle: {
+          ...cur.battle,
+          deckJoustRequested: true,
+        },
+      }));
+    }
+    return handled;
+  },
 });
+

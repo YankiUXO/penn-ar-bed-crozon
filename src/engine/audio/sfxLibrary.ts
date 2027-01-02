@@ -5,10 +5,16 @@
 // (falling back seamlessly to procedural synthesis when unregistered/loading).
 // ============================================================================
 
+import type { CombatDomainId } from '../../config/combatSnapshot';
 import type { AudioContextBus } from './audioContextBus';
 import {
+  type ImpactFrameTone,
   synthCrimsonTelegraph,
+  synthCyanInterrupt,
+  synthCyanTelegraph,
   synthDodge,
+  synthDomainImpact,
+  synthElementalReaction,
   synthFeintStutterCue,
   synthHeartbeat,
   synthHit,
@@ -16,6 +22,8 @@ import {
   synthImpactFrame,
   synthParryFlashAccent,
   synthPerfectParry,
+  synthPostureShift,
+  synthShipAction,
   synthSlowMoImpact,
   synthSpell,
   synthSpellCharge,
@@ -55,6 +63,21 @@ export type SfxKey =
   | 'hit_stop_punch'
   | 'hit_stop_punch:heavy'
   | 'impact_frame'
+  | 'impact_frame:gold'
+  | 'impact_frame:crimson'
+  | 'impact_frame:cyan'
+  | 'impact_frame:ink'
+  | 'domain_impact'
+  | 'domain_impact:granit'
+  | 'domain_impact:ecume'
+  | 'domain_impact:tempete'
+  | 'domain_impact:foyer'
+  | 'domain_impact:voile'
+  | 'posture_shift'
+  | 'cyan_telegraph'
+  | 'cyan_interrupt'
+  | 'elemental_reaction'
+  | 'ship_action'
   | 'dodge'
   | 'slow_mo_impact'
   | 'slow_mo_impact:heavy'
@@ -266,9 +289,47 @@ export class SfxLibrary {
     synthHitStopPunch(this.bus, heavy);
   }
 
-  public playImpactFrame(): void {
-    if (this.tryPlaySample(['impact_frame'])) return;
-    synthImpactFrame(this.bus);
+  public playImpactFrame(tone: ImpactFrameTone = 'gold'): void {
+    if (this.tryPlaySample([`impact_frame:${tone}`, 'impact_frame'])) return;
+    synthImpactFrame(this.bus, tone);
+  }
+
+  public playDomainImpact(domain: CombatDomainId, heavy = false): void {
+    if (
+      this.tryPlaySample([
+        heavy ? `domain_impact:${domain}:heavy` : `domain_impact:${domain}`,
+        `domain_impact:${domain}`,
+        'domain_impact',
+      ])
+    ) {
+      return;
+    }
+    synthDomainImpact(this.bus, domain, heavy);
+  }
+
+  public playPostureShift(domain: CombatDomainId): void {
+    if (this.tryPlaySample([`posture_shift:${domain}`, 'posture_shift'])) return;
+    synthPostureShift(this.bus, domain);
+  }
+
+  public playCyanTelegraph(): void {
+    if (this.tryPlaySample(['cyan_telegraph'])) return;
+    synthCyanTelegraph(this.bus);
+  }
+
+  public playCyanInterrupt(): void {
+    if (this.tryPlaySample(['cyan_interrupt'])) return;
+    synthCyanInterrupt(this.bus);
+  }
+
+  public playElementalReaction(reactionId: string): void {
+    if (this.tryPlaySample([`elemental_reaction:${reactionId}`, 'elemental_reaction'])) return;
+    synthElementalReaction(this.bus, reactionId);
+  }
+
+  public playShipAction(actionId: string): void {
+    if (this.tryPlaySample([`ship_action:${actionId}`, 'ship_action'])) return;
+    synthShipAction(this.bus, actionId);
   }
 
   public playDodge(): void {

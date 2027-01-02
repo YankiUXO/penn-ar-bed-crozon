@@ -1,3 +1,11 @@
+import type { ClassId } from '../config/classes';
+import type {
+  CombatDomainId,
+  CombatVfxId,
+  ElementalReactionId,
+} from '../config/combatDomains';
+import type { PostureId } from '../config/postures';
+import type { ShipActionId } from '../config/shipActions';
 import type { NpcId, PierId, PlateId } from '../config/worldContract';
 
 export type GameEventMap = {
@@ -22,6 +30,23 @@ export type GameEventMap = {
   BATTLE_PARRY: { counterTriggered: boolean };
   BATTLE_DODGE: undefined;
   BATTLE_QTE_HIT: { perfect: boolean };
+  BATTLE_POSTURE_CHANGED: { postureId: PostureId; classId: ClassId };
+  BATTLE_REACTION_TRIGGERED: {
+    reactionId: ElementalReactionId;
+    label: string;
+    targetIndex: number;
+  };
+  BATTLE_SHIP_ACTION: { actionId: ShipActionId; targetIndex: number };
+  BATTLE_DECK_JOUST_REQUESTED: { encounterKind: string; enemyNames: string[] };
+  BATTLE_COUNTER_SPELL_INTERRUPTED: { enemyIndex: number; spellName: string };
+  BATTLE_VFX_SPAWN: {
+    vfxId: CombatVfxId;
+    domain: CombatDomainId;
+    target: 'hero' | 'enemy0' | 'enemy1' | 'enemy2' | 'all_enemies' | 'stage';
+    colorHex?: string;
+    intensity?: number;
+    label?: string;
+  };
   BOSS_PHASE_TWO: undefined;
   RELIC_GRANTED: { relicId: string; name: string };
   LORE_STELE_READ: { steleId: string; title: string };

@@ -6,12 +6,27 @@ import {
 } from '../../config/atmosphere';
 import type { BountyId } from '../../config/bounties';
 import type { ClassId } from '../../config/classes';
+import { loadCombatAccessibilityMode } from '../../config/combatAccessibility';
+import type {
+  CombatStatusInstance,
+  CombatVfxId,
+  ElementalReactionId,
+} from '../../config/combatDomains';
+import type {
+  CombatAccessibilityMode,
+  CombatDomainId,
+} from '../../config/combatSnapshot';
 import {
   type ConsumableId,
   type ConsumableInventory,
   LANTERN_HEAL_MAX_CHARGES,
 } from '../../config/consumables';
 import type { DifficultyId } from '../../config/difficulty';
+import type { PostureId } from '../../config/postures';
+import {
+  type ShipActionId,
+  createInitialShipCooldowns,
+} from '../../config/shipActions';
 import {
   ESSENCE_YS_MAX,
   FORAGE_MATERIAL_IDS,
@@ -57,11 +72,16 @@ export type OverworldSpellKind = 'ronces' | 'granit' | 'brume' | 'chant';
 export type GameMode = 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT' | 'SCENE_25D' | 'BATTLE_25D';
 export type VeilTier = 'crachin' | 'grain' | 'glas';
 export type GraphicsQuality = 'low' | 'medium' | 'high';
-export type BattleAttackKind = 'parryable' | 'crimson_unblockable';
+export type BattleAttackKind = 'parryable' | 'crimson_unblockable' | 'counter_spell';
 export type BattleEncounterKind =
   | 'wayside' | 'breach' | 'boss' | 'barrow' | 'pen_hir'
   | 'yeun_elez' | 'roch_ruz' | 'sea_guardian' | 'skirmish_dolmen';
-export type BattleEnemyIntentKind = 'attack' | 'chant_bolster' | 'guard_stance';
+export type BattleEnemyIntentKind =
+  | 'attack'
+  | 'chant_bolster'
+  | 'guard_stance'
+  | 'charged_spell'
+  | 'ally_heal';
 export type CombatAction =
   | 'idle' | 'light_attack' | 'heavy_attack' | 'guard' | 'parry_success' | 'dodge' | 'spell';
 export type BattlePhase =
@@ -97,6 +117,12 @@ export interface BattleEnemyState {
   guardingAllyId: string | null;
   guardedById: string | null;
   synergyCooldown: number;
+  statuses?: CombatStatusInstance[];
+  discoveredWeaknesses?: CombatDomainId[];
+  primaryDomain?: CombatDomainId;
+  chargingSpellTurns?: number;
+  chargingSpellName?: string | null;
+  interruptible?: boolean;
 }
 
 export type BattleCinematicKind =
@@ -106,7 +132,10 @@ export type BattleCinematicKind =
   | 'parry_counter'
   | 'enemy_lunge'
   | 'lantern_heal'
-  | 'consumable';
+  | 'consumable'
+  | 'ship_action'
+  | 'posture_shift'
+  | 'interrupt_counter';
 
 export type BattleCinematicSubPhase =
   | 'none'
@@ -119,7 +148,7 @@ export type BattleCinematicSubPhase =
 export interface BattleFloatingPopup {
   id: number;
   text: string;
-  tone: 'damage' | 'crit' | 'break' | 'heal' | 'parry';
+  tone: 'damage' | 'crit' | 'break' | 'heal' | 'parry' | 'reaction' | 'status' | 'interrupt' | 'ship';
   target: 'hero' | 'enemy0' | 'enemy1' | 'enemy2';
 }
 
@@ -174,10 +203,20 @@ export interface BattleState {
   returnModeAfterBattle: 'EXPLORATION_FOOT' | 'EXPLORATION_BOAT';
   lastVictoryRewards: BattleVictoryRewards | null;
   enemies: BattleEnemyState[];
+  activePostureId: PostureId;
+  postureChangedThisTurn: boolean;
+  accessibilityMode: CombatAccessibilityMode;
+  shipActionCooldowns: Record<ShipActionId, number>;
+  seaFogActive: boolean;
+  helmEvasionActive: boolean;
+  deckJoustAvailable: boolean;
+  deckJoustRequested: boolean;
+  lastReactionLabel: string | null;
   pendingAction: {
-    type: 'attack' | 'skill' | 'guard' | 'heal' | 'consumable';
+    type: 'attack' | 'skill' | 'guard' | 'heal' | 'consumable' | 'ship_action';
     skillId?: string;
     consumableId?: ConsumableId;
+    shipActionId?: ShipActionId;
     label: string;
   } | null;
   attackQte: {
@@ -203,8 +242,11 @@ export interface BattleState {
     parryWindowEnd: number;
     dodgeWindowStart: number;
     dodgeWindowEnd: number;
+    interruptWindowStart?: number;
+    interruptWindowEnd?: number;
+    domain?: CombatDomainId;
     beatResolved: boolean;
-    beatOutcome: '' | 'parry' | 'dodge' | 'hit';
+    beatOutcome: '' | 'parry' | 'dodge' | 'interrupt' | 'hit';
     parriesLanded: number;
     feintBeat: boolean;
     feintStutterActive: boolean;
@@ -428,7 +470,7 @@ export function createInitialBattleState(): BattleState {
     phase: 'INTRO',
     turnNumber: 1,
     ap: 3,
-    maxAp: 6,
+    maxAp: 8,
     selectedTargetIndex: 0,
     guardActive: false,
     shieldHp: 0,
@@ -440,6 +482,15 @@ export function createInitialBattleState(): BattleState {
     returnModeAfterBattle: 'EXPLORATION_FOOT',
     lastVictoryRewards: null,
     enemies: [],
+    activePostureId: 'rempart_granit',
+    postureChangedThisTurn: false,
+    accessibilityMode: loadCombatAccessibilityMode(),
+    shipActionCooldowns: createInitialShipCooldowns(),
+    seaFogActive: false,
+    helmEvasionActive: false,
+    deckJoustAvailable: false,
+    deckJoustRequested: false,
+    lastReactionLabel: null,
     pendingAction: null,
     attackQte: null,
     enemyTelegraph: null,
@@ -569,6 +620,7 @@ export const runtimeState = {
     heroPose: 'idle' as string,
     enemyPoses: ['idle', 'idle', 'idle'] as [string, string, string],
     impactFrameTimer: 0,
+    impactFrameTone: 'gold' as 'gold' | 'crimson' | 'cyan' | 'ink',
     zoomPulse: 0,
     slashVfx: {
       active: false,
@@ -587,6 +639,23 @@ export const runtimeState = {
     enemyAnimTimers: [] as number[],
     slowMoFactor: 1,
     cinematic: createIdleBattleCinematic(),
+    activePostureId: 'rempart_granit' as PostureId,
+    postureAuraColor: '#c8a668',
+    telegraphTone: 'none' as 'none' | 'gold' | 'crimson' | 'cyan',
+    telegraphProgress: 0,
+    telegraphEnemyIndex: 0,
+    seaSwellPhase: 0,
+    seaBoatTier: 'barque' as 'barque' | 'chaloupe' | 'cotre',
+    seaSprayIntensity: 0.35,
+    vfxQueue: [] as Array<{
+      id: number;
+      vfxId: CombatVfxId;
+      domain: CombatDomainId;
+      target: 'hero' | 'enemy0' | 'enemy1' | 'enemy2' | 'all_enemies' | 'stage';
+      colorHex?: string;
+      intensity?: number;
+      label?: string;
+    }>,
   },
   spellVfx: { active: false, timer: 0, x: 0, y: 0, z: 0, color: '#4cf2df' },
   hitStopTimer: 0,
@@ -855,6 +924,12 @@ export interface BattleSlice {
   retreatFromBattle: () => void;
   setBattleState: (patch: Partial<BattleState> | ((prev: BattleState) => BattleState)) => void;
   selectBattleTarget: (index: number) => void;
+  setBattlePosture: (postureId: PostureId) => boolean;
+  setCombatAccessibilityMode: (mode: CombatAccessibilityMode) => void;
+  revealEnemyWeaknesses: (enemyIndex: number, domains: CombatDomainId[]) => void;
+  setShipActionCooldown: (actionId: ShipActionId, turns: number) => void;
+  tickShipActionCooldowns: () => void;
+  requestDeckJoust: () => boolean;
 }
 
 export interface SeaSlice {
