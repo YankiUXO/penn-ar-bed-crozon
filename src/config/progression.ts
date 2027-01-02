@@ -1,6 +1,11 @@
 import type { ClassId } from './classes';
 
 export const MAX_RANK = 6;
+export const CLASS_MASTERY_UNLOCK_RANK = 5;
+
+export function isClassMasteryUnlocked(rank: number): boolean {
+  return Number.isFinite(rank) && rank >= CLASS_MASTERY_UNLOCK_RANK;
+}
 
 export const RANK_XP_THRESHOLDS: readonly number[] = [0, 120, 300, 550, 880, 1300];
 
